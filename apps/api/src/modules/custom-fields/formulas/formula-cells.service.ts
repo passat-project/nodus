@@ -23,6 +23,7 @@ import type {
   FormulaStateMap,
 } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
+import { assertNoCellBindingCycle } from './formula-binding-cycle.helper.js';
 import {
   computeBindingValues,
   findBindingTargetsForChange,
@@ -154,6 +155,10 @@ export class FormulaCellsService implements FormulaCells {
         422,
       );
     }
+    await assertNoCellBindingCycle(this.repo, this.engine, snapshot, tx, {
+      ...args,
+      placeId: context.host.placeId,
+    });
     const outcome = await computeFormula({
       ast: args.ast,
       context,

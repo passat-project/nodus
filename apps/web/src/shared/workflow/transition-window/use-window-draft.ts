@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type {
   CustomFieldRef,
   CustomFieldValue,
@@ -184,6 +184,27 @@ export function useWindowDraft(
   );
 
   const patch = (next: Partial<WindowDraft>) => setDraft((prev) => ({ ...prev, ...next }));
+  /** Стабильные сеттеры разделов письма (безопасны в зависимостях `useEffect`). */
+  const setRegistration = useCallback(
+    (registration: LetterRegistrationInput | null) =>
+      setDraft((prev) => ({ ...prev, registration })),
+    [],
+  );
+  const setDeliveryMail = useCallback(
+    (deliveryMail: LetterDeliveryMailInput | null) =>
+      setDraft((prev) => ({ ...prev, deliveryMail })),
+    [],
+  );
+  const setDeliveryOther = useCallback(
+    (deliveryOther: LetterDeliveryOtherInput | null) =>
+      setDraft((prev) => ({ ...prev, deliveryOther })),
+    [],
+  );
+  const setConfirmActor = useCallback(
+    (confirmActor: LetterConfirmActorInput | null) =>
+      setDraft((prev) => ({ ...prev, confirmActor })),
+    [],
+  );
 
   return {
     draft,
@@ -191,10 +212,10 @@ export function useWindowDraft(
     setTime: (time: TimeEntryDraft) => patch({ time }),
     setResultText: (resultText: string) => patch({ resultText }),
     setComment: (comment: string) => patch({ comment }),
-    setRegistration: (registration: LetterRegistrationInput | null) => patch({ registration }),
-    setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
-    setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
-    setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
+    setRegistration,
+    setDeliveryMail,
+    setDeliveryOther,
+    setConfirmActor,
     setProjectComposition: (projectComposition: ProjectCompositionInput | null) =>
       patch({ projectComposition }),
     setProjectCompositionSelection: (projectCompositionSelection: unknown | null) =>

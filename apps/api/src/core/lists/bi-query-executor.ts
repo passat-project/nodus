@@ -230,8 +230,10 @@ async function executeBiChartOrLeaderboard(
       alias: `m_${idx}`,
       label: m.label ?? built.resolvedField?.label ?? 'Количество',
       sql: built.sql,
+      unit: built.resolvedField?.scaleDivisor === 60 ? 'ч' : undefined,
     };
   });
+  const primaryUnit = builtMeasures[0]?.unit;
   const selectMeasures = builtMeasures.map(
     (m) => Prisma.sql`${m.sql} AS ${Prisma.raw(`"${m.alias}"`)}`,
   );
@@ -275,10 +277,12 @@ async function executeBiChartOrLeaderboard(
       generatedAt,
       data: {
         kind: 'leaderboard',
+        ...(primaryUnit ? { unit: primaryUnit } : {}),
         rows: rows.map((r) => ({
           id: String(r.g_key ?? ''),
           label: String(r.g_label ?? BI_EMPTY_LABEL),
           value: roundBi2(Number(r.m_0 ?? 0)),
+          ...(primaryUnit ? { unit: primaryUnit } : {}),
         })),
       },
     };
@@ -296,6 +300,7 @@ async function executeBiChartOrLeaderboard(
       generatedAt,
       data: {
         kind: 'chart',
+        ...(primaryUnit ? { unit: primaryUnit } : {}),
         points,
         categories: points.map((p) => p.label),
         series: builtMeasures.map((m) => ({
@@ -307,5 +312,9 @@ async function executeBiChartOrLeaderboard(
     };
   }
 
-  return { status: 'ok', generatedAt, data: { kind: 'chart', points } };
+  return {
+    status: 'ok',
+    generatedAt,
+    data: { kind: 'chart', ...(primaryUnit ? { unit: primaryUnit } : {}), points },
+  };
 }

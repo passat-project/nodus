@@ -5,6 +5,7 @@ import type { LetterChatReader } from '../../correspondence/ports/letter-chat-re
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { LetterChatService } from '../letter-chat/letter-chat.service.js';
+import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 import type { TaskChatService } from '../task-chat/task-chat.service.js';
 import type { ConversationMembersRepository } from './conversation-members.repository.js';
 import type { ConversationListRow } from './conversations-list.select.js';
@@ -209,7 +210,20 @@ export async function loadReadableConversationRow(
       : actorOrUserId;
   const viewerId = actor.id;
   let row = await deps.conversations.findListItem(conversationId, viewerId);
-  if (!row) {
+  if (row) {
+    // Синхронная проверка видимости задачи для бесед `type === 'task'` (#1714).
+    if (
+      row.type === 'task' &&
+      !(await canViewTaskConversation(
+        row.task_id ? { findTaskId: async () => row!.task_id } : deps.conversations,
+        deps.taskChat,
+        conversationId,
+        actor,
+      ))
+    ) {
+      throw DomainException.notFound('Conversation not found');
+    }
+  } else {
     const taskId = await deps.conversations.findTaskId(conversationId);
     if (taskId !== null && (await deps.taskChat.isDecider(taskId, viewerId))) {
       row = await deps.conversations.findListItemAsReader(conversationId, viewerId);

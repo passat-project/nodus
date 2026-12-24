@@ -42,6 +42,7 @@ import { TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
+import { lockProjectThenTask, runTaskTx } from '../tasks/task-lock.helper.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
@@ -94,18 +95,51 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
-  lock = (tx: TransactionClient, taskId: string): Promise<void> => this.tasks.lock(tx, taskId);
+  lock = (tx: TransactionClient, taskId: string): Promise<void> =>
+    lockProjectThenTask(tx, { tasks: this.tasks, projects: this.projects }, taskId);
 
   async subject(
     tx: TransactionClient,
     taskId: string,
     actor: WorkflowActor,
+    options?: { awaitingProbe?: boolean },
   ): Promise<WorkflowActorSubject> {
     const task = await this.tasks.findWithParticipants(taskId, tx);
+    // Лёгкий режим расчёта держателей (`awaitingOf`, W3-27): экономит ~15 SQL на задачу.
+    if (options?.awaitingProbe) {
+      return {
+        workflowId: task.workflowId,
+        typeId: task.typeId,
+        stageId: task.stageId,
+        roles: new Set<string>(),
+        bypassConditions: false,
+        canOverrideGates: false,
+        actsWithoutConditions: false,
+        facts: {
+          stageId: task.stageId,
+          acceptRequired: false,
+          creatorIsAssignee: task.creatorId === task.assigneeId,
+          openSubtasks: 0,
+          reviewSubtasks: 0,
+          checklistDone: 0,
+          checklistTotal: 0,
+          spentMinutes: 0,
+          description: '',
+          deadline: task.deadline,
+          assigneeId: task.assigneeId,
+          plannedMinutes: task.plannedMinutes,
+          hasResult: false,
+          resultFileCount: 0,
+          customFields: {},
+          activeCustomFieldIds: new Set<string>(),
+        },
+      };
+    }
     const roles = await this.projectRights.supplement(
       actorRoles(task, actor.id),
       actor.id,
       task.projectId,
+      tx,
     );
     const facts = await this.facts.gateFacts(taskId, tx);
     const { resultMessageIds, resultAttachmentIds, ...gateFacts } = facts;
@@ -139,8 +173,9 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       'task',
       taskId,
       actor.id,
+      task.stageId,
     );
-    const pressRoundExists = await this.press.hasOpenRound(tx, 'task', taskId);
+    const pressRoundExists = await this.press.hasOpenRound(tx, 'task', taskId, task.stageId);
     // Участие актора в открытом (или последнем завершённом на текущей стадии) сборе (#1440).
     const inOpenPress = this.press.isParticipantInOpenRound
       ? await this.press.isParticipantInOpenRound(tx, 'task', taskId, actor.id, task.stageId)
@@ -272,10 +307,14 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           })
         ).slice(0, 200)
       : [];
-    // Держатели ролей кнопок нового статуса (#1416): для уведомления `task.stage_action`.
+    // Держатели ролей кнопок нового статуса (#1416): передаём `target.systemState`,
+    // чтобы при переходе в `closed` отсечь внешних участников секретного проекта.
     const roleActionUserIds =
       meta.cause !== 'workflow_migration' && meta.awaitingRoles?.length
-        ? (await this.peopleOfRoles(tx, taskId, meta.awaitingRoles)).slice(0, 200)
+        ? (await this.peopleOfRoles(tx, taskId, meta.awaitingRoles, target.systemState)).slice(
+            0,
+            200,
+          )
         : [];
     await this.mover.apply(tx, task, target, actorId, {
       ...meta,
@@ -326,6 +365,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     tx: TransactionClient,
     taskId: string,
     roles: readonly string[],
+    systemStateOverride?: string,
   ): Promise<string[]> {
     if (roles.length === 0) return [];
     const task = await this.tasks.findWithParticipants(taskId, tx);
@@ -337,7 +377,10 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       if (roleSet.has(participant.role)) ids.add(participant.userId);
     }
     if (ids.size === 0) return [];
-    return this.profiles.filterActiveUserIds([...ids], tx);
+    const active = await this.profiles.filterActiveUserIds([...ids], tx);
+    const effectiveTask =
+      systemStateOverride !== undefined ? { ...task, systemState: systemStateOverride } : task;
+    return filterActiveTaskAudience(this.projects, effectiveTask, active, tx);
   }
 
   /** Решающие `decider_in` задачи (#438): живые сотрудники с правом видеть задачу. */
@@ -383,7 +426,22 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
         tx,
       ),
     );
-    const activePending = pending.filter((entry) => active.has(entry.userId));
+    const visible = new Set(
+      await filterActiveTaskAudience(
+        this.projects,
+        task,
+        pending.filter((entry) => active.has(entry.userId)).map((entry) => entry.userId),
+        tx,
+      ),
+    );
+    // Конфиденциальную задачу видят только её прямые участники (#461): внешние участники
+    // сбора не должны попадать в `pressWaiting` и проекцию `task_action_holders`.
+    const confidentialAllowed = task.confidential ? new Set(audienceIds(task)) : null;
+    const activePending = pending.filter(
+      (entry) =>
+        visible.has(entry.userId) &&
+        (!confidentialAllowed || confidentialAllowed.has(entry.userId)),
+    );
     return (view.order === 'sequential' ? activePending.slice(0, 1) : activePending).map(
       (entry) => entry.userId,
     );
@@ -408,13 +466,13 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       const batch = await this.tasks.idsByStage(fromStageId, BATCH);
       if (batch.length === 0) break;
       for (const { id } of batch) {
-        await this.txRunner.run(async (tx) => {
-          await this.tasks.lock(tx, id);
+        await runTaskTx(this.txRunner, async (tx) => {
+          await lockProjectThenTask(tx, { tasks: this.tasks, projects: this.projects }, id);
           const task = await this.tasks.findWithParticipants(id, tx);
-          if (task.stageId !== fromStageId) return;
+          if (task.stageId !== fromStageId || task.deletedAt != null) return;
           let resolvedStage = toStage;
           if (resolvedStage.isResultIssued === undefined && this.catalog) {
-            const stages = await this.catalog.liveStages(task.workflowId);
+            const stages = await this.catalog.liveStages(task.workflowId, tx);
             const isResultIssued = buildStageFlagIndex(
               stages.map((s) => ({
                 id: s.id,
@@ -446,9 +504,10 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       const batch = await this.tasks.idsToRestate(stageId, systemState, BATCH);
       if (batch.length === 0) break;
       for (const { id } of batch) {
-        await this.txRunner.run(async (tx) => {
-          await this.tasks.lock(tx, id);
+        await runTaskTx(this.txRunner, async (tx) => {
+          await lockProjectThenTask(tx, { tasks: this.tasks, projects: this.projects }, id);
           const task = await this.tasks.findWithParticipants(id, tx);
+          if (task.deletedAt != null) return;
           await this.mover.restate(tx, task, systemState);
         });
         restated += 1;

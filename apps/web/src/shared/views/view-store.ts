@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { ViewFieldPrefs, ViewSort } from '@nodus/contracts';
+import type { TableViewPrefs, ViewFieldPrefs, ViewSort } from '@nodus/contracts';
 
 import { viewsEnvelopeSchema, zodPersistMerge } from '../lib/persist-zod.js';
 import { useAuthStore } from '../auth-store.js';
@@ -10,6 +10,8 @@ import { useAuthStore } from '../auth-store.js';
  * viewPresetSchema; на проде — API персонализации, §10.5). Ключ вида:
  * '<module>.<view>' ('tasks.list', 'tasks.kanban', 'letters.list'…).
  * sorts — активная сортировка списка (концепт #4: одна колонка, ↑/↓).
+ * tablePrefs — параметры отображения таблицы вида (перенос текста `wrapText`;
+ * закрепление `pinned` хранится на уровне колонки в `views`, #1836).
  *
  * Хранение — ключ НА ПОЛЬЗОВАТЕЛЯ (`nodus-views-v2:<userId>`, #876/AUD-005):
  * на общем компьютере настройка колонок одного сотрудника не применяется
@@ -19,8 +21,23 @@ import { useAuthStore } from '../auth-store.js';
 interface ViewState {
   views: Record<string, Record<string, ViewFieldPrefs>>;
   sorts: Record<string, ViewSort>;
+  tablePrefs: Record<string, TableViewPrefs>;
   setFieldVisible: (view: string, field: string, visible: boolean) => void;
   setFieldWidth: (view: string, field: string, width: number) => void;
+  /** Атомарно обновляет ширины сразу нескольких колонок (например, `Shift + drag` с соседом). */
+  setFieldWidths: (view: string, widths: Record<string, number>) => void;
+  /** Закрепляет или открепляет конкретную колонку слева, не меняя её `order` (#1836). */
+  setFieldPinned: (view: string, field: string, pinned: boolean) => void;
+  /** Открепляет все закреплённые колонки вида (#1836). */
+  unpinAllFields: (view: string) => void;
+  /** Сбрасывает только ручные ширины колонок вида, сохраняя состав, порядок и сортировку (#1836). */
+  resetFieldWidths: (view: string) => void;
+  /** Обновляет параметр отображения таблицы вида (`wrapText`, #1836). */
+  setTablePref: <K extends keyof TableViewPrefs>(
+    view: string,
+    key: K,
+    value: TableViewPrefs[K],
+  ) => void;
   /** Порядок колонок (drag за заголовок): entries — ПОЛНЫЙ список полей вида
    *  (видимые в новом порядке + скрытые следом) с их ТЕКУЩЕЙ видимостью.
    *  Видимость НЕ насилуется: сохранённая побеждает, без сохранённой —
@@ -43,7 +60,9 @@ export function viewsStorageKey(userId: string | null): string {
   return `${STORE_NAME}:${userId ?? USERLESS_KEY}`;
 }
 
-const userScopedStorage = createJSONStorage<Pick<ViewState, 'views' | 'sorts'>>(() => ({
+type PersistedViewSlice = Pick<ViewState, 'views' | 'sorts' | 'tablePrefs'>;
+
+const userScopedStorage = createJSONStorage<PersistedViewSlice>(() => ({
   getItem: () => localStorage.getItem(viewsStorageKey(useAuthStore.getState().user?.id ?? null)),
   setItem: (_name: string, value: string) =>
     localStorage.setItem(viewsStorageKey(useAuthStore.getState().user?.id ?? null), value),
@@ -56,6 +75,7 @@ export const useViewStore = create<ViewState>()(
     (set) => ({
       views: {},
       sorts: {},
+      tablePrefs: {},
       setFieldVisible: (view, field, visible) =>
         set((s) => ({
           views: {
@@ -71,6 +91,78 @@ export const useViewStore = create<ViewState>()(
               ...s.views[view],
               [field]: { visible: true, ...s.views[view]?.[field], width },
             },
+          },
+        })),
+      setFieldWidths: (view, widths) =>
+        set((s) => {
+          const prevView = s.views[view] ?? {};
+          const nextView: Record<string, ViewFieldPrefs> = { ...prevView };
+          for (const [field, width] of Object.entries(widths)) {
+            nextView[field] = { visible: true, ...prevView[field], width };
+          }
+          return { views: { ...s.views, [view]: nextView } };
+        }),
+      setFieldPinned: (view, field, pinned) =>
+        set((s) => {
+          const prev = s.views[view]?.[field];
+          const nextField: ViewFieldPrefs = {
+            visible: true,
+            ...prev,
+            ...(pinned ? { pinned: true } : {}),
+          };
+          if (!pinned) delete nextField.pinned;
+          return {
+            views: {
+              ...s.views,
+              [view]: { ...s.views[view], [field]: nextField },
+            },
+          };
+        }),
+      unpinAllFields: (view) =>
+        set((s) => {
+          const prevView = s.views[view];
+          if (!prevView) return s;
+          let changed = false;
+          const nextView: Record<string, ViewFieldPrefs> = {};
+          for (const [fieldId, prefs] of Object.entries(prevView)) {
+            if (prefs.pinned) {
+              changed = true;
+              const copy: ViewFieldPrefs = { ...prefs };
+              delete copy.pinned;
+              nextView[fieldId] = copy;
+            } else {
+              nextView[fieldId] = prefs;
+            }
+          }
+          if (!changed) return s;
+          return { views: { ...s.views, [view]: nextView } };
+        }),
+      resetFieldWidths: (view) =>
+        set((s) => {
+          const prevView = s.views[view];
+          if (!prevView) return s;
+          let changed = false;
+          const nextView: Record<string, ViewFieldPrefs> = {};
+          for (const [fieldId, prefs] of Object.entries(prevView)) {
+            if (prefs.width !== undefined) {
+              changed = true;
+              nextView[fieldId] = {
+                visible: prefs.visible,
+                ...(prefs.order !== undefined ? { order: prefs.order } : {}),
+                ...(prefs.pinned ? { pinned: true } : {}),
+              };
+            } else {
+              nextView[fieldId] = prefs;
+            }
+          }
+          if (!changed) return s;
+          return { views: { ...s.views, [view]: nextView } };
+        }),
+      setTablePref: (view, key, value) =>
+        set((s) => ({
+          tablePrefs: {
+            ...s.tablePrefs,
+            [view]: { ...s.tablePrefs[view], [key]: value },
           },
         })),
       applyOrder: (view, entries) =>
@@ -118,14 +210,20 @@ export const useViewStore = create<ViewState>()(
           delete next[view];
           const nextSorts = { ...s.sorts };
           delete nextSorts[view];
-          return { views: next, sorts: nextSorts };
+          const nextTablePrefs = { ...s.tablePrefs };
+          delete nextTablePrefs[view];
+          return { views: next, sorts: nextSorts, tablePrefs: nextTablePrefs };
         }),
     }),
     {
       name: STORE_NAME,
       version: 1,
       storage: userScopedStorage,
-      partialize: (state) => ({ views: state.views, sorts: state.sorts }),
+      partialize: (state) => ({
+        views: state.views,
+        sorts: state.sorts,
+        tablePrefs: state.tablePrefs,
+      }),
       merge: zodPersistMerge<ViewState>(viewsEnvelopeSchema),
     },
   ),
@@ -134,17 +232,21 @@ export const useViewStore = create<ViewState>()(
 /** Кэш настроек колонок ИМЕННО этого пользователя (не через rehydrate:
  *  очистка перед rehydrate записала бы пустой envelope в ключ нового
  *  пользователя и стёрла его кэш — та же гонка, что в ui-prefs). */
-export function readScopedViews(userId: string | null): Pick<ViewState, 'views' | 'sorts'> {
+export function readScopedViews(userId: string | null): PersistedViewSlice {
   try {
     const raw = localStorage.getItem(viewsStorageKey(userId));
-    if (!raw) return { views: {}, sorts: {} };
+    if (!raw) return { views: {}, sorts: {}, tablePrefs: {} };
     const parsed = JSON.parse(raw) as { state?: unknown };
     const envelope = viewsEnvelopeSchema.safeParse(parsed.state);
     return envelope.success
-      ? { views: envelope.data.views, sorts: envelope.data.sorts }
-      : { views: {}, sorts: {} };
+      ? {
+          views: envelope.data.views,
+          sorts: envelope.data.sorts,
+          tablePrefs: envelope.data.tablePrefs,
+        }
+      : { views: {}, sorts: {}, tablePrefs: {} };
   } catch {
-    return { views: {}, sorts: {} };
+    return { views: {}, sorts: {}, tablePrefs: {} };
   }
 }
 

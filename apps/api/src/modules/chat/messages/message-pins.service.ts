@@ -34,6 +34,11 @@ import { MessageDtoMapper } from './message-dto.mapper.js';
 import { MessagePinsRepository, type PinRecord } from './message-pins.repository.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from './task-conversation-access.helper.js';
 
 /**
  * Закрепы сообщений: лента закрепов, pin (идемпотентный) / unpin. Выделено
@@ -92,10 +97,16 @@ export class MessagePinsService {
   // ===== Закрепы =====
 
   /** Лента закрепов (снапшоты целых сообщений, свежие первыми). */
-  async listPins(userId: string, conversationId: string): Promise<MessagePin[]> {
+  async listPins(
+    actorOrUserId: string | TaskChatActor,
+    conversationId: string,
+  ): Promise<MessagePin[]> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
     if (!(await this.conversations.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
     }
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     await assertConversationVisibleForAi(this.conversations, conversationId, this.privacyPorts());
     const records = await this.pins.listWithMessages(conversationId);
     const members = await this.conversations.listMembers([conversationId]);
@@ -119,7 +130,7 @@ export class MessagePinsService {
 
   /** Закрепить живое сообщение (в каналах и ограниченных чатах — по праву `post`, #1711); идемпотентно. */
   async pin(
-    actorOrUserId: string | { id: string; permissions: readonly string[] },
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<{
@@ -128,11 +139,9 @@ export class MessagePinsService {
     members: MemberRow[];
     pinnedByRef: UserRef;
   }> {
-    const actor =
-      typeof actorOrUserId === 'string'
-        ? { id: actorOrUserId, permissions: [] as readonly string[] }
-        : actorOrUserId;
+    const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) {
@@ -190,15 +199,13 @@ export class MessagePinsService {
 
   /** Открепить (в каналах и ограниченных чатах — по праву `post`, #1711); откреп незакреплённого — 404. */
   async unpin(
-    actorOrUserId: string | { id: string; permissions: readonly string[] },
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<void> {
-    const actor =
-      typeof actorOrUserId === 'string'
-        ? { id: actorOrUserId, permissions: [] as readonly string[] }
-        : actorOrUserId;
+    const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     await this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) {

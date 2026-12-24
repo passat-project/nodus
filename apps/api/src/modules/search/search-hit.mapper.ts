@@ -8,9 +8,16 @@ import {
 
 import type { KbSpaceSearchMeta } from '../../core/ports/kb-visibility.port.js';
 import type { ChatConversationRef } from '../chat/membership-reader.port.js';
-import type { SearchResultRow } from './search.repository.js';
+import type { SearchResultRow, VisibleFileContextRow } from './search.repository.js';
 import { resolveMatchSourceAndMeta } from './search-rrf.js';
+import {
+  conversationLabel,
+  fileContextLabel,
+  stripHighlightedAuthorPrefix,
+} from './search-hit-labels.helper.js';
 import { snippetAround } from './search-text.js';
+
+export { stripHighlightedAuthorPrefix };
 
 /** Разрешённые имена и подписи для строк выдачи (#952 Р9). */
 export interface SearchHitContext {
@@ -26,6 +33,8 @@ export interface SearchHitContext {
   letterNumbers: ReadonlyMap<string, string>;
   /** Метаданные баз знаний по id (#1208). */
   kbSpaces?: ReadonlyMap<string, KbSpaceSearchMeta>;
+  /** Лучший видимый пользователю родительский контекст файла по `file_id` (#1833). */
+  fileContexts?: ReadonlyMap<string, VisibleFileContextRow>;
 }
 
 const str = (value: unknown): string | null =>
@@ -95,27 +104,6 @@ export function findMatchedAttr(
     }
   }
   return fallbackMatch;
-}
-
-/** Подпись беседы сообщения: «чат задачи ПП-123» / «чат письма Вх-…» / название. */
-function conversationLabel(
-  conversation: ChatConversationRef | undefined,
-  ctx: SearchHitContext,
-): string {
-  if (!conversation) return ui.search.types.message;
-  if (conversation.type === 'task') {
-    const number = conversation.taskId ? ctx.taskNumbers.get(conversation.taskId) : undefined;
-    return number ? `${ui.search.messageInTaskChat} ПП-${number}` : ui.search.messageInTaskChat;
-  }
-  if (conversation.type === 'letter') {
-    const regNumber = conversation.letterId
-      ? ctx.letterNumbers.get(conversation.letterId)
-      : undefined;
-    return regNumber
-      ? `${ui.search.messageInLetterChat} ${regNumber}`
-      : ui.search.messageInLetterChat;
-  }
-  return conversation.title ?? ui.search.types.message;
 }
 
 /**
@@ -271,43 +259,29 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
         },
       };
     }
-  }
-}
-
-/**
- * Снимает ведущий префикс `${authorName}: ` в сниппете эпизода чата устойчиво к маркерам
- * подсветки `\u0001`/`\u0002`, которые `snippetAround` мог расставить внутри имени автора (#1269).
- * Если маркер `\u0001` открылся внутри имени и тянется в тело реплики, восстанавливает `\u0001`.
- */
-export function stripHighlightedAuthorPrefix(snippet: string, authorName: string | null): string {
-  const cleanAuthor = authorName?.trim() ?? '';
-  if (!cleanAuthor || snippet.length === 0) return snippet;
-  const expected = `${cleanAuthor}: `;
-  let pos = 0;
-  let expIdx = 0;
-  let inMark = false;
-  while (pos < snippet.length && expIdx < expected.length) {
-    const ch = snippet[pos]!;
-    if (ch === '\u0001') {
-      inMark = true;
-      pos += 1;
-      continue;
+    case 'file': {
+      const parent = ctx.fileContexts?.get(row.source_id);
+      const projectId = parent?.project_id ?? null;
+      return {
+        ...base,
+        type: 'file',
+        meta: {
+          ext: str(row.payload['ext']),
+          mime: str(row.payload['mime']) ?? 'application/octet-stream',
+          size: num(row.payload['size']) ?? 0,
+          contextType: parent?.source_type ?? null,
+          contextId: parent?.source_id ?? null,
+          contextLabel: parent ? fileContextLabel(parent, ctx) : null,
+          projectId,
+          projectName: projectId ? (ctx.projectNames.get(projectId) ?? null) : null,
+          ...(parent?.source_type === 'message'
+            ? {
+                conversationId: parent.conversation_id,
+                threadRootId: str(parent.payload['threadRootId']),
+              }
+            : {}),
+        },
+      };
     }
-    if (ch === '\u0002') {
-      inMark = false;
-      pos += 1;
-      continue;
-    }
-    if (ch !== expected[expIdx]) return snippet;
-    pos += 1;
-    expIdx += 1;
   }
-  if (expIdx < expected.length) return snippet;
-  // Пропускаем закрывающий маркер `\u0002`, если он оказался сразу после `authorName: `.
-  while (pos < snippet.length && snippet[pos] === '\u0002') {
-    inMark = false;
-    pos += 1;
-  }
-  const rest = snippet.slice(pos);
-  return inMark && rest.length > 0 ? `\u0001${rest}` : rest;
 }

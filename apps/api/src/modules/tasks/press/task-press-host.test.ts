@@ -144,7 +144,7 @@ describe('TaskPressHost (#463)', () => {
     await expect(
       service.visibleOnly({} as never, { ...RECORD, projectId: 'secret-1' }, ['u1', 'co1', 'obs']),
     ).resolves.toEqual(['co1']);
-    expect(projectChat.roster).toHaveBeenCalledWith('secret-1');
+    expect(projectChat.roster).toHaveBeenCalledWith('secret-1', expect.anything());
   });
 
   it('сдача: время участника и вложения сообщений итога', async () => {

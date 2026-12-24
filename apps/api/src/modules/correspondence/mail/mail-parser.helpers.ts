@@ -31,7 +31,19 @@ export function computeMailParseTimeoutMs(emlSizeBytes?: number): number {
 export function messageIdOf(value: unknown): string | null {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string' || raw.length === 0) return null;
-  return raw.trim().replace(/^<|>$/g, '') || null;
+  const cleaned = raw
+    .trim()
+    .replace(/^<+|>+$/g, '')
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/** Форматирует Message-ID для RFC 5322 заголовков (`In-Reply-To` / `References`) в виде `<id>`. */
+export function formatMessageIdHeader(value: string): string | null {
+  const bare = messageIdOf(value.replace(/[\r\n]+/g, ' '));
+  if (!bare) return null;
+  const safe = bare.replace(/[<> \t\r\n]+/g, '');
+  return safe.length > 0 ? `<${safe}>` : null;
 }
 
 /**

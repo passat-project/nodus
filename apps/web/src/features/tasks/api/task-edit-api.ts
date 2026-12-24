@@ -64,7 +64,7 @@ export function useUpdateTask(taskId: string) {
         queryKey: tasksKeys.listPages(),
       });
       const row = listPatch(patch);
-      const previousItem = publishTaskFace(taskId, row);
+      const overlayToken = publishTaskFace(taskId, row);
       if (previous) {
         queryClient.setQueryData<TaskDetail>(
           tasksKeys.detail(taskId),
@@ -75,14 +75,14 @@ export function useUpdateTask(taskId: string) {
         { queryKey: tasksKeys.listPages() },
         (old) => mapTaskInPages(old, taskId, (t) => ({ ...t, ...row })),
       );
-      return { previous, previousPages, previousItem };
+      return { previous, previousPages, overlayToken };
     },
     onError: (error, _patch, context) => {
       if (context?.previous) queryClient.setQueryData(tasksKeys.detail(taskId), context.previous);
       for (const [key, data] of context?.previousPages ?? []) {
         queryClient.setQueryData(key, data);
       }
-      restoreTaskOverlay(context?.previousItem);
+      restoreTaskOverlay(context?.overlayToken);
       const domainMessage =
         error instanceof ApiError ? errorMessages[error.code as ErrorCode] : undefined;
       toast.error(
@@ -92,7 +92,8 @@ export function useUpdateTask(taskId: string) {
           ui.common.saveError,
       );
     },
-    onSuccess: (server) => applyServerTask(queryClient, server),
+    onSuccess: (server, _patch, context) =>
+      applyServerTask(queryClient, server, context?.overlayToken),
     onSettled: (_data, _error, patch) =>
       invalidateAfterTaskMutation(queryClient, taskId, {
         deadline: patch.deadline !== undefined,

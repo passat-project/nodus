@@ -279,17 +279,17 @@ describe('MailInboxService: проблемное письмо не остана�
     vi.restoreAllMocks();
   });
 
-  it('поток из трёх писем: второе стабильно падает — после трёх попыток пропущено, третье принято', async () => {
+  it('поток из трёх писем: второе стабильно падает — после пяти попыток пропущено, третье принято', async () => {
     const f = fakes([10n, 20n, 30n], { failUids: (uid) => uid === 20n });
-    await expect(f.service.sync('poll')).rejects.toThrow('запись письма не удалась');
-    expect(f.source.lastUid).toBe(10n);
-    await expect(f.service.sync('poll')).rejects.toThrow('запись письма не удалась');
-    expect(f.source.lastUid).toBe(10n);
-    // Третья неудача подряд: UID 20 пропускается, UID 30 принимается в этом же цикле.
-    const third = await f.service.sync('poll');
-    expect(third.created).toBe(1);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await expect(f.service.sync('poll')).rejects.toThrow('запись письма не удалась');
+      expect(f.source.lastUid).toBe(10n);
+    }
+    // Пятая неудача подряд (строго выше FAILURE_THRESHOLD = 3): UID 20 пропускается, UID 30 принимается.
+    const fifth = await f.service.sync('poll');
+    expect(fifth.created).toBe(1);
     expect(f.source.lastUid).toBe(30n);
-    expect(f.writes).toEqual([10n, 20n, 20n, 20n, 30n]);
+    expect(f.writes).toEqual([10n, 20n, 20n, 20n, 20n, 20n, 30n]);
     const skipped = f.logs.find(
       (log) =>
         log.level === 'error' &&
@@ -299,7 +299,7 @@ describe('MailInboxService: проблемное письмо не остана�
     const meta = skipped!.args.find((arg) => typeof arg === 'object' && arg !== null) as
       { uid?: string; attempts?: number } | undefined;
     expect(meta?.uid).toBe('20');
-    expect(meta?.attempts).toBe(3);
+    expect(meta?.attempts).toBe(5);
   });
 
   it('временный сбой одного цикла: письмо не пропускается, принимается следующим циклом', async () => {

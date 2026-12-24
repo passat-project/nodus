@@ -10,64 +10,26 @@ import {
 } from '@nodus/contracts';
 
 import { AutomationContext } from '../../../core/automation/automation-context.js';
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import {
-  TransactionRunner,
-  type TransactionClient,
-} from '../../../core/database/transaction-runner.js';
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { LetterFormulaService } from '../letters/letter-formula.service.js';
+import { LetterFormulaRecalcQueue } from './letter-formula-recalc.queue.js';
 import { LetterFormulaRegistryRunner } from './letter-formula-registry.handler.js';
-
-/** Ключи `cf.<uuid>` изменённых атрибутов в событии (канон ADR-0029). */
-function changedFieldIds(fields: readonly string[]): string[] {
-  return fields
-    .filter((field) => field.startsWith('cf.'))
-    .map((field) => field.slice('cf.'.length));
-}
-
-/** Номера изменённых атрибутов и глубина ячейки-источника (аккумулятор Р8). */
-async function sourceNumbers(
-  cells: FormulaCells,
-  hostKind: 'task' | 'project' | 'node',
-  hostId: string,
-  fieldIds: readonly string[],
-  tx: TransactionClient,
-): Promise<{ numbers: number[]; depth: number }> {
-  const numbers: number[] = [];
-  let depth = 0;
-  for (const fieldId of fieldIds) {
-    const number = await cells.numberByDefinitionId(fieldId, tx);
-    if (number === null) continue;
-    numbers.push(number);
-    const cellDepth = await cells.depthOf(hostKind, hostId, fieldId, tx);
-    if (cellDepth !== null) depth = Math.max(depth, cellDepth);
-  }
-  return { numbers, depth };
-}
-
-/** Письма, зависящие от значений записи-источника (`v:<kind>:<id>:<n>`). */
-async function letterHosts(
-  cells: FormulaCells,
-  hostKind: 'task' | 'project' | 'node',
-  hostId: string,
-  numbers: readonly number[],
-  tx: TransactionClient,
-): Promise<string[]> {
-  if (numbers.length === 0) return [];
-  const refs = await cells.dependentCellsByValues(hostKind, hostId, numbers, tx);
-  return [...new Set(refs.filter((cell) => cell.hostKind === 'letter').map((cell) => cell.hostId))];
-}
-
-/** Письма, зависящие от СИСТЕМНЫХ полей источника (`system:<kind>:<id>`). */
-async function letterHostsBySystem(
-  cells: FormulaCells,
-  hostKind: 'task' | 'project' | 'node',
-  hostId: string,
-  tx: TransactionClient,
-): Promise<string[]> {
-  const refs = await cells.dependentCellsByDepKey(`system:${hostKind}:${hostId}`, tx);
-  return [...new Set(refs.filter((cell) => cell.hostKind === 'letter').map((cell) => cell.hostId))];
-}
+import {
+  changedFormulaFieldIds as changedFieldIds,
+  letterHostsBySystem,
+  letterHostsByValues as letterHosts,
+  materializeForRefSource,
+  materializeLettersBySourceRef,
+  recalcLetterHostsBatched,
+  resolveSourceRefFieldIds,
+  runLetterFormulaRead,
+  sourceFormulaNumbers as sourceNumbers,
+} from './letter-formula-registry.helpers.js';
 
 /**
  * Пересчёт формул ПИСЕМ по событиям-источникам (#632, Р4/Р8): письмо читает
@@ -86,11 +48,23 @@ export class LetterFormulaTaskSourceHandler {
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
     @Optional() private readonly registryRunner?: LetterFormulaRegistryRunner,
+    @Optional() private readonly queue?: LetterFormulaRecalcQueue,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {
     this.logger.setContext(LetterFormulaTaskSourceHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!taskUpdatedPayloadSchema.safeParse(event.payload).success) return;
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.processEvent(event);
+  }
+
+  /** Исполнение пересчёта (в BullMQ-воркере или синхронно в тестах). */
+  async processEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = taskUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId, customFieldChanges: changes = [] } = parsed.data;
@@ -104,9 +78,9 @@ export class LetterFormulaTaskSourceHandler {
     // выполняет `LetterFormulaRegistryRunner` пачками по 25 в BullMQ без синхронного дубля.
     const deferVisibilityToRunner = visibilityChanged && Boolean(this.registryRunner);
     if (!deferVisibilityToRunner || changes.length > 0) {
-      await AutomationContext.runWithEventVia(event.payload, () =>
-        this.txRunner.run(async (tx) => {
-          const { numbers, depth } =
+      await AutomationContext.runWithEventVia(event.payload, async () => {
+        const { hosts, depth } = await runLetterFormulaRead(this.txRunner, async (tx) => {
+          const src =
             changes.length > 0
               ? await sourceNumbers(
                   this.cells,
@@ -116,12 +90,12 @@ export class LetterFormulaTaskSourceHandler {
                   tx,
                 )
               : { numbers: [], depth: 0 };
-          const hosts = [
+          const list = [
             ...new Set([
               ...(deferVisibilityToRunner
                 ? []
                 : await letterHostsBySystem(this.cells, 'task', taskId, tx)),
-              ...(await letterHosts(this.cells, 'task', taskId, numbers, tx)),
+              ...(await letterHosts(this.cells, 'task', taskId, src.numbers, tx)),
               ...(visibilityChanged && !deferVisibilityToRunner
                 ? (await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx))
                     .filter((cell) => cell.hostKind === 'letter')
@@ -129,19 +103,43 @@ export class LetterFormulaTaskSourceHandler {
                 : []),
             ]),
           ].sort();
-          if (hosts.length === 0) return;
+          return { hosts: list, depth: src.depth };
+        });
+        if (hosts.length > 0) {
           this.logger.debug(
             { taskId, hosts: hosts.length },
             'Пересчёт формул писем по значениям задачи',
           );
-          for (const letterId of hosts) {
-            await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-          }
-        }),
-      );
+          await recalcLetterHostsBatched(
+            this.txRunner,
+            this.formulas,
+            hosts,
+            event.actorId ?? null,
+            depth + 1,
+          );
+        }
+        // Рематериализуем `default_formula` писем со ссылкой на задачу (GIN-индекс `@>`).
+        if (!deferVisibilityToRunner) {
+          await materializeForRefSource(
+            {
+              txRunner: this.txRunner,
+              formulas: this.formulas,
+              cells: this.cells,
+              customFields: this.customFields,
+            },
+            'task',
+            taskId,
+            event.actorId ?? null,
+          );
+        }
+      });
     }
     if (visibilityChanged) {
-      await this.registryRunner?.enqueueOrRun(event);
+      if (typeof this.registryRunner?.processQueuedEvent === 'function') {
+        await this.registryRunner.processQueuedEvent(event);
+      } else {
+        await this.registryRunner?.enqueueOrRun(event);
+      }
     }
   }
 }
@@ -157,11 +155,23 @@ export class LetterFormulaProjectSourceHandler {
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
     @Optional() private readonly registryRunner?: LetterFormulaRegistryRunner,
+    @Optional() private readonly queue?: LetterFormulaRecalcQueue,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {
     this.logger.setContext(LetterFormulaProjectSourceHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!projectUpdatedPayloadSchema.safeParse(event.payload).success) return;
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.processEvent(event);
+  }
+
+  /** Исполнение пересчёта по проекту (в BullMQ-воркере или синхронно в тестах). */
+  async processEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { projectId } = parsed.data;
@@ -170,33 +180,64 @@ export class LetterFormulaProjectSourceHandler {
     // Смена видимости проекта уходит в BullMQ (`LetterFormulaRegistryRunner`) пачками по 25,
     // чтобы не перегружать синхронную транзакцию `EventDispatcher`.
     if (!visibilityChanged || fieldIds.length > 0) {
-      await AutomationContext.runWithEventVia(event.payload, () =>
-        this.txRunner.run(async (tx) => {
-          const { numbers, depth } =
+      await AutomationContext.runWithEventVia(event.payload, async () => {
+        const { hosts, depth } = await runLetterFormulaRead(this.txRunner, async (tx) => {
+          const src =
             fieldIds.length > 0
               ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
               : { numbers: [], depth: 0 };
-          const hosts = [
+          const list = [
             ...new Set([
               ...(visibilityChanged
                 ? []
                 : await letterHostsBySystem(this.cells, 'project', projectId, tx)),
-              ...(await letterHosts(this.cells, 'project', projectId, numbers, tx)),
+              ...(await letterHosts(this.cells, 'project', projectId, src.numbers, tx)),
             ]),
           ].sort();
-          if (hosts.length === 0) return;
+          return { hosts: list, depth: src.depth };
+        });
+        if (hosts.length > 0) {
           this.logger.debug(
             { projectId, hosts: hosts.length },
             'Пересчёт формул писем по значениям проекта',
           );
-          for (const letterId of hosts) {
-            await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-          }
-        }),
-      );
+          await recalcLetterHostsBatched(
+            this.txRunner,
+            this.formulas,
+            hosts,
+            event.actorId ?? null,
+            depth + 1,
+          );
+        }
+        // Рематериализуем `default_formula` писем, завязанных на проект или ссылку.
+        if (!visibilityChanged && this.cells.bindingTargetsForChange) {
+          const [refTargets, projTargets, refFieldIds] = await Promise.all([
+            this.cells.bindingTargetsForChange({ targetKind: 'process_type', sourceKind: 'ref' }),
+            this.cells.bindingTargetsForChange({
+              targetKind: 'process_type',
+              sourceKind: 'project',
+            }),
+            resolveSourceRefFieldIds(this.customFields, 'project'),
+          ]);
+          const typeIds = [...new Set([...refTargets, ...projTargets].map((t) => t.targetId))];
+          await materializeLettersBySourceRef(
+            this.txRunner,
+            this.formulas,
+            typeIds,
+            'project',
+            projectId,
+            event.actorId ?? null,
+            refFieldIds,
+          );
+        }
+      });
     }
     if (visibilityChanged) {
-      await this.registryRunner?.enqueueOrRun(event);
+      if (typeof this.registryRunner?.processQueuedEvent === 'function') {
+        await this.registryRunner.processQueuedEvent(event);
+      } else {
+        await this.registryRunner?.enqueueOrRun(event);
+      }
     }
   }
 }
@@ -211,37 +252,66 @@ export class LetterFormulaNodeSourceHandler {
     private readonly formulas: LetterFormulaService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly queue?: LetterFormulaRecalcQueue,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {
     this.logger.setContext(LetterFormulaNodeSourceHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!projectNodeUpdatedPayloadSchema.safeParse(event.payload).success) return;
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.processEvent(event);
+  }
+
+  /** Исполнение пересчёта по папке (в BullMQ-воркере или синхронно в тестах). */
+  async processEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectNodeUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { projectId, nodeId } = parsed.data;
     const fieldIds = changedFieldIds(parsed.data.fields);
-    await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run(async (tx) => {
-        const { numbers, depth } =
+    await AutomationContext.runWithEventVia(event.payload, async () => {
+      const { hosts, depth } = await runLetterFormulaRead(this.txRunner, async (tx) => {
+        const src =
           fieldIds.length > 0
             ? await sourceNumbers(this.cells, 'node', nodeId, fieldIds, tx)
             : { numbers: [], depth: 0 };
-        const hosts = [
+        const list = [
           ...new Set([
             ...(await letterHostsBySystem(this.cells, 'node', nodeId, tx)),
-            ...(await letterHosts(this.cells, 'node', nodeId, numbers, tx)),
+            ...(await letterHosts(this.cells, 'node', nodeId, src.numbers, tx)),
           ]),
         ].sort();
-        if (hosts.length === 0) return;
+        return { hosts: list, depth: src.depth };
+      });
+      if (hosts.length > 0) {
         this.logger.debug(
           { projectId, nodeId, hosts: hosts.length },
           'Пересчёт формул писем по значениям папки',
         );
-        for (const letterId of hosts) {
-          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-        }
-      }),
-    );
+        await recalcLetterHostsBatched(
+          this.txRunner,
+          this.formulas,
+          hosts,
+          event.actorId ?? null,
+          depth + 1,
+        );
+      }
+      await materializeForRefSource(
+        {
+          txRunner: this.txRunner,
+          formulas: this.formulas,
+          cells: this.cells,
+          customFields: this.customFields,
+        },
+        'node',
+        nodeId,
+        event.actorId ?? null,
+      );
+    });
   }
 }
 

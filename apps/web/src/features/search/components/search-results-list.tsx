@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import type { SearchHint, SearchHit } from '@nodus/contracts';
+import type { SearchFileHit, SearchHint, SearchHit } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -37,6 +37,7 @@ interface SearchResultsListProps {
   onRetry: () => void;
   onHoverIndex: (index: number) => void;
   onSelectHit: (hit: SearchHit) => void;
+  onOpenFileSource?: (hit: SearchFileHit) => void;
   onFetchNextPage: () => void;
 }
 
@@ -70,6 +71,7 @@ export function SearchResultsList({
   onRetry,
   onHoverIndex,
   onSelectHit,
+  onOpenFileSource,
   onFetchNextPage,
 }: SearchResultsListProps) {
   const renderOption = (hit: SearchHit, index: number, featured: boolean) => {
@@ -84,6 +86,7 @@ export function SearchResultsList({
         optionRef={(el) => setOptionRef(key, el)}
         onHover={() => onHoverIndex(index)}
         onSelect={() => onSelectHit(hit)}
+        onOpenFileSource={onOpenFileSource}
       />
     );
   };

@@ -173,6 +173,9 @@ export interface WorkflowStageChangeMeta {
   recordId?: string;
   /** Названия кнопки и исходного статуса — для блока перехода в чате. */
   transitionName?: string;
+  /** Идентификатор последнего сдавшего участника сбора (при закрытии кворума снятием
+   *  другого участника сохраняет авторство подписи на смене стадии). */
+  lastPressedUserId?: string;
   fromStageName?: string;
   /** Текст раздела «Причина / комментарий» окна и его подпись. */
   comment?: string;

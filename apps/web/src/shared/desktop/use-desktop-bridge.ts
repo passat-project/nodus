@@ -9,11 +9,16 @@ import type {
   OpenUrlEvent,
 } from '@nodus/contracts';
 
+import { useChatPrefs } from '../chat/chat-prefs.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { chatConversationUrl } from '../chat/messenger-nav.js';
 import { requestMessageJump } from '../chat/jump-store.js';
 import { openOrFocusTab } from '../lib/tab-bridge.js';
-import { bindDesktopShellEvents, isDesktopShell } from './desktop-bridge.js';
+import {
+  bindDesktopShellEvents,
+  desktopSetSuppressPopupsOnBusy,
+  isDesktopShell,
+} from './desktop-bridge.js';
 import { sendPopupReply } from './popup-reply.js';
 
 /** Префикс вкладки модуля — первый сегмент пути (`/tasks/123` → `/tasks`). */
@@ -79,6 +84,13 @@ export function useDesktopBridge(handlers: {
   );
 
   const { onOpenCard, onOpenLetter, onOpenTask, onOpenProject } = handlers;
+  const suppressPopupsOnScreenBusy = useChatPrefs((s) => s.suppressPopupsOnScreenBusy);
+
+  // Синхронизируем с оболочкой тумблер скрытия попапов при демонстрации/записи экрана (#1844).
+  useEffect(() => {
+    if (!isDesktopShell()) return;
+    void desktopSetSuppressPopupsOnBusy(suppressPopupsOnScreenBusy).catch(() => undefined);
+  }, [suppressPopupsOnScreenBusy]);
 
   useEffect(() => {
     if (!isDesktopShell()) return;

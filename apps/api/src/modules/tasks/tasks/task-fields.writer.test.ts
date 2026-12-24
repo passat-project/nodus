@@ -149,7 +149,7 @@ describe('TaskFieldsWriter: узел структуры (#467)', () => {
     const { writer, projects } = setup();
     await applyOf(writer, projectRow(), { nodeId: NODE_ID });
     expect(projects.lockNodeStructure).toHaveBeenCalledWith(expect.anything(), 'p1');
-    expect(projects.assertNodeAllowed).toHaveBeenCalledWith('p1', NODE_ID);
+    expect(projects.assertNodeAllowed).toHaveBeenCalledWith('p1', NODE_ID, expect.anything());
   });
 
   it('projectId в том же патче сбрасывает узел (nodeId=null в записи и событии)', async () => {

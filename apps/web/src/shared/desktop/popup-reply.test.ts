@@ -61,7 +61,7 @@ describe('sendPopupReply — адресат ответа из попапа (#107
     useAuthStore.setState({ user: null } as never);
   });
 
-  it('ответ на сообщение обсуждения уходит в его тред', async () => {
+  it('ответ на сообщение обсуждения уходит в его тред с цитатой replyToId', async () => {
     h.conversationType = 'project_channel';
     rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: ROOT, messageId: MSG, seq: 7 });
 
@@ -69,10 +69,15 @@ describe('sendPopupReply — адресат ответа из попапа (#107
 
     const [path, init] = sendCall()!;
     expect(path).toBe(`/chat/conversations/${CONV}/messages`);
-    expect(init?.body).toEqual({ text: 'Принято', urgent: false, threadRootId: ROOT });
+    expect(init?.body).toEqual({
+      text: 'Принято',
+      urgent: false,
+      threadRootId: ROOT,
+      replyToId: MSG,
+    });
   });
 
-  it('ответ на корневой пост канала уходит в обсуждение этого поста', async () => {
+  it('ответ на корневой пост канала уходит в обсуждение этого поста без дублирования replyToId', async () => {
     h.conversationType = 'project_channel';
     rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 7 });
 
@@ -81,13 +86,13 @@ describe('sendPopupReply — адресат ответа из попапа (#107
     expect(sendCall()![1]?.body).toEqual({ text: 'Ок', urgent: false, threadRootId: MSG });
   });
 
-  it('личная или групповая беседа — лента, без ключа threadRootId', async () => {
+  it('личная или групповая беседа — лента с цитатой replyToId, без ключа threadRootId', async () => {
     h.conversationType = 'group';
     rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 7 });
 
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Да' }, vi.fn());
 
-    expect(sendCall()![1]?.body).toEqual({ text: 'Да', urgent: false });
+    expect(sendCall()![1]?.body).toEqual({ text: 'Да', urgent: false, replyToId: MSG });
   });
 
   it('промах реестра: тред берётся из lookup сообщения, префикс правки снят', async () => {
@@ -104,7 +109,7 @@ describe('sendPopupReply — адресат ответа из попапа (#107
     expect(sendCall()![1]?.body).toMatchObject({ threadRootId: ROOT });
   });
 
-  it('запись реестра чужой беседы не применяется — цель уточняется lookup', async () => {
+  it('запись реестра чужой беседы не применяется — цель уточняется lookup с replyToId', async () => {
     rememberPopupTarget(MSG, {
       conversationId: '44444444-4444-4444-8444-444444444444',
       threadRootId: ROOT,
@@ -114,17 +119,17 @@ describe('sendPopupReply — адресат ответа из попапа (#107
 
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
 
-    expect(sendCall()![1]?.body).toEqual({ text: 'Ок', urgent: false });
+    expect(sendCall()![1]?.body).toEqual({ text: 'Ок', urgent: false, replyToId: MSG });
   });
 
-  it('id попапа не UUID — без lookup, ответ в ленту', async () => {
+  it('id попапа не UUID — без lookup, ответ в ленту без replyToId', async () => {
     await sendPopupReply(client, { id: '../../admin', conversationId: CONV, text: 'Ок' }, vi.fn());
 
     expect((h.api.mock.calls as Call[]).some(([path]) => path.includes('/lookup'))).toBe(false);
     expect(sendCall()![1]?.body).toEqual({ text: 'Ок', urgent: false });
   });
 
-  it('сбой lookup не мешает ответу: уходит в ленту', async () => {
+  it('сбой lookup не мешает ответу: уходит в ленту с replyToId', async () => {
     h.api.mockImplementation(async (path: string) => {
       if (path.includes('/lookup')) throw new Error('offline');
       return { id: 'sent', seq: 50 };
@@ -132,7 +137,33 @@ describe('sendPopupReply — адресат ответа из попапа (#107
 
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
 
-    expect(sendCall()![1]?.body).toEqual({ text: 'Ок', urgent: false });
+    expect(sendCall()![1]?.body).toEqual({ text: 'Ок', urgent: false, replyToId: MSG });
+  });
+
+  it('удалённое сообщение-оригинал (404) — автоматический повтор отправки без replyToId (#1844)', async () => {
+    h.conversationType = 'direct';
+    rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 7 });
+    let attempts = 0;
+    h.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (init?.method === 'POST' && path.endsWith('/messages')) {
+        attempts += 1;
+        if (attempts === 1)
+          throw Object.assign(new Error('Reply target not found'), { status: 404 });
+        return { id: 'sent', seq: 50 };
+      }
+      return { upToSeq: 7, unreadCount: 0 };
+    });
+    const onFailure = vi.fn();
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ответ' }, onFailure);
+
+    const posts = (h.api.mock.calls as Call[]).filter(
+      ([path, init]) => init?.method === 'POST' && path.endsWith('/messages'),
+    );
+    expect(posts).toHaveLength(2);
+    expect(posts[0]![1]?.body).toEqual({ text: 'Ответ', urgent: false, replyToId: MSG });
+    expect(posts[1]![1]?.body).toEqual({ text: 'Ответ', urgent: false });
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
   it('сбой отправки открывает место ответа (тред) для повтора в композере', async () => {

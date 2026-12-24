@@ -18,7 +18,9 @@ import {
   COUNTERPARTY_READER,
   type CounterpartyReader,
 } from '../../crm/ports/counterparty-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { assertProjectMembersMasked } from '../letters/letter-outgoing.helpers.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 
@@ -37,6 +39,7 @@ export class LetterStageMover {
     @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
     @Optional() private readonly audience?: LetterAudienceService,
     @Optional() @Inject(COUNTERPARTY_READER) private readonly counterparties?: CounterpartyReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async apply(
@@ -121,11 +124,17 @@ export class LetterStageMover {
         target.outcome === 'cancelled');
     // Подстраховка записи подписи при входе исходящего в «На регистрацию»
     // (например, при завершении раунда кворума `any` без явного `confirmActor`).
+    // При закрытии кворума снятием участника сохраняем автора последней отметки.
+    const implicitSignerId = meta.lastPressedUserId ?? actorId;
     const implicitPaperSign =
       letter.direction === 'outgoing' &&
       target.code === 'on_registration' &&
       letter.signedById === null &&
-      actorId !== null;
+      implicitSignerId !== null;
+    // При неявной записи подписанта проверяем членство в секретном проекте (BIZ-06.1).
+    if (implicitPaperSign && letter.projectId) {
+      await assertProjectMembersMasked(this.projects, letter.projectId, [implicitSignerId], tx);
+    }
 
     const data: Prisma.LetterUncheckedUpdateInput = {
       stageId: target.id,
@@ -134,7 +143,7 @@ export class LetterStageMover {
       stateChangedAt: new Date(),
       ...(returnedToDraft ? { signedById: null, signedAt: null, signMethod: null } : {}),
       ...(implicitPaperSign
-        ? { signedById: actorId, signedAt: new Date(), signMethod: 'paper' }
+        ? { signedById: implicitSignerId, signedAt: new Date(), signMethod: 'paper' }
         : {}),
       ...(closedWithReason && meta.comment ? { closedReason: meta.comment } : {}),
       ...(numbering
@@ -239,7 +248,7 @@ export class LetterStageMover {
       let replyToLetterId: string | null = null;
       let replyToResolverId: string | null = null;
       if (letter.direction === 'outgoing') {
-        const replyRef = await this.letters.replyTo(letter.id);
+        const replyRef = await this.letters.replyTo(letter.id, tx);
         if (replyRef) {
           replyToLetterId = replyRef.id;
           const parent = await this.letters.findDetailById(replyRef.id, tx);
@@ -253,7 +262,7 @@ export class LetterStageMover {
               const members = await this.letters.participants(letter.id, tx);
               const inCircle =
                 letter.createdBy === candidateResolverId ||
-                letter.signedById === candidateResolverId ||
+                freshAfterUpdate.signedById === candidateResolverId ||
                 actorId === candidateResolverId ||
                 members.some((m) => m.userId === candidateResolverId);
               if (inCircle) replyToResolverId = candidateResolverId;

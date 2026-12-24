@@ -1,11 +1,23 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { CUSTOM_FIELD_EVENTS, PROJECT_EVENTS, TASK_EVENTS } from '@nodus/contracts';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
-import { LetterFormulaRegistryRunner } from './letter-formula-registry.handler.js';
+import { LetterFormulaDefinitionHandler } from './letter-formula-recalc.handler.js';
+import { LetterFormulaRegistryRunner } from './letter-formula-registry.runner.js';
+import {
+  LetterFormulaNodeSourceHandler,
+  LetterFormulaProjectSourceHandler,
+  LetterFormulaTaskSourceHandler,
+} from './letter-formula-source.handler.js';
+import {
+  LetterFormulaDeletedSourceHandler,
+  LetterFormulaNodeDeletedSourceHandler,
+  LetterFormulaTaskSystemRunner,
+} from './letter-formula-system-source.handler.js';
 import {
   LETTER_FORMULA_RECALC_PREFIX,
   LETTER_FORMULA_RECALC_QUEUE,
@@ -14,7 +26,7 @@ import {
 
 /**
  * Фоновый воркер массового пересчёта формул писем (`concurrency: 1`):
- * разгружает `EventDispatcher` и защищает пул БД от параллельных тяжёлых волн.
+ * разгружает однопоточный `EventDispatcher` и защищает пул БД от параллельных тяжёлых волн.
  */
 @Injectable()
 export class LetterFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
@@ -24,6 +36,13 @@ export class LetterFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy 
   constructor(
     private readonly runner: LetterFormulaRegistryRunner,
     private readonly logger: PinoLogger,
+    @Optional() private readonly definitionHandler?: LetterFormulaDefinitionHandler,
+    @Optional() private readonly taskSource?: LetterFormulaTaskSourceHandler,
+    @Optional() private readonly projectSource?: LetterFormulaProjectSourceHandler,
+    @Optional() private readonly nodeSource?: LetterFormulaNodeSourceHandler,
+    @Optional() private readonly taskSystemRunner?: LetterFormulaTaskSystemRunner,
+    @Optional() private readonly deletedSource?: LetterFormulaDeletedSourceHandler,
+    @Optional() private readonly nodeDeletedSource?: LetterFormulaNodeDeletedSourceHandler,
   ) {
     this.logger.setContext(LetterFormulaRecalcWorker.name);
   }
@@ -40,7 +59,35 @@ export class LetterFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy 
     );
     this.worker = new Worker<LetterFormulaRecalcJobData>(
       LETTER_FORMULA_RECALC_QUEUE,
-      async (job) => this.runner.processQueuedEvent(job.data.event),
+      async (job) => {
+        const { event } = job.data;
+        switch (event.type) {
+          case CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED:
+            await this.definitionHandler?.processEvent(event);
+            return;
+          case TASK_EVENTS.UPDATED:
+            await this.taskSource?.processEvent(event);
+            return;
+          case PROJECT_EVENTS.UPDATED:
+            await this.projectSource?.processEvent(event);
+            return;
+          case PROJECT_EVENTS.NODE_UPDATED:
+            await this.nodeSource?.processEvent(event);
+            return;
+          case TASK_EVENTS.STAGE_CHANGED:
+          case TASK_EVENTS.ASSIGNED:
+            await this.taskSystemRunner?.processEvent(event);
+            return;
+          case TASK_EVENTS.DELETED:
+            await this.deletedSource?.processEvent(event);
+            return;
+          case PROJECT_EVENTS.NODE_DELETED:
+            await this.nodeDeletedSource?.processEvent(event);
+            return;
+          default:
+            await this.runner.processQueuedEvent(event);
+        }
+      },
       { connection: this.connection, prefix: LETTER_FORMULA_RECALC_PREFIX, concurrency: 1 },
     );
     this.worker.on('failed', (job, error) => {

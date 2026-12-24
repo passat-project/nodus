@@ -59,6 +59,11 @@ export function isFeedPinSuppressed(container: HTMLElement): boolean {
   return false;
 }
 
+/** Досрочно снимает подавление `pinBottom` после завершения подъёма ленты (#1844). */
+export function clearFeedPinSuppression(container: HTMLElement): void {
+  pinSuppressedUntil.delete(container);
+}
+
 /** Остановить идущий перелёт/доводку контейнера — зовёт новый прыжок. */
 export function releaseScrollOwner(container: HTMLElement): void {
   const stop = owners.get(container);

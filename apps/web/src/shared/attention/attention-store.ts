@@ -1,7 +1,20 @@
 import { isTouchOrMobile } from '../lib/use-mobile.js';
+import {
+  computeAttentionFlags,
+  computeNextExpiryDelay,
+  createInitialAttentionSnapshot,
+  createPointerMoveFilter,
+  isMeaningfulInput,
+  matchesPushOpenTarget,
+  type AttentionFlags,
+  type AttentionSnapshot,
+  type PushOpenTarget,
+} from './attention-input.js';
+
+export type { AttentionFlags, AttentionSnapshot, PushOpenTarget };
 
 /**
- * Единый источник «внимание пользователя» (#770, #1516, #1624, ADR-0038): один ответ
+ * Единый источник «внимание пользователя» (#770, #1516, #1624, #1844, ADR-0038): один ответ
  * на вопрос «человек действительно смотрит и взаимодействует?» для квитанций
  * прочтения, автоскролла, попапов и статуса присутствия.
  *
@@ -9,54 +22,23 @@ import { isTouchOrMobile } from '../lib/use-mobile.js';
  *  - `windowAttentive` = сессия не заблокирована (`!systemLocked`) + вкладка
  *    видима + окно и оболочка в фокусе (не свёрнута, не трей);
  *  - `userActive` = `windowAttentive` + ПК не в простое (`systemActive !== false`)
- *    + осмысленный ввод в окне (клик, колесо, клавиша, касание — БЕЗ движения
- *    мыши `pointermove`, БЕЗ кнопок управления окном и БЕЗ клавиш-модификаторов)
- *    за последние 30 с — единственное право ставить «прочитано»;
+ *    + осмысленный ввод в окне (клик, колесо, клавиша, касание или осознанное
+ *    движение мыши ≥ 24 px в активном окне, модель Telegram Desktop) за последние
+ *    60 с — единственное право ставить «прочитано»;
  *  - `presenceActive` = в оболочке (#1316) — системная активность всего ПК
  *    (`systemActive`, 5 мин простоя ОС / мгновенный away при `Win+L`);
  *    в браузере и старых оболочках (`systemActive === null`, #772) — приложение
  *    видимо + ввод за 5 мин.
- *
- * Пассивное получение фокуса окна (закрытие чужого окна поверх Nodus, клик по
- * крестику неактивного окна, возврат фокуса после попапа) НЕ считается вводом:
- * чтение запускается только после реального действия пользователя (#1516).
  */
 
-/** Окно «пользователь действует»: осмысленный ввод не старше 30 с. */
-export const USER_ACTIVE_WINDOW_MS = 30_000;
+/** Окно «пользователь действует»: ввод не старше 60 с (модель Telegram Desktop, #1844). */
+export const USER_ACTIVE_WINDOW_MS = 60_000;
 /** Окно присутствия («отошёл»): ввод не старше 5 мин (#772). */
 export const PRESENCE_ACTIVE_WINDOW_MS = 5 * 60_000;
-
-/** Элементы рамки безрамочного окна, клик по которым НЕ означает чтение чата (#1516). */
-const SHELL_WINDOW_CONTROL_SELECTOR = '[data-shell-window-control], [data-shell-drag-zone]';
-
-/** Одиночные модификаторы и служебные клавиши, не считающиеся чтением (#1516). */
-const IGNORED_KEYS = new Set(
-  'Alt AltGraph CapsLock Control Meta NumLock ScrollLock Shift'.split(' '),
-);
-
-export interface AttentionSnapshot {
-  /** Вкладка видима (`document.visibilityState`). */
-  visible: boolean;
-  /** Окно браузера/оболочки в фокусе (`document.hasFocus()`/focus-blur). */
-  focused: boolean;
-  /** Оболочка не скрыта в трей (в браузере всегда true). */
-  shellVisible: boolean;
-  /** Оболочка не свёрнута и главное окно в фокусе (shell-focus). */
-  shellFocused: boolean;
-  /** Момент последнего осмысленного ввода (ms, Date.now; 0 — ввода ещё не было). */
-  lastInputAt: number;
-  /** Активность всего ПК от оболочки (`null` в браузере и старых оболочках, #1316). */
-  systemActive: boolean | null;
-  /** Сессия ОС заблокирована (`Win+L`) или RDP отключён (#1516). */
-  systemLocked: boolean;
-}
-
-export interface AttentionFlags {
-  windowAttentive: boolean;
-  userActive: boolean;
-  presenceActive: boolean;
-}
+/** Окно защиты фокуса после клика по пуш-уведомлению (мс): закрытие попапа не сбрасывает внимание. */
+const PUSH_FOCUS_GRACE_MS = 1_200;
+/** Окно мгновенного автопрочтения видимых сообщений после клика по пушу (мс). */
+const PUSH_IMMEDIATE_READ_MS = 4_000;
 
 type Listener = () => void;
 
@@ -66,41 +48,18 @@ const shellHideListeners = new Set<Listener>();
 let started = false;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastNotified: AttentionFlags;
-/** Флаг тестового сброса: в jsdom `document.hasFocus()` возвращает false, поэтому
- *  после `resetAttentionForTests()` автосинхронизация DOM отключена, если не
- *  передано явно `syncFromDom: true`. В продакшене всегда `false`. */
 let testResetActive = false;
-/** Потеря внимания (blur / сворачивание / трей) требует нового осмысленного
- *  ввода после возврата фокуса, чтобы пассивный `focus` не читал сообщения,
- *  пришедшие и подкрученные в фоне (#1516, #1569). */
 let needsInputAfterBlur = false;
+/** Фильтр живого движения мыши в активном окне (#1844). */
+const pointerMoveFilter = createPointerMoveFilter();
+/** Время до окончания защиты фокуса при переходе по пуш-уведомлению (мс). */
+let pushFocusGraceUntil = 0;
+/** Время до окончания режима мгновенного прочтения после клика по пушу (мс). */
+let pushImmediateReadUntil = 0;
+/** Целевая беседа/тред перехода по десктоп-попапу (`null` = Web Push с уже целевым URL, #1844). */
+let pushImmediateTarget: PushOpenTarget | null = null;
 
-function initialSnapshot(): AttentionSnapshot {
-  if (typeof document === 'undefined') {
-    return {
-      visible: true,
-      focused: false,
-      shellVisible: true,
-      shellFocused: true,
-      lastInputAt: 0,
-      systemActive: null,
-      systemLocked: false,
-    };
-  }
-  return {
-    visible: document.visibilityState !== 'hidden',
-    focused: document.hasFocus(),
-    shellVisible: true,
-    shellFocused: true,
-    // На холодном старте / автозапуске / перезагрузке в трее ждём первого
-    // реального действия пользователя — иначе окно в фоне читало бы 30 с (#1516).
-    lastInputAt: 0,
-    systemActive: null,
-    systemLocked: false,
-  };
-}
-
-let state: AttentionSnapshot = initialSnapshot();
+let state: AttentionSnapshot = createInitialAttentionSnapshot();
 
 /** Текущий снимок внимания (без производных флагов). */
 export function getAttention(): AttentionSnapshot {
@@ -109,31 +68,13 @@ export function getAttention(): AttentionSnapshot {
 
 /** Производные флаги на момент `now` (Date.now по умолчанию). */
 export function attentionFlags(now: number = Date.now()): AttentionFlags {
-  const windowAttentive =
-    !state.systemLocked &&
-    state.visible &&
-    state.focused &&
-    state.shellVisible &&
-    state.shellFocused;
-  const activeFor = now - state.lastInputAt;
-  const notSystemAway = state.systemActive !== false;
-  return {
-    windowAttentive,
-    userActive:
-      windowAttentive &&
-      notSystemAway &&
-      !needsInputAfterBlur &&
-      state.lastInputAt > 0 &&
-      activeFor <= USER_ACTIVE_WINDOW_MS,
-    presenceActive:
-      state.systemActive !== null
-        ? state.systemActive
-        : !state.systemLocked &&
-          state.visible &&
-          state.shellVisible &&
-          state.lastInputAt > 0 &&
-          activeFor <= PRESENCE_ACTIVE_WINDOW_MS,
-  };
+  return computeAttentionFlags(
+    state,
+    needsInputAfterBlur,
+    now,
+    USER_ACTIVE_WINDOW_MS,
+    PRESENCE_ACTIVE_WINDOW_MS,
+  );
 }
 
 /** Окно на виду: сессия открыта, вкладка видима, фокус окна и оболочки, не трей. */
@@ -141,7 +82,7 @@ export function isWindowAttentive(now: number = Date.now()): boolean {
   return attentionFlags(now).windowAttentive;
 }
 
-/** Право ставить «прочитано»: окно на виду + не «Отошёл» + ввод за последние 30 с. */
+/** Право ставить «прочитано»: окно на виду + не «Отошёл» + ввод за последние 60 с. */
 export function isUserActive(now: number = Date.now()): boolean {
   return attentionFlags(now).userActive;
 }
@@ -174,7 +115,7 @@ export function subscribeShellHide(fn: Listener): () => void {
 
 /**
  * Планирует ближайшую будущую границу истечения активности без новых событий:
- * 30 с (`userActive`) — при `windowAttentive`; 5 мин (`presenceActive`, #772) —
+ * 60 с (`userActive`) — при `windowAttentive`; 5 мин (`presenceActive`, #772) —
  * при видимом приложении (`visible && shellVisible`, фокус не требуется).
  */
 function scheduleExpiry(): void {
@@ -182,25 +123,13 @@ function scheduleExpiry(): void {
     clearTimeout(expiryTimer);
     expiryTimer = null;
   }
-  if (state.lastInputAt <= 0 || state.systemLocked) return;
-  const now = Date.now();
-  const windowAttentive =
-    state.visible && state.focused && state.shellVisible && state.shellFocused;
-  const presenceVisible = state.systemActive === null && state.visible && state.shellVisible;
-  let nextDelay: number | null = null;
-  if (windowAttentive && !needsInputAfterBlur && state.systemActive !== false) {
-    const remainingUser = state.lastInputAt + USER_ACTIVE_WINDOW_MS - now;
-    if (remainingUser >= 0) {
-      nextDelay = remainingUser + 1;
-    }
-  }
-  if (presenceVisible) {
-    const remainingPresence = state.lastInputAt + PRESENCE_ACTIVE_WINDOW_MS - now;
-    if (remainingPresence >= 0) {
-      const delay = remainingPresence + 1;
-      nextDelay = nextDelay === null ? delay : Math.min(nextDelay, delay);
-    }
-  }
+  const nextDelay = computeNextExpiryDelay(
+    state,
+    needsInputAfterBlur,
+    Date.now(),
+    USER_ACTIVE_WINDOW_MS,
+    PRESENCE_ACTIVE_WINDOW_MS,
+  );
   if (nextDelay !== null) {
     expiryTimer = setTimeout(refresh, nextDelay);
   }
@@ -242,7 +171,14 @@ function commit(patch: Partial<AttentionSnapshot>, activity = false): void {
   if (activity) {
     needsInputAfterBlur = false;
   } else if (wasAttentive && !nowAttentive) {
+    // Потеря внимания всегда требует нового ввода (защита от Alt+Tab и пассивного возврата фокуса, ADR-0038).
     needsInputAfterBlur = true;
+  } else if (!wasAttentive && nowAttentive && Date.now() < pushFocusGraceUntil) {
+    // Кратковременный blur от закрытия окна попапа с мгновенным возвратом фокуса в grace-окне (#1844).
+    needsInputAfterBlur = false;
+  }
+  if (!nowAttentive) {
+    pointerMoveFilter.reset();
   }
   refresh();
 }
@@ -286,64 +222,99 @@ export function setSystemActive(active: boolean | null, locked = false): void {
   );
 }
 
+/** Патч снятия рассинхрона фокуса WebView2 и устаревшего `systemActive === false` при видимом окне. */
+function visibleWakePatch(): Partial<AttentionSnapshot> {
+  const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  const patch: Partial<AttentionSnapshot> = hidden
+    ? {}
+    : { visible: true, focused: true, shellVisible: true, shellFocused: true };
+  if (state.systemActive === false) patch.systemActive = true;
+  return patch;
+}
+
 /**
  * Явная фиксация осознанного действия пользователя из доверенного канала
- * (например, клик по десктопному попапу уведомления или deep link, #1516).
+ * (клик по попапу письма/задачи/проекта или deep link, #1516, #1844):
+ * - при `wakeShell: true` (клик по десктоп-попапу, когда оболочка уже подняла окно)
+ *   снимает рассинхрон фокуса WebView2 и `systemActive === false`;
+ * - по умолчанию (deep link `open-url`) не перебивает `shellVisible: false` (трей).
  */
-export function markUserInteraction(): void {
-  commit({}, true);
+export function markUserInteraction(options?: { wakeShell?: boolean }): void {
+  if (state.systemLocked) return;
+  pushFocusGraceUntil = Date.now() + PUSH_FOCUS_GRACE_MS;
+  const patch: Partial<AttentionSnapshot> = options?.wakeShell
+    ? visibleWakePatch()
+    : state.systemActive === false
+      ? { systemActive: true }
+      : {};
+  commit(patch, true);
+}
+
+/**
+ * Осознанный переход по клику на пуш-уведомление (десктоп-попап или Web Push, #1837, #1844):
+ * снимает рассинхрон фокуса WebView2 и `systemActive === false`, защищает от краткого `blur`
+ * при закрытии попапа и включает немедленное автопрочтение строго для `target` (если задан).
+ */
+export function markPushOpenInteraction(target: PushOpenTarget | null = null): void {
+  if (state.systemLocked) return;
+  const now = Date.now();
+  pushFocusGraceUntil = now + PUSH_FOCUS_GRACE_MS;
+  pushImmediateReadUntil = now + PUSH_IMMEDIATE_READ_MS;
+  pushImmediateTarget = target;
+  commit(visibleWakePatch(), true);
+}
+
+/** Истина в первые секунды после перехода по пушу для целевой беседы/треда (#1844). */
+export function isPushImmediateReadActive(
+  target?: PushOpenTarget,
+  now: number = Date.now(),
+): boolean {
+  if (now >= pushImmediateReadUntil) return false;
+  return (
+    !target ||
+    matchesPushOpenTarget(pushImmediateTarget, target.conversationId, target.threadRootId ?? null)
+  );
+}
+
+/** Истина, пока активен переход по десктоп-попапу в ДРУГУЮ беседу/тред — блокирует фантомное чтение прежней (#1844). */
+export function isPushTargetMismatch(
+  conversationId: string,
+  threadRootId: string | null = null,
+  now: number = Date.now(),
+): boolean {
+  if (now >= pushImmediateReadUntil || pushImmediateTarget === null) return false;
+  return !matchesPushOpenTarget(pushImmediateTarget, conversationId, threadRootId);
 }
 
 /**
  * Фиксация реального набора текста в композере чата (#1638): если вкладка
  * видима и сессия ОС не заблокирована, снимает устаревший 2-секундный простой
- * ПК (`systemActive === false`) и рассинхрон фокуса WebView2/оболочки — иначе
- * собеседник уже видит «печатает…», а квитанция «Просмотрено» заблокирована.
+ * ПК (`systemActive === false`) и рассинхрон фокуса WebView2/оболочки.
  */
 export function markComposerInteraction(): void {
   if (state.systemLocked) return;
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-  const patch: Partial<AttentionSnapshot> = {
-    visible: true,
-    focused: true,
-    shellVisible: true,
-    shellFocused: true,
-  };
-  if (state.systemActive === false) patch.systemActive = true;
-  commit(patch, true);
-}
-
-/** Проверяет, является ли DOM-событие осмысленным взаимодействием с контентом (#1516). */
-function isMeaningfulInput(event?: Event): boolean {
-  if (!event) return true;
-  // Клики по кнопкам рамки окна (свернуть, развернуть, закрыть на крестик) и
-  // drag-зоне управляют окном, а не читают чат.
-  if (
-    (event.type === 'pointerdown' || event.type === 'touchstart') &&
-    event.target instanceof Element &&
-    event.target.closest(SHELL_WINDOW_CONTROL_SELECTOR) !== null
-  ) {
-    return false;
-  }
-  // Одиночные модификаторы и системные комбинации (`Alt+Tab`, `Win+L`, `Win+D`,
-  // `Alt+F4`) не должны пробуждать чтение чата в момент ухода из окна.
-  if (event.type === 'keydown' && 'key' in event) {
-    const keyEvent = event as KeyboardEvent;
-    if (IGNORED_KEYS.has(keyEvent.key) || keyEvent.altKey || keyEvent.metaKey) {
-      return false;
-    }
-  }
-  return true;
+  pushImmediateTarget = null;
+  commit(visibleWakePatch(), true);
 }
 
 function noteInput(event?: Event): void {
   if (!isMeaningfulInput(event)) return;
+  pushImmediateTarget = null;
   // Реальный осмысленный ввод внутри открытого незаблокированного окна сразу
   // снимает устаревший флаг простоя ПК (`systemActive === false`, 2-сек поллер
   // Tauri), не дожидаясь следующего тика поллера (#1638).
   const patch: Partial<AttentionSnapshot> =
     !state.systemLocked && state.systemActive === false ? { systemActive: true } : {};
   commit(patch, true);
+}
+
+/** Осознанное движение мыши внутри активного окна продлевает активность чтения (#1844). */
+function onPointerMove(event: Event): void {
+  if (!isWindowAttentive()) return;
+  if (pointerMoveFilter.accept(event)) {
+    noteInput();
+  }
 }
 
 function onVisibilityChange(): void {
@@ -384,29 +355,27 @@ export function startAttentionTracking(options?: { syncFromDom?: boolean }): () 
     const visible = document.visibilityState !== 'hidden';
     const focused = document.hasFocus();
     // На мобильном холодный старт PWA по тапу на пуш сразу открывает видимый
-    // экран чата без дополнительного касания внутри страницы (#1624).
+    // экран чата (#1624); на десктопе — только при одноразовом маркере клика по пушу (#1837).
+    const pushWake = visible && isPushImmediateReadActive();
     const mobileWake = visible && focused && isTouchOrMobile();
-    commit({ visible, focused }, mobileWake);
+    commit(
+      pushWake ? { visible: true, focused: true } : { visible, focused },
+      mobileWake || pushWake,
+    );
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
-  // Capture-фаза (#1516): компоненты, гасящие всплытие `pointerdown` (`TabsStrip`,
-  // `EdgeScrollbar`), всё равно фиксируются как намеренное действие пользователя,
-  // а `[data-shell-window-control]` и пустая `[data-shell-drag-zone]` отсекаются
-  // в `isMeaningfulInput`.
   const listenerOptions: AddEventListenerOptions = { passive: true, capture: true };
-  // Только осмысленный ввод: клик, клавиша, прокрутка колёсиком, касание (#1516).
-  // `pointermove` намеренно исключён (как в `apps/desktop/src-tauri/src/activity.rs`):
-  // случайный пронос курсора, вибрация мыши и синтетический pointermove WebView2
-  // при сдвиге вёрстки не должны будить чтение сообщений.
   const inputEvents = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
   for (const type of inputEvents) window.addEventListener(type, noteInput, listenerOptions);
+  window.addEventListener('pointermove', onPointerMove, listenerOptions);
   installed = () => {
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('focus', onFocus);
     window.removeEventListener('blur', onBlur);
     for (const type of inputEvents) window.removeEventListener(type, noteInput, { capture: true });
+    window.removeEventListener('pointermove', onPointerMove, { capture: true });
   };
   // Хост (AppShell) снимает слежение при размонтировании; повторный start
   // после stop снова навешивает слушатели (#1032).
@@ -436,6 +405,10 @@ export function resetAttentionForTests(overrides: Partial<AttentionSnapshot> = {
   shellHideListeners.clear();
   testResetActive = true;
   needsInputAfterBlur = false;
+  pointerMoveFilter.reset();
+  pushFocusGraceUntil = 0;
+  pushImmediateReadUntil = 0;
+  pushImmediateTarget = null;
   state = {
     visible: true,
     focused: true,

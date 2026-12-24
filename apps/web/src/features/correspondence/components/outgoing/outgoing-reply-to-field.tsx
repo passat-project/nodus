@@ -1,11 +1,47 @@
 import { useState } from 'react';
 import { Reply, Search, X } from 'lucide-react';
-import type { CounterpartyRef, LetterDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type {
+  CounterpartyRef,
+  CreationFieldSlot,
+  CustomFieldValues,
+  LetterDetail,
+} from '@nodus/contracts';
+import { customFieldIdOfKey, isCreationValueFilled, ui } from '@nodus/contracts';
 
 import { apiUpload } from '../../../../shared/api-client.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
 import { OutgoingReplyPicker, type PickedReplyLetter } from './outgoing-reply-picker.js';
+
+/** Проверяет заполненность всех обязательных полей формы создания исходящего письма. */
+export function isOutgoingFormValid(params: {
+  subject: string;
+  visibleSlots: readonly CreationFieldSlot[];
+  counterpartyId?: string;
+  signerId?: string;
+  projectId: string | null;
+  replyToId?: string;
+  customFields: CustomFieldValues;
+}): boolean {
+  if (!params.subject.trim()) return false;
+  for (const slot of params.visibleSlots) {
+    if (!slot.required || slot.key === 'mainDocument' || slot.key === 'attachments') continue;
+    const cfId = customFieldIdOfKey(slot.key);
+    const val =
+      slot.key === 'counterparty'
+        ? params.counterpartyId
+        : slot.key === 'signer'
+          ? params.signerId
+          : slot.key === 'project'
+            ? params.projectId
+            : slot.key === 'replyTo'
+              ? params.replyToId
+              : cfId
+                ? params.customFields[cfId]
+                : true;
+    if (!isCreationValueFilled(slot.key, val)) return false;
+  }
+  return true;
+}
 
 /** Собирает тему ответа по входящему: «На № … от … . <тема>». */
 export function replySubjectOf(replyTo: LetterDetail): string {
@@ -25,6 +61,7 @@ export async function uploadOutgoingDraftFiles(
   created: LetterDetail,
   mainFile: File | null,
   attachments: readonly File[],
+  onMainUploaded?: (latest: LetterDetail) => void,
 ): Promise<LetterDetail> {
   let latest = created;
   if (mainFile) {
@@ -34,6 +71,7 @@ export async function uploadOutgoingDraftFiles(
     latest = await apiUpload<LetterDetail>(`/letters/${latest.id}/attachments`, fd, {
       mswBypassIfLive: 'letters',
     });
+    onMainUploaded?.(latest);
   }
   if (attachments.length > 0) {
     const fd = new FormData();

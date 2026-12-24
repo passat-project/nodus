@@ -160,6 +160,8 @@ describe('letter-body-pdf security hardening (Волна 9: CSS, srcset, URL-р�
     expect(sanitized).toContain('<a href="https://example.com/doc">Ссылка</a>');
   });
 
+  // Тест гоняет 7 тяжёлых HTML-бомб подряд: локальные бюджеты DoS (< 2 с / < 1.5 с)
+  // проверяются внутри, а суммарно под v8 coverage нужно больше дефолтных 5 с.
   it('защищает от O(N²) Active Formatting Elements cloning DoS (ограничение длины атрибутов и лимиты AST)', () => {
     // 1. Средняя AFE-бомба с длинным href (> 4096): атрибут удаляется, сериализация компактна.
     const longHrefBomb = `<p><a href="https://x.com/${'a'.repeat(8_000)}">1</p>${'<p>2</p>'.repeat(500)}`;
@@ -212,7 +214,7 @@ describe('letter-body-pdf security hardening (Волна 9: CSS, srcset, URL-р�
     const largeInlinePng = `data:image/png;base64,${'A'.repeat(10_000)}`;
     const withLargeImg = sanitizeMailHtmlForPdf(`<img src="${largeInlinePng}" alt="Большая">`);
     expect(withLargeImg).toContain(largeInlinePng);
-  });
+  }, 15_000);
 
   it('вырезает <xmp> и <plaintext>, а печатный <style> вставляет последним в <head> с background-image:none!important', () => {
     const withRawLegacy = sanitizeMailHtmlForPdf(

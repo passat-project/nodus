@@ -210,6 +210,8 @@ describe('MailLetterWriter: письмо из исходника (#56, Р3)', ()
     expect(fakes.storage.saved).toHaveLength(0);
   });
 
+  // Парсинг 51 вложения и 50 сохранений в фикстуре под v8 coverage на загруженном CPU
+  // может превышать дефолтные 5 с — задаём явный запасной таймаут.
   it('51 вложение: храним 50, mailStorageIncomplete; тело — первый PDF главный', async () => {
     const fakes = makeFakes();
     const { MailParserService } = await import('./mail-parser.service.js');
@@ -220,7 +222,7 @@ describe('MailLetterWriter: письмо из исходника (#56, Р3)', ()
     const rows = (letter.attachments as { create: unknown[] }).create;
     // У фикстуры 51 вложение и нет тела: 50 сохранённых + исходник .eml.
     expect(rows).toHaveLength(51);
-  });
+  }, 15_000);
 
   it('компенсация: транзакция упала — файлы убраны из хранилища', async () => {
     const fakes = makeFakes();

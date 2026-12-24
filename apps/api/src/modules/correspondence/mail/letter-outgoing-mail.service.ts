@@ -24,6 +24,7 @@ import {
   type WorkflowEnginePort,
 } from '../../workflows/ports/workflow-engine.port.js';
 import { LettersRepository } from '../letters/letters.repository.js';
+import { formatMessageIdHeader, messageIdOf } from './mail-parser.helpers.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 import {
   SmtpOutboxTransport,
@@ -88,21 +89,22 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
     const preferPdfFileIds = attachments.filter((a) => a.role === 'main').map((a) => a.fileId);
 
     // Если исходящее отвечает на почтовое входящее — добавляем In-Reply-To и
-    // References, чтобы ответ контрагента автоматически склеился в цепочку.
+    // References в каноническом формате RFC 5322 (`<id>`), чтобы ответ
+    // контрагента автоматически склеился в цепочку.
     const headers: Record<string, string> = {};
     const replyRef = await this.letters.replyTo(letterId);
     if (replyRef) {
       const parent = await this.letters.findDetailById(replyRef.id);
       if (parent?.mailMessageId) {
-        const cleanParentId = sanitizeMailHeader(parent.mailMessageId);
+        const cleanParentId = formatMessageIdHeader(parent.mailMessageId);
         if (cleanParentId) headers['In-Reply-To'] = cleanParentId;
         const parentRefs = Array.isArray(parent.mailReferences)
           ? parent.mailReferences
               .filter((item): item is string => typeof item === 'string')
-              .map(sanitizeMailHeader)
-              .filter(Boolean)
+              .map(formatMessageIdHeader)
+              .filter((item): item is string => item !== null)
           : [];
-        const refs = [...parentRefs, cleanParentId].filter(Boolean);
+        const refs = [...parentRefs, ...(cleanParentId ? [cleanParentId] : [])];
         if (refs.length > 0) headers['References'] = [...new Set(refs)].join(' ');
       }
     }
@@ -132,7 +134,7 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
       await this.letters.lock(tx, job.letterId!);
       const letter = await this.letters.findDetailById(job.letterId!, tx);
       if (!letter || letter.deletedAt != null || letter.sentAt != null) return;
-      const stages = await this.catalog.liveStages(letter.workflowId);
+      const stages = await this.catalog.liveStages(letter.workflowId, tx);
       // DATA-11: сначала системный код `sent`, при переименовании/кастомном маршруте —
       // fallback на финальную успешную стадию (`closed` + `success`).
       const sentStage =
@@ -141,7 +143,8 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
       if (!sentStage || letter.stageId === sentStage.id) return;
 
       await this.letters.update(tx, letter.id, {
-        mailMessageId: result.messageId || null,
+        // Нормализуем Message-ID (без `<...>`), чтобы формат совпадал с входящим парсером.
+        mailMessageId: messageIdOf(result.messageId),
         sentAt: new Date(),
         ...(emailMethodId ? { sendMethodId: emailMethodId } : {}),
         sendError: null,
@@ -166,7 +169,7 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
       await this.letters.lock(tx, job.letterId!);
       const letter = await this.letters.findDetailById(job.letterId!, tx);
       if (!letter || letter.deletedAt !== null) return;
-      const stages = await this.catalog.liveStages(letter.workflowId);
+      const stages = await this.catalog.liveStages(letter.workflowId, tx);
       // DATA-11: fallback на активную стадию при отсутствии системного кода `ready_to_send`.
       const readyStage =
         stages.find((s) => s.code === 'ready_to_send') ??

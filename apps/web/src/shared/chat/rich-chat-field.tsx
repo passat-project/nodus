@@ -47,6 +47,7 @@ export function RichChatField({
   typingThreadRootId = null,
   value,
   onChange,
+  onExternalChange,
   onSubmit,
   onPasteFiles,
   onEditLast,
@@ -75,6 +76,7 @@ export function RichChatField({
 
   const liveCallbacks = {
     onChange,
+    onExternalChange,
     onSubmit,
     onPasteFiles,
     onEditLast,

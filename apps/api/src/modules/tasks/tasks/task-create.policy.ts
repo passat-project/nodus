@@ -17,6 +17,7 @@ import {
   creationSlots,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   USER_PROFILE_READER,
@@ -46,9 +47,10 @@ export class TaskCreatePolicy {
     type: ProcessType,
     body: CreateTaskBody,
     form?: CreationForm,
+    tx?: TransactionClient,
   ): Promise<CreateTaskBody> {
     const effective = form ?? formOf(type);
-    const invalid = await this.invalidPresetFields(effective);
+    const invalid = await this.invalidPresetFields(effective, tx);
     if (invalid.length > 0) {
       throw new DomainException(
         ErrorCode.PROCESS_TYPE_PRESET_INVALID,
@@ -101,7 +103,10 @@ export class TaskCreatePolicy {
   }
 
   /** Слоты-пресеты сотрудников, чьи значения не ссылаются на живых. */
-  private async invalidPresetFields(form: CreationForm): Promise<CreationFieldKey[]> {
+  private async invalidPresetFields(
+    form: CreationForm,
+    tx?: TransactionClient,
+  ): Promise<CreationFieldKey[]> {
     const slots = creationSlots(form).filter(
       (slot) =>
         slot.preset !== null &&
@@ -118,7 +123,7 @@ export class TaskCreatePolicy {
           : [];
     const all = slots.flatMap((slot) => idsOf(slot.key, slot.preset));
     if (all.length === 0) return [];
-    const active = new Set(await this.profiles.filterActiveUserIds([...new Set(all)]));
+    const active = new Set(await this.profiles.filterActiveUserIds([...new Set(all)], tx));
     return slots
       .filter((slot) => idsOf(slot.key, slot.preset).some((id) => !active.has(id)))
       .map((slot) => slot.key);

@@ -13,7 +13,7 @@
 /// для быстрого отбора бесед в `search:embed-backfill` создан в `20261208120000_search_chunks_chat_episodes` (#1269).
 /// Заморожено после P0 (#952 §8).
 model SearchDocument {
-  /// task | letter | message | project | employee | kb_page (closed set, contracts).
+  /// task | letter | message | project | project_node | employee | kb_page | file (closed set, contracts).
   sourceType        String   @map("source_type")
   sourceId          String   @map("source_id") @db.Uuid
   title             String   @default("")
@@ -38,7 +38,7 @@ model SearchDocument {
   aiExcluded        Boolean  @default(false) @map("ai_excluded")
   /// Письмо зарегистрировано (Новые видят только регистраторы).
   registered        Boolean  @default(true)
-  /// portal | project | conversation | task | letter | kb — формула видимости.
+  /// portal | project | conversation | task | letter | kb | file — формула видимости.
   aclKind           String   @map("acl_kind")
   /// Точные ключи источника: number, regNumber, code, seq, threadRootId…
   payload           Json     @default("{}")
@@ -154,4 +154,17 @@ model SearchTombstone {
   @@id([sourceType, sourceId])
   @@index([deletedAt], map: "search_tombstones_deleted_at_idx")
   @@map("search_tombstones")
+}
+
+/// Связи индексированных родительских документов (`task`, `letter`, `message`, `kb_page`)
+/// с прикреплёнными файлами (`file_objects.id`) для pre-filter видимости `source_type = 'file'`
+/// и безопасного выбора видимого контекста файла при выдаче (#1833).
+model SearchDocumentFile {
+  fileId     String @map("file_id") @db.Uuid
+  sourceType String @map("source_type")
+  sourceId   String @map("source_id") @db.Uuid
+
+  @@id([fileId, sourceType, sourceId])
+  @@index([sourceType, sourceId], map: "search_document_files_source_idx")
+  @@map("search_document_files")
 }

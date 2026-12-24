@@ -183,6 +183,9 @@ function buildParentLabel(doc: SearchSourceRow): string {
     case 'employee':
       raw = title ? `Сотрудник · ${title}` : 'Сотрудник';
       break;
+    case 'file':
+      raw = title ? `Файл · ${title}` : 'Файл';
+      break;
   }
   return clipLabel(raw, MAX_PARENT_LABEL_CHARS);
 }
@@ -224,10 +227,33 @@ function chunkKbMarkdown(doc: SearchSourceRow, parentLabel: string): PreparedSea
   return chunks;
 }
 
-/** Нарезает основной текст обычной сущности (задача, проект, письмо, сотрудник). */
-function chunkStandardEntity(doc: SearchSourceRow, parentLabel: string): PreparedSearchChunk[] {
+/** Нарезает основной текст обычной сущности (задача, проект, письмо, сотрудник, имя файла). */
+function chunkStandardEntity(
+  doc: SearchSourceRow,
+  parentLabel: string,
+  hasAttachmentPages = false,
+): PreparedSearchChunk[] {
   // Текст сообщений чата векторизуется эпизодами и тредами в `chat-episode-chunker.ts` (#1269).
   if (doc.type === 'message') return [];
+  // Для сущности `file` при наличии постраничного текста вложений (`attachments`) не дублируем
+  // выдержку `body` — оставляем 1 короткий чанк по имени/токенам файла (#1833).
+  if (doc.type === 'file' && hasAttachmentPages) {
+    const fileTitle = normalizeChunkText(doc.title);
+    if (fileTitle.length < MIN_MEANINGFUL_CHUNK_CHARS) return [];
+    return [
+      makePreparedSearchChunk({
+        sourceType: doc.type,
+        sourceId: doc.id,
+        fileId: null,
+        chunkIndex: 0,
+        page: null,
+        headingSlug: null,
+        headingPath: null,
+        contextPrefix: `[${parentLabel}]`,
+        content: fileTitle,
+      }),
+    ];
+  }
   const primaryBody = (doc.chunkPrimaryText ?? doc.body).trim();
   const title = doc.title.trim();
   const rawText = normalizeChunkText(
@@ -316,7 +342,7 @@ export function buildDocumentChunks(
   const entityChunks =
     doc.type === 'kb_page'
       ? chunkKbMarkdown(doc, parentLabel)
-      : chunkStandardEntity(doc, parentLabel);
+      : chunkStandardEntity(doc, parentLabel, attachments.length > 0);
 
   const attachmentChunks =
     attachments.length > 0 ? chunkAttachments(doc, parentLabel, attachments) : [];

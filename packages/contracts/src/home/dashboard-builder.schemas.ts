@@ -87,6 +87,7 @@ export type BiBuilderQuery = z.infer<typeof biBuilderQuerySchema>;
 /** Принудительная рамка контекста полотна (не снимается пользователем при просмотре). */
 export const dashboardScopeContextSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('company') }),
+  z.object({ kind: z.literal('personal') }),
   z.object({ kind: z.literal('project'), projectId: z.uuid() }),
   z.object({ kind: z.literal('portfolio'), portfolioId: z.uuid().optional() }),
 ]);

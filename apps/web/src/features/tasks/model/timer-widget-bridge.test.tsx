@@ -58,6 +58,7 @@ vi.mock('../../../shared/desktop/desktop-bridge.js', () => ({
   },
 }));
 
+import { resetSessionState } from '../../../shared/session-reset.js';
 import { useTimerWidgetBridge } from './timer-widget-bridge.js';
 
 function timerOf(state: 'running' | 'paused', overrides: Partial<RunningTimer> = {}): RunningTimer {
@@ -137,15 +138,51 @@ describe('useTimerWidgetBridge: пуш состояния в оболочку (#
     });
   });
 
-  it('дедуп: повторный рендер без смены состояния не дёргает IPC', async () => {
+  it('дедуп в useRef: смена dataUpdatedAt без смены состояния не дёргает IPC повторно', async () => {
     const timer = timerOf('running');
     runningTimerHook.mockReturnValue({ data: timer, dataUpdatedAt: 1 });
     const shell = installShell();
     const { rerender } = renderHook(() => useTimerWidgetBridge());
     await waitFor(() => expect(shell.setTimerWidgetState).toHaveBeenCalledTimes(1));
+    runningTimerHook.mockReturnValue({ data: timer, dataUpdatedAt: 5_000 });
     rerender();
     rerender();
     expect(shell.setTimerWidgetState).toHaveBeenCalledTimes(1);
+  });
+
+  it('resetSessionState скрывает плашку (null) и сбрасывает дедуп для следующей сессии', async () => {
+    const timer = timerOf('running');
+    runningTimerHook.mockReturnValue({ data: timer, dataUpdatedAt: 1 });
+    const shell = installShell();
+    const { rerender } = renderHook(() => useTimerWidgetBridge());
+    await waitFor(() => expect(shell.setTimerWidgetState).toHaveBeenCalledTimes(1));
+
+    resetSessionState('user-prev');
+    expect(shell.setTimerWidgetState).toHaveBeenLastCalledWith(null);
+
+    // Новая сессия с тем же таймером (другой dataUpdatedAt) обязана снова запушить состояние.
+    runningTimerHook.mockReturnValue({ data: timer, dataUpdatedAt: 2 });
+    rerender();
+    await waitFor(() => expect(shell.setTimerWidgetState).toHaveBeenCalledTimes(3));
+    expect(shell.setTimerWidgetState.mock.calls.at(-1)?.[0]).toMatchObject({
+      entryId: timer.entryId,
+      state: 'running',
+    });
+  });
+
+  it('при размонтировании скрывает плашку (null) и отписывается от resetSessionState', async () => {
+    runningTimerHook.mockReturnValue({ data: timerOf('running'), dataUpdatedAt: 1 });
+    const shell = installShell();
+    const { unmount } = renderHook(() => useTimerWidgetBridge());
+    await waitFor(() => expect(shell.setTimerWidgetState).toHaveBeenCalledTimes(1));
+
+    unmount();
+    expect(shell.setTimerWidgetState).toHaveBeenCalledTimes(2);
+    expect(shell.setTimerWidgetState).toHaveBeenLastCalledWith(null);
+
+    shell.setTimerWidgetState.mockClear();
+    resetSessionState('user-prev');
+    expect(shell.setTimerWidgetState).not.toHaveBeenCalled();
   });
 
   it('смена темы — новый пуш (оболочка перерисовывает плашку в теме портала)', async () => {

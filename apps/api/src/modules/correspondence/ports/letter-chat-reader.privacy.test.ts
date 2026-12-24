@@ -75,4 +75,15 @@ describe('запрет хранения текста для бесед писе�
       }),
     );
   });
+
+  it('publicProjectIdOf возвращает null для незарегистрированного письма проекта (W2-05)', async () => {
+    const findDetailById = vi.fn().mockResolvedValueOnce({
+      projectId: 'proj-1',
+      confidential: false,
+      deletedAt: null,
+      registeredAt: null,
+    });
+    const provider = new LetterChatReaderProvider({ findDetailById } as never);
+    await expect(provider.publicProjectIdOf('letter-unreg')).resolves.toBeNull();
+  });
 });

@@ -44,6 +44,10 @@ export interface CfFilterSqlContext {
   ancestorKindIds?: ReadonlySet<string>;
   /** Скрытые секретные проекты актёра для маскировки ссылочных `cf.*` типа `project` (#1749, I8). */
   hiddenProjectIds?: readonly string[];
+  /** Проверенные видимые актёру UUID ссылочных `cf.*` (`task`/`letter`/`node`/`registry_row`). */
+  visibleRefIdsByType?: Readonly<
+    Partial<Record<'task' | 'letter' | 'node' | 'registry_row', ReadonlySet<string>>>
+  >;
 }
 
 /** Определяет, относится ли ключ к `cf.*`, `ind.*` или `ancestor.*`, и строит SQL-условие. */
@@ -89,6 +93,7 @@ export function dynamicFieldRuleSql(
     resolvedActors,
     now,
     ctx.hiddenProjectIds ?? [],
+    ctx.visibleRefIdsByType,
   );
 }
 
@@ -103,6 +108,7 @@ function customFieldRuleSql(
   resolvedActors: ResolvedActorResult,
   now: Date,
   hiddenProjectIds: readonly string[],
+  visibleRefIdsByType?: CfFilterSqlContext['visibleRefIdsByType'],
 ): Prisma.Sql {
   const isMulti = isMultipleCustomField(def);
   const rawFilled = cfFilledSql(cfCol, def.id);
@@ -165,9 +171,21 @@ function customFieldRuleSql(
     return rule.op === 'contains' ? hit : Prisma.sql`(NOT ${filled} OR NOT ${hit})`;
   }
 
-  /** Отсекает скрытые секретные проекты из списка искомых ID (без оракула, I8). */
+  const visibleRefSet =
+    def.type === 'task' ||
+    def.type === 'letter' ||
+    def.type === 'node' ||
+    def.type === 'registry_row'
+      ? visibleRefIdsByType?.[def.type]
+      : undefined;
+
+  /** Отсекает скрытые секретные проекты и невидимые ссылочные UUID из списка искомых ID (I8). */
   const filterVisibleIds = (ids: readonly string[]): string[] =>
-    hiddenSet ? ids.filter((id) => !hiddenSet.has(id)) : [...ids];
+    ids.filter((id) => {
+      if (hiddenSet?.has(id)) return false;
+      if (visibleRefSet && !visibleRefSet.has(id)) return false;
+      return true;
+    });
 
   /** Собирает условие совпадения скалярного JSONB-поля со списком `ids` без взрыва числа OR-веток (perf). */
   const scalarIdsHitSql = (ids: readonly string[]): Prisma.Sql =>
@@ -231,7 +249,7 @@ function customFieldRuleSql(
       return rule.op === 'eq' ? eq : Prisma.sql`(NOT (${filled} AND ${eq}))`;
     }
     if (!isNumeric && !isMoneyField && typeof rule.value === 'string') {
-      if (hiddenSet?.has(rule.value)) {
+      if (hiddenSet?.has(rule.value) || (visibleRefSet && !visibleRefSet.has(rule.value))) {
         return rule.op === 'eq' ? SQL_FALSE : SQL_TRUE;
       }
       if (isMulti) {

@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Permission, ui } from '@nodus/contracts';
-import { Trash2 } from 'lucide-react';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -13,19 +12,22 @@ import { sortRows } from '../../../shared/views/sort-rows.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import { useRowSelection } from '../../../shared/views/use-row-selection.js';
 import { useTableColumnLayout } from '../../../shared/views/use-table-column-layout.js';
+import { useTableScrollAndSticky } from '../../../shared/views/table-sticky.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
 import { EdgeHints } from '../../../shared/ui/board/board-scroller.js';
-import { useBoardEdgeScroll } from '../../../shared/ui/board/use-board-edge-scroll.js';
 import { useTasksPages, usePrefetchTask } from '../api/tasks-api.js';
 import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { useTaskListFields } from '../lib/task-fields.js';
 import { buildTaskRows, filterVisibleRows, type TaskRow } from '../../../shared/tasks/task-tree.js';
-import { graphWidth, TaskListTree } from '../../../shared/tasks/task-list-graph.js';
-import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
-import { TaskListRow } from '../../../shared/tasks/task-list-row.js';
+import { graphWidth } from '../../../shared/tasks/task-list-graph.js';
+import {
+  buildTaskRowMenu,
+  TaskListRow,
+  TaskTreeRowsHost,
+} from '../../../shared/tasks/task-list-row.js';
 import { TaskBulkIsland } from './task-bulk-island.js';
 import { TaskDeleteDialog } from './task-delete-dialog.js';
 import { MobileTaskCardList } from './mobile-task-card-list.js';
@@ -102,10 +104,7 @@ export function TaskList({
     key: 1,
   }));
   const taskListFields = useTaskListFields();
-  const { visibleFields, sort, setWidth, cycleSort, commitOrder, widthSet } = useViewFields(
-    'tasks.list',
-    taskListFields,
-  );
+  const view = useViewFields('tasks.list', taskListFields);
   const containerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -120,8 +119,8 @@ export function TaskList({
   // активная серверная сортировка держит порядок страниц — клиент не
   // пересортировывает (дерево строится из серверного порядка сиблингов).
   const sorted = useMemo(
-    () => (serverSort ? filtered : sortRows(filtered, sort, taskListFields, (t) => t.id)),
-    [filtered, sort, taskListFields, serverSort],
+    () => (serverSort ? filtered : sortRows(filtered, view.sort, taskListFields, (t) => t.id)),
+    [filtered, view.sort, taskListFields, serverSort],
   );
   const rows = useMemo(() => buildTaskRows(sorted), [sorted]);
   const visible = useMemo(() => filterVisibleRows(rows, collapsed), [rows, collapsed]);
@@ -143,15 +142,16 @@ export function TaskList({
     () => visible.reduce((max, row) => Math.max(max, row.depth), 0),
     [visible],
   );
-  // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
+  // Единая раскладка, ручной ресайз (в т.ч. Shift+drag) и Excel-автоподбор (#937, #1490, #1836).
   const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
     containerRef,
-    fields: visibleFields,
-    widthSet,
-    setWidth,
+    fields: view.visibleFields,
+    widthSet: view.widthSet,
+    setWidth: view.setWidth,
+    setWidths: view.setWidths,
     fixedTracksPx: LEADING_COL_W + graphWidth(maxDepth),
     fixedTracksCount: 2,
-    hasRows: visible.length > 0,
+    hasRows: !isLoading && !isMobile && visible.length > 0,
     viewKey: 'tasks.list',
   });
 
@@ -183,9 +183,15 @@ export function TaskList({
     }
   }, []);
 
-  // Подвод курсора к краю листает широкий журнал (механика канбана).
+  // Подвод курсора к краю, Shift+колесо и закреплённые колонки (#1836).
   const [hovered, setHovered] = useState(false);
-  const edge = useBoardEdgeScroll(containerRef, { pan: false, mounted: !isLoading });
+  const treeWidth = graphWidth(maxDepth);
+  const { edge, stickyLayout } = useTableScrollAndSticky({
+    containerRef,
+    fields: layoutFields,
+    mounted: !isLoading && !isMobile,
+    extraLeadingWidthPx: treeWidth,
+  });
 
   const openTask = useCallback(
     (row: TaskRow, rowEl: HTMLElement) => {
@@ -194,27 +200,14 @@ export function TaskList({
     [openCard],
   );
 
-  /** Меню строки («шашка», модель Битрикса24) — ПОЛНЫЙ набор команд сущности
-   *  (вердикт владельца 25.10.2026): открытие карточки и deep-link в стек
-   *  (shared/views/card-row-menu) + «Удалить задачу», если сервер это
-   *  разрешит (постановщик или task.manage_any). */
   const taskRowMenu = useCallback(
-    (row: TaskRow): RowMenuItem[] => {
-      const base = makeCardRowMenuItems({ kind: 'task', id: row.task.id }, (ref) => openCard(ref));
-      const canDelete = canManageAny || (meId !== undefined && row.task.creator.id === meId);
-      if (!canDelete) return base;
-      return [
-        ...base,
-        {
-          id: 'delete',
-          icon: <Trash2 className="size-3.5" />,
-          label: ui.tasks.deleteTask,
-          danger: true,
-          separatorBefore: true,
-          onSelect: () => setDeleteTarget(row.task.id),
-        },
-      ];
-    },
+    (row: TaskRow): RowMenuItem[] =>
+      buildTaskRowMenu({
+        row,
+        canDelete: canManageAny || (meId !== undefined && row.task.creator.id === meId),
+        onOpenCard: (ref) => openCard(ref),
+        onDelete: setDeleteTarget,
+      }),
     [canManageAny, meId, openCard],
   );
 
@@ -267,71 +260,86 @@ export function TaskList({
         className="h-full overflow-auto"
         {...edge.handlers}
       >
-        <DataTableHeader
-          fields={layoutFields}
-          sort={serverSort ?? sort}
-          headerChecked={headerChecked}
-          hasActions={false}
-          style={{ gridTemplateColumns }}
-          afterLeading={<span />}
-          onToggleAll={toggleAll}
-          onResizeStart={onResizeStart}
-          onResize={onResize}
-          onResizeEnd={onResizeEnd}
-          onAutoFit={onAutoFit}
-          onCycleSort={
-            onServerSortCycle
-              ? (fieldId) => {
-                  // #435: колонку, которую сортирует сервер, кликает серверный
-                  // цикл; остальные (приоритет, комментарии…) — клиентский.
-                  if (isServerSortable?.(fieldId)) onServerSortCycle(fieldId);
-                  else cycleSort(fieldId);
-                }
-              : cycleSort
-          }
-          isSortable={
-            isServerSortable
-              ? (field) => isServerSortable(field.id) || field.sortValue !== undefined
-              : undefined
-          }
-          onReorder={commitOrder}
-        />
-        {items.length === 0 && (onCreate || mode === 'my_actions') ? (
-          <div className="flex justify-center px-6 pt-16">
-            <TasksEmpty mode={mode} onCreate={onCreate} onShowAllMine={onShowAllMine} />
-          </div>
-        ) : null}
-        <div className="relative">
-          {visible.map((row) => (
-            <TaskListRow
-              key={row.task.id}
-              row={row}
-              isSelected={selected.has(row.task.id)}
-              branchCollapsed={collapsed.has(row.task.id)}
-              fields={layoutFields}
-              gridTemplateColumns={gridTemplateColumns}
-              onOpen={openTask}
-              onHover={prefetch}
-              onToggleSelected={toggle}
-              onToggleBranch={toggleBranch}
-              rowMenu={taskRowMenu}
-            />
-          ))}
-          <TaskListTree
-            rows={visible}
-            width={graphWidth(visible.reduce((max, row) => Math.max(max, row.depth), 0))}
-            reveal={reveal}
+        {/* Единый внутренний «лист» (`w-max min-w-full`): ResizeObserver следит за его
+            шириной при ресайзе колонок, а строки/шапка не обрываются при скролле (#1836). */}
+        <div data-table-sheet="" role="presentation" className="w-max min-w-full">
+          <DataTableHeader
+            inSheet
+            fields={layoutFields}
+            sort={serverSort ?? view.sort}
+            headerChecked={headerChecked}
+            hasActions={false}
+            stickyLayout={stickyLayout}
+            hasManualWidths={view.hasManualWidths}
+            onTogglePin={view.togglePin}
+            onResetWidths={view.resetWidths}
+            onHideColumn={(fieldId) => view.toggleField(fieldId, false)}
+            style={{ gridTemplateColumns }}
+            afterLeading={<span />}
+            onToggleAll={toggleAll}
+            onResizeStart={onResizeStart}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
+            onAutoFit={onAutoFit}
+            onCycleSort={
+              onServerSortCycle
+                ? (fieldId) => {
+                    if (isServerSortable?.(fieldId)) onServerSortCycle(fieldId);
+                    else view.cycleSort(fieldId);
+                  }
+                : view.cycleSort
+            }
+            isSortable={
+              isServerSortable
+                ? (field) => isServerSortable(field.id) || field.sortValue !== undefined
+                : undefined
+            }
+            onReorder={view.commitOrder}
           />
+          {items.length === 0 && (onCreate || mode === 'my_actions') ? (
+            <div className="flex justify-center px-6 pt-16">
+              <TasksEmpty mode={mode} onCreate={onCreate} onShowAllMine={onShowAllMine} />
+            </div>
+          ) : null}
+          <TaskTreeRowsHost
+            rows={visible}
+            treeWidth={treeWidth}
+            reveal={reveal}
+            stickyActive={stickyLayout.active}
+          >
+            {visible.map((row) => (
+              <TaskListRow
+                key={row.task.id}
+                row={row}
+                isSelected={selected.has(row.task.id)}
+                branchCollapsed={collapsed.has(row.task.id)}
+                fields={layoutFields}
+                gridTemplateColumns={gridTemplateColumns}
+                stickyLayout={stickyLayout}
+                onOpen={openTask}
+                onHover={prefetch}
+                onToggleSelected={toggle}
+                onToggleBranch={toggleBranch}
+                rowMenu={taskRowMenu}
+              />
+            ))}
+          </TaskTreeRowsHost>
+          {hasNextPage ? (
+            <div ref={sentinelRef} className="flex justify-center py-3">
+              <Skeleton className="h-8 w-48" />
+            </div>
+          ) : null}
+          {/* Запас под островок: последняя строка не прячется под ним. */}
+          {selected.size > 0 ? <div aria-hidden className="h-24" /> : null}
         </div>
-        {hasNextPage ? (
-          <div ref={sentinelRef} className="flex justify-center py-3">
-            <Skeleton className="h-8 w-48" />
-          </div>
-        ) : null}
-        {/* Запас под островок: последняя строка не прячется под ним. */}
-        {selected.size > 0 ? <div aria-hidden className="h-24" /> : null}
       </div>
-      <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
+      <EdgeHints
+        room={edge.room}
+        hot={edge.hot}
+        show={hovered}
+        insetLeft={stickyLayout.pinnedWidthPx}
+        onScrollSide={edge.scrollPage}
+      />
       <TaskBulkIsland
         selectedIds={selectedIds}
         selectedTasks={visible.filter((row) => selected.has(row.task.id)).map((row) => row.task)}

@@ -288,7 +288,7 @@ const reportsIndexRoute = createRoute({
   getParentRoute: () => reportsRoute,
   path: '/',
   beforeLoad: ({ search }) => {
-    throw redirect({ to: '/reports/shared', search, replace: true });
+    throw redirect({ to: '/reports/my', search, replace: true });
   },
 });
 /** Создаёт вложенный маршрут раздела «Отчёты» с сохранением литерального типа пути (#1466). */

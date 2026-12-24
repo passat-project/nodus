@@ -97,6 +97,26 @@ export function WidgetInspectorKindSections({
         />
         <div className="space-y-1.5">
           <label className="text-xs font-medium text-muted-foreground">
+            {ui.home.dashboard.inspector.fieldPeriod}
+          </label>
+          <Select
+            value={widget.period}
+            onValueChange={(v) => onChange({ ...widget, period: v as WidgetPeriod })}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              {widgetPeriodSchema.options.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {ui.home.dashboard.periods[p]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-muted-foreground">
             {ui.home.dashboard.inspector.fieldLimit}
           </label>
           <Input

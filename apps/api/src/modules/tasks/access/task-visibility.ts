@@ -296,12 +296,19 @@ export class ViewerResolver {
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
-  async resolve(user: { id: AuthUser['id']; permissions: readonly string[] }): Promise<Viewer> {
+  async resolve(
+    user: { id: AuthUser['id']; permissions: readonly string[] },
+    opts?: { freshProjects?: boolean },
+  ): Promise<Viewer> {
     const excludeConfidential = AiPrivacyContext.shouldExcludeConfidential();
+    const projectScopePromise =
+      opts?.freshProjects && typeof this.projects.freshViewScopeFor === 'function'
+        ? this.projects.freshViewScopeFor(user)
+        : this.projects.viewScopeFor(user);
     const [subordinateIds, scope, deciderTaskIds, pressTaskIds, typeVis, secretProjectIds] =
       await Promise.all([
         this.org.subordinateIds(user.id),
-        this.projects.viewScopeFor(user),
+        projectScopePromise,
         this.deciders.taskIdsFor(user.id),
         this.press.waitingRecordIds('task', user.id),
         this.catalog?.taskVisibilityScope

@@ -140,4 +140,54 @@ describe('DashboardPeriodPicker (#1616)', () => {
     fireEvent.change(toInput, { target: { value: '2026-12-20' } });
     expect(onCustomRangeChange).toHaveBeenCalledWith({ from: '2026-12-20', to: '2026-12-20' });
   });
+
+  it('поддерживает быстрые пресеты Сегодня / Вчера / Эта неделя / Прошлая неделя и листает дни и недели стрелками ←/→ (#1843)', () => {
+    const onPeriodChange = vi.fn();
+    const onCustomRangeChange = vi.fn();
+
+    const { rerender } = render(
+      <DashboardPeriodPicker
+        globalPeriod="custom"
+        customRange={{ from: '2026-12-24', to: '2026-12-24' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+
+    // Один день отображается короткой датой и листается на ±1 день.
+    expect(screen.getByText('24.12.2026')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(ui.reports.filters.prevPeriodAria));
+    expect(onCustomRangeChange).toHaveBeenLastCalledWith({
+      from: '2026-12-23',
+      to: '2026-12-23',
+    });
+    fireEvent.click(screen.getByLabelText(ui.reports.filters.nextPeriodAria));
+    expect(onCustomRangeChange).toHaveBeenLastCalledWith({
+      from: '2026-12-25',
+      to: '2026-12-25',
+    });
+
+    // Полная неделя (пн–вс) листается на ±7 дней.
+    rerender(
+      <DashboardPeriodPicker
+        globalPeriod="custom"
+        customRange={{ from: '2026-12-21', to: '2026-12-27' }}
+        onPeriodChange={onPeriodChange}
+        onCustomRangeChange={onCustomRangeChange}
+      />,
+    );
+    expect(screen.getByText('21.12 – 27.12.2026')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(ui.reports.filters.prevPeriodAria));
+    expect(onCustomRangeChange).toHaveBeenLastCalledWith({
+      from: '2026-12-14',
+      to: '2026-12-20',
+    });
+
+    // Пресеты доступны в поповере.
+    fireEvent.click(screen.getByLabelText(ui.home.dashboard.inspector.fieldPeriod));
+    expect(screen.getByText(ui.home.dashboard.periods.today)).toBeTruthy();
+    expect(screen.getByText(ui.home.dashboard.periods.this_week)).toBeTruthy();
+    fireEvent.click(screen.getByText(ui.home.dashboard.periods.today));
+    expect(onPeriodChange).toHaveBeenCalledWith('today');
+  });
 });

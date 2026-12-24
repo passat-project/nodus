@@ -13,7 +13,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
-import { filterSecretProjectAudience } from '../tasks/task-project-move.guard.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 
 /**
  * Мост `file.version_created → task.attachment_updated` (#495, Р6):
@@ -41,16 +41,7 @@ export class FileVersionTaskHandler implements DomainEventHandler<FileVersionCre
     await this.txRunner.run(async (tx) => {
       for (const link of links) {
         const rawAudience = audienceIds(link.task);
-        const activeDirectIds = link.task.systemState !== 'closed' ? rawAudience : [];
-        const audience = this.projects
-          ? await filterSecretProjectAudience(
-              this.projects,
-              link.task.projectId,
-              rawAudience,
-              tx,
-              activeDirectIds,
-            )
-          : rawAudience;
+        const audience = await filterActiveTaskAudience(this.projects, link.task, rawAudience, tx);
         const payload: TaskAttachmentUpdatedPayload = {
           taskId: link.task.id,
           number: link.task.number,

@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefCallback,
-  type RefObject,
-} from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { flushSync } from 'react-dom';
 
@@ -17,11 +8,12 @@ import {
   EMPTY_RANGE,
   type FeedWindowRange,
   indexBlockMessages,
-  pruneToKeys,
   remapRange,
+  resolvePinBottomState,
   sameKeys,
   sameRange,
   spacerPair,
+  tailMessageIdOf,
   tailRange,
 } from './feed-window-core.js';
 import {
@@ -46,14 +38,19 @@ import {
 } from './feed-window-heights.js';
 import { createFeedNavigation, type PendingReveal } from './feed-window-navigation.js';
 import { isFeedPinSuppressed, isScrollAnimating } from './scroll-owner.js';
-import { useFeedResizeObserver, useFeedScrollObserver } from './use-feed-window-observer.js';
+import {
+  useFeedAppendEndObserver,
+  useFeedBlockRefs,
+  useFeedResizeObserver,
+  useFeedScrollObserver,
+} from './use-feed-window-observer.js';
 import type { FeedBlock, FeedList, FeedWindowApi } from './feed-window-types.js';
 
 export type { FeedBlock, FeedSeriesMeta, FeedWindowApi } from './feed-window-types.js';
 
-/** Порог «прижат к самому низу» для атомарного удержания низа при росте
- *  нижних пузырей (реакции, правка) — совпадает с порогом примитива 8 px. */
-const PIN_BOTTOM_EPSILON_PX = 8;
+/** Порог «прижат к самому низу» для удержания низа при росте нижних пузырей
+ *  (реакции, правка) — согласован с `NEAR_BOTTOM_PX` (32 px, #1844). */
+const PIN_BOTTOM_EPSILON_PX = 32;
 
 /**
  * Окно ленты (#1134, #1133): в DOM живут только блоки у экрана с запасом,
@@ -202,7 +199,6 @@ export function useFeedWindow({
   if (!stale) latest.current = { blocks, keys, keyIndex, blockOfMessage, range };
 
   const blockEls = useRef(new Map<string, HTMLElement>());
-  const refCallbacks = useRef(new Map<string, RefCallback<HTMLDivElement>>());
   const topSpacerRef = useRef<HTMLDivElement | null>(null);
   const bottomSpacerRef = useRef<HTMLDivElement | null>(null);
   /** Таблица прошлой геометрии — «до изменения»: сдвиг считается против неё. */
@@ -210,6 +206,9 @@ export function useFeedWindow({
   const pendingReveal = useRef<PendingReveal | null>(null);
   /** Последний коммит, прошедший `sync()`: пропускаем холостые ререндеры. */
   const syncedRef = useRef<{ blocks: readonly FeedBlock[]; range: FeedWindowRange } | null>(null);
+  /** Последний ключ хвостового блока: рост высоты того же блока (реакции/правка)
+   *  подталкивает ленту к низу даже в неактивном режиме (#1844). */
+  const lastTailMessageIdRef = useRef<string | null>(null);
 
   const overscan = useCallback((): number => {
     const viewport = viewportRef.current;
@@ -232,7 +231,7 @@ export function useFeedWindow({
   const stripHold = useFeedStripHold(viewportRef, holdStrip);
 
   /** Читатель у низа (экран в половине запаса от конца списка — для переноса
-   *  окна; в пределах 8 px от дна — для удержания низа при росте пузырей). */
+   *  окна; в пределах 32 px от дна — для удержания низа при росте пузырей). */
   const trackFollow = useCallback((): void => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -299,21 +298,33 @@ export function useFeedWindow({
       applySpacer(topSpacerRef.current, top, gap);
       applySpacer(bottomSpacerRef.current, bottom, gap);
 
+      const tailMessageId = tailMessageIdOf(curBlocks);
+      const sameTailMessage =
+        lastTailMessageIdRef.current !== null && lastTailMessageIdRef.current === tailMessageId;
+      lastTailMessageIdRef.current = tailMessageId;
+
+      let preservePin = false;
       if (!skipShift) {
-        const ready =
-          heldShift === null &&
-          pinBottomRef.current &&
-          wasPinnedAtBottom &&
-          canAutoFollow.current();
-        const pin = ready && !isFeedPinSuppressed(viewport) && !isScrollAnimating(viewport);
-        // `stripHoldShift` меряет дельту в живых координатах вьюпорта (уже после
-        // браузерного усечения scrollTop) — передавать `previous.scrollTop` нельзя,
-        // иначе при shift < 0 у низа ленты ложно сработает `clampedByBrowser`.
+        const state = resolvePinBottomState({
+          heldShift,
+          pinBottomEnabled: pinBottomRef.current,
+          wasPinnedAtBottom,
+          canAutoFollow: canAutoFollow.current(),
+          sameTailMessage,
+          tailMounted: curRange.end === curBlocks.length,
+          suppressed: isFeedPinSuppressed(viewport) || isScrollAnimating(viewport),
+        });
+        preservePin = state.preservePin;
         const previousScrollTop = heldShift !== null ? null : (previous?.scrollTop ?? null);
-        applyScrollShift(viewport, shift, pin, previousScrollTop);
+        applyScrollShift(viewport, shift, state.pin, previousScrollTop);
+      } else if (wasPinnedAtBottom && pinBottomRef.current && isFeedPinSuppressed(viewport)) {
+        // ResizeObserver во время 320 мс анимации подъёма вызывает sync(true):
+        // сохраняем pinnedAtBottom, чтобы по окончании анимации сработал дожим (#1844).
+        preservePin = true;
       }
 
       trackFollow();
+      if (preservePin) pinnedAtBottom.current = true;
       const anchor = capture(offsets, header);
       snapshot.current = { offsets, header, anchor, scrollTop: viewport.scrollTop };
     },
@@ -365,24 +376,7 @@ export function useFeedWindow({
     return { reveal, revealTail, restore, mountAround, isTailMounted, scrollTarget, afterScroll };
   }, [afterScroll, navigation]);
 
-  const blockRef = useCallback((key: string): RefCallback<HTMLDivElement> => {
-    let callback = refCallbacks.current.get(key);
-    if (!callback) {
-      callback = (element) => {
-        if (element) blockEls.current.set(key, element);
-        else blockEls.current.delete(key);
-      };
-      refCallbacks.current.set(key, callback);
-    }
-    return callback;
-  }, []);
-
-  // Карта ref-колбэков живёт по списку — как память высот: ключи блоков
-  // меняются при сдвиге частей догрузкой (канал-монолог, «Избранное»), и без
-  // чистки карта копила бы запись на каждый уникальный ключ за жизнь хоста.
-  useEffect(() => {
-    pruneToKeys(refCallbacks.current, keyIndex);
-  }, [keyIndex]);
+  const blockRef = useFeedBlockRefs(blockEls, keyIndex);
 
   // После коммита, до отрисовки: считаем геометрию только если изменились
   // блоки, окно или ждёт отложенное восстановление/показ (`pendingReveal`) —
@@ -419,6 +413,15 @@ export function useFeedWindow({
     if (!owned) moveWindow();
   }, [moveWindow, sync, viewportRef]);
   useFeedResizeObserver({ keys, range, blockEls, onResize });
+  useFeedAppendEndObserver(viewportRef, (completed) => {
+    if (completed) {
+      if (pinnedAtBottom.current && pinBottomRef.current) sync(false);
+    } else {
+      // Прерывание жестом читателя (wheel/pointerdown/клавиша/прыжок): переснимаем позицию
+      // без телепорта в дно (контракт scroll-owner.ts, #1844).
+      settle();
+    }
+  });
 
   // Прокрутка: якорь — под живым краем экрана; окно переставляется раз в кадр
   // (вне плавных перелётов `isScrollAnimating`).

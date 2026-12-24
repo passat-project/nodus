@@ -4,12 +4,13 @@ import { ui } from '@nodus/contracts';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { ApiError } from '../../../shared/api-client.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { deriveSearchCommandFlags } from '../model/search-command-flags.js';
 import { useSearchCommandResults, useSearchCycle } from '../model/use-search-command-results.js';
+import { useOpenFileSource } from '../lib/open-file-source.js';
 import { useOpenSearchHit } from '../lib/open-result.js';
 import { searchQueryReady } from '../lib/search-state.js';
 import { handleSearchInputKey } from '../lib/search-input-keys.js';
@@ -18,7 +19,6 @@ import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-sear
 import { useRecentSearches } from '../model/use-recent-searches.js';
 import { SearchFilterBar } from './search-filter-bar.js';
 import { SearchHeader } from './search-header.js';
-import { isConfidentTopHit } from './search-hit-badges.js';
 import { SearchResultsList } from './search-results-list.js';
 import {
   SEARCH_DIALOG_BASE_CLASS,
@@ -43,8 +43,14 @@ export function SearchCommand({
 }: { mobileLayer?: { visible: boolean; close: () => void } } = {}) {
   const isMobile = useIsMobile();
   const store = useSearchStore();
-  const { open: storeOpen, close: closeStore, query, types, projectId, period, sort } = store;
   const {
+    open: storeOpen,
+    close: closeStore,
+    query,
+    types,
+    projectId,
+    period,
+    sort,
     semanticAvailable: cachedSemanticAvailable,
     setSemanticAvailable,
     setQuery,
@@ -54,6 +60,7 @@ export function SearchCommand({
   const open = mobileLayer?.visible ?? storeOpen;
   const closeSearch = mobileLayer?.close ?? closeStore;
   const openHit = useOpenSearchHit(!mobileLayer);
+  const openFileSource = useOpenFileSource(!mobileLayer);
   const userId = useAuthStore((state) => state.user?.id);
   const userModules = useAuthStore((state) => state.user?.modules);
   const hasProjects = projectsAvailable('search', userModules);
@@ -106,7 +113,7 @@ export function SearchCommand({
     userId,
     searchCycle,
   });
-  const { data, isFetching, isPlaceholderData, isError, error } = result;
+  const { data, isFetching, isPlaceholderData, isError } = result;
 
   // Кешируем доступность умного поиска на время сессии: при очистке поля или сетевой ошибке
   // кнопка «Умный поиск» не мигает (#1264).
@@ -116,45 +123,34 @@ export function SearchCommand({
     }
   }, [canSearch, isError, isPlaceholderData, meta.semanticAvailable, setSemanticAvailable]);
 
-  const semanticAvailable =
-    canSearch && !isError && meta.semanticAvailable !== undefined
-      ? meta.semanticAvailable
-      : cachedSemanticAvailable;
-  const canRunSmart = semanticAvailable && trimmedQuery.length >= 2;
-  const showScore = isSmartForCurrent && meta.mode === 'semantic';
-  const timeout = error instanceof ApiError && error.code === 'SEARCH_TIMEOUT';
-  const showTopHit =
-    canSearch && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
-  const hasActiveFilters =
-    types.length > 0 ||
-    (hasProjects && projectId !== null) ||
-    period !== 'any' ||
-    sort !== 'relevance';
-
-  // Спиннер и скелетон умного поиска включаются как при первом переходе из instant, так и при
-  // смене фильтра внутри semantic (когда данные удерживаются через placeholderData), но только > 300 мс.
-  const smartLoading =
-    canSearch &&
-    isSmartForCurrent &&
-    isFetching &&
-    (meta.mode !== 'semantic' || Boolean(isPlaceholderData));
+  const {
+    semanticAvailable,
+    canRunSmart,
+    showScore,
+    timeout,
+    showTopHit,
+    hasActiveFilters,
+    smartLoading,
+    suggestSmart,
+    isFreshResult,
+  } = deriveSearchCommandFlags(
+    { canSearch, trimmedQuery, effectiveQuery, isSmartForCurrent, hasProjects },
+    { semanticAvailable: cachedSemanticAvailable, sort, projectId, types, period },
+    result,
+    hits,
+    hint,
+    meta,
+  );
   const showInputSpinner = useDelayedFlag(isFetching && !smartLoading, SMART_SKELETON_DELAY_MS);
   const showSmartSpinner = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
   const showDegraded = isSmartForCurrent && meta.degradedToInstant && !showSmartSpinner;
   const smartButtonActive = showScore || smartLoading;
-
-  // Условный placeholderData удерживает прошлый ответ при активном вводе (`data !== undefined`),
-  // поэтому «Ничего не найдено» не пропадает и не мерцает между нажатиями клавиш.
   const showEmptyState =
     canSearch &&
     !isError &&
     !showSmartSpinner &&
     hits.length === 0 &&
     (data !== undefined || !isFetching);
-  // Подсказываем «Нажмите „Умный поиск“», пока активная выдача не semantic: при смене фильтра
-  // внутри уже активного Умного поиска (`meta.mode === 'semantic'`) текст не прыгает на 300 мс (#1264).
-  const suggestSmart =
-    (!isSmartForCurrent || meta.mode !== 'semantic') && semanticAvailable && hint !== 'index_empty';
 
   const hasVisibleHits = !isError && !showSmartSpinner && hits.length > 0;
   const safeIndex = hasVisibleHits ? Math.min(activeIndex, hits.length - 1) : -1;
@@ -212,19 +208,14 @@ export function SearchCommand({
     inputRef.current?.focus();
   }
 
-  /** Очистка поля по кнопке «×» сбрасывает ввод и возвращает фокус в строку поиска. */
-  function handleClearQuery() {
-    handleQueryChange('');
-    inputRef.current?.focus();
-  }
-
-  /** Наведение мышью подсвечивает строку без принудительного `scrollIntoView`. */
-  function handleHoverIndex(index: number) {
+  const handleHoverIndex = (index: number) => {
     keyboardNavRef.current = false;
     setActiveIndex(index);
-  }
-
-  const isFreshResult = !isPlaceholderData && effectiveQuery === trimmedQuery;
+  };
+  const handleClearQuery = () => {
+    handleQueryChange('');
+    inputRef.current?.focus();
+  };
   const correctedQuery =
     canSearch && isFreshResult && !isError && !showSmartSpinner && hits.length > 0
       ? meta.correctedQuery
@@ -237,18 +228,13 @@ export function SearchCommand({
     effectiveQuery === trimmedQuery
       ? effectiveQuery
       : undefined;
-  const setOptionRef = (key: string, el: HTMLDivElement | null) => {
-    if (el) optionRefs.current.set(key, el);
-    else optionRefs.current.delete(key);
+  const setOptionRef = (key: string, el: HTMLDivElement | null) =>
+    el ? optionRefs.current.set(key, el) : optionRefs.current.delete(key);
+  const runPick = <T extends SearchHit>(hit: T, openFn: (h: T) => void) => {
+    if (!isFreshResult) return;
+    recent.push(correctedQuery ?? query);
+    openFn(hit);
   };
-
-  function pick(hit: SearchHit) {
-    if (isFreshResult) {
-      recent.push(correctedQuery ?? query);
-      openHit(hit);
-    }
-  }
-
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) =>
     handleSearchInputKey(e, {
       smart: runSmartSearch,
@@ -258,16 +244,9 @@ export function SearchCommand({
         setActiveIndex((prev) => (prev + hits.length + step) % hits.length);
       },
       pick: () => {
-        if (activeHit && isFreshResult) pick(activeHit);
+        if (activeHit && isFreshResult) runPick(activeHit, openHit);
       },
     });
-
-  const onMobileAutoFocus = isMobile
-    ? (e: Event) => {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-    : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
@@ -277,7 +256,14 @@ export function SearchCommand({
         aria-describedby={undefined}
         data-smart-active={showScore ? 'true' : undefined}
         data-mobile-route-layer={mobileLayer ? '' : undefined}
-        onOpenAutoFocus={onMobileAutoFocus}
+        onOpenAutoFocus={
+          isMobile
+            ? (e) => {
+                e.preventDefault();
+                inputRef.current?.focus();
+              }
+            : undefined
+        }
         className={cn(
           SEARCH_DIALOG_BASE_CLASS,
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
@@ -333,7 +319,8 @@ export function SearchCommand({
             onResetFilters={resetFilters}
             onRetry={() => void result.refetch()}
             onHoverIndex={handleHoverIndex}
-            onSelectHit={pick}
+            onSelectHit={(hit) => runPick(hit, openHit)}
+            onOpenFileSource={(hit) => runPick(hit, openFileSource)}
             onFetchNextPage={() => void result.fetchNextPage()}
           />
 

@@ -34,6 +34,7 @@ import { waitForStreamsClosed } from './mail-parser.helpers.js';
 import type { ParsedMail } from './mail-parser.service.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 import { MailParserService } from './mail-parser.service.js';
+import { createPoisonLetterPlaceholder } from './mail-poison-placeholder.helper.js';
 import {
   MAIL_SPOOL_IDLE_TIMEOUT_MS,
   MAIL_SPOOL_MAX_TIMEOUT_MS,
@@ -122,6 +123,26 @@ export class MailLetterWriter {
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  /** Создаёт письмо-заглушку с флагом `mailParseIssue` для проблемного UID. */
+  writePoisonPlaceholder(
+    uid: bigint,
+    onLastUid: (tx: TransactionClient, uid: bigint) => Promise<void>,
+  ): Promise<void> {
+    return createPoisonLetterPlaceholder(
+      {
+        repo: this.repo,
+        txRunner: this.txRunner,
+        eventBus: this.eventBus,
+        catalog: this.catalog,
+        dictionaries: this.dictionaries,
+        audience: this.audience,
+        systemUserId: MAIL_SYSTEM_USER_ID,
+      },
+      uid,
+      onLastUid,
+    );
   }
 
   private async persist(

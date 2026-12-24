@@ -283,4 +283,36 @@ describe('useKanbanActions (#438)', () => {
       }),
     );
   });
+
+  it('перезапись активного оверлея откатывает dnd предыдущего и выставляет hasActiveOverlay', async () => {
+    const { result } = renderHook(() => useKanbanActions(COLUMNS), { wrapper: makeWrapper() });
+    const first = { onError: vi.fn(), onSettled: vi.fn() };
+    const second = { onError: vi.fn(), onSettled: vi.fn() };
+
+    expect(result.current.hasActiveOverlay).toBe(false);
+
+    // Первый DnD открывает выбор целевой стадии (мультиколонка).
+    act(() => {
+      result.current.handleBoardMove(
+        makeTask({ id: 'task-1' }),
+        { taskId: 'task-1', stageId: 'merged-multi', index: 0 },
+        first,
+      );
+    });
+    expect(result.current.hasActiveOverlay).toBe(true);
+    expect(first.onError).not.toHaveBeenCalled();
+
+    // Второй DnD перезаписывает оверлей — первый обязан откатиться и снять замок.
+    act(() => {
+      result.current.handleBoardMove(
+        makeTask({ id: 'task-2' }),
+        { taskId: 'task-2', stageId: 'merged-multi', index: 1 },
+        second,
+      );
+    });
+    expect(first.onError).toHaveBeenCalledTimes(1);
+    expect(first.onSettled).toHaveBeenCalledTimes(1);
+    expect(second.onError).not.toHaveBeenCalled();
+    expect(result.current.hasActiveOverlay).toBe(true);
+  });
 });

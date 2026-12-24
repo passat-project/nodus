@@ -230,12 +230,41 @@ describe('матрица приглашения участников и набл
     ).toBe(false);
     expect(canInviteLetterParticipants(EMPLOYEE, REG_INCOMING, 'participant')).toBe(false);
 
-    // Черновик исходящего: автор и канцелярия могут, посторонний — нет.
+    // Черновик исходящего: только автор может приглашать, посторонний регистратор — нет.
     expect(
       canInviteLetterParticipants({ id: 'u-author', permissions: [] }, OUT_DRAFT, 'participant'),
     ).toBe(true);
-    expect(canInviteLetterParticipants(REGISTRAR, OUT_DRAFT, 'participant')).toBe(true);
+    expect(canInviteLetterParticipants(REGISTRAR, OUT_DRAFT, 'participant')).toBe(false);
     expect(canInviteLetterParticipants(EMPLOYEE, OUT_DRAFT, 'participant')).toBe(false);
+    // Конфиденциальное письмо: регистратор ЭТОГО письма может, сторонний регистратор без view_confidential — нет.
+    expect(canInviteLetterParticipants(REGISTRAR, CONF_INCOMING, 'participant')).toBe(true);
+    expect(
+      canInviteLetterParticipants(
+        { id: 'u-other-reg', permissions: [Permission.CORRESPONDENCE_REGISTER] },
+        { ...CONF_INCOMING, registrarId: 'u-reg' },
+        'participant',
+      ),
+    ).toBe(false);
+    expect(
+      canInviteLetterParticipants(
+        { id: 'u-reg', permissions: [Permission.CORRESPONDENCE_REGISTER] },
+        { ...CONF_INCOMING, registrarId: 'u-reg' },
+        'participant',
+      ),
+    ).toBe(true);
+    expect(
+      canInviteLetterParticipants(
+        {
+          id: 'u-conf-reg',
+          permissions: [
+            Permission.CORRESPONDENCE_REGISTER,
+            Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+          ],
+        },
+        CONF_INCOMING,
+        'participant',
+      ),
+    ).toBe(true);
     // После выхода из черновика автор уже не приглашает полных участников.
     expect(
       canInviteLetterParticipants(
@@ -252,7 +281,7 @@ describe('матрица приглашения участников и набл
     expect(
       canInviteLetterParticipants({ id: 'u-author', permissions: [] }, OUT_DRAFT, 'observer'),
     ).toBe(true);
-    expect(canInviteLetterParticipants(REGISTRAR, OUT_DRAFT, 'observer')).toBe(true);
+    expect(canInviteLetterParticipants(REGISTRAR, OUT_DRAFT, 'observer')).toBe(false);
     expect(canInviteLetterParticipants(EMPLOYEE, OUT_DRAFT, 'observer')).toBe(false);
     // Незарегистрированное исходящее уже на регистрации (не черновик) — автор не может.
     expect(

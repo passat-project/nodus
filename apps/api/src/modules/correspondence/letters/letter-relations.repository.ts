@@ -21,6 +21,33 @@ export interface LetterRelationLink {
 export class LetterRelationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Транзакционный advisory-лок на граф связей писем: сериализует добавление/замену
+   *  связей с непересекающимися парами писем, исключая write-skew циклы. */
+  async lockRelationGraph(tx: TransactionClient): Promise<void> {
+    await tx.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('nodus:correspondence:relations'))`,
+    );
+  }
+
+  /** Проверка достижимости `targetId` от `from` по родительским связям через
+   *  рекурсивный CTE с `UNION` (дедупликация вершин O(V+E), гарантированная терминация). */
+  async reaches(tx: TransactionClient, from: string, targetId: string): Promise<boolean> {
+    if (from === targetId) return true;
+    const rows = await tx.$queryRaw<{ hit: number }[]>(Prisma.sql`
+      WITH RECURSIVE walk(id) AS (
+        SELECT r.related_letter_id
+        FROM letter_relations r
+        WHERE r.letter_id = ${from}::uuid
+        UNION
+        SELECT r.related_letter_id
+        FROM letter_relations r
+        JOIN walk w ON r.letter_id = w.id
+      )
+      SELECT 1 AS hit FROM walk WHERE id = ${targetId}::uuid LIMIT 1
+    `);
+    return rows.length > 0;
+  }
+
   /** Блокировка обеих строк письма на транзакцию связи: порядок по id —
    *  deadlock-free (встречные связи A→B и B→A сериализуются). */
   async lockLetters(tx: TransactionClient, ids: readonly string[]): Promise<void> {

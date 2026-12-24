@@ -5,6 +5,7 @@ import {
   PROJECT_EVENTS,
   REPORT_EVENTS,
   TASK_EVENTS,
+  WORKFLOW_EVENTS,
   type DomainEvent,
 } from '@nodus/contracts';
 
@@ -44,6 +45,8 @@ describe('StoragePrivacyIndexHandler', () => {
       CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
       CORRESPONDENCE_EVENTS.LETTER_DELETED,
       TASK_EVENTS.UPDATED,
+      TASK_EVENTS.TYPE_CHANGED,
+      WORKFLOW_EVENTS.TYPE_UPDATED,
       PROJECT_EVENTS.UPDATED,
       KB_EVENTS.SPACE_ACCESS_CHANGED,
       KB_EVENTS.SPACE_ARCHIVED,
@@ -121,6 +124,25 @@ describe('StoragePrivacyIndexHandler', () => {
     await handler.handle(makeEvent(TASK_EVENTS.UPDATED, { fields: ['confidential'] }));
     await handler.handle(makeEvent(TASK_EVENTS.UPDATED, { fields: ['projectId'] }));
     expect(maintenanceQueue.enqueueReindexAll).toHaveBeenCalledTimes(2);
+  });
+
+  it('TASK_EVENTS.TYPE_CHANGED и WORKFLOW_EVENTS.TYPE_UPDATED (видимость) ставят полную переиндексацию (W3-25)', async () => {
+    const { handler, maintenanceQueue } = buildHandler(true);
+    await handler.handle(makeEvent(TASK_EVENTS.TYPE_CHANGED, { taskId: 't-1' }));
+    expect(maintenanceQueue.enqueueReindexAll).toHaveBeenCalledTimes(1);
+
+    // Незначимое поле типа процесса игнорируется.
+    await handler.handle(makeEvent(WORKFLOW_EVENTS.TYPE_UPDATED, { fields: ['name'] }));
+    expect(maintenanceQueue.enqueueReindexAll).toHaveBeenCalledTimes(1);
+
+    await handler.handle(makeEvent(WORKFLOW_EVENTS.TYPE_UPDATED, { fields: ['config.access'] }));
+    await handler.handle(
+      makeEvent(WORKFLOW_EVENTS.TYPE_UPDATED, { fields: ['config.taskVisibility'] }),
+    );
+    await handler.handle(
+      makeEvent(WORKFLOW_EVENTS.TYPE_UPDATED, { changes: [{ field: 'taskVisibility' }] }),
+    );
+    expect(maintenanceQueue.enqueueReindexAll).toHaveBeenCalledTimes(4);
   });
 
   it('PROJECT_EVENTS.UPDATED реагирует только на смену visibility (формат fields и прямого поля)', async () => {

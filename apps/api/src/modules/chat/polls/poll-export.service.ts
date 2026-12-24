@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import writeExcelFile, { type Sheet } from 'write-excel-file/node';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -9,8 +9,14 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { safeFileName } from '../../../core/http/safe-file-name.js';
 import { companyTimeZone } from '../../../core/time/company-time.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from '../messages/task-conversation-access.helper.js';
 import { buildPollView } from './poll-dto.js';
 import { autoFilterFeature, columnLetter } from './poll-export-format.js';
 import { S, groupVoters, nonVotersData, summaryData, votesData } from './poll-export-sheets.js';
@@ -30,15 +36,20 @@ export class PollExportService {
     private readonly messages: MessagesRepository,
     private readonly conversations: ConversationsRepository,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
+    // #1714: синхронная проверка видимости задачи для бесед `type === 'task'`.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   async build(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<{ buffer: Buffer; fileName: string }> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
     const membership = await this.conversations.findMembership(conversationId, userId);
     if (!membership) throw DomainException.notFound('Conversation not found');
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
     const message = await this.messages.findByIdInConversation(conversationId, messageId);
     if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
     const snapshot = await this.polls.snapshotForMessage(messageId);

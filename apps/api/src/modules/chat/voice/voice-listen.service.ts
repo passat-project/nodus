@@ -1,11 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS, type VoiceListenedResult } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import {
+  assertTaskConversationAccess,
+  normalizeTaskChatActor,
+  type TaskChatActor,
+} from '../messages/task-conversation-access.helper.js';
 import { VoiceListenRepository } from './voice-listen.repository.js';
 
 /**
@@ -22,18 +28,24 @@ export class VoiceListenService {
     private readonly listens: VoiceListenRepository,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   /** Пометить голосовое сообщение беседы прослушанным текущим пользователем. */
   async markListened(
-    userId: string,
+    actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<VoiceListenedResult> {
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
     const member = await this.conversations.findMembership(conversationId, userId);
     if (!member) {
       throw DomainException.notFound('Conversation not found');
     }
+    // Строго ДО транзакции: синхронная проверка видимости задачи (#1714).
+    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
 
     const message = await this.messages.findByIdInConversation(conversationId, messageId);
     if (!message || message.deletedAt !== null || message.obliterated) {

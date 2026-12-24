@@ -41,9 +41,12 @@ const longPage = (...ids: string[]): Paginated<TaskListItem> => ({
 const PERSONAL = tasksKeys.kanban('personal');
 const PROJECT = tasksKeys.kanban('project:p1');
 
+/** Создаёт изолированный QueryClient без автоповторов для юнит-тестов инвалидации. */
+const makeClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 /** Две открытые доски: «Мой план» (колонки m1..m4) и проектная (s1..s4). */
 function boardsInCache(): QueryClient {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = makeClient();
   client.setQueryData(kanbanColumnKey(PERSONAL, 'm1'), page('t1', 't2'));
   client.setQueryData(kanbanColumnKey(PERSONAL, 'm2'), page('t3'));
   client.setQueryData(kanbanColumnKey(PERSONAL, 'm3'), longPage('t5'));
@@ -197,6 +200,12 @@ describe('pushTaskKeys (#311, #317)', () => {
       { taskId: 't1', stageId: 'm1' },
     );
     expect(has(keys, lettersKeys.assignmentsAll())).toBe(false);
+  });
+
+  it('task.timer_stopped с { hidden: true } без taskId принудительно инвалидирует tasksKeys.timer()', () => {
+    const { batcher, keys } = recordingBatcher();
+    pushTaskKeys(batcher, makeClient(), TASK_EVENTS.TIMER_STOPPED, { hidden: true });
+    expect(keys).toContainEqual([[...tasksKeys.timer()], 'feed', { force: true }]);
   });
 });
 

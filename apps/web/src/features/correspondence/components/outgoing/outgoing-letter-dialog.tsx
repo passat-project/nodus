@@ -1,19 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   ContactRef,
   CounterpartyRef,
   CustomFieldValues,
   LetterDetail,
 } from '@nodus/contracts';
-import {
-  bindingsOf,
-  creationSlots,
-  customFieldIdOfKey,
-  effectiveCreationForm,
-  isCreationValueFilled,
-  ui,
-} from '@nodus/contracts';
+import { bindingsOf, creationSlots, effectiveCreationForm, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -35,10 +30,12 @@ import {
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FormFieldShell } from '../../../../shared/forms/form-grid.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
+import { applyLetter, letterErrorText } from '../../api/letters-cache.js';
 import { useCreateOutgoingLetter } from '../../api/letters-outgoing-mutations.js';
 import { useLetterTypes } from '../../api/letters-queries.js';
 import { OutgoingDialogFields } from './outgoing-dialog-fields.js';
 import {
+  isOutgoingFormValid,
   replySubjectOf,
   uploadOutgoingDraftFiles,
   type ReplyToSelection,
@@ -99,7 +96,12 @@ export function OutgoingLetterDialog({
   const [mainFile, setMainFile] = useState<File | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  // Уже созданный черновик: повторный клик после сбоя загрузки догрузит файлы без дубля.
+  const createdDraftRef = useRef<LetterDetail | null>(null);
+  // Синхронная блокировка двойной отправки в одном тике до ре-рендера `submitting`.
+  const submittingRef = useRef(false);
 
+  const queryClient = useQueryClient();
   const createOutgoing = useCreateOutgoingLetter();
   const { data: definitions = [] } = useCustomFieldDefinitions('letter');
 
@@ -120,68 +122,89 @@ export function OutgoingLetterDialog({
   );
   const defsById = useMemo(() => new Map(typeDefinitions.map((d) => [d.id, d])), [typeDefinitions]);
 
-  const canSubmit = useMemo(() => {
-    if (!subject.trim()) return false;
-    for (const slot of visibleSlots) {
-      if (!slot.required) continue;
-      if (slot.key === 'mainDocument' || slot.key === 'attachments') continue;
-      const cfId = customFieldIdOfKey(slot.key);
-      const val =
-        slot.key === 'counterparty'
-          ? counterparty?.id
-          : slot.key === 'signer'
-            ? signer?.id
-            : slot.key === 'project'
-              ? projectId
-              : slot.key === 'replyTo'
-                ? selectedReplyTo?.id
-                : cfId
-                  ? customFields[cfId]
-                  : true;
-      if (!isCreationValueFilled(slot.key, val)) return false;
-    }
-    return true;
-  }, [
-    counterparty?.id,
-    customFields,
-    projectId,
-    selectedReplyTo?.id,
-    signer?.id,
-    subject,
-    visibleSlots,
-  ]);
+  const canSubmit = useMemo(
+    () =>
+      isOutgoingFormValid({
+        subject,
+        visibleSlots,
+        counterpartyId: counterparty?.id,
+        signerId: signer?.id,
+        projectId,
+        replyToId: selectedReplyTo?.id,
+        customFields,
+      }),
+    [
+      counterparty?.id,
+      customFields,
+      projectId,
+      selectedReplyTo?.id,
+      signer?.id,
+      subject,
+      visibleSlots,
+    ],
+  );
 
   const submitting = createOutgoing.isPending || uploadingFiles;
 
+  /** Закрытие диалога: заблокировано на время создания черновика и загрузки файлов. */
+  function handleOpenChange(next: boolean) {
+    if (!next && (submitting || submittingRef.current)) return;
+    if (!next) createdDraftRef.current = null;
+    onOpenChange(next);
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSubmit || submitting) return;
+    if (!canSubmit || submitting || submittingRef.current) return;
+    submittingRef.current = true;
     try {
-      let created = await createOutgoing.mutateAsync({
-        ...(activeType ? { typeId: activeType.id } : {}),
-        subject: subject.trim(),
-        counterpartyId: counterparty?.id ?? null,
-        signerId: signer?.id ?? null,
-        projectId,
-        ...(selectedReplyTo ? { replyToLetterId: selectedReplyTo.id } : {}),
-        confidential: selectedReplyTo?.confidential ? true : confidential,
-        ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
-      });
+      let created = createdDraftRef.current;
+      if (!created) {
+        created = await createOutgoing.mutateAsync({
+          ...(activeType ? { typeId: activeType.id } : {}),
+          subject: subject.trim(),
+          counterpartyId: counterparty?.id ?? null,
+          signerId: signer?.id ?? null,
+          projectId,
+          ...(selectedReplyTo ? { replyToLetterId: selectedReplyTo.id } : {}),
+          confidential: selectedReplyTo?.confidential ? true : confidential,
+          ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
+        });
+        createdDraftRef.current = created;
+      }
       if (mainFile || attachments.length > 0) {
         setUploadingFiles(true);
-        created = await uploadOutgoingDraftFiles(created, mainFile, attachments);
+        try {
+          const latest = await uploadOutgoingDraftFiles(created, mainFile, attachments, (saved) => {
+            createdDraftRef.current = saved;
+            applyLetter(queryClient, saved);
+            setMainFile(null);
+          });
+          applyLetter(queryClient, latest);
+          created = latest;
+        } catch (error) {
+          toast.error(letterErrorText(error));
+          return;
+        }
       }
+      createdDraftRef.current = null;
       onOpenChange(false);
       onCreated(created);
+    } catch {
+      // Ошибку создания черновика показывает `useCreateOutgoingLetter.onError`.
     } finally {
       setUploadingFiles(false);
+      submittingRef.current = false;
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          if (submitting || submittingRef.current) event.preventDefault();
+        }}
         className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]"
       >
         <DialogHeader className="shrink-0">
@@ -208,7 +231,10 @@ export function OutgoingLetterDialog({
                 <Select
                   value={activeType?.id ?? ''}
                   disabled={submitting}
-                  onValueChange={setTypeId}
+                  onValueChange={(nextTypeId) => {
+                    setTypeId(nextTypeId);
+                    setCustomFields({});
+                  }}
                 >
                   <SelectTrigger className="h-8 w-full text-sm">
                     <SelectValue />
@@ -277,7 +303,7 @@ export function OutgoingLetterDialog({
               type="button"
               variant="ghost"
               disabled={submitting}
-              onClick={() => onOpenChange(false)}
+              onClick={() => handleOpenChange(false)}
             >
               {ui.common.cancel}
             </Button>

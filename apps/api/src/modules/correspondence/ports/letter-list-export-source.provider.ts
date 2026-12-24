@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { resolveVisibleRefIdsForFilters } from '../../../core/lists/filter-ref-visibility.helper.js';
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { runWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
@@ -164,7 +165,15 @@ export class LetterListExportSource implements ListExportSource {
     ]);
     const hiddenProjectIds = projectScope.hiddenProjectIds;
     const defOf = new Map(defs.map((d) => [d.id, d]));
-    const ctx = letterListSqlContext(defOf, hiddenProjectIds);
+    // Проверяем видимость ссылочных `cf.*` UUID до генерации SQL (I8).
+    const visibleRefIdsByType = await resolveVisibleRefIdsForFilters(
+      this.customFields,
+      defOf,
+      actor,
+      query.filter,
+      query.filterTrees ?? [],
+    );
+    const ctx = letterListSqlContext(defOf, hiddenProjectIds, visibleRefIdsByType);
     const parts: Prisma.Sql[] = this.repo.frameSql(
       { box: j?.box, preset: j?.preset },
       actor.id,
@@ -192,8 +201,9 @@ export class LetterListExportSource implements ListExportSource {
       }
     }
     if (query.scope.kind === 'project') {
+      const targetProject = query.scope.projectId.toLowerCase();
       parts.push(
-        hiddenProjectIds.includes(query.scope.projectId)
+        hiddenProjectIds.some((id) => id.toLowerCase() === targetProject)
           ? Prisma.sql`FALSE`
           : Prisma.sql`l.project_id = ${query.scope.projectId}::uuid`,
       );
@@ -208,7 +218,7 @@ export class LetterListExportSource implements ListExportSource {
       parts.push(
         filterTreeSql(
           query.filterTrees,
-          letterFilterSqlSpec(defOf, hiddenProjectIds),
+          letterFilterSqlSpec(defOf, hiddenProjectIds, visibleRefIdsByType),
           query.resolvedActors,
           new Date(),
           { tolerateUnknownCustomFields: true },

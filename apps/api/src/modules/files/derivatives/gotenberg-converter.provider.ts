@@ -35,7 +35,9 @@ export class GotenbergConverterProvider implements DocumentConverter {
     const url = this.config.gotenbergUrl;
     if (!url) throw new Error('Gotenberg не настроен (GOTENBERG_URL)');
     const form = new FormData();
-    form.append('files', new Blob([html]), 'index.html');
+    // Явный UTF-8 BOM и MIME-тип фиксируют кодировку HTML-документа для Chromium.
+    const utf8Html = html.startsWith('\uFEFF') ? html : `\uFEFF${html}`;
+    form.append('files', new Blob([utf8Html], { type: 'text/html; charset=utf-8' }), 'index.html');
     for (const asset of assets) {
       form.append('files', new Blob([asset.bytes], { type: asset.mime }), asset.name);
     }

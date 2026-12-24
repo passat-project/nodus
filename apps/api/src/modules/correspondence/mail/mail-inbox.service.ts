@@ -8,6 +8,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { MAIL_CLIENT, type MailClient } from './mail-client.port.js';
+import { isInfrastructureMailError } from './mail-error-classify.js';
 import { MailLetterWriter } from './mail-letter-writer.js';
 import { MailSyncLock } from './mail-lock.service.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
@@ -18,8 +19,9 @@ export const CHANCERY_SOURCE_CODE = 'chancery';
 
 /** Порог молчания ящика (В4): N неудачных циклов → уведомление. */
 const FAILURE_THRESHOLD = 3;
-/** Проблемное письмо (AUD-019): N неудач подряд на одном UID → пропуск. */
-const POISON_UID_ATTEMPTS = 3;
+/** Проблемное письмо (AUD-019): N неудач подряд на одном UID → пропуск.
+ *  Строго больше FAILURE_THRESHOLD, чтобы алерт успевал сработать до пропуска. */
+const POISON_UID_ATTEMPTS = 5;
 /** Троттлинг уведомления о молчании. */
 const NOTIFY_EVERY_MS = 24 * 60 * 60 * 1000;
 /** Дебаунс IDLE-exists (Р4): пара секунд между письмами одного захода. */
@@ -259,6 +261,7 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
           { from: source.uidValidity.toString(), to: status.uidValidity.toString() },
           'UIDVALIDITY сменился — полный переобход',
         );
+        this.uidFailures.clear();
         lastUid = 0n;
         await this.sources.resetCursor(source.id, status.uidValidity);
       }
@@ -266,19 +269,35 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
       const uids = await this.client.searchAfter(lastUid);
       const searchedAt = Date.now();
       let created = 0;
+      let hadPoisonSkip = false;
+      // Последний UID, пропущенный как дубль или исчезнувший — фиксируем в БД одним сдвигом.
+      let pendingAdvanceUid: bigint | null = null;
+      const flushPendingCursor = async (): Promise<void> => {
+        if (pendingAdvanceUid === null) return;
+        const targetUid = pendingAdvanceUid;
+        pendingAdvanceUid = null;
+        await this.txRunner.run(async (tx) => {
+          await this.sources.advanceCursor(tx, source.id, targetUid);
+        });
+      };
       for (const uid of uids) {
         try {
           const outcome = await this.writer.write(this.client, uid, async (tx, done) => {
             await this.sources.advanceCursor(tx, source.id, done);
           });
           this.uidFailures.delete(uid);
-          if (outcome.advance) lastUid = uid;
-          if (outcome.created) created += 1;
+          if (outcome.advance) {
+            lastUid = uid;
+            if (outcome.created) {
+              created += 1;
+              pendingAdvanceUid = null;
+            } else {
+              pendingAdvanceUid = uid;
+            }
+          }
         } catch (error) {
-          // Ошибка записи ИМЕННО этого письма (соединение/база падают раньше,
-          // на ensure/status/search, — их сюда не относим): копим неудачи по
-          // UID и после порога сдвигаем курсор за письмо, чтобы не блокировать
-          // очередь. На почтовом сервере письмо остаётся — не удаляем.
+          await flushPendingCursor();
+          if (isInfrastructureMailError(error)) throw error;
           const attempts = (this.uidFailures.get(uid) ?? 0) + 1;
           this.uidFailures.set(uid, attempts);
           if (attempts < POISON_UID_ATTEMPTS) throw error;
@@ -286,14 +305,25 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
             { err: error, uid: uid.toString(), attempts },
             'Письмо пропущено после повторных неудач записи',
           );
-          await this.txRunner.run(async (tx) => {
-            await this.sources.advanceCursor(tx, source.id, uid);
-          });
+          if (typeof this.writer.writePoisonPlaceholder === 'function') {
+            await this.writer.writePoisonPlaceholder(uid, async (tx, done) => {
+              await this.sources.advanceCursor(tx, source.id, done);
+            });
+          } else {
+            await this.txRunner.run(async (tx) => {
+              await this.sources.advanceCursor(tx, source.id, uid);
+            });
+          }
           this.uidFailures.delete(uid);
+          hadPoisonSkip = true;
           lastUid = uid;
         }
       }
-      await this.sources.recordSuccess(source.id);
+      await flushPendingCursor();
+      // При пропуске проблемного письма не обнуляем счётчик сбоев цикла.
+      if (!hadPoisonSkip) {
+        await this.sources.recordSuccess(source.id);
+      }
       if (created > 0)
         this.logger.info(
           {

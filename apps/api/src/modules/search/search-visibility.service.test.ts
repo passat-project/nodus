@@ -128,4 +128,18 @@ describe('SearchVisibilityService: pre-filter spaceIds (#1250)', () => {
     expect(foreign.sql.values.flat()).not.toContain(CONV_FOREIGN);
     expect(foreign.sql.sql).toContain("doc.acl_kind = 'conversation' AND FALSE");
   });
+
+  it('строит pre-filter для сущности file строго через search_document_files и видимость родителя (#1833)', async () => {
+    const PROJECT_ID = '55555555-5555-4555-8555-555555555555';
+    const service = createService([SPACE_ALLOWED]);
+    const res = await service.build(actor, { types: ['file'], projectId: PROJECT_ID });
+
+    expect(res.enabledTypes).toContain('file');
+    expect(res.sql.sql).toContain("doc.acl_kind = 'file'");
+    expect(res.sql.sql).toContain('FROM search_document_files sdf');
+    expect(res.sql.sql).toContain('parent.project_id =');
+    expect(res.sql.values).toContain(PROJECT_ID);
+    expect(res.parentSql.sql).toContain("parent.acl_kind = 'task'");
+    expect(res.parentSql.sql).toContain("parent.acl_kind = 'conversation'");
+  });
 });

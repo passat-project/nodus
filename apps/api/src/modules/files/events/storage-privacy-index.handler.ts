@@ -5,6 +5,7 @@ import {
   PROJECT_EVENTS,
   REPORT_EVENTS,
   TASK_EVENTS,
+  WORKFLOW_EVENTS,
   type DomainEvent,
   type DomainEventHandler,
 } from '@nodus/contracts';
@@ -37,6 +38,8 @@ export class StoragePrivacyIndexHandler implements DomainEventHandler {
     CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
     CORRESPONDENCE_EVENTS.LETTER_DELETED,
     TASK_EVENTS.UPDATED,
+    TASK_EVENTS.TYPE_CHANGED,
+    WORKFLOW_EVENTS.TYPE_UPDATED,
     PROJECT_EVENTS.UPDATED,
     KB_EVENTS.SPACE_ACCESS_CHANGED,
     KB_EVENTS.SPACE_ARCHIVED,
@@ -99,6 +102,27 @@ export class StoragePrivacyIndexHandler implements DomainEventHandler {
         fields.includes('projectId') ||
         changes.some((c) => c.field === 'confidential' || c.field === 'projectId');
       if (!privacyChanged) return;
+      await this.scheduleFullReindex();
+      return;
+    }
+
+    if (event.type === TASK_EVENTS.TYPE_CHANGED) {
+      await this.scheduleFullReindex();
+      return;
+    }
+
+    if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) {
+      const visibilityChanged =
+        fields.some(
+          (f) => f === 'config.access' || f === 'config.taskVisibility' || f === 'taskVisibility',
+        ) ||
+        changes.some(
+          (c) =>
+            c.field === 'config.access' ||
+            c.field === 'config.taskVisibility' ||
+            c.field === 'taskVisibility',
+        );
+      if (!visibilityChanged) return;
       await this.scheduleFullReindex();
       return;
     }

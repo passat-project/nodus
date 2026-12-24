@@ -13,7 +13,7 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
-import { letterAccessOf } from '../access/letter-access.js';
+import { canViewLetter, letterAccessOf } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterAttachmentsRepository } from './letter-attachments.repository.js';
 import type { UploadedLetterFile } from './letters-manual-create.service.js';
@@ -93,6 +93,16 @@ export class LettersAttachmentsService {
           throw DomainException.notFound('Letter not found');
         }
         const freshParticipants = await this.repo.participants(letterId, tx);
+        // Перепроверяем видимость под замком строки с учётом актуальных участников.
+        if (
+          !canViewLetter(
+            user,
+            fresh,
+            new Set(freshParticipants.map((participant) => participant.userId)),
+          )
+        ) {
+          throw DomainException.notFound('Letter not found');
+        }
         // Повторная проверка под замком строки: защита от гонки с выходом из черновика
         // и с параллельными загрузками сверх лимита `LETTER_LIMITS.files`.
         this.assertCanModifyRole(user, fresh, freshParticipants, role);
@@ -170,9 +180,22 @@ export class LettersAttachmentsService {
         throw DomainException.notFound('Letter not found');
       }
       const freshParticipants = await this.repo.participants(letterId, tx);
-      this.assertCanModifyRole(user, fresh, freshParticipants, role);
+      if (
+        !canViewLetter(
+          user,
+          fresh,
+          new Set(freshParticipants.map((participant) => participant.userId)),
+        )
+      ) {
+        throw DomainException.notFound('Letter not found');
+      }
       const found = await this.attachmentsRepo.findById(letterId, attachmentId, tx);
       if (!found) return;
+      const freshRole = found.role as OutgoingAttachmentUploadRole;
+      if (freshRole !== 'main' && freshRole !== 'attachment' && freshRole !== 'signed_scan') {
+        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Attachment is not deletable');
+      }
+      this.assertCanModifyRole(user, fresh, freshParticipants, freshRole);
       await this.attachmentsRepo.delete(tx, found.id);
       removedFileId = found.fileId;
       const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
@@ -181,7 +204,7 @@ export class LettersAttachmentsService {
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
         {
           letterId,
-          changes: [{ field: `attachment.${role}`, from: attachmentId, to: null }],
+          changes: [{ field: `attachment.${freshRole}`, from: attachmentId, to: null }],
           ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },

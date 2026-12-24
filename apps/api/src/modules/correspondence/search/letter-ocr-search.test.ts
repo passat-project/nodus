@@ -58,11 +58,12 @@ describe('Correspondence OCR: LetterSearchSourceProvider и LetterFileAccess.isT
       1_500,
     );
     expect(docs).toHaveLength(2);
-    const openDoc = docs[0] as { body: string; attachmentFileIds?: string[] };
-    const secretDoc = docs[1] as { body: string; attachmentFileIds?: string[] };
-    expect(openDoc.body).toContain('Договор поставки № 01/2026');
+    const openDoc = docs[0] as { body: string; keywords?: string; attachmentFileIds?: string[] };
+    const secretDoc = docs[1] as { body: string; keywords?: string; attachmentFileIds?: string[] };
+    expect(openDoc.keywords).toContain('Договор поставки № 01/2026');
     expect(openDoc.attachmentFileIds).toEqual(['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']);
     expect(secretDoc.body).not.toContain('Договор поставки');
+    expect(secretDoc.keywords ?? '').not.toContain('Договор поставки');
     expect(secretDoc.attachmentFileIds).toEqual([]);
   });
 

@@ -50,7 +50,8 @@ export function TableWidget({ data, isEditing }: TableWidgetProps) {
           </thead>
           <tbody>
             {data.rows.map((row, rowIdx) => {
-              const clickable = !isEditing && Boolean(runtime.onOpenEntityCard || row.route);
+              const clickable =
+                !isEditing && Boolean(row.id) && Boolean(runtime.onOpenEntityCard || row.route);
               return (
                 <tr
                   key={`${row.id}:${rowIdx}`}
@@ -77,7 +78,9 @@ export function TableWidget({ data, isEditing }: TableWidgetProps) {
                   })}
                   {!isEditing ? (
                     <td className="px-1 py-1.5 text-right text-muted-foreground">
-                      <ArrowUpRight className="inline size-4 opacity-0 transition-opacity group-hover/row:opacity-100" />
+                      {clickable ? (
+                        <ArrowUpRight className="inline size-4 opacity-0 transition-opacity group-hover/row:opacity-100" />
+                      ) : null}
                     </td>
                   ) : null}
                 </tr>

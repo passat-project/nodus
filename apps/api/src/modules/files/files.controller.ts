@@ -1,10 +1,16 @@
-import { Controller, Get, Param, Query, Req, Res } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Optional, Param, Query, Req, Res } from '@nestjs/common';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import { ErrorCode } from '@nodus/contracts';
+import {
+  ErrorCode,
+  fileViewResponseSchema,
+  type AuthUser,
+  type FileViewResponse,
+} from '@nodus/contracts';
 
+import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { contentResourceId } from '../../core/crypto/content-resource.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
@@ -12,7 +18,9 @@ import { Public } from '../../core/decorators/public.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { FilesRepository } from './files.repository.js';
+import { buildAuthorizedFileView } from './files-view.helper.js';
 import { DerivativesRepository } from './derivatives/derivatives.repository.js';
+import { OfficeSessionService } from './office/office-session.service.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 import { decideContentRange } from './content-range.js';
 import {
@@ -67,7 +75,38 @@ export class FilesController {
     private readonly derivatives: DerivativesRepository,
     private readonly driver: MinioStorageDriver,
     private readonly signedUrls: SignedUrlService,
+    @Optional() private readonly officeSession?: OfficeSessionService,
   ) {}
+
+  /**
+   * Авторизованная выдача метаданных и подписанных ссылок для открытия файла
+   * во встроенном просмотрщике (например, из вкладки «Файлы» единого поиска, #1833).
+   * Права проверяются строго через `OfficeSessionService.resolveAccess` (404 чужому).
+   */
+  @Get(':id/view')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Метаданные и подписанные ссылки для просмотра файла (с проверкой прав доступа)',
+  })
+  @ApiOkResponse({ standardSchema: fileViewResponseSchema })
+  @ApiErrors(401, 404, 410)
+  async view(
+    @Param('id', new ZodValidationPipe(z.uuid())) id: string,
+    @GetUser() user: AuthUser,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<FileViewResponse> {
+    const response = await buildAuthorizedFileView(
+      {
+        officeSession: this.officeSession,
+        derivatives: this.derivatives,
+        signedUrls: this.signedUrls,
+      },
+      id,
+      user.id,
+    );
+    reply.header('Cache-Control', 'no-store');
+    return response;
+  }
 
   @Public()
   @Get(':id/content')

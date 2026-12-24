@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ui, type ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
@@ -32,11 +33,16 @@ export function MessageReactions({
 }) {
   const toggle = useReactionToggle(message.conversationId);
   const startTab = useChatEmployeeCardStartTab();
+  // Открытый тултип «кто поставил»: после выбора сотрудника гасим его
+  // контролируемо — иначе Radix держит портал открытым под курсором поверх
+  // карточки сотрудника до ухода мыши (#1822).
+  const [openReaction, setOpenReaction] = useState<string | null>(null);
   if (message.reactions.length === 0) return null;
   return (
     <span className="flex flex-wrap gap-1">
       {message.reactions.map((reaction) => {
         const users = reaction.users ?? [];
+        const reactionKey = `${reaction.emoji}:${reaction.count}:${reaction.mine}`;
         const chip = (
           <button
             type="button"
@@ -70,10 +76,18 @@ export function MessageReactions({
           </button>
         );
         if (users.length === 0) {
-          return <span key={`${reaction.emoji}:${reaction.count}:${reaction.mine}`}>{chip}</span>;
+          return <span key={reactionKey}>{chip}</span>;
         }
         return (
-          <Tooltip key={`${reaction.emoji}:${reaction.count}:${reaction.mine}`}>
+          <Tooltip
+            key={reactionKey}
+            open={openReaction === reactionKey}
+            onOpenChange={(open) =>
+              setOpenReaction((current) =>
+                open ? reactionKey : current === reactionKey ? null : current,
+              )
+            }
+          >
             <TooltipTrigger asChild>{chip}</TooltipTrigger>
             <TooltipContent side="top" className="p-1">
               <span className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
@@ -86,6 +100,7 @@ export function MessageReactions({
                     title={user.displayName}
                     onClick={(event) => {
                       event.stopPropagation();
+                      setOpenReaction(null);
                       openEmployeeCardFromChat(
                         user.id,
                         event.currentTarget.getBoundingClientRect(),

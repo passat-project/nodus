@@ -44,7 +44,7 @@ export const SEARCH_LIMITS = {
 export const SEARCH_SNIPPET_START = '\u0001';
 export const SEARCH_SNIPPET_END = '\u0002';
 
-/** Источники единого поиска (закрытое множество, #952 Р1 + #1208 БЗ + #1395 папки). */
+/** Источники единого поиска (закрытое множество, #952 Р1 + #1208 БЗ + #1395 папки + #1833 файлы). */
 export const searchSourceTypeSchema = z.enum([
   'task',
   'letter',
@@ -53,6 +53,7 @@ export const searchSourceTypeSchema = z.enum([
   'project_node',
   'employee',
   'kb_page',
+  'file',
 ]);
 export type SearchSourceType = z.infer<typeof searchSourceTypeSchema>;
 
@@ -117,7 +118,7 @@ const searchTypesParam = z.preprocess(
   z
     .array(searchSourceTypeSchema)
     .min(1)
-    .max(7)
+    .max(8)
     // Дубли не расширяют фильтр, но ломают фасеты/подписи — массив уникален.
     .refine((types) => new Set(types).size === types.length, {
       message: 'types must be unique',
@@ -315,6 +316,34 @@ export const searchKbPageHitSchema = z.object({
 });
 export type SearchKbPageHit = z.infer<typeof searchKbPageHitSchema>;
 
+/** Типы родительских сущностей, к которым может быть привязан файл в выдаче поиска (#1833). */
+export const searchFileContextTypeSchema = z.enum(['task', 'letter', 'message', 'kb_page']);
+export type SearchFileContextType = z.infer<typeof searchFileContextTypeSchema>;
+
+/** Результат поиска — прикреплённый файл портала (#1833). */
+export const searchFileHitSchema = z.object({
+  ...searchHitBase,
+  type: z.literal('file'),
+  meta: z.object({
+    /** Расширение файла в нижнем регистре без точки (например, `pdf`, `xlsx`). */
+    ext: z.string().nullable(),
+    mime: z.string(),
+    size: z.number().int().nonnegative(),
+    /** Тип видимого текущему пользователю родительского источника (для перехода к сущности). */
+    contextType: searchFileContextTypeSchema.nullable(),
+    /** ID видимого родительского источника (задачи, письма, сообщения или статьи БЗ). */
+    contextId: z.uuid().nullable(),
+    /** Человеческая подпись видимого источника («Письмо Вх-2026/12», «Задача ПП-123», «Чат …»). */
+    contextLabel: z.string().nullable(),
+    projectId: z.uuid().nullable(),
+    projectName: z.string().nullable(),
+    /** Идентификатор беседы и корня треда, если источник — сообщение чата. */
+    conversationId: z.uuid().nullable().optional(),
+    threadRootId: z.uuid().nullable().optional(),
+  }),
+});
+export type SearchFileHit = z.infer<typeof searchFileHitSchema>;
+
 /** Результат поиска — дискриминированный union по `type` (UI-ветки по типу). */
 export const searchHitSchema = z.discriminatedUnion('type', [
   searchTaskHitSchema,
@@ -324,6 +353,7 @@ export const searchHitSchema = z.discriminatedUnion('type', [
   searchProjectNodeHitSchema,
   searchEmployeeHitSchema,
   searchKbPageHitSchema,
+  searchFileHitSchema,
 ]);
 export type SearchHit = z.infer<typeof searchHitSchema>;
 
