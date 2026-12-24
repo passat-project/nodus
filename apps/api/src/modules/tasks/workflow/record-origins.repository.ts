@@ -110,7 +110,7 @@ export class RecordOriginsRepository {
         deadline: true,
         spentMinutes: true,
         createdAt: true,
-        _count: { select: { results: true } },
+        _count: { select: { results: { where: { deletedAt: null } } } },
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: limit,

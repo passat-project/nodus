@@ -228,4 +228,31 @@ describe('TaskConfidentialFilesHandler (#495)', () => {
     expect(findFileIdsByTaskType).toHaveBeenCalledWith(PRIVATE_TYPE);
     expect(textPurger.purgeByFileIds).toHaveBeenCalledWith([FILE_ID]);
   });
+
+  it('task.result_updated / task.result_deleted: гарантированно отправляет в корзину только откреплённые detachedFileIds (#1848)', async () => {
+    const LIVE_FILE = '77777777-7777-4777-8777-777777777777';
+    const trash = vi.fn(async () => ({ affectedIds: [FILE_ID] }));
+    const findLiveFileIds = vi.fn(async () => new Set([LIVE_FILE]));
+    const handler = new TaskConfidentialFilesHandler(
+      { findLiveFileIds } as never,
+      { findPressRecord: vi.fn() } as never,
+      { run: vi.fn() } as never,
+      { emit: vi.fn() } as never,
+      { trash } as never,
+      { refs: vi.fn() } as never,
+      { purgeByFileIds: vi.fn() } as never,
+    );
+
+    await handler.handle(
+      event(TASK_EVENTS.RESULT_DELETED, {
+        taskId: TASK_ID,
+        detachedFileIds: [FILE_ID, LIVE_FILE],
+      }),
+    );
+    expect(findLiveFileIds).toHaveBeenCalledWith([FILE_ID, LIVE_FILE]);
+    expect(trash).toHaveBeenCalledWith([FILE_ID], {
+      deletedBy: '44444444-4444-4444-8444-444444444444',
+      reason: 'attachment_detached',
+    });
+  });
 });

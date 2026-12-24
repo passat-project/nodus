@@ -187,6 +187,7 @@ export function taskDetailOf(task: TaskListItem): TaskDetail {
     plannedMinutes: extra.plannedMinutes ?? demoPlannedMinutes[task.id] ?? null,
     acceptRequired: extra.acceptRequired ?? false,
     result: extra.result ?? null,
+    resultsCount: extra.result ? 1 : 0,
     press: (() => {
       const viewerId = getMockActor().id;
       const round = pressOf(task.id, viewerId, task.assignee?.id === viewerId);

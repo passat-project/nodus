@@ -70,6 +70,7 @@ export function windowContextOf(
               text: task.result.text,
               messageIds: task.result.messageIds,
               attachmentIds: task.result.attachmentIds,
+              files: task.result.files,
             },
             createdAt: task.result.createdAt,
           }

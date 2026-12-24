@@ -181,12 +181,34 @@ describe('TaskSystemMessagesHandler (#733)', () => {
     await handler.handle(makeEvent(TASK_EVENTS.RESULT_SET, { fromTransition: true, excerpt: 'x' }));
     expect(systemMessages.post).not.toHaveBeenCalled();
 
-    await handler.handle(makeEvent(TASK_EVENTS.RESULT_SET, { excerpt: 'Чертежи согласованы' }));
+    await handler.handle(
+      makeEvent(TASK_EVENTS.RESULT_SET, {
+        resultId: '11111111-1111-4111-8111-111111111111',
+        excerpt: 'Чертежи согласованы',
+        sourceMessageId: '22222222-2222-4222-8222-222222222222',
+        files: [
+          {
+            fileId: '33333333-3333-4333-8333-333333333333',
+            name: 'КЖ.pdf',
+            mime: 'application/pdf',
+            size: 4096,
+          },
+        ],
+      }),
+    );
     expect(systemMessages.post).toHaveBeenLastCalledWith(
       expect.objectContaining({
         block: expect.objectContaining({
           event: 'task_result_set',
+          resultId: '11111111-1111-4111-8111-111111111111',
           excerpt: 'Чертежи согласованы',
+          targetMessageId: '22222222-2222-4222-8222-222222222222',
+          files: [
+            expect.objectContaining({
+              fileId: '33333333-3333-4333-8333-333333333333',
+              name: 'КЖ.pdf',
+            }),
+          ],
         }),
       }),
     );

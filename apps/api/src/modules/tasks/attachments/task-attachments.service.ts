@@ -6,7 +6,6 @@ import {
   FILE_EVENTS,
   isFinalState,
   isPdfDerivativeCandidate,
-  TASK_ATTACHMENT_LIMITS,
   TASK_EVENTS,
   type AuthUser,
   type TaskAttachment,
@@ -38,11 +37,15 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
+import { ResultsRepository } from '../activity/results.repository.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskAttachmentsRepository } from './task-attachments.repository.js';
 import {
+  assertAttachmentFileSize,
+  assertAttachmentUploadLimit,
+  assertResultAttachmentDeletable,
   assertTaskVisibleInTx,
   isProjectSecretFailClosed,
 } from './task-attachments-privacy.helper.js';
@@ -73,6 +76,7 @@ export class TaskAttachmentsService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() private readonly resultsRepo?: ResultsRepository,
   ) {}
 
   /**
@@ -96,14 +100,7 @@ export class TaskAttachmentsService {
     taskId: string,
     input: { source: TaskAttachmentUploadSource; batchId?: string; file: UploadedTaskFile },
   ): Promise<TaskAttachment> {
-    if (input.file.size > TASK_ATTACHMENT_LIMITS.maxFileBytes) {
-      throw new DomainException(
-        ErrorCode.TASK_ATTACHMENT_TOO_LARGE,
-        'Task attachment exceeds 200 MB limit',
-        { maxBytes: TASK_ATTACHMENT_LIMITS.maxFileBytes },
-        413,
-      );
-    }
+    assertAttachmentFileSize(input.file.size);
 
     // Быстрая проверка видимости, закрытости и прав ДО записи в S3.
     await this.assertCanUpload(user, taskId);
@@ -139,15 +136,25 @@ export class TaskAttachmentsService {
         if (!access.canUploadAttachments) {
           throw DomainException.forbidden('Cannot upload attachments to this task');
         }
-        const count = await this.attachments.countByTask(taskId, tx);
-        if (count >= TASK_ATTACHMENT_LIMITS.maxFiles) {
-          throw new DomainException(ErrorCode.TASK_ATTACHMENT_LIMIT, 'Attachment limit reached', {
-            maxFiles: TASK_ATTACHMENT_LIMITS.maxFiles,
-          });
-        }
-        const sortOrder = await this.attachments.nextSortOrder(taskId, tx);
+        const isResultScope = input.source === 'result';
+        await assertAttachmentUploadLimit(
+          taskId,
+          isResultScope,
+          {
+            attachments: this.attachments,
+            resultsRepo: this.resultsRepo,
+          },
+          tx,
+        );
+        const sortOrder = isResultScope ? 0 : await this.attachments.nextSortOrder(taskId, tx);
         const row = await this.attachments.create(
-          { taskId, fileId: saved.fileId, uploadedById: user.id, sortOrder },
+          {
+            taskId,
+            fileId: saved.fileId,
+            uploadedById: user.id,
+            sortOrder,
+            scope: isResultScope ? 'result' : 'card',
+          },
           tx,
         );
 
@@ -160,10 +167,12 @@ export class TaskAttachmentsService {
         );
 
         const isSecretProject = await isProjectSecretFailClosed(this.projects, task.projectId, tx);
+        // Файлы результата не спамят строкой `task_files_changed` — они приходят в `task_result_set` (#1848).
         const silent =
-          input.source === 'create' &&
-          user.id === task.creatorId &&
-          Date.now() - task.createdAt.getTime() <= CREATE_SILENT_WINDOW_MS;
+          isResultScope ||
+          (input.source === 'create' &&
+            user.id === task.creatorId &&
+            Date.now() - task.createdAt.getTime() <= CREATE_SILENT_WINDOW_MS);
 
         const payload: TaskAttachmentAddedPayload = {
           taskId: task.id,
@@ -227,9 +236,7 @@ export class TaskAttachmentsService {
   async remove(user: AuthUser, taskId: string, attachmentId: string): Promise<void> {
     await this.tasksQuery.visibleRow(user, taskId);
     const existing = await this.attachments.findById(taskId, attachmentId);
-    if (!existing) {
-      throw DomainException.notFound('Task attachment not found');
-    }
+    if (!existing) throw DomainException.notFound('Task attachment not found');
 
     // Имя файла читаем до удаления (в корзине `fileReader.refs` уже вернёт пусто).
     const preRefs = await this.fileReader.refs([existing.fileId]);
@@ -245,9 +252,7 @@ export class TaskAttachmentsService {
           detachedInTrash = true;
         },
       });
-      if (detachedInTrash || trashResult.affectedIds.length > 0) {
-        return;
-      }
+      if (detachedInTrash || trashResult.affectedIds.length > 0) return;
     }
 
     // Fallback: `file_objects` уже в корзине/очищен (affectedIds.length === 0) —
@@ -262,7 +267,7 @@ export class TaskAttachmentsService {
     tx: TransactionClient,
     user: AuthUser,
     taskId: string,
-    attachment: { id: string; fileId: string; uploadedById: string },
+    attachment: { id: string; fileId: string; uploadedById: string; scope?: string },
     fileName: string | undefined,
     silentFallback: boolean,
   ): Promise<void> {
@@ -279,6 +284,8 @@ export class TaskAttachmentsService {
       (access.canUploadAttachments && attachment.uploadedById === user.id);
     if (!canDelete) throw DomainException.forbidden('Cannot delete this task attachment');
 
+    await assertResultAttachmentDeletable(taskId, attachment, this.resultsRepo, tx);
+
     const detached = await this.attachments.detachById(attachment.id, tx);
     if (detached === 0) throw DomainException.notFound('Task attachment not found');
 
@@ -290,7 +297,8 @@ export class TaskAttachmentsService {
       [user.id],
     );
 
-    const silent = silentFallback || !fileName;
+    // Удаление черновых файлов результата не должно светить их имя в общем чате задачи (#1848).
+    const silent = silentFallback || !fileName || attachment.scope === 'result';
     const payload: TaskAttachmentRemovedPayload = {
       taskId: task.id,
       number: task.number,

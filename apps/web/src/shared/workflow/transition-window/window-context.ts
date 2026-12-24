@@ -4,6 +4,7 @@ import type {
   CustomFieldValues,
   ExecuteTransitionBody,
   TaskAccess,
+  TaskResultFile,
   TransitionBlockReason,
   UserRef,
   WorkflowTransition,
@@ -74,7 +75,12 @@ export interface LetterWindowFields {
 /** Сдача исполнителя для блока «Что сдаёт исполнитель». */
 export interface WindowSubmission {
   author: UserRef;
-  result: { text: string; messageIds: string[]; attachmentIds: string[] };
+  result: {
+    text: string;
+    messageIds: string[];
+    attachmentIds: string[];
+    files?: TaskResultFile[];
+  };
   createdAt: string;
 }
 

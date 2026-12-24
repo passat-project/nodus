@@ -287,16 +287,22 @@ model TimeEntry {
   @@map("time_entries")
 }
 
-/// Ревизии результата задачи (append-only; текущий — последний).
+/// Ревизии результата задачи (текущий — последний живой; правка и мягкое удаление — #1848).
 model TaskResult {
-  id            String   @id @default(uuid()) @db.Uuid
-  taskId        String   @map("task_id") @db.Uuid
+  id            String    @id @default(uuid()) @db.Uuid
+  taskId        String    @map("task_id") @db.Uuid
   text          String
-  messageIds    Json     @default("[]") @map("message_ids")
+  messageIds    Json      @default("[]") @map("message_ids")
   /// Выбранные вложения сообщений результата (#965): пусто — все вложения.
-  attachmentIds Json     @default("[]") @map("attachment_ids")
-  authorId      String   @map("author_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  attachmentIds Json      @default("[]") @map("attachment_ids")
+  /// Прямые файлы результата (#1848): `file_id` вложений `task_attachments` со `scope = 'result'`.
+  fileIds       Json      @default("[]") @map("file_ids")
+  authorId      String    @map("author_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  /// Время последнего редактирования итога (#1848); NULL — не редактировался.
+  updatedAt     DateTime? @map("updated_at") @db.Timestamptz()
+  /// Мягкое удаление итога (#1848); NULL — живой итог.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz()
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
@@ -315,6 +321,8 @@ model TaskAttachment {
   fileId       String    @map("file_id") @db.Uuid
   uploadedById String    @map("uploaded_by_id") @db.Uuid
   sortOrder    Int       @default(0) @map("sort_order")
+  /// Область привязки файла в задаче (#1848): `card` — блок «Файлы» под описанием, `result` — файлы итога.
+  scope        String    @default("card")
   detachedAt   DateTime? @map("detached_at") @db.Timestamptz()
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
 

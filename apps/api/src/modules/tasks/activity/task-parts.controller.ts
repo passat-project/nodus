@@ -20,7 +20,9 @@ import {
   taskRelationCreateBodySchema,
   taskRelationSchema,
   taskResultCreateBodySchema,
+  taskResultDeleteResponseSchema,
   taskResultSchema,
+  taskResultUpdateBodySchema,
   type AuthUser,
   type ChecklistItem,
   type ChecklistItemCreateBody,
@@ -35,6 +37,8 @@ import {
   type TaskRelationCreateBody,
   type TaskResult,
   type TaskResultCreateBody,
+  type TaskResultDeleteResponse,
+  type TaskResultUpdateBody,
 } from '@nodus/contracts';
 
 import { Audit } from '../../../core/decorators/audit.decorator.js';
@@ -211,18 +215,23 @@ export class TaskPartsController {
   }
 
   @Get('results')
-  @ApiOperation({ summary: 'Ревизии результата (свежие первыми)' })
-  @ApiOkResponse({ standardSchema: z.array(taskResultSchema) })
+  @ApiOperation({ summary: 'Ревизии результата (курсор, свежие первыми)' })
+  @ApiOkResponse({ standardSchema: paginatedSchema(taskResultSchema) })
   @ApiErrors(400, 401, 404)
-  listResults(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<TaskResult[]> {
-    return this.results.list(user, id);
+  listResults(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Query({ schema: cursorQuerySchema, pipes: [new ZodValidationPipe(cursorQuerySchema)] })
+    q: CursorQuery,
+  ): Promise<Paginated<TaskResult>> {
+    return this.results.list(user, id, q.cursor, q.limit);
   }
 
   @Post('results')
   @Audit({ action: 'task.result_set', entity: 'task' })
-  @ApiOperation({ summary: 'Новая ревизия результата' })
+  @ApiOperation({ summary: 'Новая запись результата' })
   @ApiCreatedResponse({ standardSchema: taskResultSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   addResult(
     @GetUser() user: AuthUser,
@@ -234,6 +243,41 @@ export class TaskPartsController {
     body: TaskResultCreateBody,
   ): Promise<TaskResult> {
     return this.results.add(user, id, body);
+  }
+
+  @Patch('results/:resultId')
+  @HttpCode(200)
+  @Audit({ action: 'task.result_update', entity: 'task' })
+  @ApiOperation({ summary: 'Редактировать запись результата задачи (#1848)' })
+  @ApiOkResponse({ standardSchema: taskResultSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  updateResult(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Param('resultId', uuid) resultId: string,
+    @Body({
+      schema: taskResultUpdateBodySchema,
+      pipes: [new ZodValidationPipe(taskResultUpdateBodySchema)],
+    })
+    body: TaskResultUpdateBody,
+  ): Promise<TaskResult> {
+    return this.results.update(user, id, resultId, body);
+  }
+
+  @Delete('results/:resultId')
+  @HttpCode(200)
+  @Audit({ action: 'task.result_delete', entity: 'task' })
+  @ApiOperation({ summary: 'Удалить запись результата задачи (#1848)' })
+  @ApiOkResponse({ standardSchema: taskResultDeleteResponseSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  removeResult(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Param('resultId', uuid) resultId: string,
+  ): Promise<TaskResultDeleteResponse> {
+    return this.results.remove(user, id, resultId);
   }
 
   @Get('history')

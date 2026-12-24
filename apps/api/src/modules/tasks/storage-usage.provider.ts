@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import type {
+  StorageCleanupCandidateBucket,
   StorageFileUsageRecord,
   StoragePrivacyDomain,
   StorageUsageContributor,
@@ -14,6 +15,9 @@ import {
 } from '../workflows/ports/process-catalog-reader.port.js';
 import { TaskAttachmentsRepository } from './attachments/task-attachments.repository.js';
 import { loadSecretProjectIdsFailClosed } from './attachments/task-attachments-privacy.helper.js';
+
+/** Возраст брошенных черновых файлов результатов (`scope = 'result'`) до безопасной уборки (48 ч). */
+const STALE_RESULT_DRAFT_MS = 48 * 60 * 60 * 1000;
 
 /**
  * Контрибьютор раздела «Хранилище» для вложений карточек задач (#495, #1238, #1709, Р5):
@@ -73,6 +77,32 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
     return [...byFile.values()];
   }
 
+  /** Собирает брошенные непривязанные черновики файлов результатов старше 48 часов (#1848). */
+  async collectCleanupCandidates(): Promise<StorageCleanupCandidateBucket[]> {
+    const orphans = await this.findStaleUnclaimedResultDrafts();
+    if (orphans.length === 0) return [];
+    return [{ kind: 'unclaimed-and-exports', fileIds: orphans.map((o) => o.fileId) }];
+  }
+
+  /** Открепляет брошенные непривязанные черновики результатов и возвращает их `fileIds` в уборку. */
+  async runCleanup(
+    kind: 'unclaimed-and-exports' | 'stale-avatars-and-previews',
+  ): Promise<{ fileIds: string[] }> {
+    if (kind !== 'unclaimed-and-exports') return { fileIds: [] };
+    const orphans = await this.findStaleUnclaimedResultDrafts();
+    if (orphans.length === 0) return { fileIds: [] };
+    await this.attachments.detachByIds(orphans.map((o) => o.id));
+    return { fileIds: [...new Set(orphans.map((o) => o.fileId))] };
+  }
+
+  private async findStaleUnclaimedResultDrafts(): Promise<{ id: string; fileId: string }[]> {
+    if (typeof this.attachments.findStaleUnclaimedResultAttachments !== 'function') {
+      return [];
+    }
+    const cutoff = new Date(Date.now() - STALE_RESULT_DRAFT_MS);
+    return this.attachments.findStaleUnclaimedResultAttachments(cutoff);
+  }
+
   /** Непубличные типы задач (`restricted` или `access.view !== null`, включая архивные). */
   private async loadNonPublicTypeIds(): Promise<ReadonlySet<string>> {
     const ids = this.catalog?.nonPublicTaskTypeIds
@@ -86,6 +116,7 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
   private toRecord(
     row: {
       fileId: string;
+      detachedAt?: Date | null;
       task: {
         id: string;
         number: number;
@@ -93,6 +124,7 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
         typeId?: string;
         confidential: boolean;
         projectId: string | null;
+        deletedAt?: Date | null;
       };
     },
     secretProjectIds: ReadonlySet<string>,
@@ -106,6 +138,9 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
       domains.push('secret_project');
     }
     const confidential = domains.length > 0;
+    const deletedContextOnly =
+      (row.detachedAt !== undefined && row.detachedAt !== null) ||
+      (row.task.deletedAt !== undefined && row.task.deletedAt !== null);
     return {
       fileId: row.fileId,
       source: 'task',
@@ -114,6 +149,7 @@ export class TasksStorageUsageContributor implements StorageUsageContributor {
       locked: false,
       confidential,
       ...(confidential ? { privacyDomains: domains } : {}),
+      ...(deletedContextOnly ? { deletedContextOnly: true } : {}),
     };
   }
 }

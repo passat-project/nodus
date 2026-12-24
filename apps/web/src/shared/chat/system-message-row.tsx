@@ -36,6 +36,7 @@ import { useViewerHost } from '../files/viewer-host.js';
 import { JournalBlockFrame } from './journal-block-frame.js';
 import { useJumpStore } from './jump-store.js';
 import { LinkifiedEntityText } from './message-text.js';
+import { SystemResultPreview } from './system-result-preview.js';
 
 /** Иконка системной строки по типу события (чётный размер `0.7rem` = 14px при 1rem=20px). */
 function systemEventIcon(block: SystemBlock | null): ReactNode {
@@ -176,12 +177,23 @@ export function SystemMessageRow({
     useJumpStore.getState().request(message.conversationId, targetPinId, message.threadRootId);
   };
 
+  const isTaskResultSet = block?.event === 'task_result_set';
+  const resultSourceMessageId = isTaskResultSet ? block?.targetMessageId : undefined;
+  const resultExcerpt = isTaskResultSet && block?.excerpt ? block.excerpt.trim() : '';
+  const resultFiles = isTaskResultSet && block?.files ? block.files : [];
+  const jumpToResultSource = () => {
+    if (!resultSourceMessageId) return;
+    useJumpStore
+      .getState()
+      .request(message.conversationId, resultSourceMessageId, message.threadRootId);
+  };
+
   // Переход к сообщению-источнику (#1501): компактная строчная ссылка в том же
   // потоке `JournalBlockFrame` (эталон — `chat_message_pinned`), без тяжёлого
   // `ReplyHeader` и цветной заливки поверх обоев чата.
   const reply = message.reply;
   const replyAnchorId = message.replyToId ?? reply?.id ?? null;
-  const canJumpToReply = replyAnchorId !== null && !reply?.obliterated;
+  const canJumpToReply = !resultSourceMessageId && replyAnchorId !== null && !reply?.obliterated;
   const replyTitle = formatReplyTooltip(reply);
   const jumpToReply = () => {
     if (!replyAnchorId) return;
@@ -204,6 +216,31 @@ export function SystemMessageRow({
             >
               {label}
             </button>
+          ) : isTaskResultSet ? (
+            <>
+              <span>
+                {resultSourceMessageId
+                  ? ui.chat.systemMessage.entity.taskResultFromMessage
+                  : ui.chat.systemMessage.entity.taskResultSet}
+              </span>
+              {resultSourceMessageId ? (
+                <span className="whitespace-nowrap">
+                  <span aria-hidden>{'\u00A0· '}</span>
+                  <button
+                    type="button"
+                    onClick={jumpToResultSource}
+                    className="inline cursor-pointer text-left text-foreground/80 underline decoration-current/35 decoration-1 underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-none focus-visible:underline"
+                  >
+                    <CornerUpLeft
+                      className="mr-0.5 inline size-[0.65rem] align-[-0.1em]"
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                    {ui.chat.systemMessage.sourceMessageLink}
+                  </button>
+                </span>
+              ) : null}
+            </>
           ) : isTaskFilesAdded && block?.files ? (
             <span>
               {taskFilesPrefix}:{' '}
@@ -264,11 +301,16 @@ export function SystemMessageRow({
         </>
       }
     >
-      {note ? (
-        <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
-          {note.label ? <span className="text-muted-foreground">{note.label}: </span> : null}
-          <LinkifiedEntityText text={note.text} />
-        </p>
+      {note || resultExcerpt || resultFiles.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <SystemResultPreview excerpt={resultExcerpt} files={resultFiles} />
+          {note ? (
+            <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
+              {note.label ? <span className="text-muted-foreground">{note.label}: </span> : null}
+              <LinkifiedEntityText text={note.text} />
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </JournalBlockFrame>
   );

@@ -32,14 +32,8 @@ import { buildTaskUpdatedFieldItems } from './task-project-fields.helper.js';
 import {
   handleTaskAttachmentAdded,
   handleTaskAttachmentRemoved,
+  handleTaskResultSet,
 } from './task-system-attachments.helper.js';
-
-/** Поля `task.updated`, которые попадают в системный лог чата задачи. */
-const TASK_RESULT_SET_PAYLOAD = (raw: Record<string, unknown>) => ({
-  taskId: typeof raw.taskId === 'string' ? raw.taskId : null,
-  fromTransition: raw.fromTransition === true,
-  excerpt: typeof raw.excerpt === 'string' ? raw.excerpt : undefined,
-});
 
 /**
  * Обработчик системных сообщений чата задачи (`type = 'task'`, #733):
@@ -102,7 +96,10 @@ export class TaskSystemMessagesHandler {
         await this.onOverdue(taskId, event as DomainEvent<TaskOverduePayload>);
         return;
       case TASK_EVENTS.RESULT_SET:
-        await this.onResultSet(taskId, event);
+        await handleTaskResultSet(taskId, event, {
+          taskChat: this.taskChat,
+          systemMessages: this.systemMessages,
+        });
         return;
       case TASK_EVENTS.TYPE_CHANGED:
         await this.onTypeChanged(taskId, event as DomainEvent<TaskTypeChangedPayload>);
@@ -284,27 +281,6 @@ export class TaskSystemMessagesHandler {
         event: 'task_overdue',
         systemActor: true,
         deadline: event.payload.deadline,
-      },
-    });
-  }
-
-  private async onResultSet(
-    taskId: string,
-    event: DomainEvent<Record<string, unknown>>,
-  ): Promise<void> {
-    if (!event.actorId) return;
-    const p = TASK_RESULT_SET_PAYLOAD(event.payload);
-    if (p.fromTransition) return;
-    const conversationId = await this.taskChat.sync(taskId, event.actorId);
-    if (!conversationId) return;
-    await this.systemMessages.post({
-      conversationId,
-      eventId: event.id,
-      actorId: event.actorId,
-      block: {
-        kind: 'system',
-        event: 'task_result_set',
-        ...(p.excerpt ? { excerpt: truncateInline(p.excerpt, 100) } : {}),
       },
     });
   }

@@ -113,13 +113,14 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 
 **Синхронный гейт доступа чатов задач (#1714):** все чтения и мутации в беседах `type = 'task'` — сообщения, удаление, квитанции, треды (`thread-watch`), закрепы, реакции, пересылки, медиа-витрина (`vault`), опросы (`polls`, экспорт), голосовые (`voice`) (`messages/task-conversation-access.helper.ts`, `conversations/project-feed-access.helper.ts`), а также проверка доступа к вложениям (`file-access/chat-file-access.provider.ts`, fail-closed) — синхронно перепроверяют актуальную видимость задач через точечный и батчевый `TASK_CHAT_READER.canView` / `canViewMany` (без 5-секундного кэша проектов), закрывая окно между отзывом участия в закрытом проекте и доставкой outbox.
 
-**Системные сообщения (`system/`, #733, #313, #495, #1676):** единый вид `kind = 'system'` со
+**Системные сообщения (`system/`, #733, #313, #495, #1676, #1848):** единый вид `kind = 'system'` со
 структурированным JSONB `payload` (`SystemBlock` в `@nodus/contracts`, 19 событий включая
-`task_files_changed` с пачками `files[]` и `task_deadline_soon` для напоминания за 1 рабочий день + исторический режим `legacy` при `payload = null`)
+`task_files_changed` с пачками `files[]`, `task_result_set` с `resultId`, очищенным `excerpt` до 240 символов,
+`targetMessageId` для перехода к сообщению-источнику и прямыми `files[]`, и `task_deadline_soon` для напоминания за 1 рабочий день + исторический режим `legacy` при `payload = null`)
 и централизованной записью через `SystemMessageService` (для `task.attachment_added` —
 `upsertTaskFilesBatch` с `pg_advisory_xact_lock`, окном склейки 10 мин, тихим
-`chat.message_edited { silent: true }` без уведомлений и батч-гидратацией свежих URL в
-`MessageDtoMapper.toDtos` и `toFreshDto`). Обслуживаются 4
+`chat.message_edited { silent: true }` без уведомлений; батч-гидратация свежих подписанных URL для `files[]`
+в `MessageDtoMapper.toDtos` и `toFreshDto` покрывает `task_files_changed` и `task_result_set`). Обслуживаются 4
 профильных обработчика outbox (`GroupSystemMessagesHandler`,
 `TaskSystemMessagesHandler`, `LetterSystemMessagesHandler`,
 `ProjectSystemMessagesHandler`): групповые чаты и каналы без проекта, задачи,

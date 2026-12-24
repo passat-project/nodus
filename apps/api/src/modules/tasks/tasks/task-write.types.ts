@@ -13,6 +13,8 @@ import type { WorkflowGateFacts } from '../../../core/ports/workflow-entity.port
 export type TaskGateFacts = Omit<WorkflowGateFacts, 'resultFileCount' | 'activeCustomFieldIds'> & {
   resultMessageIds: string[];
   resultAttachmentIds: string[];
+  /** Прямые файлы последней живой ревизии итога (`task_results.file_ids`, #1848). */
+  resultFileIds: string[];
 };
 
 /** Поля новой задачи (участники — вложенным созданием в том же INSERT). */

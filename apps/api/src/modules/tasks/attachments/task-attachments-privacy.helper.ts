@@ -1,9 +1,14 @@
-import { Permission, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, TASK_ATTACHMENT_LIMITS, type AuthUser } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles } from '../access/task-access.js';
+import type { ResultsRepository } from '../activity/results.repository.js';
+import type { TaskAttachmentsRepository } from './task-attachments.repository.js';
+
+/** Защитный потолок всех живых файлов результатов (`scope = 'result'`) на одну задачу (#1848). */
+const MAX_TOTAL_RESULT_FILES_PER_TASK = 500;
 
 /**
  * Единая fail-closed проверка секретности проектов для вложений задач (#495, ADR-0050):
@@ -81,5 +86,63 @@ export async function assertTaskVisibleInTx(
   const roles = rolesByProject[task.projectId] ?? [];
   if (roles.length === 0) {
     throw DomainException.notFound('Task not found');
+  }
+}
+
+/** Проверяет допустимый размер загружаемого вложения задачи (≤ 200 МиБ). */
+export function assertAttachmentFileSize(size: number): void {
+  if (size > TASK_ATTACHMENT_LIMITS.maxFileBytes) {
+    throw new DomainException(
+      ErrorCode.TASK_ATTACHMENT_TOO_LARGE,
+      'Task attachment exceeds 200 MB limit',
+      { maxBytes: TASK_ATTACHMENT_LIMITS.maxFileBytes },
+      413,
+    );
+  }
+}
+
+/** Проверяет лимит вложений карточки (`scope = 'card'`) или непривязанных черновиков результата (`scope = 'result'`, #1848). */
+export async function assertAttachmentUploadLimit(
+  taskId: string,
+  isResultScope: boolean,
+  deps: { attachments: TaskAttachmentsRepository; resultsRepo?: ResultsRepository },
+  tx: TransactionClient,
+): Promise<void> {
+  if (!isResultScope) {
+    const count = await deps.attachments.countByTask(taskId, tx);
+    if (count >= TASK_ATTACHMENT_LIMITS.maxFiles) {
+      throw new DomainException(ErrorCode.TASK_ATTACHMENT_LIMIT, 'Attachment limit reached', {
+        maxFiles: TASK_ATTACHMENT_LIMITS.maxFiles,
+      });
+    }
+    return;
+  }
+  if (typeof deps.attachments.findLiveResultFileIdsByTask !== 'function') return;
+  const liveResultFiles = await deps.attachments.findLiveResultFileIdsByTask(taskId, tx);
+  const referenced = deps.resultsRepo
+    ? await deps.resultsRepo.findReferencedFileIds(taskId, tx)
+    : new Set<string>();
+  const unclaimedDrafts = liveResultFiles.filter((fid) => !referenced.has(fid)).length;
+  if (
+    unclaimedDrafts >= TASK_ATTACHMENT_LIMITS.maxResultFiles ||
+    liveResultFiles.length >= MAX_TOTAL_RESULT_FILES_PER_TASK
+  ) {
+    throw new DomainException(ErrorCode.TASK_ATTACHMENT_LIMIT, 'Attachment limit reached', {
+      maxFiles: TASK_ATTACHMENT_LIMITS.maxResultFiles,
+    });
+  }
+}
+
+/** Запрещает прямое удаление через `DELETE /attachments/:id` для файла, на который ссылается живой итог задачи. */
+export async function assertResultAttachmentDeletable(
+  taskId: string,
+  attachment: { fileId: string; scope?: string },
+  resultsRepo: ResultsRepository | undefined,
+  tx: TransactionClient,
+): Promise<void> {
+  if (attachment.scope !== 'result' || !resultsRepo) return;
+  const referenced = await resultsRepo.findReferencedFileIds(taskId, tx);
+  if (referenced.has(attachment.fileId)) {
+    throw new DomainException(ErrorCode.CONFLICT, 'Result file is referenced by an active result');
   }
 }

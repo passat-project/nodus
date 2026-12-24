@@ -13,7 +13,14 @@ import type { FileObjectReader } from '../../../core/ports/file-object-reader.po
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { MessageRow } from './message-row.js';
 
-/** Собирает типы бесед для гидратации `task_files_changed` (1 батч-запрос только при необходимости, #495 Р4). */
+/** Возвращает true, если системный блок задачи несёт список файлов для гидратации URL (#495, #1848). */
+function isHydratableTaskFilesBlock(block: ChatMessageBlock | null | undefined): boolean {
+  if (!block || block.kind !== 'system' || !block.files || block.files.length === 0) return false;
+  if (block.event === 'task_files_changed' && block.action === 'added') return true;
+  return block.event === 'task_result_set';
+}
+
+/** Собирает типы бесед для гидратации `task_files_changed` и `task_result_set` (1 батч-запрос только при необходимости, #495 Р4, #1848). */
 export async function resolveTaskFilesConversationTypes(
   rows: readonly MessageRow[],
   blocks: readonly (ChatMessageBlock | null)[],
@@ -27,11 +34,7 @@ export async function resolveTaskFilesConversationTypes(
   const missing = new Set<string>();
   for (let i = 0; i < rows.length; i += 1) {
     const block = blocks[i];
-    if (
-      block?.kind === 'system' &&
-      block.event === 'task_files_changed' &&
-      block.action === 'added'
-    ) {
+    if (isHydratableTaskFilesBlock(block)) {
       const cid = rows[i]!.conversationId;
       if (ctx.conversationType) types.set(cid, ctx.conversationType);
       else if (!types.has(cid)) missing.add(cid);
@@ -73,11 +76,9 @@ export async function hydrateSystemTaskFiles(
     if (
       row.deletedAt === null &&
       conversationTypes.get(row.conversationId) === 'task' &&
+      isHydratableTaskFilesBlock(block) &&
       block?.kind === 'system' &&
-      block.event === 'task_files_changed' &&
-      block.action === 'added' &&
-      block.files &&
-      block.files.length > 0
+      block.files
     ) {
       targetIndices.push(i);
       for (const file of block.files) {
@@ -89,10 +90,12 @@ export async function hydrateSystemTaskFiles(
   if (targetIndices.length === 0 || fileIds.size === 0) return [...blocks];
 
   const uniqueFileIds = [...fileIds];
-  const refs = await fileReader.refs(uniqueFileIds, opts?.tx);
-  const liveAttachedIds = opts?.taskChat?.liveAttachmentFileIds
-    ? await opts.taskChat.liveAttachmentFileIds(uniqueFileIds, opts.tx)
-    : null;
+  const [refs, liveAttachedIds] = await Promise.all([
+    fileReader.refs(uniqueFileIds, opts?.tx),
+    opts?.taskChat?.liveAttachmentFileIds
+      ? opts.taskChat.liveAttachmentFileIds(uniqueFileIds, opts.tx)
+      : Promise.resolve<Set<string> | null>(null),
+  ]);
   const refById = new Map(refs.map((ref) => [ref.id, ref]));
   const result = [...blocks];
 
@@ -103,6 +106,8 @@ export async function hydrateSystemTaskFiles(
       ...block,
       files: block.files.map((file) => {
         const ref = refById.get(file.fileId);
+        // Для обоих системных блоков (`task_files_changed` и `task_result_set`) сверяем активную
+        // привязку в `task_attachments`, чтобы откреплённый/восстановленный файл не получил @Public URL (#1848).
         const stillAttached = liveAttachedIds ? liveAttachedIds.has(file.fileId) : true;
         if (!ref || !stillAttached) {
           return { ...file, url: null, pdfUrl: null };

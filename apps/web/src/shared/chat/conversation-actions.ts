@@ -144,8 +144,8 @@ export function useMessageToTask() {
   };
 }
 
-/** «Отметить как результат» (#252): сообщение чата задачи — новая ревизия
- *  результата (текст + ссылка на сообщение); права — на сервере. */
+/** «Отметить как результат» (#252, #1848): сообщение чата задачи — новая запись
+ *  результата со ссылкой на сообщение БЕЗ дублирования текста; права — на сервере. */
 export function useMarkMessageAsResult() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -155,23 +155,21 @@ export function useMarkMessageAsResult() {
     }: {
       taskId: string;
       message: Pick<ChatMessage, 'id' | 'text'> & Partial<Pick<ChatMessage, 'textFormat'>>;
-    }) => {
-      const cleanText =
-        message.textFormat === 'markdown'
-          ? stripRichTextKeepLines(message.text)
-          : stripMentionTokens(message.text).trim();
-      return api<TaskResult>(`/tasks/${taskId}/results`, {
+    }) =>
+      api<TaskResult>(`/tasks/${taskId}/results`, {
         method: 'POST',
         body: {
-          text: cleanText.slice(0, 5000),
+          text: '',
           messageIds: [message.id],
         } satisfies TaskResultCreateBody,
-      });
-    },
+      }),
     onSuccess: () => toast.success(ui.chat.markResultDone),
     onError: () => toast.error(ui.common.saveError),
     onSettled: (_data, _error, vars) => {
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(vars.taskId) });
+      void queryClient.invalidateQueries({ queryKey: tasksKeys.results(vars.taskId) });
+      void queryClient.invalidateQueries({ queryKey: tasksKeys.transitions(vars.taskId) });
+      void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(vars.taskId) });
     },
   });
 }

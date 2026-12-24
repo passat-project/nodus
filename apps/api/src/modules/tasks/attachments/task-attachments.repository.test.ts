@@ -19,6 +19,7 @@ function makePrismaMock() {
     task: {
       findMany: vi.fn(async () => []),
     },
+    $queryRaw: vi.fn(async () => []),
   };
 }
 
@@ -30,7 +31,7 @@ describe('TaskAttachmentsRepository (#495)', () => {
 
     await repo.findByTask('t1');
     expect(prisma.taskAttachment.findMany).toHaveBeenCalledWith({
-      where: { taskId: 't1', detachedAt: null },
+      where: { taskId: 't1', detachedAt: null, scope: 'card' },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
 
@@ -42,7 +43,7 @@ describe('TaskAttachmentsRepository (#495)', () => {
     prisma.taskAttachment.count.mockResolvedValueOnce(4);
     await expect(repo.countByTask('t1')).resolves.toBe(4);
     expect(prisma.taskAttachment.count).toHaveBeenCalledWith({
-      where: { taskId: 't1', detachedAt: null },
+      where: { taskId: 't1', detachedAt: null, scope: 'card' },
     });
   });
 
@@ -174,5 +175,54 @@ describe('TaskAttachmentsRepository (#495)', () => {
         }),
       }),
     );
+  });
+
+  it('findLiveByTaskAndFileIds и detachResultFilesByFileIds работают с файлами результатов (#1848)', async () => {
+    const prisma = makePrismaMock();
+    const tx = makePrismaMock();
+    const repo = new TaskAttachmentsRepository(prisma as unknown as PrismaService);
+
+    await expect(repo.findLiveByTaskAndFileIds('t1', [])).resolves.toEqual([]);
+    await expect(
+      repo.detachResultFilesByFileIds('t1', [], tx as unknown as TransactionClient),
+    ).resolves.toEqual([]);
+    expect(prisma.taskAttachment.findMany).not.toHaveBeenCalled();
+
+    prisma.taskAttachment.findMany.mockResolvedValueOnce([
+      { id: 'a1', fileId: 'f1', scope: 'result' },
+    ] as never);
+    await expect(repo.findLiveByTaskAndFileIds('t1', ['f1'])).resolves.toEqual([
+      { id: 'a1', fileId: 'f1', scope: 'result' },
+    ]);
+
+    tx.taskAttachment.findMany.mockResolvedValueOnce([{ fileId: 'f1' }] as never);
+    await expect(
+      repo.detachResultFilesByFileIds('t1', ['f1'], tx as unknown as TransactionClient),
+    ).resolves.toEqual(['f1']);
+    expect(tx.taskAttachment.updateMany).toHaveBeenCalledWith({
+      where: { taskId: 't1', fileId: { in: ['f1'] }, scope: 'result', detachedAt: null },
+      data: { detachedAt: expect.any(Date) },
+    });
+
+    // Батч-чтение живых вложений для нескольких задач + выборка/уборка черновиков результатов.
+    await expect(repo.findLiveByTasksAndFileIds([], ['f1'])).resolves.toEqual([]);
+    prisma.taskAttachment.findMany.mockResolvedValueOnce([{ taskId: 't1', fileId: 'f1' }] as never);
+    await expect(repo.findLiveByTasksAndFileIds(['t1'], ['f1'])).resolves.toEqual([
+      { taskId: 't1', fileId: 'f1' },
+    ]);
+
+    prisma.taskAttachment.findMany.mockResolvedValueOnce([{ fileId: 'f2' }] as never);
+    await expect(repo.findLiveResultFileIdsByTask('t1')).resolves.toEqual(['f2']);
+
+    const cutoff = new Date('2026-12-20T00:00:00.000Z');
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: 'a2', taskId: 't1', fileId: 'f2' }] as never);
+    await expect(repo.findStaleUnclaimedResultAttachments(cutoff)).resolves.toEqual([
+      { id: 'a2', taskId: 't1', fileId: 'f2' },
+    ]);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+
+    await expect(repo.detachByIds([])).resolves.toBe(0);
+    prisma.taskAttachment.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(repo.detachByIds(['a2'])).resolves.toBe(1);
   });
 });

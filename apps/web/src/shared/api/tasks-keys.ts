@@ -63,6 +63,10 @@ export const tasksKeys = {
   /** Каталог типов задач (ступень 1 — один системный «Задача»). */
   /** Записи времени задачи (I14). */
   timeEntries: (id: string) => [...tasksKeys.all, 'time-entries', id] as const,
+  /** Список всех итогов задачи (курсорная пагинация, #1848). */
+  results: (id: string) => [...tasksKeys.all, 'results', id] as const,
+  /** Префикс всех списков итогов — догон открытых панелей после реконнекта WS (#1848). */
+  resultsAll: () => [...tasksKeys.all, 'results'] as const,
   /** Журнал изменений времени задачи (общий или по одной записи, #1374). */
   timeHistory: (id: string, entryId?: string) =>
     entryId

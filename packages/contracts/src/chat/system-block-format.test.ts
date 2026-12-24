@@ -163,9 +163,16 @@ describe('formatSystemBlockText (#733)', () => {
       'Задача просрочена · срок bad-date',
     );
     expect(fmt({ event: 'task_result_set', excerpt: 'Чертежи' })).toBe(
-      'Отметил результат задачи: «Чертежи»',
+      'Добавил результат задачи: «Чертежи»',
     );
-    expect(fmt({ event: 'task_result_set' })).toBe('Отметил результат задачи');
+    expect(fmt({ event: 'task_result_set' })).toBe('Добавил результат задачи');
+    expect(
+      fmt({
+        event: 'task_result_set',
+        targetMessageId: '11111111-1111-4111-8111-111111111111',
+        excerpt: 'Согласовано',
+      }),
+    ).toBe('Добавил результат на основании сообщения: «Согласовано»');
 
     expect(fmt({ event: 'letter_lifecycle', action: 'registered', regNumber: 'ВХ-102' })).toBe(
       'Письмо зарегистрировано · ВХ-102',

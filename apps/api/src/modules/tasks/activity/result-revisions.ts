@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { TASK_EVENTS } from '@nodus/contracts';
+import { stripRichTextToPlain, TASK_EVENTS, type SystemFileRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -21,12 +21,10 @@ export interface ResultTask {
 }
 
 /**
- * Создание ревизии итога задачи (#380): единая точка для «Добавить
- * результат» и окна перехода — запись ревизии + `task.result_set` в
- * транзакции вызывающего. Выбранные файлы (#965) считаются по списку
- * вложений; пусто — Σ attachmentCount снимков сообщений, поэтому
- * вызывающий обязан передать снимки всех messageIds (проверка
- * принадлежности беседе задачи — там же).
+ * Создание ревизии итога задачи (#380, #1848): единая точка для панели
+ * «Добавить результат», отметки сообщения в чате и окна перехода — запись
+ * ревизии + `task.result_set` в транзакции вызывающего. Выбранные файлы (#965)
+ * считаются по списку вложений сообщений + прямым `fileIds` (#1848).
  */
 @Injectable()
 export class ResultRevisions {
@@ -40,19 +38,23 @@ export class ResultRevisions {
     tx: TransactionClient,
     actorId: string,
     task: ResultTask,
-    data: { text: string; messageIds: string[]; attachmentIds: string[] },
+    data: { text: string; messageIds: string[]; attachmentIds: string[]; fileIds?: string[] },
     snaps: readonly ChatMessageSnapshot[],
-    opts?: { fromTransition?: boolean },
+    opts?: { fromTransition?: boolean; filesMeta?: SystemFileRef[] },
   ): Promise<{ result: Awaited<ReturnType<ResultsRepository['create']>>; fileCount: number }> {
+    const fileIds = data.fileIds ?? [];
     const result = await this.repo.create(tx, {
       taskId: task.id,
       text: data.text,
       messageIds: data.messageIds,
       attachmentIds: data.attachmentIds,
+      fileIds,
       authorId: actorId,
     });
-    const trimmed = data.text.trim();
-    const excerpt = trimmed.length > 0 ? trimmed.slice(0, 140) : undefined;
+    const rawExcerptSource = data.text.trim() || snaps[0]?.excerpt || '';
+    const cleanedExcerpt = stripRichTextToPlain(rawExcerptSource).trim();
+    const excerpt = cleanedExcerpt.length > 0 ? cleanedExcerpt.slice(0, 240) : undefined;
+    const sourceMessageId = data.messageIds[0];
     // Для закрытой задачи закрытого проекта отсекаем внешних участников из WS-аудитории (#1794).
     const audience = await filterActiveTaskAudience(
       this.projects,
@@ -76,17 +78,17 @@ export class ResultRevisions {
         resultId: result.id,
         ...(opts?.fromTransition ? { fromTransition: true } : {}),
         ...(excerpt ? { excerpt } : {}),
+        ...(sourceMessageId ? { sourceMessageId } : {}),
+        ...(opts?.filesMeta && opts.filesMeta.length > 0 ? { files: opts.filesMeta } : {}),
       },
       { actorId, aggregateType: 'task', aggregateId: task.id },
     );
-    // Файлы итога (#965): выбранные вложения уточняют набор **внутри
-    // сообщения**; если у сообщения ничего не выбрано — все его вложения
-    // (старые ревизии и перенос сообщения целиком).
+    // Файлы итога (#965, #1848): выбранные вложения сообщений + прямые файлы результата.
     const selected = new Set(data.attachmentIds);
-    const fileCount = snaps.reduce((sum, snap) => {
+    const chatFileCount = snaps.reduce((sum, snap) => {
       const chosen = snap.attachmentIds.filter((id) => selected.has(id)).length;
       return sum + (chosen > 0 ? chosen : snap.attachmentCount);
     }, 0);
-    return { result, fileCount };
+    return { result, fileCount: chatFileCount + fileIds.length };
   }
 }

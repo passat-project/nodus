@@ -158,6 +158,8 @@ export function applyForm(task: TaskListItem, input: TransitionFormInput): void 
       text: input.result.text,
       messageIds: input.result.messageIds,
       attachmentIds: input.result.attachmentIds ?? [],
+      fileIds: [],
+      files: [],
       author: userRef(actor.id),
       createdAt: new Date().toISOString(),
     };
