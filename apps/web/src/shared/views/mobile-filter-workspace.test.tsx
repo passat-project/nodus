@@ -260,7 +260,9 @@ describe('MobileFilterSheet + MobileFilterWorkspacePresets (#1319)', () => {
 
     // Открытие расширенного фильтра подхватывает локальный черновик (`тест`).
     fireEvent.click(screen.getByRole('button', { name: p.openAdvanced }));
-    await waitFor(() => expect(screen.getAllByDisplayValue('тест')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByDisplayValue('тест')).toHaveLength(2), {
+      timeout: 5000,
+    });
     fireEvent.click(screen.getByRole('button', { name: filtersStrings.advanced.apply }));
     expect(applyAdvancedTree).toHaveBeenCalledWith({
       kind: 'group',

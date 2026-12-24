@@ -2,8 +2,10 @@ import { z } from 'zod';
 import {
   notificationKindSchema,
   notificationPrioritySchema,
+  tableViewPrefsSchema,
   uiPreferencesSchema,
-  viewFieldPrefsSchema,
+  VIEW_FIELD_MAX_WIDTH,
+  VIEW_FIELD_MIN_WIDTH,
   viewSortSchema,
 } from '@nodus/contracts';
 
@@ -31,10 +33,32 @@ export const uiPrefsEnvelopeSchema = z.object({
   company: uiPreferencesSchema.catch({}),
 });
 
+/**
+ * Клиентская схема чтения настроек колонки из localStorage (#1836):
+ * устаревшие ширины (например, > 1600 px из версий с большим потолком) мягко
+ * зажимаются в допустимый диапазон, а битый отдельный атрибут сбрасывается
+ * точечно без потери остальных колонок вида.
+ */
+const persistedViewFieldPrefsSchema = z.object({
+  visible: z.boolean().catch(true),
+  width: z.preprocess(
+    (v) =>
+      typeof v === 'number' && Number.isFinite(v)
+        ? Math.min(VIEW_FIELD_MAX_WIDTH, Math.max(VIEW_FIELD_MIN_WIDTH, Math.round(v)))
+        : undefined,
+    z.number().int().min(VIEW_FIELD_MIN_WIDTH).max(VIEW_FIELD_MAX_WIDTH).optional(),
+  ),
+  order: z.number().int().min(0).optional().catch(undefined),
+  pinned: z.boolean().optional().catch(undefined),
+});
+
 /** Настройки представлений: сломанный вид → {} (дефолт реестра полей). */
 export const viewsEnvelopeSchema = z.object({
-  views: z.record(z.string(), z.record(z.string(), viewFieldPrefsSchema).catch({})).catch({}),
+  views: z
+    .record(z.string(), z.record(z.string(), persistedViewFieldPrefsSchema).catch({}))
+    .catch({}),
   sorts: z.record(z.string(), viewSortSchema).catch({}),
+  tablePrefs: z.record(z.string(), tableViewPrefsSchema.catch({})).catch({}),
 });
 
 /** Каркас (тема + фон периметра + свёрнутость меню): сломанное поле → дефолт поля.

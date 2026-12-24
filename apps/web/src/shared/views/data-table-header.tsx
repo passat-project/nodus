@@ -1,19 +1,25 @@
 import { useEffect, useRef } from 'react';
-import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ViewSort } from '@nodus/contracts';
-import { ui, VIEW_FIELD_MAX_WIDTH } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { ColumnResizer } from './column-resizer.js';
-import type { FieldDef, ViewField } from './use-view-fields.js';
-import { uiPx } from '../ui/ui-scale.js';
-
-/** Поле хедера: структурный минимум (render ячейки хедеру не нужен) —
- *  подходят и DataTableField, и реестр дерева-графа журнала задач. */
-type HeaderField = ViewField<FieldDef> & { sortValue?: unknown };
+import {
+  columnReorderShift,
+  computeColumnLanding,
+  measureColumnSlots,
+  queryColumnElements,
+  type ColumnSlotMetric,
+} from './column-reorder.js';
+import type { ColumnResizeOptions } from './column-resizer.js';
+import { HeaderFieldCell, type HeaderField } from './header-column-menu.js';
+import {
+  STICKY_LEADING_STYLE,
+  stickyLeadingClass,
+  stickyPinnedColClass,
+  type StickyColumnsLayout,
+} from './table-sticky.js';
 
 /** Порог отличия клика (сортировка) от начала перетаскивания, px. */
 const DRAG_THRESHOLD = 6;
@@ -41,7 +47,12 @@ export function DataTableHeader({
   afterLeading,
   headerPaddingLeft,
   showSelection = true,
+  stickyLayout,
   onToggleAll,
+  onTogglePin,
+  onResetWidths,
+  hasManualWidths = false,
+  onHideColumn,
   onResizeStart,
   onResize,
   onResizeEnd,
@@ -56,23 +67,23 @@ export function DataTableHeader({
   hasActions: boolean;
   /** gridTemplateColumns — общий трек с строками (ведущая + px-колонки). */
   style: { gridTemplateColumns: string };
-  /** Внутри «листа» DataTable: ширину диктует лист (`w-full`), а не собственный
-   *  `w-max min-w-full` (у TaskList/StructureTab строки вне листа — там max). */
   inSheet?: boolean;
-  /** Слот между ведущей колонкой и полями (спейсер колонки графа дерева). */
   afterLeading?: ReactNode;
-  /** Доп. левый отступ подписи заголовка по id колонки (например, ширина
-   *  шеврона дерева в «Структуре», чтобы «НАЗВАНИЕ» шло ровно над иконкой папки). */
   headerPaddingLeft?: Readonly<Record<string, number>>;
-  /** Показывать «выбрать все»: в read-only режиме ведущая ячейка пустая
-   *  (структура архивного проекта — только просмотр). */
   showSelection?: boolean;
+  /** Геометрия закреплённых слева колонок (#1836). */
+  stickyLayout?: StickyColumnsLayout;
   onToggleAll: () => void;
-  /** Старт drag ресайза колонки мышью (замораживает авто-раскладку на время жеста). */
+  /** Закрепить или открепить конкретную колонку слева (ПКМ или клик по булавке). */
+  onTogglePin?: (fieldId: string) => void;
+  /** Сброс ширин колонок из ПКМ-меню заголовка. */
+  onResetWidths?: () => void;
+  hasManualWidths?: boolean;
+  /** Скрыть необязательную колонку из ПКМ-меню заголовка. */
+  onHideColumn?: (fieldId: string) => void;
   onResizeStart?: (fieldId: string) => void;
-  onResize: (fieldId: string, width: number) => void;
-  /** Завершение drag ресайза колонки (финальная ширина или `null` при клике/отмене). */
-  onResizeEnd?: (fieldId: string, width: number | null) => void;
+  onResize: (fieldId: string, width: number, options?: ColumnResizeOptions) => void;
+  onResizeEnd?: (fieldId: string, width: number | null, options?: ColumnResizeOptions) => void;
   onAutoFit: (fieldId: string, minWidth: number, maxWidth: number) => void;
   onCycleSort: (fieldId: string) => void;
   /** Коммит порядка на отпускании: ПОЛНЫЙ порядок видимых полей. */
@@ -87,8 +98,9 @@ export function DataTableHeader({
     fieldId: string;
     fromIndex: number;
     startX: number;
-    startLeft: number;
     width: number;
+    /** Снимок позиций всех заголовков на старте drag в экранных координатах `clientX`. */
+    slots: ColumnSlotMetric[];
     active: boolean;
     lastDx: number;
     lastClientX: number;
@@ -108,55 +120,21 @@ export function DataTableHeader({
 
   /** Колонка поля: хедер-ячейка + все ячейки данных (скролл-контейнер таблицы). */
   function columnEls(fieldId: string): HTMLElement[] {
-    const scope = headerRef.current?.parentElement;
-    if (!scope) return [];
-    const escaped =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(fieldId)
-        : fieldId.replace(/["\\]/g, '\\$&');
-    return [
-      ...scope.querySelectorAll<HTMLElement>(
-        `[data-header-field="${escaped}"], [data-cell-field="${escaped}"]`,
-      ),
-    ];
+    return queryColumnElements(headerRef.current?.parentElement ?? null, fieldId);
   }
 
-  /** Шаг посадки — курсор против ТЕКУЩИХ (сдвинутых) середин соседей
-   *  (механика AG Grid `calculateValidMoves`+`constrainDirection`, research
-   *  исходников; финальные вердикты владельца 15.09.2026): сдвиг соседа
-   *  считается от ПРОШЛОЙ посадки, поэтому после открытия слота обратный
-   *  порог уезжает на ВСЮ ширину перетаскиваемой колонки — АДАПТИВНЫЙ
-   *  гистерезис без констант: широкую колонку вернуть можно только
-   *  сильным обратным ходом (сотни px, «зазор большой» — вердикт), узкую —
-   *  компактным; мёртвая зона = ширине активной, поэтому состояние у порога
-   *  самоустойчиво (после флипа курсор глубоко внутри зоны — осцилляции
-   *  нет). Дальность первичного хода — середина цели; пороги по статичному
-   *  layout + известному сдвигу (offsetLeft игнорирует трансформы,
-   *  перелayout во время drag нет). Отвергнуты владельцем: центр-на-центр,
-   *  край трека, край данных, фиксированный гистерезис 20px. */
+  /** Обновляет целевой слот посадки перетаскиваемой колонки с адаптивным гистерезисом. */
   function updateLanding(d: NonNullable<typeof drag.current>, clientX: number) {
-    const headerEl = headerRef.current;
-    if (!headerEl) return;
-    const pointerX = clientX - headerEl.getBoundingClientRect().left;
-    const cells = [...headerEl.querySelectorAll<HTMLElement>('[data-header-field]')];
-    let landing = 0;
-    for (const c of cells) {
-      const id = c.dataset.headerField;
-      if (!id || id === d.fieldId) continue;
-      const j = fields.findIndex((f) => f.id === id);
-      if (j < 0) continue;
-      const shortenedJ = j > d.fromIndex ? j - 1 : j;
-      // Текущий сдвиг соседа — от ПРОШЛОЙ посадки (та же формула, что в
-      // разъезде ниже): пройденная вправо колонка уже уехала на −width.
-      const shift =
-        shortenedJ >= d.landing && j < d.fromIndex
-          ? d.width
-          : shortenedJ < d.landing && j > d.fromIndex
-            ? -d.width
-            : 0;
-      if (c.offsetLeft + shift + c.offsetWidth / 2 < pointerX) landing++;
-    }
-    d.landing = landing;
+    d.landing = computeColumnLanding({
+      pointerX: clientX,
+      activeFieldId: d.fieldId,
+      fromIndex: d.fromIndex,
+      prevLanding: d.landing,
+      dragWidth: d.width,
+      fields,
+      slots: d.slots,
+      stickyIds: stickyLayout?.active ? stickyLayout.leftById : undefined,
+    });
   }
 
   function setColTransform(fieldId: string, dx: number, isActive: boolean) {
@@ -177,12 +155,15 @@ export function DataTableHeader({
     if (!headerEl) return;
     cleanupDragRef.current?.();
     const startX = e.clientX;
+    const cells = [...headerEl.querySelectorAll<HTMLElement>('[data-header-field]')];
+    const slots = measureColumnSlots(cells);
+    const activeSlot = slots.find((s) => s.id === field.id);
     drag.current = {
       fieldId: field.id,
       fromIndex: index,
       startX,
-      startLeft: (e.currentTarget as HTMLElement).offsetLeft,
-      width: (e.currentTarget as HTMLElement).offsetWidth,
+      width: activeSlot?.width || (e.currentTarget as HTMLElement).offsetWidth,
+      slots,
       active: false,
       lastDx: 0,
       lastClientX: startX,
@@ -192,6 +173,10 @@ export function DataTableHeader({
     const onMove = (ev: PointerEvent) => {
       const d = drag.current;
       if (!d) return;
+      if (ev.pointerType === 'mouse' && (ev.buttons & 1) === 0) {
+        finish(true);
+        return;
+      }
       const dx = ev.clientX - startX;
       if (!d.active) {
         if (Math.abs(dx) < DRAG_THRESHOLD) return;
@@ -207,19 +192,12 @@ export function DataTableHeader({
       // Посадка — шаг с гистерезисом; соседи разъезжаются под слот.
       updateLanding(d, ev.clientX);
       const landing = d.landing;
-      const cells = [...headerEl.querySelectorAll<HTMLElement>('[data-header-field]')];
-      for (const c of cells) {
-        const id = c.dataset.headerField;
-        if (!id || id === d.fieldId) continue;
-        const j = fields.findIndex((f) => f.id === id);
-        const shortenedJ = j > d.fromIndex ? j - 1 : j;
-        const shift =
-          shortenedJ >= landing && j < d.fromIndex
-            ? d.width
-            : shortenedJ < landing && j > d.fromIndex
-              ? -d.width
-              : 0;
-        setColTransform(id, shift, false);
+      for (const slot of d.slots) {
+        if (slot.id === d.fieldId) continue;
+        const j = fields.findIndex((f) => f.id === slot.id);
+        if (j < 0) continue;
+        const shift = columnReorderShift(j, d.fromIndex, landing, d.width);
+        setColTransform(slot.id, shift, false);
       }
     };
 
@@ -230,6 +208,7 @@ export function DataTableHeader({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
       const scope = headerEl.parentElement;
@@ -242,7 +221,7 @@ export function DataTableHeader({
         if (commit && sortable) onCycleSort(field.id);
         return;
       }
-      if (commit) {
+      if (commit && d.landing !== d.fromIndex) {
         // Посадка — проецируемый слот (с гистерезисом) на момент отпускания.
         const ids = fields.map((f) => f.id).filter((id) => id !== d.fieldId);
         ids.splice(d.landing, 0, d.fieldId);
@@ -264,6 +243,7 @@ export function DataTableHeader({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
   }
 
   return (
@@ -277,13 +257,24 @@ export function DataTableHeader({
       style={style}
     >
       {/* Транзишены разъезда соседних колонок — только в живом drag;
-          активная колонка без транзишена (1:1 за курсором). */}
+          активная колонка без транзишена (1:1 за курсором); sticky остаётся
+          активным, чтобы закреплённые колонки и граф дерева не прыгали при scrollLeft > 0 (#1836). */}
       <style>{`
         .nodus-coldrag [data-header-field], .nodus-coldrag [data-cell-field] { transition: transform 160ms ease; }
-        .nodus-coldrag [data-dragging-col] { transition: none; position: relative; z-index: 5; }
+        .nodus-coldrag [data-dragging-col]:not([data-sticky-cell]) { transition: none; position: relative; z-index: 2; }
+        .nodus-coldrag [data-header-field][data-sticky-cell][data-dragging-col] { transition: none; z-index: 25; }
+        .nodus-coldrag [data-cell-field][data-sticky-cell][data-dragging-col] { transition: none; z-index: 4; }
       `}</style>
       {/* «Выбрать все» (модель Битрикс24): indeterminate при частичном. */}
-      <span role="columnheader" className="flex items-center">
+      <span
+        role="columnheader"
+        data-sticky-cell={stickyLayout?.active ? '' : undefined}
+        style={stickyLayout?.active ? STICKY_LEADING_STYLE : undefined}
+        className={cn(
+          'flex items-center',
+          stickyLayout?.active && stickyLeadingClass({ surface: 'header' }),
+        )}
+      >
         {showSelection ? (
           <Checkbox
             checked={headerChecked}
@@ -292,69 +283,41 @@ export function DataTableHeader({
           />
         ) : null}
       </span>
-      {afterLeading ?? null}
-      {fields.map((field, index) => {
-        const sorted = sort?.field === field.id ? sort.dir : undefined;
-        const sortable = isSortable ? isSortable(field) : field.sortValue !== undefined;
-        return (
-          // columnheader: единственная роль, где aria-sort валиден (аудит
-          // #45 — был span role=button, невалидный ARIA). Клик/Enter —
-          // сортировка, pointer-drag — порядок (data-table-header).
+      {afterLeading !== undefined ? (
+        stickyLayout?.active && stickyLayout.extraLeadingLeft !== null ? (
           <span
-            key={field.id}
-            data-header-field={field.id}
-            role="columnheader"
-            tabIndex={sortable ? 0 : undefined}
-            aria-sort={sorted ? (sorted === 'asc' ? 'ascending' : 'descending') : undefined}
-            // Атрибутная колонка (#632) сортировкой не обладает — подсказка
-            // объясняет, почему клик по заголовку ничего не меняет. В остальных
-            // случаях подсказка — полное имя колонки: на узких окнах оно
-            // обрезается многоточием, и без title его не прочитать.
-            title={
-              !sortable && field.group === 'attributes' ? ui.formulas.views.noSort : field.label
-            }
-            onPointerDown={(e) => onHeaderPointerDown(e, field, index)}
-            onKeyDown={
-              sortable
-                ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onCycleSort(field.id);
-                    }
-                  }
-                : undefined
-            }
-            className={cn(
-              'relative flex min-w-0 cursor-grab items-center gap-1 select-none',
-              field.align === 'center' && 'justify-center',
-              field.align === 'end' && 'justify-end',
-              sortable && 'hover:text-foreground',
-            )}
-            style={
-              headerPaddingLeft?.[field.id]
-                ? { paddingLeft: headerPaddingLeft[field.id] }
-                : undefined
-            }
+            data-sticky-cell=""
+            style={{ left: stickyLayout.extraLeadingLeft }}
+            className={cn('flex items-center', stickyPinnedColClass({ surface: 'header' }))}
           >
-            <NodeLabel label={field.label} className="truncate" />
-            {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0 text-foreground" /> : null}
-            {sorted === 'desc' ? <ArrowDown className="size-3 shrink-0 text-foreground" /> : null}
-            {field.width !== undefined && index < fields.length - 1 ? (
-              <ColumnResizer
-                width={field.width}
-                minWidth={uiPx(field.minWidth ?? 48)}
-                maxWidth={VIEW_FIELD_MAX_WIDTH}
-                onResizeStart={onResizeStart ? () => onResizeStart(field.id) : undefined}
-                onResize={(w) => onResize(field.id, w)}
-                onResizeEnd={onResizeEnd ? (w) => onResizeEnd(field.id, w) : undefined}
-                onAutoFit={() =>
-                  onAutoFit(field.id, uiPx(field.minWidth ?? 48), VIEW_FIELD_MAX_WIDTH)
-                }
-              />
-            ) : null}
+            {afterLeading}
           </span>
-        );
-      })}
+        ) : (
+          afterLeading
+        )
+      ) : null}
+      {fields.map((field, index) => (
+        <HeaderFieldCell
+          key={field.id}
+          field={field}
+          index={index}
+          isLast={index === fields.length - 1}
+          sort={sort}
+          sortable={isSortable ? isSortable(field) : field.sortValue !== undefined}
+          stickyLayout={stickyLayout}
+          padLeft={headerPaddingLeft?.[field.id]}
+          hasManualWidths={hasManualWidths}
+          onPointerDown={onHeaderPointerDown}
+          onCycleSort={onCycleSort}
+          onTogglePin={onTogglePin}
+          onResetWidths={onResetWidths}
+          onHideColumn={onHideColumn}
+          onResizeStart={onResizeStart}
+          onResize={onResize}
+          onResizeEnd={onResizeEnd}
+          onAutoFit={onAutoFit}
+        />
+      ))}
       {hasActions ? <span /> : null}
     </div>
   );

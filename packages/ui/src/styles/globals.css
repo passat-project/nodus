@@ -1095,10 +1095,15 @@
   input[type='password']::-ms-clear {
     display: none;
   }
-  /* Едва заметный скроллбар (3px), не спорящий с контуром связи. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar) transparent;
+  /* Едва заметный скроллбар (3px), не спорящий с контуром связи.
+     В Chromium 121+ стандартные `scrollbar-width`/`scrollbar-color` полностью
+     перекрывают `::-webkit-scrollbar-*` (CSSWG #9856), поэтому применяем их
+     только в браузерах без поддержки `::-webkit-scrollbar` (Firefox). */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar) transparent;
+    }
   }
   *::-webkit-scrollbar {
     width: 3px;
@@ -1110,6 +1115,31 @@
   *::-webkit-scrollbar-thumb {
     background: var(--scrollbar);
     border-radius: 2px;
+  }
+  /* Горизонтальный скроллбар широких таблиц (#1836): кликабельная зона 9px
+     (визуально ~5px за счёт прозрачной рамки), чёткий контраст в покое и при
+     наведении — на Windows-мышке сразу виден и легко схватывается. */
+  [role='table']::-webkit-scrollbar:horizontal {
+    height: 9px;
+  }
+  [role='table']::-webkit-scrollbar-track:horizontal {
+    background: transparent;
+  }
+  [role='table']::-webkit-scrollbar-thumb:horizontal {
+    background: color-mix(in srgb, var(--foreground) 22%, transparent);
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  [role='table']::-webkit-scrollbar-thumb:horizontal:hover {
+    background: color-mix(in srgb, var(--foreground) 38%, transparent);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  [role='table']::-webkit-scrollbar-thumb:horizontal:active {
+    background: color-mix(in srgb, var(--foreground) 52%, transparent);
+    border: 2px solid transparent;
+    background-clip: content-box;
   }
   /* Кнопки-стрелки нативного скроллбара (Windows) — не часть канона
      «Инструмента»: торчат за скруглением попапа и ловят клик вместо списка
@@ -1616,17 +1646,21 @@
 /* Главный скроллер страницы, усыновлённый ползунком периметра
    (edge-scrollbar): нативный ВЕРТИКАЛЬНЫЙ скроллбар скрыт — ползунок живёт
    в щели справа от служебной полосы, трек на всю высоту экрана (вердикт
-   владельца 14.09.2026 ночью). Горизонтальный скроллбар широких таблиц в
-   webkit сохранён; в Firefox scrollbar-width прячет оба — целевые браузеры
-   компании Chromium, осознанно.
+   владельца 14.09.2026 ночью). В Chromium/WebView2 `scrollbar-width: none`
+   полностью отключает `::-webkit-scrollbar-*` и прятал бы ГОРИЗОНТАЛЬНЫЙ
+   скроллбар широких таблиц (CSSWG #9856, #1836), поэтому стандартное свойство
+   изолировано через `@supports not selector(::-webkit-scrollbar)` (Firefox),
+   а в Chromium скрывается строго вертикальная полоса `:vertical`.
 
    ВНЕ @layer base (раунд 4 чата): правила слоёв ПРОИГРЫВАЮТ утилитам
    следующих слоёв ВСЕГДА (порядок слоёв сильнее специфичности) —
    `.scrollbar-thin` усыновлённого скроллера оставлял родной скроллбар
    рядом с ползунком периметра («два скроллбара», вердикт раунда 4);
    неслойные правила бьют любые слои. */
-[data-edge-scroll] {
-  scrollbar-width: none;
+@supports not selector(::-webkit-scrollbar) {
+  [data-edge-scroll] {
+    scrollbar-width: none;
+  }
 }
 [data-edge-scroll]::-webkit-scrollbar:vertical {
   display: none;

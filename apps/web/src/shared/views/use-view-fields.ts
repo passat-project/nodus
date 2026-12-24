@@ -37,6 +37,8 @@ export interface FieldDef {
 export type ViewField<T extends FieldDef = FieldDef> = T & {
   visible: boolean;
   width?: number;
+  /** Колонка закреплена пользователем слева при горизонтальной прокрутке (#1836). */
+  pinned?: boolean;
 };
 
 /**
@@ -50,8 +52,14 @@ export type ViewField<T extends FieldDef = FieldDef> = T & {
 export function useViewFields<T extends FieldDef>(viewKey: string, defs: T[]) {
   const stored = useViewStore((s) => s.views[viewKey]);
   const sort = useViewStore((s) => s.sorts[viewKey]);
+  const rawTablePrefs = useViewStore((s) => s.tablePrefs[viewKey]);
   const setFieldVisible = useViewStore((s) => s.setFieldVisible);
   const setFieldWidth = useViewStore((s) => s.setFieldWidth);
+  const setFieldWidths = useViewStore((s) => s.setFieldWidths);
+  const setFieldPinned = useViewStore((s) => s.setFieldPinned);
+  const unpinAllFields = useViewStore((s) => s.unpinAllFields);
+  const resetFieldWidths = useViewStore((s) => s.resetFieldWidths);
+  const setTablePref = useViewStore((s) => s.setTablePref);
   const applyOrder = useViewStore((s) => s.applyOrder);
   const setSort = useViewStore((s) => s.setSort);
   const resetView = useViewStore((s) => s.resetView);
@@ -64,6 +72,7 @@ export function useViewFields<T extends FieldDef>(viewKey: string, defs: T[]) {
           ...d,
           visible: prefs?.visible ?? d.defaultVisible,
           width: prefs?.width ?? (d.defaultWidth === undefined ? undefined : uiPx(d.defaultWidth)),
+          pinned: prefs?.pinned ?? false,
         } as ViewField<T>,
         orderKey: prefs?.order ?? 10_000 + registryIndex,
         registryIndex,
@@ -90,15 +99,31 @@ export function useViewFields<T extends FieldDef>(viewKey: string, defs: T[]) {
    *  TaskList, аудит #45 — была дословной копией в обоих): видимые в новом
    *  порядке + скрытые следом (их место сохраняется), видимость передаётся
    *  ТЕКУЩАЯ — applyOrder её не насилует (урок воскресающих скрытых полей,
-   *  view-store). */
+   *  view-store). При наличии закреплённых колонок сохраняет их исходные
+   *  слоты в `fields`, чтобы перестановка обычных колонок не ломала возврат
+   *  закреплённой колонки на её прежнее место при откреплении (#1836). */
   const commitOrder = useCallback(
     (ids: string[]) => {
-      const byId = new Map(fields.map((f) => [f.id, f.visible] as const));
+      const byId = new Map(fields.map((f) => [f.id, f] as const));
+      const visibleInFields = fields.filter((f) => f.visible);
+      const hasPinned = visibleInFields.some((f) => f.pinned);
+      let nextVisibleIds: string[];
+      if (!hasPinned) {
+        nextVisibleIds = ids;
+      } else {
+        const nextPinned = ids.filter((id) => byId.get(id)?.pinned);
+        const nextUnpinned = ids.filter((id) => !byId.get(id)?.pinned);
+        let pIdx = 0;
+        let uIdx = 0;
+        nextVisibleIds = visibleInFields.map((f) =>
+          f.pinned ? (nextPinned[pIdx++] ?? f.id) : (nextUnpinned[uIdx++] ?? f.id),
+        );
+      }
       applyOrder(
         viewKey,
-        [...ids, ...fields.filter((f) => !f.visible).map((f) => f.id)].map((id) => ({
+        [...nextVisibleIds, ...fields.filter((f) => !f.visible).map((f) => f.id)].map((id) => ({
           id,
-          visible: byId.get(id) ?? true,
+          visible: byId.get(id)?.visible ?? true,
         })),
       );
     },
@@ -111,26 +136,71 @@ export function useViewFields<T extends FieldDef>(viewKey: string, defs: T[]) {
     [fields],
   );
 
+  const widthSet = useMemo(
+    () =>
+      new Set(
+        Object.entries(stored ?? {})
+          .filter(([, prefs]) => prefs?.width !== undefined)
+          .map(([id]) => id),
+      ),
+    [stored],
+  );
+
+  /** Видимые колонки в порядке отображения: сначала закреплённые слева
+   *  (в своём относительном порядке), затем остальные. При откреплении
+   *  колонка автоматически возвращается на исходную позицию по `order` (#1836). */
+  const visibleFields = useMemo(() => {
+    const visible = fields.filter((f) => f.visible);
+    const pinned = visible.filter((f) => f.pinned);
+    if (pinned.length === 0) return visible;
+    const unpinned = visible.filter((f) => !f.pinned);
+    return [...pinned, ...unpinned];
+  }, [fields]);
+
+  const pinnedCount = useMemo(
+    () => visibleFields.reduce((acc, f) => acc + (f.pinned ? 1 : 0), 0),
+    [visibleFields],
+  );
+
+  /** Параметры отображения таблицы вида с безопасными дефолтами (#1836). */
+  const tablePrefs = useMemo(
+    () => ({
+      wrapText: rawTablePrefs?.wrapText ?? false,
+    }),
+    [rawTablePrefs],
+  );
+
+  const togglePin = useCallback(
+    (id: string) => {
+      const current = fields.find((f) => f.id === id);
+      setFieldPinned(viewKey, id, !(current?.pinned ?? false));
+    },
+    [fields, setFieldPinned, viewKey],
+  );
+
   return {
     fields,
-    visibleFields: useMemo(() => fields.filter((f) => f.visible), [fields]),
+    visibleFields,
     sort,
     /** Id полей, которым ширину задал человек (пресет хранит `width`):
      *  авто-раскладка колонок (#937) такие ширины не трогает. */
-    widthSet: useMemo(
-      () =>
-        new Set(
-          Object.entries(stored ?? {})
-            .filter(([, prefs]) => prefs?.width !== undefined)
-            .map(([id]) => id),
-        ),
-      [stored],
-    ),
+    widthSet,
+    /** Есть ли хотя бы одна вручную заданная ширина колонки в этом виде. */
+    hasManualWidths: widthSet.size > 0,
+    /** Сколько видимых колонок сейчас закреплено слева. */
+    pinnedCount,
+    /** Параметры отображения таблицы (перенос текста). */
+    tablePrefs,
     // Стабильная идентичность: предикат уходит в memo-компоненты карточек
     // (канбан на объёме), новая стрелка на каждый рендер ломала бы memo.
     isVisible: useCallback((id: string) => visibleIdSet.has(id), [visibleIdSet]),
     toggleField: (id: string, visible: boolean) => setFieldVisible(viewKey, id, visible),
+    togglePin,
+    unpinAll: () => unpinAllFields(viewKey),
     setWidth: (id: string, width: number) => setFieldWidth(viewKey, id, width),
+    setWidths: (widths: Record<string, number>) => setFieldWidths(viewKey, widths),
+    resetWidths: () => resetFieldWidths(viewKey),
+    setWrapText: (value: boolean) => setTablePref(viewKey, 'wrapText', value),
     setOrder: (entries: { id: string; visible: boolean }[]) => applyOrder(viewKey, entries),
     commitOrder,
     cycleSort,

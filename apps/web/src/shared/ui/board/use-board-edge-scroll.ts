@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 
 import {
   EDGE_DELAY_MS,
@@ -17,6 +17,10 @@ const HEADER_CONTROL = 'header button, header input, header [role="button"]';
  *  не начинается, только с «фона» доски и пустоты колонок. */
 const INTERACTIVE =
   'button, a, input, textarea, select, [role="button"], [role="menuitem"], [contenteditable="true"]';
+/** Шаг прокрутки при `WheelEvent.DOM_DELTA_LINE` (классические мыши/Firefox), px. */
+const WHEEL_LINE_PX = 32;
+/** Доля видимой зоны на клик по кнопке-стрелке края. */
+const PAGE_SCROLL_RATIO = 0.75;
 
 interface Pan {
   pointerId: number;
@@ -35,16 +39,17 @@ function clearLoop(loop: { timer: number; frame: number }) {
 const sameRoom = (a: ScrollRoom, b: ScrollRoom) => a.left === b.left && a.right === b.right;
 
 /**
- * Горизонтальная навигация широкой доски (#366): (1) прокрутка подводом
- * курсора к краю — зона 48px, пауза 200мс, квадратичный разгон к кромке, стоп
- * при уходе курсора и у конца доски (движение всегда плавное, #1035); (2)
- * drag-to-pan фона зажатой левой кнопкой (Trello/
- * Miro). Только мышь: тач листает доску нативно. Перетаскивание карточки
- * сюда не относится — у края доску листает autoScroll dnd-kit (движок доски).
- * Покадровая прокрутка — императивно (scrollLeft в rAF), React рендерит
- * только смену флагов зон. Общая механика ВСЕХ широких списков (вердикт
- * владельца 25.10.2026: «везде, как в канбане»): таблицы журналов берут
- * только край (`pan: false` — фон строк кликабелен, заголовки тянутся).
+ * Горизонтальная навигация широкой доски и таблиц (#366, #1836):
+ * (1) прокрутка подводом курсора к краю — зона 48px, пауза 200мс, квадратичный
+ *     разгон к кромке, стоп при уходе курсора и у конца (движение всегда плавное);
+ * (2) `Shift + колесо мыши` — горизонтальная прокрутка на обычной Windows-мышке
+ *     без дублирования нативного `deltaX` (непассивный `wheel`-слушатель);
+ * (3) `scrollPage(side)` — плавное перелистывание по клику на стрелку края;
+ * (4) drag-to-pan фона зажатой левой кнопкой (для канбана; в таблицах `pan: false`).
+ *
+ * Следит `ResizeObserver`-ом и за самим скролл-контейнером, и за его внутренним
+ * листом контента (`firstElementChild`), чтобы ресайз колонок мгновенно обновлял
+ * флаги `room` (тени и кнопки прокрутки).
  */
 export function useBoardEdgeScroll(
   ref: RefObject<HTMLDivElement | null>,
@@ -52,38 +57,57 @@ export function useBoardEdgeScroll(
     pan: panEnabled = true,
     mounted = true,
     insetLeft = 0,
+    shiftWheel = true,
   }: {
     pan?: boolean;
     /** Контейнер смонтирован (таблица без скелета/пустого состояния):
      *  смена флага переподписывает слежение за прокруткой. */
     mounted?: boolean;
-    /** Ширина закреплённой слева колонки, px: левая горячая зона начинается
-     *  правее неё (#1006). По умолчанию 0 — остальные доски и журналы. */
-    insetLeft?: number;
+    /** Ширина закреплённой слева колонки, px (число или ref): левая горячая
+     *  зона начинается правее неё (#1006, #1836). */
+    insetLeft?: number | RefObject<number>;
+    /** Переводить `Shift + колесо мыши` (`deltaY`) в горизонтальную прокрутку. */
+    shiftWheel?: boolean;
   } = {},
 ) {
   const [room, setRoom] = useState<ScrollRoom>({ left: false, right: false });
   const [hot, setHot] = useState<EdgeSide | null>(null);
   const [panning, setPanning] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
 
   const hitRef = useRef<{ side: EdgeSide; depth: number } | null>(null);
   // Таймер паузы и кадр плавной прокрутки.
   const loopRef = useRef({ timer: 0, frame: 0 });
   const panRef = useRef<Pan | null>(null);
 
-  // Флаги «есть куда листать»: скролл, ресайз доски, смена набора колонок.
+  // Флаги «есть куда листать»: скролл, ресайз контейнера и ресайз внутреннего
+  // листа контента (`firstElementChild` — рост ширины колонок таблицы, #1836).
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let observedChild: Element | null = null;
     const update = () => {
       const next = scrollRoom(el.scrollLeft, el.clientWidth, el.scrollWidth);
       setRoom((prev) => (sameRoom(prev, next) ? prev : next));
+      setViewportWidth((prev) => (prev === el.clientWidth ? prev : el.clientWidth));
     };
+    const resize = new ResizeObserver(update);
+    const syncChildObserver = () => {
+      const nextChild = el.firstElementChild;
+      if (nextChild === observedChild) return;
+      if (observedChild) resize.unobserve(observedChild);
+      observedChild = nextChild;
+      if (observedChild) resize.observe(observedChild);
+    };
+
+    resize.observe(el);
+    syncChildObserver();
     update();
     el.addEventListener('scroll', update, { passive: true });
-    const resize = new ResizeObserver(update);
-    resize.observe(el);
-    const columns = new MutationObserver(update);
+    const columns = new MutationObserver(() => {
+      syncChildObserver();
+      update();
+    });
     columns.observe(el, { childList: true });
     return () => {
       el.removeEventListener('scroll', update);
@@ -92,11 +116,54 @@ export function useBoardEdgeScroll(
     };
   }, [ref, mounted]);
 
-  const stop = () => {
+  // `Shift + колесо мыши` — горизонтальный скролл (непассивный слушатель:
+  // React `onWheel` пассивен и игнорирует `preventDefault`, #1836).
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !shiftWheel) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.shiftKey || event.ctrlKey || event.metaKey) return;
+      if (el.scrollWidth - el.clientWidth <= 1) return;
+      // Если браузер/ОС уже преобразовали Shift+колесо в горизонтальную ось
+      // (`deltaX !== 0`), не дублируем сдвиг — отдаём нативной прокрутке.
+      if (event.deltaY === 0 || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      const scale =
+        event.deltaMode === 1 ? WHEEL_LINE_PX : event.deltaMode === 2 ? el.clientWidth : 1;
+      el.scrollLeft += event.deltaY * scale;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [ref, mounted, shiftWheel]);
+
+  const stop = useCallback(() => {
     clearLoop(loopRef.current);
     hitRef.current = null;
     setHot(null);
-  };
+  }, []);
+
+  const readInsetLeft = useCallback(
+    () => (typeof insetLeft === 'number' ? insetLeft : (insetLeft.current ?? 0)),
+    [insetLeft],
+  );
+
+  /** Плавное пролистывание широкой области на ~75% видимой ширины по клику стрелки. */
+  const scrollPage = useCallback(
+    (side: EdgeSide) => {
+      const el = ref.current;
+      if (!el) return;
+      stop();
+      const visible = Math.max(0, el.clientWidth - readInsetLeft());
+      const step = Math.max(160, Math.round(visible * PAGE_SCROLL_RATIO));
+      const delta = side === 'left' ? -step : step;
+      if (typeof el.scrollBy === 'function') {
+        el.scrollBy({ left: delta, behavior: 'smooth' });
+      } else {
+        el.scrollLeft += delta;
+      }
+    },
+    [ref, readInsetLeft, stop],
+  );
 
   useEffect(() => {
     const loop = loopRef.current;
@@ -142,7 +209,7 @@ export function useBoardEdgeScroll(
       return;
     }
     const bounds = el.getBoundingClientRect();
-    const hit = edgeHit(e.clientX, bounds, room, undefined, insetLeft);
+    const hit = edgeHit(e.clientX, bounds, room, undefined, readInsetLeft());
     if (!hit) {
       if (hitRef.current) stop();
       return;
@@ -219,5 +286,5 @@ export function useBoardEdgeScroll(
     },
   };
 
-  return { room, hot, panning, handlers };
+  return { room, hot, panning, viewportWidth, scrollPage, handlers };
 }

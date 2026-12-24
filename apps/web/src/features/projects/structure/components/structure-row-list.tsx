@@ -5,6 +5,7 @@ import type {
   ProjectNode,
 } from '@nodus/contracts';
 import type { RowSelection } from '../../../../shared/views/use-row-selection.js';
+import type { StickyColumnsLayout } from '../../../../shared/views/table-sticky.js';
 import type { StructureAttributeDefs, StructureField } from './structure-cells.js';
 import {
   StructureNoNodeRowView,
@@ -43,6 +44,8 @@ export function StructureRowList({
   onOpenTask,
   onMoveTasks,
   onRemoveFromStructure,
+  wrapText = false,
+  stickyLayout,
   projectId,
   onRunFolderAction,
 }: {
@@ -70,6 +73,8 @@ export function StructureRowList({
   onOpenTask: (id: string, anchor?: HTMLElement) => void;
   onMoveTasks: (ids: string[]) => void;
   onRemoveFromStructure: (id: string) => void;
+  wrapText?: boolean;
+  stickyLayout?: StickyColumnsLayout;
   projectId?: string;
   onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
 }) {
@@ -108,6 +113,8 @@ export function StructureRowList({
       grid={grid}
       showSelection={canEdit}
       readOnly={!canEdit}
+      wrapText={wrapText}
+      stickyLayout={stickyLayout}
     />
   );
 
@@ -138,6 +145,8 @@ export function StructureRowList({
                 grid={grid}
                 showSelection={canEdit}
                 readOnly={!canEdit}
+                wrapText={wrapText}
+                stickyLayout={stickyLayout}
                 projectId={projectId}
                 onRunFolderAction={onRunFolderAction}
               />
