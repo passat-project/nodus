@@ -65,6 +65,10 @@ export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [
   CORRESPONDENCE_EVENTS.LETTER_DELETED,
   FILE_EVENTS.TEXT_EXTRACTED,
   FILE_EVENTS.TEXT_PURGED,
+  FILE_EVENTS.VERSION_CREATED,
+  FILE_EVENTS.TRASHED,
+  FILE_EVENTS.RESTORED,
+  FILE_EVENTS.PURGED,
 ]);
 
 /** Подписчик событий проектов и папок структуры для актуализации поисковой проекции (#1395). */

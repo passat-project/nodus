@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  FileText,
   Folder,
   FolderOpen,
   ListTodo,
@@ -11,13 +12,14 @@ import {
 import type { SearchSourceType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-/** Порядок типов в панели фильтров поиска. */
+/** Порядок типов в панели фильтров поиска (#952, #1208, #1395, #1833). */
 export const SEARCH_TYPE_ORDER: readonly SearchSourceType[] = [
   'task',
   'letter',
   'message',
   'project',
   'project_node',
+  'file',
   'employee',
   'kb_page',
 ];
@@ -28,6 +30,7 @@ const ICONS: Record<SearchSourceType, LucideIcon> = {
   message: MessageSquare,
   project: FolderOpen,
   project_node: Folder,
+  file: FileText,
   employee: Users,
   kb_page: BookOpen,
 };

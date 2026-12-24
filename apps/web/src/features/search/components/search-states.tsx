@@ -68,9 +68,9 @@ export function SearchLayoutBanner({ correctedQuery }: { correctedQuery: string 
   );
 }
 
-/** Базовые классы окна корпоративного поиска Ctrl+K. */
+/** Базовые классы окна корпоративного поиска Ctrl+K (#1259, #1833: ширина рассчитана на 8 типов со счётчиками + фильтры/сортировку в одну строку без горизонтального скролла). */
 export const SEARCH_DIALOG_BASE_CLASS =
-  'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(660px_+_18.5rem),94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(660px_+_18.5rem),94vw)]';
+  'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(780px_+_19rem),95vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(780px_+_19rem),95vw)]';
 
 export const SEARCH_DIALOG_MOBILE_CLASS =
   'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 shadow-none pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none';

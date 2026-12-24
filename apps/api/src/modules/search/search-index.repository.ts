@@ -5,6 +5,13 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { buildDeleteByConversationDirectSql } from './chunks/search-chunks-chat.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
+import {
+  cleanupDocumentFilesOnRemoveTx,
+  cleanupDocumentFilesOnSweep,
+  findLinkedFileIdsByProjectSql,
+  findLinkedFileIdsBySourceSql,
+  syncSearchDocumentFilesTx,
+} from './search-index-files.sql.js';
 
 /**
  * Запись/удаление строк проекции (#952, Р6). Prisma — только здесь
@@ -121,6 +128,7 @@ export class SearchIndexRepository {
             indexed_at = CURRENT_TIMESTAMP
           WHERE EXCLUDED.source_updated_at >= search_documents.source_updated_at
         `);
+        await syncSearchDocumentFilesTx(tx, sorted);
       },
       // Таймаут согласован с `SYNC_TX_TIMEOUT_MS` (30 с) при ожидании снятия `FOR SHARE OF d` (#1269).
       { timeout: 30_000 },
@@ -143,6 +151,7 @@ export class SearchIndexRepository {
         WHERE source_type = ${type} AND source_id = ${id}::uuid
           AND source_updated_at <= ${sourceUpdatedAt}
       `);
+      await cleanupDocumentFilesOnRemoveTx(tx, type, id);
     });
     this.maybePruneExpiredTombstones();
   }
@@ -187,6 +196,10 @@ export class SearchIndexRepository {
             `);
             await tx.$executeRaw(Prisma.sql`
               DELETE FROM search_chunks
+              WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
+            `);
+            await tx.$executeRaw(Prisma.sql`
+              DELETE FROM search_document_files
               WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
             `);
           }
@@ -252,6 +265,10 @@ export class SearchIndexRepository {
               DELETE FROM search_chunks
               WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
             `);
+            await tx.$executeRaw(Prisma.sql`
+              DELETE FROM search_document_files
+              WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
+            `);
           }
           return { previewCount: preview.length, count: rows.length };
         },
@@ -288,11 +305,23 @@ export class SearchIndexRepository {
 
   /** Mark-and-sweep очистка устаревших строк типа после полного скана (`--rebuild` без окна пустоты, #1709). */
   async sweepStaleBefore(type: SearchSourceType, startedAt: Date): Promise<number> {
-    return this.prisma.$executeRaw(Prisma.sql`
+    const removed = await this.prisma.$executeRaw(Prisma.sql`
       DELETE FROM search_documents
       WHERE source_type = ${type}
         AND indexed_at < ${startedAt}
     `);
+    await cleanupDocumentFilesOnSweep(this.prisma, type);
+    return removed;
+  }
+
+  /** Возвращает уникальные `file_id`, связанные с родительскими документами указанного проекта (#1833). */
+  findLinkedFileIdsByProject(projectId: string): Promise<string[]> {
+    return findLinkedFileIdsByProjectSql(this.prisma, projectId);
+  }
+
+  /** Возвращает уникальные `file_id`, связанные с конкретным родительским документом (#1833). */
+  findLinkedFileIdsBySource(sourceType: SearchSourceType, sourceId: string): Promise<string[]> {
+    return findLinkedFileIdsBySourceSql(this.prisma, sourceType, sourceId);
   }
 
   /** Удаляет просроченные tombstones старше `ttlHours` часов (по умолчанию 24 ч, #1709). */

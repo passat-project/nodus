@@ -1,10 +1,17 @@
-import { Controller, Get, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Optional, Param, Query, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import { ErrorCode } from '@nodus/contracts';
+import {
+  attachmentPreviewKind,
+  ErrorCode,
+  isPdfDerivativeCandidate,
+  type AuthUser,
+  type FileViewResponse,
+} from '@nodus/contracts';
 
+import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { contentResourceId } from '../../core/crypto/content-resource.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
@@ -13,6 +20,7 @@ import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { FilesRepository } from './files.repository.js';
 import { DerivativesRepository } from './derivatives/derivatives.repository.js';
+import { OfficeSessionService } from './office/office-session.service.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 import { decideContentRange } from './content-range.js';
 import {
@@ -67,7 +75,50 @@ export class FilesController {
     private readonly derivatives: DerivativesRepository,
     private readonly driver: MinioStorageDriver,
     private readonly signedUrls: SignedUrlService,
+    @Optional() private readonly officeSession?: OfficeSessionService,
   ) {}
+
+  /**
+   * Авторизованная выдача метаданных и подписанных ссылок для открытия файла
+   * во встроенном просмотрщике (например, из вкладки «Файлы» единого поиска, #1833).
+   * Права проверяются строго через `OfficeSessionService.resolveAccess` (404 чужому).
+   */
+  @Get(':id/view')
+  @ApiOperation({
+    summary: 'Метаданные и подписанные ссылки для просмотра файла (с проверкой прав доступа)',
+  })
+  @ApiErrors(401, 404, 410)
+  async view(
+    @Param('id', new ZodValidationPipe(z.uuid())) id: string,
+    @GetUser() user: AuthUser,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<FileViewResponse> {
+    if (!this.officeSession) {
+      throw DomainException.notFound('File not found');
+    }
+    const { file } = await this.officeSession.resolveAccess(id, user.id);
+    if (file.scanStatus === 'infected') {
+      throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
+    }
+    const previewKind = attachmentPreviewKind(file.name, file.mime);
+    let pdfUrl: string | null = null;
+    if (previewKind === 'office' && isPdfDerivativeCandidate(file.name)) {
+      const pdfDerivative = await this.derivatives.find(file.id, file.version, 'pdf');
+      if (pdfDerivative?.status === 'ready') {
+        pdfUrl = this.signedUrls.fileDerivativeUrl(file.id, 'pdf');
+      }
+    }
+    reply.header('Cache-Control', 'no-store');
+    return {
+      id: file.id,
+      name: file.name,
+      mime: file.mime,
+      size: Number(file.size),
+      url: this.signedUrls.fileContentUrl(file.id),
+      previewKind,
+      ...(pdfUrl ? { pdfUrl } : {}),
+    };
+  }
 
   @Public()
   @Get(':id/content')

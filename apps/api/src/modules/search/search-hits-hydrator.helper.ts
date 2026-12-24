@@ -10,13 +10,18 @@ import type {
   SearchTaskHit,
 } from '@nodus/contracts';
 
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { KbVisibilityReader } from '../../core/ports/kb-visibility.port.js';
 import type { UserProfileReader } from '../../core/ports/user-profile.port.js';
 import type { ChatConversationRef, ChatMembershipReader } from '../chat/membership-reader.port.js';
 import type { CounterpartyReader } from '../crm/ports/counterparty-reader.port.js';
 import type { ProjectReader } from '../projects/ports/project-reader.port.js';
 import { toSearchHit, type SearchHitContext } from './search-hit.mapper.js';
-import type { SearchRepository, SearchResultRow } from './search.repository.js';
+import type {
+  SearchRepository,
+  SearchResultRow,
+  VisibleFileContextRow,
+} from './search.repository.js';
 
 /** Порты, нужные для батч-гидрации имён и подписей строк поисковой выдачи (#952 Р9, #1395). */
 export interface SearchHitsHydratorDeps {
@@ -38,12 +43,19 @@ export async function hydrateSearchHits(
   rows: readonly SearchResultRow[],
   query: string,
   enabledTypes?: readonly SearchSourceType[],
+  fileContextOpts?: {
+    parentVisibility?: Prisma.Sql;
+    projectId?: string;
+    excludeConfidential?: boolean;
+    secretProjectIds?: readonly string[];
+  },
 ): Promise<SearchResponse['items']> {
   const projectIds = new Set<string>();
   const counterpartyIds = new Set<string>();
   const conversationIds = new Set<string>();
   const authorIds = new Set<string>();
   const kbSpaceIds = new Set<string>();
+  const fileIds: string[] = [];
 
   for (const row of rows) {
     if (row.source_type === 'task' || row.source_type === 'project_node') {
@@ -63,6 +75,30 @@ export async function hydrateSearchHits(
       const id = row.payload['spaceId'];
       if (typeof id === 'string') kbSpaceIds.add(id);
     }
+    if (row.source_type === 'file') {
+      fileIds.push(row.source_id);
+    }
+  }
+
+  // Выбираем лучший видимый текущему пользователю родительский контекст для каждого файла (#1833).
+  const fileContextRows: VisibleFileContextRow[] =
+    fileIds.length > 0 &&
+    fileContextOpts?.parentVisibility &&
+    typeof deps.repo.findVisibleFileContexts === 'function'
+      ? await deps.repo.findVisibleFileContexts(fileIds, fileContextOpts.parentVisibility, {
+          enabledTypes,
+          projectId: fileContextOpts.projectId,
+          excludeConfidential: fileContextOpts.excludeConfidential,
+          secretProjectIds: fileContextOpts.secretProjectIds,
+        })
+      : [];
+  const fileContexts = new Map<string, VisibleFileContextRow>(
+    fileContextRows.map((entry) => [entry.file_id, entry]),
+  );
+  for (const ctx of fileContextRows) {
+    if (ctx.project_id) projectIds.add(ctx.project_id);
+    if (ctx.conversation_id) conversationIds.add(ctx.conversation_id);
+    if (ctx.space_id) kbSpaceIds.add(ctx.space_id);
   }
 
   const [projectRefs, counterpartyRefs, authorRefs, conversations, kbSpaces] = await Promise.all([
@@ -110,6 +146,7 @@ export async function hydrateSearchHits(
       ),
     ),
     kbSpaces,
+    fileContexts,
   };
   return rows.map((row) => toSearchHit(row, context));
 }

@@ -33,6 +33,7 @@ import {
 } from './search-attachments.integration.helper.js';
 import { runSearchDotTokensScenario } from './search-dot-tokens.integration.helper.js';
 import { runSearchEntityMentionsScenario } from './search-entity-mentions.integration.helper.js';
+import { runSearchRankingFilesScenario } from './search-ranking-files.integration.helper.js';
 
 /**
  * Интеграционный контур поиска (#952, P2): реальные PostgreSQL и граф
@@ -609,6 +610,23 @@ describe('Поиск по порталу (#952, P2)', () => {
 
   it('префиксный поиск по логинам, email и доменам с точкой без ложного pu:* и SQL-ошибок (#1801)', () =>
     runSearchDotTokensScenario({ prisma, index, alice, runTag: RUN, run, idsOf }));
+
+  it('ранжирование instant (кейс «материалы»), #1833 для проектных чатов и изоляция прав сущности file', () =>
+    runSearchRankingFilesScenario({
+      prisma,
+      index,
+      alice,
+      bob,
+      carol,
+      dave,
+      openProjectId: ids.openProject,
+      secretProjectId: ids.secretProject,
+      secretTaskId: ids.taskSecret,
+      confLetterId: ids.letterConfidential,
+      runTag: RUN,
+      run,
+      idsOf,
+    }));
 
   it('SAVEPOINT в интерактивной транзакции Prisma безопасно откатывает statement_timeout (57014, #1774)', async () => {
     const recovered = await prisma.$transaction(async (tx) => {

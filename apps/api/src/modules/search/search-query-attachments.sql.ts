@@ -33,8 +33,20 @@ const ATTACHMENT_FTS_PAGE_LIMIT = 1_500;
 const ATTACHMENT_FTS_FILE_LIMIT = 350;
 /** Потолок строк `att_matches` на каждый тип вложений (строго > `SEARCH_LIMITS.totalCap = 1000`, #1774). */
 const ATTACHMENT_MATCHES_COUNT_CAP = 1_001;
-/** Типы проекции, имеющие постраничный индекс вложений `file_text_pages`. */
-const ATTACHMENT_SOURCE_TYPES: readonly SearchSourceType[] = ['letter', 'message', 'kb_page'];
+/** Типы проекции, имеющие постраничный индекс вложений `file_text_pages` (#1246, #1833). */
+const ATTACHMENT_SOURCE_TYPES: readonly SearchSourceType[] = [
+  'letter',
+  'message',
+  'kb_page',
+  'file',
+];
+
+/** Коэффициент насыщения для нормализованного `ts_rank_cd(..., 5)` — BM25-подобное сглаживание (#1833). */
+const RANK_SATURATION_K = 0.18;
+/** Понижающий множитель для совпадения только внутри PDF/OCR-вложения у писем/чатов/БЗ (#1833). */
+const PARENT_ATTACHMENT_LEG_WEIGHT = 0.55;
+/** Вес совпадения внутри текста самого файла для сущности `source_type = 'file'` (#1833). */
+const FILE_CONTENT_LEG_WEIGHT = 0.85;
 
 /**
  * Быстро собирает уникальные `file_id` вложений в узком скоупе (`conversationId` / `projectId`),
@@ -158,7 +170,7 @@ export function filePagesLegSql(
       WITH fp_matched_pages AS MATERIALIZED (
         SELECT ftp.file_id,
                ftp.version,
-               ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), att_tsq.q, 32) AS r
+               ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), att_tsq.q, 5) AS r
         FROM file_text_pages ftp
         CROSS JOIN att_tsq
         WHERE ftp.ocr_status = 'ready'
@@ -193,7 +205,11 @@ export function filePagesLegSql(
           AND cardinality(doc.attachment_file_ids) > 0
       )
       SELECT ranked.source_type, ranked.source_id,
-             ranked.r::float8 AS score_base, 'fts'::text AS leg
+             (
+               (ranked.r::float8 / (ranked.r::float8 + ${RANK_SATURATION_K}::float8))
+               * CASE WHEN ranked.source_type = 'file' THEN ${FILE_CONTENT_LEG_WEIGHT}::float8 ELSE ${PARENT_ATTACHMENT_LEG_WEIGHT}::float8 END
+             )::float8 AS score_base,
+             'fts'::text AS leg
       FROM (
         SELECT doc.source_type, doc.source_id,
                max(lf.r) AS r
@@ -228,7 +244,7 @@ export function attachmentHeadlineSql(headlineOptions: string): Prisma.Sql {
         AND fo.version = ftp.version
         AND ftp.ocr_status = 'ready'
         AND to_tsvector('russian', coalesce(ftp.text, '')) @@ att_tsq.q
-      ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), att_tsq.q, 32) DESC,
+      ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), att_tsq.q, 5) DESC,
                ftp.page ASC
       LIMIT 1
     ), '')

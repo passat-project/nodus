@@ -76,6 +76,7 @@ export const HALF_LIFE_DAYS: Record<SearchSourceType, number | null> = {
   project_node: 60,
   employee: null,
   kb_page: null,
+  file: 60,
 };
 
 const EMPLOYEE_CREATED_AT = '2024-01-01T00:00:00.000Z';

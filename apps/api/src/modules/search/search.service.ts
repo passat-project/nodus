@@ -1,16 +1,14 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import {
-  ErrorCode,
-  SEARCH_LIMITS,
-  type AuthUser,
-  type MentionSuggestionsResponse,
-  type SearchMode,
-  type SearchRequest,
-  type SearchResponse,
-  type SearchSourceType,
+import type {
+  AuthUser,
+  MentionSuggestionsResponse,
+  SearchMode,
+  SearchRequest,
+  SearchResponse,
+  SearchSourceType,
 } from '@nodus/contracts';
 
-import { DomainException } from '../../core/errors/domain-exception.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { AiSearchInteractivePriority } from '../../core/ports/ai-search-priority-gate.port.js';
 import {
   KB_VISIBILITY_READER,
@@ -31,7 +29,7 @@ import {
   SearchAnalyticsRepository,
   type SearchAnalyticsHint,
 } from './search-analytics.repository.js';
-import { decodeSearchCursor, encodeSearchCursor } from './search-cursor.js';
+import { decodeSearchCursor } from './search-cursor.js';
 import {
   groupMentionSuggestionHits,
   hydrateSearchHits,
@@ -39,12 +37,9 @@ import {
   parseSearchFrom,
   parseSearchToExclusive,
 } from './search-hits-hydrator.helper.js';
-import { sumFacetCounts, trySearchLayoutFallback } from './search-layout-fallback.helper.js';
-import {
-  SearchRepository,
-  type SearchResultPage,
-  type SearchResultRow,
-} from './search.repository.js';
+import { runInstantSearchBranch } from './search-instant.helper.js';
+import { SearchRepository, type SearchResultRow } from './search.repository.js';
+import { buildEmptySearchBase, runSemanticSearchBranch } from './search-service-semantic.helper.js';
 import { SearchSemanticService } from './search-semantic.service.js';
 import type { SearchSqlParams } from './search-query.sql.js';
 import { likePrefixPattern, digitsOf } from './search-text.js';
@@ -99,6 +94,7 @@ export class SearchService {
       this.visibility.build(actor, {
         types: visTypes,
         needProjectScope,
+        projectId: request.projectId,
         spaceIds: request.spaceIds,
         conversationId: request.conversationId,
       }),
@@ -106,19 +102,7 @@ export class SearchService {
     ]);
     const { enabledTypes, sql: visibilitySql, visibleProjectIds: precomputedProjects } = visibility;
     const types = (request.types ?? enabledTypes).filter((type) => enabledTypes.includes(type));
-    const effectiveMode =
-      requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant';
-    const emptyBase = {
-      items: [],
-      nextCursor: null,
-      total: 0,
-      totalCapped: false,
-      facets: { types: {} as Record<string, number> },
-      hint: null as SearchResponse['hint'],
-      mode: effectiveMode as 'semantic' | 'instant',
-      semanticAvailable,
-      ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
-    };
+    const emptyBase = buildEmptySearchBase(requestedMode, semanticAvailable);
     if (indexEmpty || types.length === 0) {
       return this.finish(actor, request, startedAt, {
         ...emptyBase,
@@ -163,6 +147,7 @@ export class SearchService {
       enabledTypes,
       types,
       visibility: visibilitySql,
+      parentVisibility: visibility.parentSql,
       projectId: request.projectId,
       boostProjectId: effectiveBoostProjectId,
       conversationId: request.conversationId,
@@ -177,139 +162,72 @@ export class SearchService {
       limit: request.limit,
     };
 
+    const sharedCb = {
+      repo: this.repo,
+      counterparties: this.counterparties,
+      analytics: this.analytics,
+      semantic: this.semantic,
+      toHits: (
+        a: AuthUser,
+        r: readonly SearchResultRow[],
+        q: string,
+        et: readonly SearchSourceType[],
+        opts: {
+          parentVisibility?: Prisma.Sql;
+          projectId?: string;
+          excludeConfidential?: boolean;
+          secretProjectIds?: readonly string[];
+        },
+      ) => this.toHits(a, r, q, et, opts),
+      finish: (
+        a: AuthUser,
+        req: SearchRequest,
+        s: number,
+        res: Omit<SearchResponse, 'tookMs'>,
+        h?: SearchAnalyticsHint | null,
+      ) => this.finish(a, req, s, res, h),
+    };
+
     let degradedToInstant = false;
     if (requestedMode === 'semantic') {
-      if (this.semantic && semanticAvailable) {
-        const semanticOutcome = await this.semantic.search(baseSqlParams, signal, priority);
-        // Клиент закрыл соединение: не тратим БД/порты на fallback и не пишем фантомную аналитику.
-        if (signal?.aborted) {
-          return { ...emptyBase, mode: requestedMode, tookMs: Math.max(0, Date.now() - startedAt) };
-        }
-        if (!semanticOutcome.degraded) {
-          // Проверяем сумму фасетов по всем доступным типам, чтобы клик по пустой вкладке типа
-          // при ненулевых других вкладках не ломал фасеты и не запускал лишний SQL-fallback (#1807).
-          const semanticTotalAllTypes = enabledTypes.reduce(
-            (sum, type) => sum + (semanticOutcome.facetCounts[type] ?? 0),
-            0,
-          );
-          if (semanticTotalAllTypes === 0) {
-            const fallback = await trySearchLayoutFallback(
-              { repo: this.repo, counterparties: this.counterparties },
-              baseSqlParams,
-              needCounterparties,
-              signal,
-            );
-            if (fallback) {
-              return this.finishInstantPage(actor, request, startedAt, {
-                page: fallback.page,
-                counts: fallback.counts,
-                enabledTypes,
-                types,
-                effectiveQuery: fallback.correctedQuery,
-                correctedQuery: fallback.correctedQuery,
-                semanticAvailable,
-                degradedToInstant: false,
-              });
-            }
-          }
-          const rows = semanticOutcome.rows.slice(0, request.limit);
-          const items = await this.toHits(actor, rows, request.q, enabledTypes);
-          return this.finish(actor, request, startedAt, {
-            items,
-            nextCursor:
-              semanticOutcome.rows.length > request.limit && rows.length > 0
-                ? encodeSearchCursor(rows[rows.length - 1]!, request.sort)
-                : null,
-            total: Math.min(semanticOutcome.total, SEARCH_LIMITS.totalCap),
-            totalCapped: semanticOutcome.total > SEARCH_LIMITS.totalCap,
-            facets: { types: semanticOutcome.facetCounts },
-            hint: null,
-            mode: 'semantic',
-            semanticAvailable,
-          });
-        }
-      }
+      const semanticResponse = await runSemanticSearchBranch(sharedCb, {
+        actor,
+        request,
+        startedAt,
+        baseSqlParams,
+        enabledTypes,
+        types,
+        semanticAvailable,
+        needCounterparties,
+        parentVisibility: visibility.parentSql,
+        effectiveExcludeConfidential,
+        secretProjectIds,
+        emptyBase,
+        signal,
+        priority,
+      });
+      if (semanticResponse) return semanticResponse;
       degradedToInstant = true;
     }
 
     // При деградации semantic → instant сбрасываем семантический курсор (шкалы скоринга несовместимы, #1264).
     const instantParams = degradedToInstant ? { ...baseSqlParams, cursor: null } : baseSqlParams;
-
-    // В `mode=instant` (и при fallback на него) стоп-словный запрос сначала проверяет альтернативную
-    // раскладку (например, `по`/`на` → `gj`/`yf`), и только при пустой выдаче отдаёт `hint: 'stopwords'`.
-    const hasTerms = instantHasTerms ?? (await this.repo.hasSearchTerms(request.q));
-    if (!hasTerms) {
-      const fallback = await trySearchLayoutFallback(
-        { repo: this.repo, counterparties: this.counterparties },
-        instantParams,
-        needCounterparties,
-        signal,
-      );
-      if (fallback) {
-        return this.finishInstantPage(actor, request, startedAt, {
-          page: fallback.page,
-          counts: fallback.counts,
-          enabledTypes,
-          types,
-          effectiveQuery: fallback.correctedQuery,
-          correctedQuery: fallback.correctedQuery,
-          semanticAvailable,
-          degradedToInstant,
-        });
-      }
-      return this.finish(actor, request, startedAt, {
-        ...emptyBase,
-        hint: 'stopwords',
-        mode: 'instant',
-        ...(degradedToInstant ? { degradedToInstant: true } : {}),
-      });
-    }
-
-    let page: SearchResultPage;
-    try {
-      page = await this.repo.search(instantParams);
-    } catch (error) {
-      // Фиксируем `SEARCH_TIMEOUT` в `search_queries` с `hint = 'timeout'` (best-effort) до проброса 504 (#1774).
-      if (error instanceof DomainException && error.code === ErrorCode.SEARCH_TIMEOUT) {
-        this.analytics.record(actor, request, {
-          total: 0,
-          tookMs: Math.max(0, Date.now() - startedAt),
-          hint: 'timeout',
-          mode: 'instant',
-        });
-      }
-      throw error;
-    }
-    let counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
-    let effectiveQuery = request.q;
-    let correctedQuery: string | undefined;
-
-    // Fallback раскладки запускается только когда по ВСЕМ доступным типам 0 совпадений,
-    // чтобы клик по пустой вкладке типа не ломал ненулевые фасеты остальных вкладок (#1807).
-    if (sumFacetCounts(counts, enabledTypes) === 0) {
-      const fallback = await trySearchLayoutFallback(
-        { repo: this.repo, counterparties: this.counterparties },
-        instantParams,
-        needCounterparties,
-        signal,
-      );
-      if (fallback) {
-        page = fallback.page;
-        counts = fallback.counts;
-        effectiveQuery = fallback.correctedQuery;
-        correctedQuery = fallback.correctedQuery;
-      }
-    }
-
-    return this.finishInstantPage(actor, request, startedAt, {
-      page,
-      counts,
+    return runInstantSearchBranch(sharedCb, {
+      actor,
+      request,
+      startedAt,
+      instantParams,
+      instantHasTerms,
       enabledTypes,
       types,
-      effectiveQuery,
-      correctedQuery,
       semanticAvailable,
       degradedToInstant,
+      needCounterparties,
+      parentVisibility: visibility.parentSql,
+      effectiveExcludeConfidential,
+      secretProjectIds,
+      emptyBase,
+      signal,
     });
   }
 
@@ -349,53 +267,6 @@ export class SearchService {
     };
   }
 
-  /** Собирает ответ `instant`-выдачи (основной или после автосмены раскладки) и пишет аналитику. */
-  private async finishInstantPage(
-    actor: AuthUser,
-    request: SearchRequest,
-    startedAt: number,
-    args: {
-      page: SearchResultPage;
-      counts: ReadonlyMap<SearchSourceType, number>;
-      enabledTypes: readonly SearchSourceType[];
-      types: readonly SearchSourceType[];
-      effectiveQuery: string;
-      correctedQuery?: string;
-      semanticAvailable: boolean;
-      degradedToInstant: boolean;
-    },
-  ): Promise<SearchResponse> {
-    const matched = sumFacetCounts(args.counts, args.types);
-    const rows = args.page.rows.slice(0, request.limit);
-    const items = await this.toHits(actor, rows, args.effectiveQuery, args.enabledTypes);
-
-    return this.finish(
-      actor,
-      request,
-      startedAt,
-      {
-        items,
-        nextCursor:
-          args.page.rows.length > request.limit && rows.length > 0
-            ? encodeSearchCursor(rows[rows.length - 1]!, request.sort)
-            : null,
-        total: Math.min(matched, SEARCH_LIMITS.totalCap),
-        totalCapped: matched > SEARCH_LIMITS.totalCap,
-        facets: {
-          types: Object.fromEntries(
-            args.enabledTypes.map((type) => [type, args.counts.get(type) ?? 0]),
-          ),
-        },
-        hint: null,
-        mode: 'instant',
-        semanticAvailable: args.semanticAvailable,
-        ...(args.degradedToInstant ? { degradedToInstant: true } : {}),
-        ...(args.correctedQuery ? { correctedQuery: args.correctedQuery } : {}),
-      },
-      args.correctedQuery ? 'layout_switched' : undefined,
-    );
-  }
-
   /** Ответ + best-effort аналитика (сбой записи не ломает выдачу, Р13). */
   private finish(
     actor: AuthUser,
@@ -426,6 +297,12 @@ export class SearchService {
     rows: readonly SearchResultRow[],
     query: string,
     enabledTypes?: readonly SearchSourceType[],
+    fileContextOpts?: {
+      parentVisibility?: Prisma.Sql;
+      projectId?: string;
+      excludeConfidential?: boolean;
+      secretProjectIds?: readonly string[];
+    },
   ): Promise<SearchResponse['items']> {
     return hydrateSearchHits(
       {
@@ -440,6 +317,7 @@ export class SearchService {
       rows,
       query,
       enabledTypes,
+      fileContextOpts,
     );
   }
 }

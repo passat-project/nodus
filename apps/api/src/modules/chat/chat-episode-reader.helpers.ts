@@ -225,18 +225,27 @@ export async function resolveChatConversationMeta(
     return { type: 'group', label: '', confidential: true, deleted: false };
   }
   const type = conv.type as ChatConversationMeta['type'];
-  // #456 (N2): до подключения векторной индексации (#1269) fail-closed защищает секретные проекты.
+  // #1833, ADR-0050: `project_chat` и `project_node` без `projectId` — битая связка (fail-closed);
+  // при наличии `projectId` видимость проверяется по реальному состоянию проекта (`open` vs `secret`).
   if (type === 'project_chat' || type === 'project_node') {
-    return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
-  }
-  // W11-01 (#1709): `project_channel` секретного или недоступного проекта — fail-closed `confidential: true`.
-  if (type === 'project_channel') {
     if (!conv.projectId || !deps.projects) {
       return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
     }
     const states = await deps.projects.knowledgeStates([conv.projectId]);
+    if (states.get(conv.projectId)?.visibility !== 'open') {
+      return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
+    }
+  }
+  // #1709, #1833: `project_channel` с проектом проверяется по видимости проекта (`open` vs `secret`);
+  // самостоятельный `project_channel` без `projectId` (напр. «Замечания Нодуса») открыт для
+  // векторизации и умного поиска — доступ к сообщениям в выдаче ограничен членством в беседе.
+  if (type === 'project_channel' && conv.projectId) {
+    if (!deps.projects) {
+      return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
+    }
+    const states = await deps.projects.knowledgeStates([conv.projectId]);
     const state = states.get(conv.projectId);
-    if (!state || state.visibility === 'secret') {
+    if (!state || state.visibility !== 'open') {
       return { type, label: conv.title?.trim() || '', confidential: true, deleted: false };
     }
   }

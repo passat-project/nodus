@@ -1,7 +1,10 @@
 import { useCallback } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import type { SearchHit } from '@nodus/contracts';
+import { toast } from 'sonner';
+import { ui, type FileViewResponse, type SearchHit } from '@nodus/contracts';
 
+import { api } from '../../../shared/api-client.js';
+import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import {
   openCardViaBridge,
   openProjectFolderViaBridge,
@@ -14,11 +17,14 @@ import {
 import { useJumpStore } from '../../../shared/chat/jump-store.js';
 import { useSearchStore } from '../model/search-store.js';
 
+export { useOpenFileSource } from './open-file-source.js';
+
 /**
- * Открытие результата поиска (#952 Р12): закрыть окно → карточка в стеке.
+ * Открытие результата поиска (#952 Р12, #1833): закрыть окно → карточка в стеке или просмотрщик файла.
  * Сообщение — мессенджер на беседе + существующий `jump-store` (скролл,
  * вспышка 2 с, бэкфилл до 30 страниц); ответ в треде — сначала пристойка
- * треда. Нового API контекста нет.
+ * треда. Файл — запрашивает подписанную ссылку `/files/:id/view` с проверкой прав
+ * и сразу открывает встроенный просмотрщик (для PDF — на найденной странице).
  *
  * Карточка открывается МОСТОМ `openCardViaBridge` — фича не импортирует
  * каркас (направление слоёв app → features → shared, аудит #45).
@@ -28,6 +34,27 @@ export function useOpenSearchHit(closeOnPick = true) {
   const navigate = useNavigate();
   return useCallback(
     (hit: SearchHit) => {
+      if (hit.type === 'file') {
+        if (closeOnPick) close();
+        const initialPage = hit.matchMeta?.page;
+        void api<FileViewResponse>(`/files/${hit.id}/view`)
+          .then((data) => {
+            useViewerStore.getState().open({
+              fileId: data.id,
+              name: data.name,
+              mime: data.mime,
+              size: data.size,
+              url: data.url,
+              previewKind: data.previewKind,
+              pdfUrl: data.pdfUrl ?? null,
+              ...(initialPage && initialPage > 1 ? { initialPage } : {}),
+            });
+          })
+          .catch(() => {
+            toast.error(ui.search.fileOpenError);
+          });
+        return;
+      }
       if (closeOnPick) close();
       switch (hit.type) {
         case 'task':

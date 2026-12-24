@@ -6,21 +6,19 @@ import { SearchSourceRegistry } from '../../core/ports/search-source.registry.js
 import type { SearchSourceDocument } from '../../core/ports/search-source.port.js';
 import { CHAT_EPISODE_READER, type ChatEpisodeReader } from '../chat/chat-episode-reader.port.js';
 import { SearchChunksRepository } from './chunks/search-chunks.repository.js';
-import {
-  CHAT_EMBED_DEBOUNCE_MS,
-  CHAT_EMBED_EDIT_DEBOUNCE_MS,
-  SEARCH_EMBED_PRIORITY,
-  SearchEmbedQueue,
-} from './chunks/search-embed.queue.js';
+import { SEARCH_EMBED_PRIORITY, SearchEmbedQueue } from './chunks/search-embed.queue.js';
 import {
   applySearchChunkSideEffects,
   flushDeferredConversations,
   partitionSearchDocumentsForApply,
 } from './search-index-apply.helper.js';
+import {
+  indexSearchMessageEvent,
+  type ChatMessageEventKind,
+} from './search-index-message.helper.js';
 import { SearchIndexRepository } from './search-index.repository.js';
 
-/** Режим пересборки эпизода/треда чата для события сообщения (#1269). */
-export type ChatMessageEventKind = 'created' | 'edited' | 'deleted';
+export type { ChatMessageEventKind };
 
 /** Размер пачки upsert в `search_documents` (30-с транзакция, согласовано с `SYNC_TX_TIMEOUT_MS`). */
 const APPLY_DOCS_BATCH_SIZE = 100;
@@ -63,89 +61,24 @@ export class SearchIndexService {
     await this.apply(await provider.load(unique), SEARCH_EMBED_PRIORITY.fresh, opts);
   }
 
-  /**
-   * Обрабатывает событие сообщения чата (`MESSAGE_SENT`, `MESSAGE_EDITED`, `MESSAGE_DELETED`,
-   * `POLL_EDITED`, `VOICE_TRANSCRIBED`) с раздельной стратегией для FTS, вложений и эпизодов (#1269):
-   * - `search_documents` (FTS) обновляется немедленно;
-   * - вложения (`attachmentFileIds`) ставятся в `search-embed` немедленно;
-   * - текстовые чанки эпизодов/тредов: при `created` — debounce 2 мин на хвост/тред;
-   *   при `edited`/`deleted` — синхронная очистка (для `deleted`) + debounce 5 с на локальное окно
-   *   (и на тред, если это ответ или корень треда).
-   */
+  /** Обрабатывает событие сообщения чата с раздельной стратегией FTS, вложений и эпизодов (#1269). */
   async indexMessageEvent(
     messageId: string,
     kind: ChatMessageEventKind,
     hint?: { conversationId?: string | null; threadRootId?: string | null },
   ): Promise<void> {
-    const provider = this.registry.get('message');
-    const docs = provider ? await provider.load([messageId]) : [];
-    const doc = docs[0];
-    // Применяем проекцию FTS и вложений без постановки conversation-backfill.
-    await this.apply(docs, SEARCH_EMBED_PRIORITY.fresh, { scheduleChatBackfill: false });
-
-    // Если `doc` — tombstone или `confidential`, его чанки уже синхронно удалены внутри `this.apply(docs)`.
-    const alreadyPurgedInApply = Boolean(doc && ('deleted' in doc || doc.confidential));
-    if (!alreadyPurgedInApply) {
-      if (kind === 'deleted') {
-        await this.chunksRepo?.deleteMessageTextByMessageIds([messageId]);
-      } else if (kind === 'edited') {
-        // При правке корня длинного треда сносим только основную ленту и 0-й чанк треда (не все 200 чанков).
-        if (this.chunksRepo?.deleteEditedMessageTextById) {
-          await this.chunksRepo.deleteEditedMessageTextById(messageId);
-        } else {
-          await this.chunksRepo?.deleteMessageTextByMessageIds([messageId]);
-        }
-      }
-    }
-    // Если сообщение принадлежит конфиденциальной беседе — эпизод не ставим (ADR-0050).
-    if (doc && !('deleted' in doc) && doc.confidential) return;
-    if (!this.embedQueue) return;
-
-    const target = this.chatReader ? await this.chatReader.resolveMessageTargets(messageId) : null;
-    if (target?.confidential) return;
-    const conversationId =
-      target?.conversationId ??
-      (doc && !('deleted' in doc) ? doc.conversationId : null) ??
-      hint?.conversationId ??
-      null;
-    if (!conversationId) return;
-
-    const threadRootId =
-      target !== null
-        ? target.threadRootId
-        : doc && !('deleted' in doc) && typeof doc.payload['threadRootId'] === 'string'
-          ? doc.payload['threadRootId']
-          : (hint?.threadRootId ?? null);
-
-    const delayMs = kind === 'created' ? CHAT_EMBED_DEBOUNCE_MS : CHAT_EMBED_EDIT_DEBOUNCE_MS;
-
-    if (threadRootId) {
-      await this.embedQueue.enqueueChatEpisode({
-        conversationId,
-        threadRootId,
-        ...(kind !== 'created' ? { pivotMessageId: messageId } : {}),
-        delayMs,
-      });
-      return;
-    }
-
-    // Основная лента: для нового сообщения — хвост беседы (единый debounced-джоб),
-    // для правки/удаления — точечное временное окно вокруг `pivotMessageId`.
-    await this.embedQueue.enqueueChatEpisode({
-      conversationId,
-      threadRootId: null,
-      ...(kind !== 'created' ? { pivotMessageId: messageId } : {}),
-      delayMs,
-    });
-    // Правка или удаление корня треда обновляет также контекст самого треда (для длинных тредов > 400 — его 0-е окно).
-    if (kind !== 'created' && target?.hasThreadReplies) {
-      await this.embedQueue.enqueueChatEpisode({
-        conversationId,
-        threadRootId: messageId,
-        pivotMessageId: messageId,
-        delayMs,
-      });
-    }
+    await indexSearchMessageEvent(
+      {
+        registry: this.registry,
+        chunksRepo: this.chunksRepo,
+        embedQueue: this.embedQueue,
+        chatReader: this.chatReader,
+        applyDocs: (docs, priority, opts) => this.apply(docs, priority, opts),
+      },
+      messageId,
+      kind,
+      hint,
+    );
   }
 
   /** Переименование/архивация подразделения: переиндексировать его сотрудников. */
@@ -246,8 +179,12 @@ export class SearchIndexService {
     }
   }
 
-  /** Каскад переиндексации дочерних сущностей проекта при смене `visibility` (`open` ↔ `secret`, W11-01, #1709). */
+  /** Каскад переиндексации дочерних сущностей проекта при смене `visibility` (`open` ↔ `secret`, W11-01, #1709, #1833). */
   async reindexProjectVisibilityCascade(projectId: string): Promise<void> {
+    const linkedBefore =
+      typeof this.repository.findLinkedFileIdsByProject === 'function'
+        ? await this.repository.findLinkedFileIdsByProject(projectId)
+        : [];
     const cascadeTypes: readonly SearchSourceType[] = [
       'project_node',
       'task',
@@ -257,6 +194,30 @@ export class SearchIndexService {
     ];
     for (const type of cascadeTypes) {
       await this.indexByProject(type, projectId);
+    }
+    const linkedAfter =
+      typeof this.repository.findLinkedFileIdsByProject === 'function'
+        ? await this.repository.findLinkedFileIdsByProject(projectId)
+        : [];
+    const affectedFiles = [...new Set([...linkedBefore, ...linkedAfter])];
+    if (affectedFiles.length > 0) {
+      await this.indexIds('file', affectedFiles);
+    }
+  }
+
+  /** Переиндексирует `file`-документы, привязанные к сущности (смена конфиденциальности/проекта, #1833). */
+  async indexLinkedFilesForSource(
+    sourceType: SearchSourceType,
+    sourceId: string,
+    extraFileIds: readonly string[] = [],
+  ): Promise<void> {
+    const linked =
+      typeof this.repository.findLinkedFileIdsBySource === 'function'
+        ? await this.repository.findLinkedFileIdsBySource(sourceType, sourceId)
+        : [];
+    const allIds = [...new Set([...linked, ...extraFileIds])];
+    if (allIds.length > 0) {
+      await this.indexIds('file', allIds);
     }
   }
 
@@ -305,6 +266,7 @@ export class SearchIndexService {
       }
       await this.apply(page.rows, SEARCH_EMBED_PRIORITY.backfill, {
         scheduleChatBackfill: false,
+        syncLinkedFiles: false,
       });
       processed += page.rows.length;
       cursor = page.next;
@@ -345,6 +307,7 @@ export class SearchIndexService {
     opts?: {
       scheduleChatBackfill?: boolean;
       clearTombstones?: boolean;
+      syncLinkedFiles?: boolean;
       deferredConversations?: { confidential: Set<string>; active: Set<string> };
     },
   ): Promise<void> {
@@ -370,5 +333,19 @@ export class SearchIndexService {
       TOMBSTONE_REMOVE_CONCURRENCY,
       opts?.deferredConversations,
     );
+
+    // Автоматически доиндексируем прикреплённые файлы родителя в `source_type = 'file'` (#1833),
+    // чтобы новые вложения задач/писем/чатов/БЗ сразу появлялись во вкладке «Файлы».
+    if (opts?.syncLinkedFiles !== false && batch.linkedFileIdsToSync.size > 0) {
+      const fileProvider = this.registry.get('file');
+      if (fileProvider) {
+        const fileDocs = await fileProvider.load([...batch.linkedFileIdsToSync]);
+        await this.apply(fileDocs, embedPriority, {
+          scheduleChatBackfill: false,
+          syncLinkedFiles: false,
+          clearTombstones: opts?.clearTombstones,
+        });
+      }
+    }
   }
 }

@@ -5,17 +5,24 @@ import type { SearchHit } from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   openCardViaBridge: vi.fn(),
+  openProjectFolderViaBridge: vi.fn(),
   replaceTopMessengerCard: vi.fn(() => false),
   stageMessengerConversation: vi.fn(),
   stageMessengerThread: vi.fn(),
   navigate: vi.fn(),
+  api: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
+  useRouter: () => ({ navigate: mocks.navigate }),
+}));
+vi.mock('../../../shared/api-client.js', () => ({
+  api: mocks.api,
 }));
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: mocks.openCardViaBridge,
+  openProjectFolderViaBridge: mocks.openProjectFolderViaBridge,
   replaceTopMessengerCard: mocks.replaceTopMessengerCard,
 }));
 vi.mock('../../../shared/chat/messenger-nav.js', () => ({
@@ -23,9 +30,10 @@ vi.mock('../../../shared/chat/messenger-nav.js', () => ({
   stageMessengerThread: mocks.stageMessengerThread,
 }));
 
+import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import { useJumpStore } from '../../../shared/chat/jump-store.js';
 import { useSearchStore } from '../model/search-store.js';
-import { useOpenSearchHit } from './open-result.js';
+import { useOpenFileSource, useOpenSearchHit } from './open-result.js';
 
 const base = {
   score: 0.9,
@@ -68,6 +76,8 @@ beforeEach(() => {
   mocks.stageMessengerConversation.mockReset();
   mocks.stageMessengerThread.mockReset();
   mocks.navigate.mockReset();
+  mocks.api.mockReset();
+  useViewerStore.setState({ target: null, returnFocus: null });
   useJumpStore.setState({ target: null });
   useSearchStore.setState({ open: true, query: 'смета' });
 });
@@ -202,5 +212,111 @@ describe('открытие результата поиска (#952 Р12)', () =>
       params: { pageId: '66666666-6666-4666-8666-666666666666' },
       hash: 'evakuatsiya',
     });
+  });
+
+  it('файл запрашивает /files/:id/view и открывает встроенный просмотрщик с initialPage (#1833)', async () => {
+    const fileId = '88888888-8888-4888-8888-888888888888';
+    mocks.api.mockResolvedValueOnce({
+      id: fileId,
+      name: 'Акт_КС-2.pdf',
+      mime: 'application/pdf',
+      size: 12345,
+      url: '/api/v1/files/signed-content',
+      previewKind: 'pdf',
+    });
+    const { result } = renderHook(() => useOpenSearchHit());
+    act(() =>
+      result.current({
+        ...base,
+        type: 'file',
+        id: fileId,
+        title: 'Акт_КС-2.pdf',
+        matchSource: 'attachment_pdf',
+        matchMeta: { page: 4, fileName: 'Акт_КС-2.pdf' },
+        meta: {
+          ext: 'pdf',
+          mime: 'application/pdf',
+          size: 12345,
+          contextType: 'letter',
+          contextId: '99999999-9999-4999-8999-999999999999',
+          contextLabel: 'Письма: Вх-2026/12',
+          projectId: null,
+          projectName: null,
+        },
+      } as unknown as SearchHit),
+    );
+    await vi.waitFor(() => {
+      expect(useViewerStore.getState().target).toMatchObject({
+        fileId,
+        name: 'Акт_КС-2.pdf',
+        url: '/api/v1/files/signed-content',
+        initialPage: 4,
+      });
+    });
+    expect(mocks.api).toHaveBeenCalledWith(`/files/${fileId}/view`);
+    expect(useSearchStore.getState()).toMatchObject({ open: false, query: '' });
+  });
+
+  it('useOpenFileSource открывает родительское письмо, задачу, статью БЗ и сообщение файла (#1833)', () => {
+    const { result } = renderHook(() => useOpenFileSource());
+    const makeFileHit = (
+      contextType: 'letter' | 'task' | 'kb_page' | 'message' | null,
+      contextId: string | null,
+      extra?: { conversationId?: string | null; spaceId?: string | null },
+    ) =>
+      ({
+        ...base,
+        type: 'file',
+        id: '88888888-8888-4888-8888-888888888888',
+        title: 'Акт_КС-2.pdf',
+        meta: {
+          ext: 'pdf',
+          mime: 'application/pdf',
+          size: 12345,
+          contextType,
+          contextId,
+          contextLabel: 'Контекст',
+          projectId: null,
+          projectName: null,
+          ...extra,
+        },
+      }) as unknown as Extract<SearchHit, { type: 'file' }>;
+
+    act(() => result.current(makeFileHit('letter', '99999999-9999-4999-8999-999999999999')));
+    expect(mocks.openCardViaBridge).toHaveBeenCalledWith({
+      kind: 'letter',
+      id: '99999999-9999-4999-8999-999999999999',
+    });
+
+    act(() => result.current(makeFileHit('task', '77777777-7777-4777-8777-777777777777')));
+    expect(mocks.openCardViaBridge).toHaveBeenCalledWith({
+      kind: 'task',
+      id: '77777777-7777-4777-8777-777777777777',
+    });
+
+    act(() => result.current(makeFileHit('kb_page', '66666666-6666-4666-8666-666666666666')));
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/company/kb/pages/$pageId',
+      params: { pageId: '66666666-6666-4666-8666-666666666666' },
+    });
+
+    act(() =>
+      result.current(
+        makeFileHit('message', '55555555-5555-4555-8555-555555555555', {
+          conversationId: '44444444-4444-4444-8444-444444444444',
+        }),
+      ),
+    );
+    expect(mocks.stageMessengerConversation).toHaveBeenCalledWith(
+      '44444444-4444-4444-8444-444444444444',
+    );
+    expect(useJumpStore.getState().target).toMatchObject({
+      conversationId: '44444444-4444-4444-8444-444444444444',
+      messageId: '55555555-5555-4555-8555-555555555555',
+    });
+
+    mocks.openCardViaBridge.mockClear();
+    act(() => result.current(makeFileHit(null, null)));
+    expect(mocks.openCardViaBridge).not.toHaveBeenCalled();
   });
 });

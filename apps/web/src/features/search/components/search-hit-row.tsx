@@ -1,8 +1,9 @@
-import type { SearchHit } from '@nodus/contracts';
+import { ArrowUpRight } from 'lucide-react';
+import type { SearchFileHit, SearchHit } from '@nodus/contracts';
 import { SEARCH_SNIPPET_END, SEARCH_SNIPPET_START, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatListTimestamp } from '../../../shared/lib/format.js';
+import { formatBytes, formatListTimestamp } from '../../../shared/lib/format.js';
 import { searchTypeIcon, searchTypeLabel } from '../lib/search-labels.js';
 import { MatchSourceBadge, RelevanceScoreBadge } from './search-hit-badges.js';
 import { SnippetText } from './snippet-text.js';
@@ -56,6 +57,15 @@ export function searchHitMeta(hit: SearchHit): string {
       return [hit.meta.positionName, hit.meta.departmentName].filter(Boolean).join(' · ');
     case 'kb_page':
       return [hit.meta.spaceName, hit.meta.pathLabel].filter(Boolean).join(' · ');
+    case 'file':
+      return [
+        hit.meta.ext ? hit.meta.ext.toUpperCase() : null,
+        hit.meta.size > 0 ? formatBytes(hit.meta.size) : null,
+        hit.meta.contextLabel,
+        hit.meta.projectName,
+      ]
+        .filter(Boolean)
+        .join(' · ');
   }
 }
 
@@ -67,6 +77,7 @@ export function searchHitDate(hit: SearchHit): string | null {
     case 'project':
     case 'project_node':
     case 'kb_page':
+    case 'file':
       return formatListTimestamp(hit.sourceCreatedAt);
     case 'message':
       return formatListTimestamp(hit.meta.createdAt);
@@ -133,17 +144,39 @@ export function SearchHitContent({
   hit,
   showScore = false,
   featured = false,
+  onOpenFileSource,
 }: {
   hit: SearchHit;
   /** Показывать числовой коэффициент `relevanceScore` (строго в `mode=semantic`). */
   showScore?: boolean;
   /** Крупная карточка «Лучшее совпадение» наверху выдачи. */
   featured?: boolean;
+  /** Переход к родительской сущности файла (письмо, задача, чат, статья БЗ, #1833). */
+  onOpenFileSource?: (hit: SearchFileHit) => void;
 }) {
   const Icon = searchTypeIcon(hit.type);
   const snippet = searchHitSnippet(hit);
   const meta = searchHitMeta(hit);
   const date = searchHitDate(hit);
+  const canOpenFileSource =
+    hit.type === 'file' && Boolean(onOpenFileSource && hit.meta.contextType && hit.meta.contextId);
+
+  const fileSourceButton = canOpenFileSource ? (
+    <button
+      type="button"
+      data-testid={`search-file-source-${hit.id}`}
+      title={ui.search.openFileSource}
+      aria-label={ui.search.openFileSource}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenFileSource?.(hit);
+      }}
+      className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-md border border-border/70 bg-transparent px-1.5 text-[11px] leading-none font-medium text-muted-foreground transition-colors hover:border-input hover:bg-accent hover:text-foreground"
+    >
+      <ArrowUpRight className="size-[0.65rem] shrink-0" aria-hidden />
+      <span>{ui.search.openFileSource}</span>
+    </button>
+  ) : null;
 
   if (featured) {
     return (
@@ -180,6 +213,7 @@ export function SearchHitContent({
                 </span>
               </>
             ) : null}
+            {fileSourceButton ? <span className="ml-auto shrink-0">{fileSourceButton}</span> : null}
           </div>
         </div>
       </div>
@@ -233,6 +267,7 @@ export function SearchHitContent({
           ) : !meta ? (
             <span className="truncate">{searchTypeLabel(hit.type)}</span>
           ) : null}
+          {fileSourceButton}
         </span>
       </span>
     </div>
@@ -247,6 +282,7 @@ export function SearchHitOption({
   featured,
   optionRef,
   onSelect,
+  onOpenFileSource,
   onHover,
 }: {
   hit: SearchHit;
@@ -255,6 +291,7 @@ export function SearchHitOption({
   featured: boolean;
   optionRef: (el: HTMLDivElement | null) => void;
   onSelect: () => void;
+  onOpenFileSource?: (hit: SearchFileHit) => void;
   onHover: () => void;
 }) {
   return (
@@ -278,7 +315,12 @@ export function SearchHitOption({
               : 'hover:bg-accent/50',
       )}
     >
-      <SearchHitContent hit={hit} showScore={showScore} featured={featured} />
+      <SearchHitContent
+        hit={hit}
+        showScore={showScore}
+        featured={featured}
+        onOpenFileSource={onOpenFileSource}
+      />
     </div>
   );
 }
