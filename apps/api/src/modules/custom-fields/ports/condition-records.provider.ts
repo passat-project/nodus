@@ -281,10 +281,13 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       const { records } = await this.tasks.conditionTasks({ kind: 'one', id: host.id }, tx);
       return records[0] ?? null;
     }
-    if (host.kind === 'node' || host.kind === 'project') {
-      // Папка-хозяин или проект-хозяин (#856): запись читает владелец таблиц (I3).
-      const [row] = await this.projects.conditionRecords(host.kind, [host.id], tx);
-      return row ?? null;
+    if (host.kind === 'project') {
+      // Проект-хозяин (#856): читается напрямую без межпроектной фильтрации видимости.
+      return this.projects.conditionProject(host.id, tx);
+    }
+    if (host.kind === 'node') {
+      // Папка-хозяин (#856): читается напрямую без межпроектной фильтрации видимости.
+      return this.projects.conditionNode(host.id, tx);
     }
     if (host.kind === 'registry_row') {
       const row = this.registries

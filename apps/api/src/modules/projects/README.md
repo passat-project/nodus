@@ -278,9 +278,10 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   как источники формул — `project(projectId)`, `node(nodeId)` (значения +
   системные поля: name/status/startDate/endDate/manager и name/kind/createdAt;
   место — тип проекта / вид папки; флаг `confidential: project.visibility === 'secret'`
-  fail-closed), `projectNodes(projectId)` (срез папок, вид — одним запросом видов)
-  и `conditionRecords` (батчевая выборка с fail-closed фильтрацией закрытых проектов
-  через `excludeSecretExceptProjectId`).
+  fail-closed), `projectNodes(projectId)` (срез папок, вид — одним запросом видов),
+  `conditionProject(projectId)` / `conditionNode(nodeId)` (чтение хоста условий)
+  и `conditionRecords` (батчевая выборка перекрёстных ссылок с fail-closed фильтрацией
+  закрытых проектов по умолчанию и разрешением `excludeSecretExceptProjectId`).
 - Цель шагов кнопок (#634): `WorkflowStepTarget` — `ProjectStepTarget`
   (`stepRecordKind = 'project'`) и `NodeStepTarget` (`'node'`) в
   `ports/project-step-target.provider.ts`. Атрибуты пишет

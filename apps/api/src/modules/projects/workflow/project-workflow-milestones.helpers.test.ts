@@ -103,7 +103,7 @@ describe('project-workflow-milestones.helpers & ProjectFormulaRecalcQueue dedup'
       'recalc',
       expect.any(Object),
       expect.objectContaining({
-        deduplication: { id: 'reg-created-reg-1', ttl: 2_000, extend: true, replace: true },
+        deduplication: { id: 'reg-created-reg-1', replace: true, keepLastIfActive: true },
         delay: 500,
       }),
     );
@@ -121,7 +121,7 @@ describe('project-workflow-milestones.helpers & ProjectFormulaRecalcQueue dedup'
       'recalc',
       expect.any(Object),
       expect.objectContaining({
-        deduplication: { id: 'proj-type-pt-1', ttl: 2_000, extend: true, replace: true },
+        deduplication: { id: 'proj-type-pt-1', replace: true, keepLastIfActive: true },
         delay: 500,
       }),
     );
@@ -139,7 +139,7 @@ describe('project-workflow-milestones.helpers & ProjectFormulaRecalcQueue dedup'
       'recalc',
       expect.any(Object),
       expect.objectContaining({
-        deduplication: { id: 'node-kind-nk-1', ttl: 2_000, extend: true, replace: true },
+        deduplication: { id: 'node-kind-nk-1', replace: true, keepLastIfActive: true },
         delay: 500,
       }),
     );

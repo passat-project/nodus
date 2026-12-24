@@ -122,7 +122,7 @@ describe('FolderIndicatorsRecalcWorker (#865)', () => {
       'recalc-kind',
       { kindId: KIND_ID, actorId: 'u1' },
       {
-        deduplication: { id: `kind-${KIND_ID}`, ttl: 2_000, extend: true, replace: true },
+        deduplication: { id: `kind-${KIND_ID}`, replace: true, keepLastIfActive: true },
         delay: 500,
       },
     );

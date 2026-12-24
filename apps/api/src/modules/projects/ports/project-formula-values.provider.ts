@@ -82,6 +82,14 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
     return row ? toConditionProject(row) : null;
   }
 
+  /** Папка-хост полной выборки условий (#856): читает саму папку без
+   *  межпроектной фильтрации видимости, чтобы валидаторы на папке закрытого проекта
+   *  корректно видели свой хост. */
+  async conditionNode(nodeId: string, tx?: TransactionClient): Promise<ConditionRecordData | null> {
+    const row = await this.nodes.findById(nodeId, tx);
+    return row ? toConditionNode(row) : null;
+  }
+
   /** Все папки проекта полной выборки (#635): вид — в typeId записи;
    *  сверх потолка не возвращаются (overflowed — проверка не считается). */
   async conditionNodes(projectId: string, tx?: TransactionClient): Promise<ConditionSelection> {

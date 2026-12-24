@@ -205,4 +205,18 @@ describe('ProjectFormulaValuesProvider (#632, Р6)', () => {
     );
     expect(sameSecretNodes.map((r) => r.id)).toEqual(['n-open', 'n-secret']);
   });
+
+  it('conditionProject и conditionNode возвращают закрытый хост напрямую без межпроектной фильтрации', async () => {
+    const { provider, projects, nodes } = make();
+    const secretProj = { ...PROJECT, id: 'p-secret', visibility: 'secret' };
+    const secretNode = { ...NODE, id: 'n-secret', projectId: 'p-secret' };
+    projects.findById.mockResolvedValueOnce(secretProj);
+    nodes.findById.mockResolvedValueOnce(secretNode);
+
+    expect((await provider.conditionProject('p-secret'))?.id).toBe('p-secret');
+    expect((await provider.conditionNode('n-secret'))?.id).toBe('n-secret');
+
+    nodes.findById.mockResolvedValueOnce(null);
+    expect(await provider.conditionNode('n-missing')).toBeNull();
+  });
 });

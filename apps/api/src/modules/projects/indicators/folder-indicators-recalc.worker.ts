@@ -113,7 +113,7 @@ export class FolderIndicatorsRecalcWorker implements OnModuleInit, OnModuleDestr
       'recalc-kind',
       { kindId, actorId },
       {
-        deduplication: { id: `kind-${kindId}`, ttl: 2_000, extend: true, replace: true },
+        deduplication: { id: `kind-${kindId}`, replace: true, keepLastIfActive: true },
         delay: 500,
       },
     );

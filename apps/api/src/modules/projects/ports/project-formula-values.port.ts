@@ -30,15 +30,19 @@ export interface ProjectFormulaValues {
    *  запись — потолка не превышает. */
   conditionProject(projectId: string, tx?: TransactionClient): Promise<ConditionRecordData | null>;
 
+  /** Папка-хост полной выборки условий (#856): читает саму папку без
+   *  межпроектной фильтрации видимости (доступ к хосту проверяет вызывающий). */
+  conditionNode(nodeId: string, tx?: TransactionClient): Promise<ConditionRecordData | null>;
+
   /** Все папки проекта полной выборки условий (#635, субъект project_folders):
    *  фильтр по типу папки делает вызывающий (typeId записи = вид папки).
    *  Сверх потолка CONDITION_LIMITS.selection записи не возвращаются
    *  (`overflowed`) — проверка по такой выборке не считается. */
   conditionNodes(projectId: string, tx?: TransactionClient): Promise<ConditionSelection>;
 
-  /** Проекты/папки по ссылкам поля-ссылки (#635, субъект ref_field):
-   *  при передаче `excludeSecretExceptProjectId` закрытые проекты вне указанного
-   *  `projectId` (и их папки) исключаются из выборки. */
+  /** Проекты/папки по перекрёстным ссылкам (#635, субъекты ref_field / created_source):
+   *  работает fail-closed по умолчанию — закрытые проекты и их папки исключаются
+   *  всегда, кроме прямо разрешённого `opts.excludeSecretExceptProjectId`. */
   conditionRecords(
     kind: 'project' | 'node',
     ids: readonly string[],

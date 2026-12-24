@@ -92,7 +92,7 @@ export class ProjectFormulaRecalcQueue implements OnModuleInit, OnModuleDestroy 
         {
           ...(dedupId
             ? {
-                deduplication: { id: dedupId, ttl: 2_000, extend: true, replace: true },
+                deduplication: { id: dedupId, replace: true, keepLastIfActive: true },
                 delay: 500,
               }
             : { jobId: safeJobId }),

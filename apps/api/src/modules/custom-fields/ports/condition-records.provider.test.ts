@@ -51,11 +51,11 @@ function setup(host: { kind: 'task' | 'letter' | 'node'; row: ConditionRecordDat
     conditionOrigin: vi.fn(async () => null as { kind: string; id: string } | null),
   };
   const projects = {
-    conditionRecords: vi.fn(async (kind: 'project' | 'node', ids: readonly string[]) =>
-      kind === 'node' && host.kind === 'node'
-        ? ids.filter((id) => id === host.row.id).map(() => host.row)
-        : ([] as ConditionRecordData[]),
+    conditionProject: vi.fn(async () => null as ConditionRecordData | null),
+    conditionNode: vi.fn(async (id: string) =>
+      host.kind === 'node' && id === host.row.id ? host.row : null,
     ),
+    conditionRecords: vi.fn(async () => [] as ConditionRecordData[]),
     conditionNodes: vi.fn(async (): Promise<ConditionSelection> => ({
       records: [],
       overflowed: false,
@@ -236,7 +236,7 @@ describe('ConditionRecordsProvider: хозяин-папка (#448/#38)', () => {
     const d = nodeHost();
     const selection = await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'self' });
     expect(selection.records).toEqual([record('node', HOST, { projectId: PROJECT, typeId: KIND })]);
-    expect(d.projects.conditionRecords).toHaveBeenCalledWith('node', [HOST], undefined);
+    expect(d.projects.conditionNode).toHaveBeenCalledWith(HOST, undefined);
     // Задачи-относительные субъекты у папки не читаются вовсе.
     expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
     expect(d.letters.conditionLetter).not.toHaveBeenCalled();
@@ -289,7 +289,7 @@ describe('ConditionRecordsProvider: хозяин-папка (#448/#38)', () => {
 
   it('папка удалена (порт вернул пусто) — пустая выборка без чтений задач', async () => {
     const d = nodeHost();
-    d.projects.conditionRecords.mockResolvedValueOnce([]);
+    d.projects.conditionNode.mockResolvedValueOnce(null);
     expect(await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'self' })).toEqual(empty);
     expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
   });
