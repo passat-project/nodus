@@ -57,8 +57,15 @@ export interface ParentPrivacySets {
 
 /**
  * Проверяет, должна ли беседа считаться конфиденциальной fail-closed (неизвестный
- * тип, битая связка или проектные типы `project_chat`/`project_node`, чья
- * индексация с учётом секретных проектов вынесена в #1269, ADR-0050, #456).
+ * тип или битая связка сущности без ID, ADR-0050, #1269, #1833).
+ *
+ * Политика проектных и канальных бесед (#1833):
+ * - `project_chat` и `project_node` без `projectId` — битая связка → fail-closed (`true`);
+ *   при наличии `projectId` их конфиденциальность определяется реальной видимостью проекта
+ *   (`secretProjects` в `mapMessageRowToSearchDocuments`);
+ * - `project_channel` без `projectId` — самостоятельный канал компании (например, «Замечания
+ *   Нодуса», «Новости компании»): не конфиденциален (`false`), видимость контролируется
+ *   членством в беседе (`CHAT_MEMBERSHIP_READER`); при наличии `projectId` — по видимости проекта.
  */
 export function isFailClosedConversation(
   conv:
@@ -67,11 +74,29 @@ export function isFailClosedConversation(
     | undefined,
 ): boolean {
   if (!conv || !ALLOWED_CHAT_CONVERSATION_TYPES.has(conv.type)) return true;
-  if (conv.type === 'project_chat' || conv.type === 'project_node') return true;
-  if (conv.type === 'project_channel' && !conv.projectId) return true;
+  if ((conv.type === 'project_chat' || conv.type === 'project_node') && !conv.projectId) {
+    return true;
+  }
   if (conv.type === 'letter' && !conv.letterId) return true;
   if (conv.type === 'task' && !conv.taskId) return true;
   return false;
+}
+
+/** Виды вложений сообщения, не являющиеся рабочими файлами для вкладки «Файлы» (стикеры и голосовые). */
+const NON_FILE_ATTACHMENT_KINDS = new Set(['sticker', 'voice']);
+
+/** Собирает уникальные `fileId` рабочих вложений сообщения для таблицы связей `search_document_files` (#1833). */
+export function collectLinkedAttachmentFileIds(
+  attachments: readonly { fileId?: string | null; kind?: string }[],
+): string[] {
+  const result: string[] = [];
+  for (const attachment of attachments) {
+    if (!attachment.fileId || (attachment.kind && NON_FILE_ATTACHMENT_KINDS.has(attachment.kind))) {
+      continue;
+    }
+    if (!result.includes(attachment.fileId)) result.push(attachment.fileId);
+  }
+  return result;
 }
 
 /** Отбирает `fileId` вложений сообщения, поддерживаемых конвейером OCR (PDF/DOCX/изображения). */
@@ -134,20 +159,19 @@ export function mapMessageRowToSearchDocuments(
   const attachmentTexts = attachmentFileIds
     .map((fileId) => excerpts.get(fileId))
     .filter((value): value is string => Boolean(value));
+  const linkedFileIds = collectLinkedAttachmentFileIds(row.attachments);
   // Очищаем разметку и токены упоминаний перед записью в FTS/векторный индекс (#720):
   // в сниппетах и эмбеддингах должен жить читаемый текст без `**` и `{c:red}`.
   const cleanMessageText =
     row.textFormat === 'markdown' ? stripRichTextToPlain(row.text) : stripMentionTokens(row.text);
+  // В `body` (вес B) храним только собственный текст сообщения и расшифровки голосовых,
+  // а имена и выдержки OCR вложений — в `keywords` (вес C): живая реплика в чате всегда
+  // приоритетнее текста PDF-вложения (#1833).
   const primaryText = [cleanMessageText, ...transcripts].filter(Boolean).join('\n');
-  const body = [
-    cleanMessageText,
-    ...transcripts,
-    ...row.attachments.map((attachment) => attachment.name),
-    ...attachmentTexts,
-  ]
+  const keywords = [...row.attachments.map((attachment) => attachment.name), ...attachmentTexts]
     .filter(Boolean)
     .join('\n');
-  if (body.trim() === '') {
+  if (primaryText.trim() === '' && keywords.trim() === '') {
     return [
       {
         type: 'message',
@@ -162,14 +186,15 @@ export function mapMessageRowToSearchDocuments(
       type: 'message',
       id: row.id,
       title: '',
-      body,
-      keywords: '',
+      body: primaryText,
+      keywords,
       projectId,
       conversationId: row.conversationId,
       counterpartyId: null,
       authorId: row.authorId,
       participantIds: [],
       attachmentFileIds,
+      linkedFileIds,
       chunkPrimaryText: primaryText,
       confidential: isConfidential,
       aiExcluded: isConfidential,

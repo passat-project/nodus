@@ -89,18 +89,40 @@ describe('фильтр беседы (#956)', () => {
     expect(sql).toContain("E'[\\x01-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]'");
   });
 
-  it('масштабирует score_int на 10000 и применяет baseFilter и lower(doc.title) LIKE в ногах (#1264)', () => {
+  it('масштабирует score_int на 35000, использует ts_rank_cd(..., 5), фразовый и exact бусты (#1264, #1833)', () => {
     const sql = buildPageSql({
       ...params(),
-      types: ['letter'],
+      q: 'подтверждающие материалы',
+      likePrefix: 'подтверждающие материалы%',
+      types: ['letter', 'message'],
       counterpartyIds: ['22222222-2222-4222-8222-222222222222'],
     }).sql;
-    expect(sql).toContain('10000.0');
+    expect(sql).toContain('35000.0');
+    expect(sql).toContain('ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 5)');
+    expect(sql).toContain('phraseto_tsquery');
+    expect(sql).toContain('exact_tsq');
+    expect(sql).toContain('strict_exact_leg');
     expect(sql).toContain('lower(doc.title) LIKE lower(');
     expect(sql).toContain('GREATEST(0, EXTRACT(EPOCH');
+    expect(sql).toContain('0.35 + 0.65 * exp');
+    expect(sql).toContain("doc.source_type = 'message' AND doc.author_id =");
     // Направление `<%` обязано быть `query <% doc.title`, чтобы работал GIN-индекс `search_documents_title_trgm`.
     expect(sql).toContain('<% doc.title');
     expect(sql).not.toContain('doc.title <%');
+  });
+
+  it('для file с excludeConfidential применяет defense-in-depth фильтр по неконфиденциальному родителю (#1833)', () => {
+    const sql = buildPageSql({
+      ...params(),
+      types: ['file'],
+      enabledTypes: ['file', 'message'],
+      excludeConfidential: true,
+      parentVisibility: Prisma.sql`parent.acl_kind = 'conversation'`,
+      secretProjectIds: ['22222222-2222-4222-8222-222222222222'],
+    }).sql;
+    expect(sql).toContain('search_document_files sdf_nc');
+    expect(sql).toContain('parent.confidential = false');
+    expect(sql).toContain('parent.ai_excluded = false');
   });
 
   it('disableTitleTrigram отключает pg_trgm ногу для длинных естественных вопросов (> 4 слов, #1269)', () => {

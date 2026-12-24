@@ -217,9 +217,9 @@ JSONB — сырой SQL с кастом по типу атрибута, NULLS L
 `where`, `sort`, `group` или `totals`). Неизвестное поле фильтра/сортировки — 422
 `LIST_FIELD_INVALID`. Сохранённые настройки видов — модуль `views`.
 
-## Поисковая проекция (#952, #1395, #1774)
+## Поисковая проекция (#952, #1395, #1774, #1833)
 
-`ports/task-search-source.provider.ts` индексирует название, описание, номер `ПП-<number>`, шифр родительского проекта (батчем через `PROJECT_READER.refs` в `payload.code` и начало `keywords` для быстрого поиска задач по шифру через `search_documents_code_lower_prefix_idx`) и безопасные не-ссылочные кастомные атрибуты (`CUSTOM_FIELD_REGISTRY.extractSearchableAttrs` лениво через `ModuleRef` — белый список типов, ссылочные поля исключены).
+`ports/task-search-source.provider.ts` индексирует название, описание, номер `ПП-<number>`, шифр родительского проекта (батчем через `PROJECT_READER.refs` в `payload.code` и начало `keywords` для быстрого поиска задач по шифру через `search_documents_code_lower_prefix_idx`), прикреплённые файлы в `linkedFileIds` (для таблицы `search_document_files` и вкладки «Файлы», с поддержкой `loadByFile(fileId)`, #1833) и безопасные не-ссылочные кастомные атрибуты (`CUSTOM_FIELD_REGISTRY.extractSearchableAttrs` лениво через `ModuleRef` — белый список типов, ссылочные поля исключены).
 
 ## BI-дашборд и RLS списаний времени (`dashboard/`, #1843)
 

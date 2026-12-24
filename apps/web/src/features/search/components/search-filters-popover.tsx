@@ -104,13 +104,13 @@ export function SearchFiltersPopover() {
       aria-expanded={open}
       onClick={isMobile ? () => handleOpenChange(true) : undefined}
       className={cn(
-        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
+        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[12px] font-medium whitespace-nowrap transition-colors',
         activeCount > 0 || open
           ? 'border-primary/45 bg-primary/10 text-primary'
           : 'border-border/80 bg-transparent text-muted-foreground hover:border-input hover:bg-accent/50 hover:text-foreground',
       )}
     >
-      <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
+      <SlidersHorizontal className="size-[0.7rem] shrink-0" aria-hidden />
       <span>{ui.search.filters.button}</span>
       {activeCount > 0 ? (
         <span className="inline-flex size-4 items-center justify-center rounded-full bg-primary/18 font-mono text-[10px] font-semibold text-primary tabular-nums">
@@ -296,7 +296,7 @@ export function SearchFiltersPopover() {
       <PopoverContent
         ref={contentRef}
         tabIndex={-1}
-        align="start"
+        align="end"
         onEscapeKeyDown={(event) => {
           if (view !== 'root') {
             event.preventDefault();

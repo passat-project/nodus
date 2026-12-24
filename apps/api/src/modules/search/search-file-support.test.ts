@@ -1,0 +1,256 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { Prisma } from '../../generated/prisma/client.js';
+import type { KbSpaceSearchMeta } from '../../core/ports/kb-visibility.port.js';
+import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
+import type { ChatConversationRef } from '../chat/membership-reader.port.js';
+import {
+  conversationLabel,
+  fileContextLabel,
+  stripHighlightedAuthorPrefix,
+} from './search-hit-labels.helper.js';
+import { toSearchHit } from './search-hit.mapper.js';
+import {
+  cleanupDocumentFilesOnRemoveTx,
+  cleanupDocumentFilesOnSweep,
+  deleteDocumentFilesByFileIdsSql,
+  findLinkedFileIdsByConversationSql,
+  findLinkedFileIdsByProjectSql,
+  findLinkedFileIdsBySourceSql,
+  findLinkedFileIdsBySpaceSql,
+  syncSearchDocumentFilesTx,
+} from './search-index-files.sql.js';
+import {
+  buildMentionSuggestionsSql,
+  buildVisibleFileContextsSql,
+  filterFileParentTypes,
+} from './search-repository-queries.sql.js';
+
+const FILE_ID_1 = '11111111-1111-4111-8111-111111111111';
+const FILE_ID_2 = '22222222-2222-4222-8222-222222222222';
+const DOC_ID = '33333333-3333-4333-8333-333333333333';
+const PROJ_ID = '44444444-4444-4444-8444-444444444444';
+const CONV_ID = '55555555-5555-4555-8555-555555555555';
+const SPACE_ID = '66666666-6666-4666-8666-666666666666';
+
+describe('search-index-files.sql (#1833)', () => {
+  it('синхронизирует только применённые строки, сохраняет связи при soft-delete file и чистит на PURGED', async () => {
+    const executeRaw = vi.fn(async () => 1);
+    const queryRaw = vi.fn(async () => [{ file_id: FILE_ID_1 }]);
+    const tx = { $executeRaw: executeRaw, $queryRaw: queryRaw } as never;
+
+    const docWithLinks = {
+      type: 'task',
+      id: DOC_ID,
+      linkedFileIds: [FILE_ID_1, FILE_ID_1, FILE_ID_2],
+    } as unknown as SearchSourceRow;
+    // Защита от stale overwrite: если ключа нет в appliedKeys (RETURNING пуст), связи не трогаем.
+    await syncSearchDocumentFilesTx(tx, [docWithLinks], new Set());
+    expect(executeRaw).not.toHaveBeenCalled();
+
+    await syncSearchDocumentFilesTx(tx, [docWithLinks], new Set([`task:${DOC_ID}`]));
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+
+    // Для type='file' remove/sweep не сносят search_document_files (сохранение связей TRASHED→RESTORED).
+    await cleanupDocumentFilesOnRemoveTx(tx, 'file', FILE_ID_1);
+    await cleanupDocumentFilesOnSweep(tx, 'file');
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+
+    await cleanupDocumentFilesOnRemoveTx(tx, 'task', DOC_ID);
+    await cleanupDocumentFilesOnSweep(tx, 'letter');
+    await deleteDocumentFilesByFileIdsSql(tx, [FILE_ID_1]);
+    expect(executeRaw).toHaveBeenCalledTimes(5);
+
+    expect(await findLinkedFileIdsByProjectSql(tx, PROJ_ID)).toEqual([FILE_ID_1]);
+    expect(await findLinkedFileIdsBySourceSql(tx, 'task', DOC_ID)).toEqual([FILE_ID_1]);
+    expect(await findLinkedFileIdsByConversationSql(tx, CONV_ID)).toEqual([FILE_ID_1]);
+    expect(await findLinkedFileIdsBySpaceSql(tx, SPACE_ID)).toEqual([FILE_ID_1]);
+  });
+});
+
+describe('search-hit-labels & file hit mapping (#1833)', () => {
+  const ctx = {
+    conversations: new Map<string, ChatConversationRef>([
+      [
+        CONV_ID,
+        {
+          id: CONV_ID,
+          type: 'project_channel',
+          title: 'Замечания Нодуса',
+          taskId: null,
+          letterId: null,
+        },
+      ],
+      ['c-task', { id: 'c-task', type: 'task', taskId: DOC_ID, letterId: null, title: null }],
+      ['c-letter', { id: 'c-letter', type: 'letter', taskId: null, letterId: DOC_ID, title: null }],
+    ]),
+    taskNumbers: new Map([[DOC_ID, 42]]),
+    letterNumbers: new Map([[DOC_ID, 'Вх-2026/15']]),
+    kbSpaces: new Map<string, KbSpaceSearchMeta>([
+      [SPACE_ID, { id: SPACE_ID, name: 'Регламенты', kind: 'corporate', projectId: null }],
+    ]),
+  };
+
+  it('формирует подписи в единственном числе для родителя файла и бесед', () => {
+    expect(conversationLabel(undefined, ctx)).toBe('Сообщения');
+    expect(conversationLabel(ctx.conversations.get('c-task'), ctx)).toContain('ПП-42');
+    expect(conversationLabel(ctx.conversations.get('c-letter'), ctx)).toContain('Вх-2026/15');
+
+    expect(
+      fileContextLabel(
+        {
+          file_id: FILE_ID_1,
+          source_type: 'letter',
+          source_id: DOC_ID,
+          title: 'Письмо',
+          project_id: null,
+          space_id: null,
+          conversation_id: null,
+          payload: { regNumber: 'Вх-99' },
+        },
+        ctx,
+      ),
+    ).toBe('Письмо Вх-99');
+
+    expect(
+      fileContextLabel(
+        {
+          file_id: FILE_ID_1,
+          source_type: 'task',
+          source_id: DOC_ID,
+          title: 'Задача',
+          project_id: PROJ_ID,
+          space_id: null,
+          conversation_id: null,
+          payload: { number: 7 },
+        },
+        ctx,
+      ),
+    ).toBe('Задача ПП-7');
+
+    expect(
+      fileContextLabel(
+        {
+          file_id: FILE_ID_1,
+          source_type: 'message',
+          source_id: DOC_ID,
+          title: '',
+          project_id: null,
+          space_id: null,
+          conversation_id: CONV_ID,
+          payload: {},
+        },
+        ctx,
+      ),
+    ).toBe('Замечания Нодуса');
+
+    expect(
+      fileContextLabel(
+        {
+          file_id: FILE_ID_1,
+          source_type: 'kb_page',
+          source_id: DOC_ID,
+          title: 'СНиП',
+          project_id: null,
+          space_id: SPACE_ID,
+          conversation_id: null,
+          payload: {},
+        },
+        ctx,
+      ),
+    ).toBe('Регламенты · СНиП');
+
+    expect(stripHighlightedAuthorPrefix('\u0001Иван\u0002: текст', 'Иван')).toBe('текст');
+    expect(stripHighlightedAuthorPrefix('\u0001Иван: текст\u0002', 'Иван')).toBe(
+      '\u0001текст\u0002',
+    );
+  });
+
+  it('мапит строку source_type=file в SearchFileHit с видимым контекстом', () => {
+    const hit = toSearchHit(
+      {
+        source_type: 'file',
+        source_id: FILE_ID_1,
+        title: 'Сводка.pdf',
+        body: 'Сводка',
+        payload: { ext: 'pdf', mime: 'application/pdf', size: 2048 },
+        source_created_at: new Date('2026-12-20T10:00:00Z'),
+        author_id: null,
+        participant_ids: [],
+        score_int: 80000,
+        exact_leg: true,
+        fts_leg: true,
+        trgm_leg: false,
+        cp_leg: false,
+        title_hit: true,
+        body_hit: false,
+        number_hit: false,
+        recent_hit: true,
+        body_headline: '[стр. 2] \u0001материалы\u0002',
+      },
+      {
+        actorId: DOC_ID,
+        query: 'материалы',
+        projectNames: new Map([[PROJ_ID, 'Объект']]),
+        counterpartyNames: new Map(),
+        authorNames: new Map(),
+        conversations: ctx.conversations,
+        taskNumbers: ctx.taskNumbers,
+        letterNumbers: ctx.letterNumbers,
+        kbSpaces: ctx.kbSpaces,
+        fileContexts: new Map([
+          [
+            FILE_ID_1,
+            {
+              file_id: FILE_ID_1,
+              source_type: 'task',
+              source_id: DOC_ID,
+              title: 'Задача',
+              project_id: PROJ_ID,
+              space_id: null,
+              conversation_id: null,
+              payload: { number: 42 },
+            },
+          ],
+        ]),
+      },
+    );
+    expect(hit.type).toBe('file');
+    if (hit.type === 'file') {
+      expect(hit.meta).toMatchObject({
+        ext: 'pdf',
+        mime: 'application/pdf',
+        size: 2048,
+        contextType: 'task',
+        contextId: DOC_ID,
+        contextLabel: 'Задача ПП-42',
+        projectId: PROJ_ID,
+        projectName: 'Объект',
+      });
+    }
+  });
+});
+
+describe('search-repository-queries.sql (#1833)', () => {
+  it('строит SQL для видимых контекстов файлов и подсказок упоминаний', () => {
+    expect(filterFileParentTypes(['file', 'task', 'letter', 'employee'])).toEqual([
+      'task',
+      'letter',
+    ]);
+    const fileSql = buildVisibleFileContextsSql([FILE_ID_1], Prisma.sql`TRUE`, ['letter', 'task'], {
+      projectId: PROJ_ID,
+      excludeConfidential: true,
+      secretProjectIds: [DOC_ID],
+    });
+    expect(fileSql.strings.join(' ')).toContain('search_document_files');
+    expect(fileSql.strings.join(' ')).toContain('parent.confidential = false');
+
+    const mentionSql = buildMentionSuggestionsSql({
+      visibility: Prisma.sql`TRUE`,
+      enabledTypes: ['task', 'project'],
+      projectId: PROJ_ID,
+      onlyProject: true,
+    });
+    expect(mentionSql.strings.join(' ')).toContain('ROW_NUMBER()');
+  });
+});

@@ -75,6 +75,14 @@ function metaLine(hit: SearchHit): string {
       return [cleanText(hit.meta.spaceName), cleanText(hit.meta.pathLabel)]
         .filter(Boolean)
         .join(' · ');
+    case 'file':
+      return [
+        hit.meta.ext ? hit.meta.ext.toUpperCase() : null,
+        cleanText(hit.meta.contextLabel),
+        cleanText(hit.meta.projectName),
+      ]
+        .filter(Boolean)
+        .join(' · ');
   }
 }
 
@@ -91,6 +99,9 @@ function nextStepLine(hit: SearchHit): string {
   }
   if (hit.type === 'project_node') {
     return `ссылка: ui.open_entity kind="project" id="${hit.meta.projectId}" (папка ${hit.id})`;
+  }
+  if (hit.type === 'file') {
+    return `прочитать: files.extract_text fileId="${hit.id}"`;
   }
   return `ссылка: ui.open_entity kind="${hit.type}" id="${hit.id}"`;
 }
@@ -127,7 +138,7 @@ const searchInput = z
   .object({
     query: z.string().trim().min(2).max(200),
     mode: z.enum(['instant', 'semantic']).default('instant'),
-    types: z.array(searchSourceTypeSchema).min(1).max(7).optional(),
+    types: z.array(searchSourceTypeSchema).min(1).max(8).optional(),
     projectId: z.uuid().optional(),
     conversationId: z.uuid().optional(),
     spaceIds: z.array(z.uuid()).min(1).max(50).optional(),

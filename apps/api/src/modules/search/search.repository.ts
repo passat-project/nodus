@@ -36,6 +36,12 @@ import {
 } from './search-semantic.sql.js';
 
 import {
+  buildMentionSuggestionsSql,
+  buildVisibleFileContextsSql,
+  filterFileParentTypes,
+  type VisibleFileContextRow,
+} from './search-repository-queries.sql.js';
+import {
   isPgStatementTimeout,
   isStatementTimeout,
   type SearchCountRow,
@@ -44,13 +50,20 @@ import {
   type SearchSourceRefRow,
 } from './search-repository.types.js';
 
-export type { SearchCountRow, SearchResultPage, SearchResultRow, SearchSourceRefRow };
+export type {
+  SearchCountRow,
+  SearchResultPage,
+  SearchResultRow,
+  SearchSourceRefRow,
+  VisibleFileContextRow,
+};
 
 /** Источники проекции, поддерживающие постраничный индекс вложений (`file_text_pages`). */
 const ATTACHMENT_SEARCH_SOURCES: ReadonlySet<SearchSourceType> = new Set([
   'letter',
   'message',
   'kb_page',
+  'file',
 ]);
 
 /** Основной бюджет одного SQL-запроса в `SearchRepository.search()` (мс). */
@@ -247,6 +260,28 @@ export class SearchRepository {
   }
 
   /**
+   * Батчево выбирает по одному лучшему ВИДИМОМУ пользователю родительскому документу
+   * (`letter > task > kb_page > message`) для каждого файла выдачи (#1833).
+   */
+  async findVisibleFileContexts(
+    fileIds: readonly string[],
+    parentVisibility: Prisma.Sql,
+    opts?: {
+      enabledTypes?: readonly SearchSourceType[];
+      projectId?: string;
+      excludeConfidential?: boolean;
+      secretProjectIds?: readonly string[];
+    },
+  ): Promise<VisibleFileContextRow[]> {
+    const unique = [...new Set(fileIds)];
+    const allowedParentTypes = filterFileParentTypes(opts?.enabledTypes);
+    if (unique.length === 0 || allowedParentTypes.length === 0) return [];
+    return this.prisma.$queryRaw<VisibleFileContextRow[]>(
+      buildVisibleFileContextsSql(unique, parentVisibility, allowedParentTypes, opts),
+    );
+  }
+
+  /**
    * Векторная HNSW-нога гибридного поиска `mode=semantic` (#1252, ADR-0052):
    * запускает в транзакции `set_config` (`statement_timeout = 4000ms`, `hnsw.iterative_scan = relaxed_order`,
    * `hnsw.ef_search = 100`) и возвращает до `docLimit` уникальных документов с их лучшим чанком.
@@ -294,7 +329,6 @@ export class SearchRepository {
   /**
    * Возвращает свежие подсказки (≤ 4 на каждый доступный тип сущности) для поповера `++`/`@@`
    * и окна «Ссылка» при пустом/коротком запросе (#1395).
-   * Если передан проверенный на видимость `projectId`, сущности этого проекта сортируются выше.
    */
   async findMentionSuggestions(opts: {
     visibility: Prisma.Sql;
@@ -305,60 +339,7 @@ export class SearchRepository {
     if (opts.enabledTypes.length === 0) return [];
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '3000ms', true)`);
-      return tx.$queryRaw<SearchResultRow[]>(Prisma.sql`
-        WITH ranked AS (
-          SELECT
-            doc.source_type,
-            doc.source_id,
-            doc.title,
-            doc.body,
-            doc.payload,
-            doc.source_created_at,
-            doc.author_id,
-            doc.participant_ids,
-            ROW_NUMBER() OVER (
-              PARTITION BY doc.source_type
-              ORDER BY
-                ${
-                  opts.projectId
-                    ? Prisma.sql`(doc.project_id = ${opts.projectId}::uuid) DESC NULLS LAST,`
-                    : Prisma.empty
-                }
-                doc.source_updated_at DESC,
-                doc.source_id ASC
-            ) AS rn
-          FROM search_documents doc
-          WHERE doc.source_type = ANY(${[...opts.enabledTypes]}::text[])
-            ${
-              opts.onlyProject && opts.projectId
-                ? Prisma.sql`AND doc.project_id = ${opts.projectId}::uuid`
-                : Prisma.empty
-            }
-            AND ${opts.visibility}
-        )
-        SELECT
-          source_type,
-          source_id,
-          title,
-          body,
-          payload,
-          source_created_at,
-          author_id,
-          participant_ids,
-          100000::int AS score_int,
-          true AS exact_leg,
-          false AS fts_leg,
-          false AS trgm_leg,
-          false AS cp_leg,
-          false AS title_hit,
-          false AS body_hit,
-          false AS number_hit,
-          false AS recent_hit,
-          ''::text AS body_headline
-        FROM ranked
-        WHERE rn <= 4
-        ORDER BY source_type ASC, rn ASC
-      `);
+      return tx.$queryRaw<SearchResultRow[]>(buildMentionSuggestionsSql(opts));
     });
   }
 }

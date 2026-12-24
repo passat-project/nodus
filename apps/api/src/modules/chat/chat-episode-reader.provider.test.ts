@@ -46,10 +46,12 @@ describe('ChatEpisodeReaderProvider (#1269)', () => {
       title: string | null;
       taskId: string | null;
       letterId: string | null;
+      projectId?: string | null;
     } | null;
     confidentialTasks?: string[];
     deniedLetters?: string[];
     deletedLetters?: string[];
+    projectVisibilities?: Record<string, 'open' | 'secret'>;
   }) {
     const prisma = {
       conversation: {
@@ -77,11 +79,24 @@ describe('ChatEpisodeReaderProvider (#1269)', () => {
       textDeniedLetterIds: vi.fn(async () => new Set(opts?.deniedLetters ?? [])),
       deletedLetterIds: vi.fn(async () => new Set(opts?.deletedLetters ?? [])),
     };
+    const projects = opts?.projectVisibilities
+      ? {
+          knowledgeStates: vi.fn(async (ids: readonly string[]) => {
+            const map = new Map<string, { visibility: 'open' | 'secret'; status: string }>();
+            for (const id of ids) {
+              const vis = opts.projectVisibilities?.[id];
+              if (vis) map.set(id, { visibility: vis, status: 'active' });
+            }
+            return map;
+          }),
+        }
+      : undefined;
     const provider = new ChatEpisodeReaderProvider(
       prisma as never,
       users as never,
       taskChat as never,
       letterChat as never,
+      projects as never,
     );
     return { provider, prisma };
   }
