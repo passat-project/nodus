@@ -178,9 +178,36 @@ self.addEventListener('push', (event) => {
   event.waitUntil(Promise.all([showPromise, badgePromise]));
 });
 
+/** Имя одноразового query-параметра клика по Web Push (#1837). */
+const PUSH_OPEN_PARAM = 'nodus_push_open';
+
+/** Добавляет `nodus_push_open=1` к безопасному same-origin URL (#1837). */
+function withPushOpenMarker(href) {
+  try {
+    const parsed = new URL(href);
+    parsed.searchParams.set(PUSH_OPEN_PARAM, '1');
+    return parsed.href;
+  } catch {
+    return href;
+  }
+}
+
+/** Убирает `nodus_push_open` для сравнения текущего URL клиента с целевым адресом (#1837). */
+function stripPushOpenMarker(href) {
+  try {
+    const parsed = new URL(href);
+    parsed.searchParams.delete(PUSH_OPEN_PARAM);
+    return parsed.href;
+  } catch {
+    return href;
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = resolveSafeTargetUrl(event.notification.data && event.notification.data.url);
+  const markedTargetUrl = withPushOpenMarker(targetUrl);
+  const cleanTargetUrl = stripPushOpenMarker(targetUrl);
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
@@ -188,22 +215,29 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of windowClients) {
         if (client.frameType === 'top-level' && 'focus' in client) {
           return client.focus().then(() => {
-            // Сигнализируем клиенту об осознанном открытии из пуша (#1624):
-            // снимает холодный замок внимания на мобильном PWA для POST /read.
+            // Если вкладка уже на целевом адресе — не перезагружаем документ: только фокус + PUSH_OPENED (#1837).
+            if (stripPushOpenMarker(client.url) === cleanTargetUrl) {
+              try {
+                client.postMessage({ type: 'PUSH_OPENED' });
+              } catch {
+                // ignore
+              }
+              return undefined;
+            }
+            if ('navigate' in client) {
+              return client.navigate(markedTargetUrl).catch(() => undefined);
+            }
             try {
               client.postMessage({ type: 'PUSH_OPENED' });
             } catch {
               // ignore
-            }
-            if ('navigate' in client && client.url !== targetUrl) {
-              return client.navigate(targetUrl).catch(() => undefined);
             }
             return undefined;
           });
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow(markedTargetUrl);
       }
       return undefined;
     }),

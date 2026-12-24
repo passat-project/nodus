@@ -130,6 +130,8 @@ pub(crate) struct PopupStack {
 pub(crate) const MAX_URGENT_PENDING: usize = 20;
 /// Потолок важных (`high`) попапов в очереди ожидания (ровно 1 доп. стек, #1624).
 pub(crate) const MAX_HIGH_PENDING: usize = 3;
+/// Потолок свежих `medium` попапов при откладывании из-за блокировки/презентации (#1844).
+pub(crate) const MAX_MEDIUM_DEFERRED: usize = 3;
 
 impl PopupStack {
     pub(crate) fn free_slot(&self) -> Option<u32> {
@@ -199,6 +201,31 @@ impl PopupStack {
             }
             crate::bridge::PopupPriority::Medium => false,
         }
+    }
+
+    /// Откладывает попап в очередь `pending`, когда показ временно запрещён
+    /// (демонстрация/запись экрана или `Win+L`, #1844): в отличие от переполнения
+    /// активного стека (`enqueue_pending`), здесь сохраняем до `MAX_MEDIUM_DEFERRED` (3)
+    /// самых свежих `Medium` (с вытеснением старейшего `Medium`), чтобы групповые чаты
+    /// и письма не терялись бесследно за время презентации.
+    pub(crate) fn enqueue_deferred(&mut self, payload: PopupPayload) -> bool {
+        if payload.effective_priority() != crate::bridge::PopupPriority::Medium {
+            return self.enqueue_pending(payload);
+        }
+        let medium_indices: Vec<usize> = self
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.effective_priority() == crate::bridge::PopupPriority::Medium)
+            .map(|(i, _)| i)
+            .collect();
+        if medium_indices.len() >= MAX_MEDIUM_DEFERRED {
+            if let Some(&oldest_medium) = medium_indices.first() {
+                self.pending.remove(oldest_medium);
+            }
+        }
+        self.pending.push_back(payload);
+        true
     }
 
     /// Извлекает следующий попап из очереди с максимальным приоритетом (внутри
@@ -384,13 +411,13 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
         dismiss_key,
         payload.urgent
     );
-    // Приватность (W15-11): во время блокировки экрана (`Win+L`/RDP) или
-    // полноэкранной презентации не создаём `always-on-top` окна — откладываем
-    // важные/срочные в `pending` (бейдж трея обновляется отдельно).
+    // Приватность (W15-11, #1844): во время блокировки экрана (`Win+L`/RDP) или
+    // демонстрации/записи экрана не создаём `always-on-top` окна — откладываем
+    // в приоритетную очередь `pending` (включая короткий буфер из 3 свежих `Medium`).
     if !crate::system_presence::can_show_popups() {
         let mut s = stack(app);
         if !s.contains_id(&payload.id) {
-            s.enqueue_pending(payload);
+            s.enqueue_deferred(payload);
         }
         log::info!("popups::show: экран заблокирован или презентация — отложено в pending");
         return;
@@ -1164,25 +1191,28 @@ pub fn popup_open(
     // подъёма `main` (#1698), чтобы закрытие попапа не вернуло foreground чужой программе.
     stack(&app).prepare_open(window.label());
     crate::focus::cancel_guards();
-    crate::show_main_for(&app, "popup_open");
-    match target {
-        OpenTarget::Letter(id) => {
-            bridge::push_to_portal(&app, "open-letter", &serde_json::json!({ "letterId": id }))
-        }
-        OpenTarget::Task(id) => {
-            bridge::push_to_portal(&app, "open-task", &serde_json::json!({ "taskId": id }))
-        }
-        OpenTarget::Project(id) => bridge::push_to_portal(
-            &app,
-            "open-project",
-            &serde_json::json!({ "projectId": id }),
-        ),
-        OpenTarget::Conversation(id) => bridge::push_to_portal(
-            &app,
+    // Поднимаем/активируем `main` и СРАЗУ ПОСЛЕ `shell-focus` + `shell-visibility`
+    // доставляем событие навигации в портал (#1844), исключая гонку фокуса при закрытии попапа.
+    let (event_name, event_payload): (&'static str, serde_json::Value) = match target {
+        OpenTarget::Letter(id) => ("open-letter", serde_json::json!({ "letterId": id })),
+        OpenTarget::Task(id) => ("open-task", serde_json::json!({ "taskId": id })),
+        OpenTarget::Project(id) => ("open-project", serde_json::json!({ "projectId": id })),
+        OpenTarget::Conversation(id) => (
             "open-conversation",
-            &serde_json::json!({ "conversationId": id, "threadRootId": thread_root_id, "messageId": message_id }),
+            serde_json::json!({
+                "conversationId": id,
+                "threadRootId": thread_root_id,
+                "messageId": message_id,
+            }),
         ),
-    }
+    };
+    crate::show_main_then(
+        &app,
+        "popup_open",
+        Box::new(move |app_handle| {
+            bridge::push_to_portal(app_handle, event_name, &event_payload);
+        }),
+    );
     if let Err(e) = window.close() {
         log::warn!(
             "popup_open: закрытие попапа {} не удалось: {e}",
@@ -1454,5 +1484,26 @@ mod tests {
         assert_eq!(s.active[0].activated_from, None);
         assert!(s.active[1].replying);
         assert_eq!(s.active[1].activated_from, Some(0x666));
+    }
+
+    /// Отложенная очередь при демонстрации/записи экрана или `Win+L` (#1844):
+    /// сохраняет до 3 свежих `Medium` с вытеснением старейшего, не трогая `High`/`Urgent`.
+    #[test]
+    fn enqueue_deferred_хранит_свежие_medium_и_не_теснит_high() {
+        let mut s = PopupStack::default();
+        let make = |id: &str, prio: crate::bridge::PopupPriority| {
+            let mut p = payload(id, "conv-1");
+            p.priority = Some(prio);
+            p
+        };
+
+        assert!(s.enqueue_deferred(make("h1", crate::bridge::PopupPriority::High)));
+        for id in ["m1", "m2", "m3", "m4"] {
+            assert!(s.enqueue_deferred(make(id, crate::bridge::PopupPriority::Medium)));
+        }
+
+        // Приоритет выдачи сохранён: сначала High, затем 3 самых свежих Medium (m1 вытеснен).
+        let ids: Vec<String> = std::iter::from_fn(|| s.pop_next_pending().map(|p| p.id)).collect();
+        assert_eq!(ids, vec!["h1", "m2", "m3", "m4"]);
     }
 }

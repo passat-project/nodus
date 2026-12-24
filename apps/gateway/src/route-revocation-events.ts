@@ -36,6 +36,7 @@ export function routeRevocationEvent(
   envelope: RealtimeEnvelope,
   payload: Record<string, unknown>,
   localRevocations?: LocalRevocationCache,
+  onUserRevoked?: (userId: string) => void,
 ): boolean {
   // Отзыв одиночной сессии (`logout` / `DELETE /auth/sessions/:id`, W1-04):
   // рвём только сокеты в `session:<sid>`, не затрагивая остальные устройства.
@@ -73,6 +74,10 @@ export function routeRevocationEvent(
         io.to(room).emit('auth:reauth', { reason: 'password_changed' });
       }
       io.in(room).disconnectSockets(true);
+      // Если пользователь был в grace-окне без живых сокетов — немедленно гасим статус и Redis-ключ (#1844).
+      if (!isSoftReauth) {
+        onUserRevoked?.(payload.userId);
+      }
     }
     if (DIRECTORY_BROADCAST.has(envelope.type)) {
       io.to(PRESENCE_ROOM).emit(envelope.type, toAnonymizedDirectoryBroadcast(envelope));

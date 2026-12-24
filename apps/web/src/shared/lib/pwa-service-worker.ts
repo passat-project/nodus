@@ -1,5 +1,5 @@
 import { getApiMockConfig } from '../api/api-mock-config.js';
-import { markUserInteraction } from '../attention/attention-store.js';
+import { markPushOpenInteraction } from '../attention/attention-store.js';
 import { isDesktopShell } from '../desktop/desktop-bridge.js';
 import { registerSessionReset } from '../session-reset.js';
 
@@ -87,7 +87,7 @@ export function registerPwaServiceWorker(): void {
   swMessageHandler = (event: MessageEvent) => {
     const data = event.data as { type?: unknown } | null;
     if (data && data.type === 'PUSH_OPENED') {
-      markUserInteraction();
+      markPushOpenInteraction();
     }
   };
   navigator.serviceWorker.addEventListener('message', swMessageHandler);

@@ -4,57 +4,40 @@ import {
   REALTIME_EVENTS,
   type PresenceEntry,
   type PresenceStatus,
-  type UserRef,
 } from '@nodus/contracts';
 
 import type { MembershipStore } from './membership.ts';
+import {
+  allowActivityEvent,
+  buildPresenceEntry,
+  PRESENCE_AWAY_AFTER_MS,
+  PRESENCE_DISCONNECT_GRACE_MS,
+  PRESENCE_ONLINE_TTL_SEC,
+  PRESENCE_ONLINE_WRITE_THROTTLE_MS,
+  PRESENCE_SWEEP_INTERVAL_MS,
+  resolveInitialSocketActive,
+  resolvePresenceSnapshot,
+  type ActivityRateWindow,
+  type PresenceOnlineStore,
+  type PresenceTrackerOptions,
+} from './presence-snapshot.ts';
 import { PRESENCE_ROOM } from './rooms.ts';
 
-/** Порог бездействия сокета, после которого статус переходит в «отошёл» (#772). */
-export const PRESENCE_AWAY_AFTER_MS = 5 * 60_000;
-/** Период фоновой проверки протухших сокетов (dead-man switch, #772). */
-export const PRESENCE_SWEEP_INTERVAL_MS = 30_000;
-/** TTL эфемерного ключа `online` в Redis (`2.5×` клиентского heartbeat 60 с, #1624). */
-export const PRESENCE_ONLINE_TTL_SEC = 150;
-/** Минимальный интервал перезаписи ключа `online` в Redis на одного пользователя (#1624). */
-export const PRESENCE_ONLINE_WRITE_THROTTLE_MS = 30_000;
-/** Префикс Redis-ключа активного присутствия (читается `WebPushQueue` в `api`, #1624). */
-export const PRESENCE_ONLINE_KEY_PREFIX = 'nodus:presence:online:';
-/** Окно антифлуда входящих событий `presence.activity` на одного пользователя. */
-const ACTIVITY_RATE_WINDOW_MS = 10_000;
-/** Максимум событий `presence.activity` на пользователя (суммарно по всем сокетам) за окно. */
-const ACTIVITY_RATE_MAX = 20;
-
-/** Best-effort зеркало активного присутствия `online` в Redis для отсрочки Web Push (#1624). */
-export interface PresenceOnlineStore {
-  markOnline(userId: string, ttlSec: number): void;
-  clearOnline(userId: string): void;
-}
+export {
+  PRESENCE_AWAY_AFTER_MS,
+  PRESENCE_DISCONNECT_GRACE_MS,
+  PRESENCE_ONLINE_KEY_PREFIX,
+  PRESENCE_ONLINE_TTL_SEC,
+  PRESENCE_ONLINE_WRITE_THROTTLE_MS,
+  PRESENCE_SWEEP_INTERVAL_MS,
+  type PresenceOnlineStore,
+  type PresenceTrackerOptions,
+} from './presence-snapshot.ts';
 
 /** Состояние активности одного подключённого сокета. */
 interface SocketPresence {
   /** Момент последней активности сокета (ms) или 0 при явном `active: false`. */
   lastActiveAt: number;
-}
-
-/** Окно антифлуда входящих событий `presence.activity` на уровне `userId`. */
-interface ActivityRateWindow {
-  /** Начало текущего окна антифлуда (ms). */
-  windowStart: number;
-  /** Число событий от всех сокетов пользователя в текущем окне. */
-  count: number;
-}
-
-/** Настройки трекера присутствия (переопределяются в тестах). */
-export interface PresenceTrackerOptions {
-  /** Через сколько миллисекунд без активности сокет считается `away`. */
-  awayAfterMs?: number;
-  /** Интервал периодической проверки `sweep` (0 отключает авто-таймер). */
-  sweepIntervalMs?: number;
-  /** Источник текущего времени в миллисекундах (по умолчанию `Date.now`). */
-  now?: () => number;
-  /** Опциональное зеркало `online`-статуса в Redis (#1624). */
-  onlineStore?: PresenceOnlineStore;
 }
 
 /**
@@ -78,17 +61,23 @@ export class PresenceTracker {
   private readonly lastStatus = new Map<string, 'online' | 'away'>();
   /** Момент последней записи `nodus:presence:online:<uid>` в Redis для троттлинга (#1624). */
   private readonly lastOnlineWriteMs = new Map<string, number>();
+  /** Отложенные таймеры ухода в `offline` на время grace-окна переподключения (#1844). */
+  private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly store: MembershipStore;
   private readonly io: Server;
   private readonly awayAfterMs: number;
+  private readonly disconnectGraceMs: number;
   private readonly now: () => number;
   private readonly onlineStore?: PresenceOnlineStore;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  /** Трекер остановлен (`stop()`): новые grace-таймеры и рассылки запрещены (#1844). */
+  private stopped = false;
 
   constructor(store: MembershipStore, io: Server, options: PresenceTrackerOptions = {}) {
     this.store = store;
     this.io = io;
     this.awayAfterMs = options.awayAfterMs ?? PRESENCE_AWAY_AFTER_MS;
+    this.disconnectGraceMs = options.disconnectGraceMs ?? PRESENCE_DISCONNECT_GRACE_MS;
     this.now = options.now ?? (() => Date.now());
     this.onlineStore = options.onlineStore;
     const sweepIntervalMs = options.sweepIntervalMs ?? PRESENCE_SWEEP_INTERVAL_MS;
@@ -104,18 +93,24 @@ export class PresenceTracker {
   /**
    * Синхронная регистрация сокета до async-подготовки (`join`/`userRef`):
    * гарантирует, что раннее событие `presence.activity` от клиента не потеряется.
+   * Отменяет grace-таймер ухода в `offline` и учитывает начальный `presenceActive`
+   * из хендшейка, чтобы переподключение `away`-клиента не мигало зелёным (#1844).
    */
   register(socket: Socket): void {
     const userId = socket.data.userId as string;
+    const hadGraceTimer = this.clearDisconnectGrace(userId);
     let sockets = this.connections.get(userId);
     if (!sockets) {
       sockets = new Map<string, SocketPresence>();
       this.connections.set(userId, sockets);
     }
     if (sockets.has(socket.id)) return;
-    sockets.set(socket.id, {
-      lastActiveAt: this.now(),
-    });
+    const initialActive = resolveInitialSocketActive(
+      socket.handshake?.auth,
+      hadGraceTimer,
+      this.lastStatus.get(userId),
+    );
+    sockets.set(socket.id, { lastActiveAt: initialActive ? this.now() : 0 });
   }
 
   /** Подключение аутентифицированного сокета: комната `presence`, snapshot, broadcast. */
@@ -130,8 +125,9 @@ export class PresenceTracker {
     }
     const ref = await this.store.userRef(userId);
     if (!ref) {
-      // Профиль недоступен — убираем сокет и пересчитываем статус, чтобы не оставлять призрака.
+      // Профиль недоступен — убираем сокет и пересчитываем статус, чтобы очистить кэш и Redis (#1844).
       this.removeSocket(userId, socket.id);
+      this.syncStatus(userId, this.now());
       return;
     }
     if (!this.hasSocket(userId, socket.id)) {
@@ -145,13 +141,19 @@ export class PresenceTracker {
     }
     if (next === 'online') {
       this.touchOnlineStore(userId, now);
+    } else if (prev === 'online') {
+      // Переподключение в grace-окне с `presenceActive: false` (`online → away`)
+      // обязано немедленно удалить Redis-ключ, чтобы Web Push не откладывались (#1844).
+      this.clearOnlineStore(userId);
     }
     socket.emit(REALTIME_EVENTS.PRESENCE_SNAPSHOT, { entries: await this.snapshot(now) });
     if (!this.hasSocket(userId, socket.id)) {
       return;
     }
     if (next !== prev && (this.lastStatus.get(userId) ?? 'offline') === next) {
-      this.io.to(PRESENCE_ROOM).emit(REALTIME_EVENTS.PRESENCE_UPDATED, entry(ref, next));
+      this.io
+        .to(PRESENCE_ROOM)
+        .emit(REALTIME_EVENTS.PRESENCE_UPDATED, buildPresenceEntry(ref, next));
     }
   }
 
@@ -171,13 +173,7 @@ export class PresenceTracker {
       return false;
     }
     const now = this.now();
-    let rate = this.activityRates.get(userId);
-    if (!rate || now - rate.windowStart >= ACTIVITY_RATE_WINDOW_MS) {
-      rate = { windowStart: now, count: 0 };
-      this.activityRates.set(userId, rate);
-    }
-    rate.count += 1;
-    if (rate.count > ACTIVITY_RATE_MAX) {
+    if (!allowActivityEvent(this.activityRates, userId, now)) {
       return false;
     }
     info.lastActiveAt = parsed.data.active ? now : 0;
@@ -189,10 +185,47 @@ export class PresenceTracker {
     return true;
   }
 
-  /** Разрыв сокета: пересчитывает агрегированный статус (возможен переход online → away или offline). */
-  disconnect(socket: Socket): void {
+  /**
+   * Разрыв сокета: пересчитывает статус; для последнего сокета при штатном разрыве
+   * удерживает текущий статус на `disconnectGraceMs`, чтобы 15-минутный `auth:reauth`
+   * и F5 не вызывали пропадания индикатора активности (#1844). При `immediate: true`
+   * (отзыв сессии/деактивация) переводит в `offline` сразу.
+   */
+  disconnect(socket: Socket, options?: { immediate?: boolean }): void {
     const userId = socket.data.userId as string;
     if (!this.removeSocket(userId, socket.id)) {
+      return;
+    }
+    if (this.stopped) {
+      this.clearDisconnectGrace(userId);
+      return;
+    }
+    const hasRemaining = this.connections.has(userId);
+    if (
+      hasRemaining ||
+      options?.immediate ||
+      this.disconnectGraceMs <= 0 ||
+      !this.lastStatus.has(userId)
+    ) {
+      this.clearDisconnectGrace(userId);
+      this.syncStatus(userId, this.now());
+      return;
+    }
+    this.scheduleDisconnectGrace(userId);
+  }
+
+  /**
+   * Принудительно уводит пользователя в `offline` (деактивация, сброс пароля,
+   * `logout-all`): сбрасывает активное grace-окно и очищает Redis-ключ даже если
+   * живых сокетов на узле уже не осталось (#1844).
+   */
+  forceOffline(userId: string): void {
+    this.clearDisconnectGrace(userId);
+    this.connections.delete(userId);
+    this.activityRates.delete(userId);
+    if (this.stopped) {
+      this.lastStatus.delete(userId);
+      this.clearOnlineStore(userId);
       return;
     }
     this.syncStatus(userId, this.now());
@@ -208,11 +241,13 @@ export class PresenceTracker {
     }
   }
 
-  /** Вычисляет агрегированный статус пользователя по всем его живым сокетам. */
+  /** Вычисляет агрегированный статус пользователя по всем его живым сокетам и grace-окну. */
   statusFor(userId: string, now: number = this.now()): PresenceStatus {
     const sockets = this.connections.get(userId);
     if (!sockets || sockets.size === 0) {
-      return 'offline';
+      return this.disconnectTimers.has(userId)
+        ? (this.lastStatus.get(userId) ?? 'offline')
+        : 'offline';
     }
     for (const info of sockets.values()) {
       if (info.lastActiveAt > 0 && now - info.lastActiveAt <= this.awayAfterMs) {
@@ -222,12 +257,38 @@ export class PresenceTracker {
     return 'away';
   }
 
-  /** Останавливает фоновый таймер `sweep` при закрытии сервера. */
+  /** Останавливает фоновый таймер `sweep` и все grace-таймеры при закрытии сервера. */
   stop(): void {
+    this.stopped = true;
     if (this.sweepTimer !== null) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
     }
+    for (const timer of this.disconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.disconnectTimers.clear();
+  }
+
+  private scheduleDisconnectGrace(userId: string): void {
+    if (this.stopped) return;
+    this.clearDisconnectGrace(userId);
+    const timer = setTimeout(() => {
+      this.disconnectTimers.delete(userId);
+      if (!this.stopped && !this.connections.has(userId)) {
+        this.syncStatus(userId, this.now());
+      }
+    }, this.disconnectGraceMs);
+    timer.unref?.();
+    this.disconnectTimers.set(userId, timer);
+  }
+
+  private clearDisconnectGrace(userId: string): boolean {
+    const timer = this.disconnectTimers.get(userId);
+    if (timer === undefined) return false;
+    clearTimeout(timer);
+    this.disconnectTimers.delete(userId);
+    return true;
   }
 
   private hasSocket(userId: string, socketId: string): boolean {
@@ -288,7 +349,9 @@ export class PresenceTracker {
       if (!ref) return;
       // Перепроверяем актуальность статуса после async-запроса профиля.
       if ((this.lastStatus.get(userId) ?? 'offline') !== status) return;
-      this.io.to(PRESENCE_ROOM).emit(REALTIME_EVENTS.PRESENCE_UPDATED, entry(ref, status));
+      this.io
+        .to(PRESENCE_ROOM)
+        .emit(REALTIME_EVENTS.PRESENCE_UPDATED, buildPresenceEntry(ref, status));
     } catch {
       // Временный сбой чтения профиля не роняет процесс шлюза.
     }
@@ -296,34 +359,22 @@ export class PresenceTracker {
 
   private async snapshot(now: number): Promise<PresenceEntry[]> {
     const active: Array<{ userId: string; status: PresenceStatus }> = [];
+    const seen = new Set<string>();
     for (const userId of this.connections.keys()) {
+      seen.add(userId);
       const status = this.statusFor(userId, now);
       if (status !== 'offline') {
         active.push({ userId, status });
       }
     }
-    if (active.length === 0) return [];
-    // Пакетная загрузка профилей (#1431): снимает N+1 в PG при массовом подключении.
-    if (typeof this.store.userRefs === 'function') {
-      const refs = await this.store.userRefs(active.map((item) => item.userId));
-      const entries: PresenceEntry[] = [];
-      for (const item of active) {
-        const ref = refs.get(item.userId);
-        if (ref) entries.push(entry(ref, item.status));
+    // Включаем пользователей в grace-окне переподключения, чтобы новые клиенты не видели «дырку» (#1844).
+    for (const userId of this.disconnectTimers.keys()) {
+      if (seen.has(userId)) continue;
+      const status = this.lastStatus.get(userId);
+      if (status) {
+        active.push({ userId, status });
       }
-      return entries;
     }
-    const resolved = await Promise.all(
-      active.map(async (item) => ({
-        status: item.status,
-        ref: await this.store.userRef(item.userId),
-      })),
-    );
-    return resolved.flatMap((item) => (item.ref ? [entry(item.ref, item.status)] : []));
+    return resolvePresenceSnapshot(this.store, active);
   }
-}
-
-/** Собирает контрактную запись `PresenceEntry` для рассылки и снимка. */
-function entry(user: UserRef, status: PresenceStatus): PresenceEntry {
-  return { user, status };
 }
