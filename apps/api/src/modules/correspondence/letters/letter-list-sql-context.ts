@@ -1,4 +1,5 @@
 import { Prisma } from '../../../generated/prisma/client.js';
+import type { VisibleRefIdsByType } from '../../../core/lists/filter-ref-visibility.helper.js';
 import type { ListSqlContext } from '../../../core/lists/list-ext-sql.js';
 import { companyTimeZone } from '../../../core/time/company-time.js';
 import { uuidArraySql } from './letter-journal-sql.js';
@@ -8,11 +9,12 @@ import { uuidArraySql } from './letter-journal-sql.js';
  * все 19 системных полей `LIST_SYSTEM_FIELDS_BY_ENTITY.letter` + атрибуты `l.custom_fields`.
  * `regNumber` в фильтре/группировке — строка номера; для сортировки используется
  * `letterSortSqlContext`, где `regNumber` идёт по моменту регистрации (`COALESCE(registered_at, received_at)`).
- * `hiddenProjectIds` маскирует секретные проекты в `group`/`totals`/`sort` (NULL вместо UUID).
+ * `hiddenProjectIds` маскирует секретные проекты в системном поле и `cf.*` (NULL вместо UUID).
  */
 export function letterListSqlContext(
   defs: ListSqlContext['defs'],
   hiddenProjectIds: readonly string[] = [],
+  visibleRefIdsByType?: VisibleRefIdsByType,
 ): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
@@ -55,6 +57,8 @@ export function letterListSqlContext(
       stageId: Prisma.sql`l.stage_id`,
       systemState: Prisma.sql`l.system_state`,
     },
+    ...(hiddenProjectIds.length > 0 ? { hiddenProjectIds } : {}),
+    ...(visibleRefIdsByType ? { visibleRefIdsByType } : {}),
   };
 }
 
@@ -62,8 +66,14 @@ export function letterListSqlContext(
  * SQL-контекст сортировки писем (#465): сортировка по `regNumber` идёт по
  * моменту регистрации (`COALESCE(l.registered_at, l.received_at)`), а не по
  * лексикографической строке номера («Вх-10/2026» не обгоняет «Вх-2/2026»).
+ * При `preserveRegNumberText: true` (группировка по `regNumber`) сохраняется
+ * текстовое выражение `l.reg_number`, чтобы порядок строк совпадал с бакетами `groups`.
  */
-export function letterSortSqlContext(base: ListSqlContext): ListSqlContext {
+export function letterSortSqlContext(
+  base: ListSqlContext,
+  options?: { preserveRegNumberText?: boolean },
+): ListSqlContext {
+  if (options?.preserveRegNumberText) return base;
   return {
     ...base,
     systemExpr: {

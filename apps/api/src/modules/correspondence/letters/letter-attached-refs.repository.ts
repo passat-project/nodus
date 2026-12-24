@@ -21,8 +21,9 @@ export interface LetterAttachedRefInput {
 export class LetterAttachedRefsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  attachedRefs(letterId: string): Promise<LetterAttachedRefRow[]> {
-    return this.prisma.letterAttachedRef.findMany({
+  /** Чтение приложенных писем (с поддержкой транзакционного клиента `tx`). */
+  attachedRefs(letterId: string, tx?: TransactionClient): Promise<LetterAttachedRefRow[]> {
+    return (tx ?? this.prisma).letterAttachedRef.findMany({
       where: { letterId },
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
       select: letterAttachedRefSelect,

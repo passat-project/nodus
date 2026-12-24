@@ -34,7 +34,7 @@ export const MAX_ATTR_VALUE_LEN = 4_096;
 /** Максимальная длина inline data-URI картинки в `<img src="data:image/...">`. */
 export const MAX_DATA_IMAGE_ATTR_LEN = 10 * 1024 * 1024;
 
-/** Опасные теги, вырезаемые целиком вместе со всем поддеревом (вкл. `template.content`). */
+/** Опасные теги, вырезаемые целиком вместе со всем поддеревом (вкл. `template.content` и `meta`). */
 const STRIP_TAGS = new Set([
   'script',
   'iframe',
@@ -45,6 +45,7 @@ const STRIP_TAGS = new Set([
   'applet',
   'base',
   'link',
+  'meta',
   'svg',
   'math',
   'portal',
@@ -140,9 +141,21 @@ function isSafeResourceUrl(rawValue: string): boolean {
   return SAFE_LOCAL_ASSET_RE.test(trimmed) || SAFE_DATA_IMAGE_RE.test(trimmed);
 }
 
-/** Проверяет, содержит ли элемент `<meta>` опасный атрибут `http-equiv`. */
-function hasHttpEquivAttr(element: DefaultTreeAdapterTypes.Element): boolean {
-  return element.attrs.some((attr) => attr.name.toLowerCase() === 'http-equiv');
+/** Удаляет управляющие C0/DEL-символы (вкл. 0x1B ESC), оставляя табуляцию и переводы строк. */
+function stripControlChars(input: string): string {
+  let out = '';
+  let chunkStart = 0;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    const isUnsafeControl =
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
+    if (isUnsafeControl) {
+      if (i > chunkStart) out += input.slice(chunkStart, i);
+      chunkStart = i + 1;
+    }
+  }
+  if (chunkStart === 0) return input;
+  return chunkStart < input.length ? out + input.slice(chunkStart) : out;
 }
 
 /** Учитывает узлы и байты в бюджете AST и мгновенно прерывает обход при превышении лимитов. */
@@ -168,7 +181,9 @@ function chargeAstBudget(budget: AstBudget, addedNodes: number, addedBytes: numb
 function sanitizeElementAttrs(element: DefaultTreeAdapterTypes.Element, tag: string): void {
   if (element.attrs.length === 0) return;
   const kept: Token.Attribute[] = [];
-  for (const attr of element.attrs) {
+  for (const rawAttr of element.attrs) {
+    const attr =
+      rawAttr.value.length > 0 ? { ...rawAttr, value: stripControlChars(rawAttr.value) } : rawAttr;
     const name = canonicalAttrName(attr);
     if (name.startsWith('on') || FORBIDDEN_ATTRS.has(name) || name.startsWith('xmlns:')) {
       continue;
@@ -248,9 +263,6 @@ function sanitizeDocumentAst(doc: DefaultTreeAdapterTypes.Document): void {
           }
           continue;
         }
-        if (tag === 'meta' && hasHttpEquivAttr(child)) {
-          continue;
-        }
         if (UNSAFE_TAG_NAME_RE.test(tag)) {
           // Сломанный тег вроде `<if<!--x-->` или `<if<script>`: разворачиваем детей в родителя за O(N).
           for (let i = child.childNodes.length - 1; i >= 0; i--) {
@@ -289,6 +301,7 @@ function sanitizeDocumentAst(doc: DefaultTreeAdapterTypes.Document): void {
         continue;
       }
       if (defaultTreeAdapter.isTextNode(child)) {
+        child.value = stripControlChars(child.value);
         chargeAstBudget(budget, 0, child.value.length);
       }
       child.parentNode = parent;
@@ -322,6 +335,17 @@ function ensureHeadElement(doc: DefaultTreeAdapterTypes.Document): DefaultTreeAd
   return headEl;
 }
 
+/** Вставляет `<meta charset="utf-8">` первым дочерним узлом `<head>` для единой кодировки. */
+function injectUtf8Meta(doc: DefaultTreeAdapterTypes.Document): void {
+  const headEl = ensureHeadElement(doc);
+  const metaEl = defaultTreeAdapter.createElement('meta', parse5Html.NS.HTML, [
+    { name: 'charset', value: 'utf-8' },
+  ]);
+  const firstChild = headEl.childNodes[0];
+  if (firstChild) defaultTreeAdapter.insertBefore(headEl, metaEl, firstChild);
+  else defaultTreeAdapter.appendChild(headEl, metaEl);
+}
+
 /** Вставляет печатный `<style>` последним дочерним узлом в `<head>`, чтобы стили письма его не перебивали. */
 function injectPrintStyle(doc: DefaultTreeAdapterTypes.Document): void {
   const headEl = ensureHeadElement(doc);
@@ -341,6 +365,7 @@ function parseAndSanitizeDocument(rawHtml: string): DefaultTreeAdapterTypes.Docu
   });
   const doc = parse(rawHtml, { ...PARSE5_OPTIONS, treeAdapter });
   sanitizeDocumentAst(doc);
+  injectUtf8Meta(doc);
   return doc;
 }
 
@@ -348,8 +373,8 @@ function parseAndSanitizeDocument(rawHtml: string): DefaultTreeAdapterTypes.Docu
  * Санитизация HTML-письма перед рендером в Chromium (defense-in-depth, #1264):
  * разбирает документ через WHATWG HTML5-парсер `parse5` (`scriptingEnabled: false`),
  * ограничивает сложность AST (`MailHtmlTooComplexError`), удаляет комментарии, опасные теги
- * (вкл. `xmp`, `plaintext`), `<meta http-equiv>`, обработчики `on*`, `srcset`/`imagesrcset`,
- * опасные CSS-конструкции и небезопасные URL-схемы.
+ * (вкл. `xmp`, `plaintext`, все `<meta>`), управляющие C0/DEL-символы, обработчики `on*`,
+ * `srcset`/`imagesrcset`, опасные CSS-конструкции и небезопасные URL-схемы; фиксирует UTF-8.
  */
 export function sanitizeMailHtmlForPdf(html: string): string {
   if (html.length === 0) return '';
@@ -358,8 +383,8 @@ export function sanitizeMailHtmlForPdf(html: string): string {
 
 /**
  * Печатный вид HTML-письма: белый лист, чёрный текст, отключённые фоновые изображения —
- * тёмные письма остаются читаемыми в копии (санитизация через `parse5` и вставка `<style>`
- * последним ребёнком `<head>` AST).
+ * тёмные письма остаются читаемыми в копии (санитизация через `parse5`, фиксация `<meta charset="utf-8">`
+ * первым узлом `<head>` и вставка `<style>` последним ребёнком `<head>` AST).
  */
 export function printHtml(rawHtml: string): string {
   const doc = parseAndSanitizeDocument(rawHtml);
@@ -369,5 +394,5 @@ export function printHtml(rawHtml: string): string {
 
 /** Текст письма — читательской колонкой (как вкладка «Текст письма»). */
 export function plainHtml(text: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 serif;margin:0}</style></head><body><pre>${escapeHtml(text)}</pre></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 serif;margin:0}</style></head><body><pre>${escapeHtml(stripControlChars(text))}</pre></body></html>`;
 }

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   CORRESPONDENCE_EVENTS,
@@ -13,13 +13,18 @@ import { AutomationContext } from '../../../core/automation/automation-context.j
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { LetterFormulaService } from '../letters/letter-formula.service.js';
+import { LetterFormulaRecalcQueue } from './letter-formula-recalc.queue.js';
+import {
+  LETTER_FORMULA_HOST_BATCH,
+  runLetterFormulaTx,
+} from './letter-formula-registry.helpers.js';
 
 /** Ключ атрибута в изменениях письма: `cf.<uuid>` (`custom-field-key.ts`). */
 const CF_PREFIX = 'cf.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Партия массового пересчёта: одна транзакция на пачку хостов (Р4). */
-const HOST_BATCH = 100;
+/** Партия массового пересчёта: одна транзакция на пачку хостов (Р4, ≤ 25 писем). */
+const HOST_BATCH = LETTER_FORMULA_HOST_BATCH;
 
 /**
  * Пересчёт формул писем по зависимостям (#632, Р4/Р8). Триггер:
@@ -54,11 +59,15 @@ export class LetterFormulaRecalcHandler {
     if (!parsed.success) return;
     const payload = parsed.data;
     await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run(async (tx) => {
+      runLetterFormulaTx(this.txRunner, async (tx) => {
         const numbers: number[] = [];
         let sourceDepth = 0;
+        let hasSystemChange = false;
         for (const change of payload.changes) {
-          if (!change.field.startsWith(CF_PREFIX)) continue;
+          if (!change.field.startsWith(CF_PREFIX)) {
+            hasSystemChange = true;
+            continue;
+          }
           const fieldId = change.field.slice(CF_PREFIX.length);
           if (!UUID.test(fieldId)) continue;
           const number = await this.cells.numberByDefinitionId(fieldId, tx);
@@ -67,6 +76,10 @@ export class LetterFormulaRecalcHandler {
           const depth = await this.cells.depthOf('letter', payload.letterId, fieldId, tx);
           if (depth !== null) sourceDepth = Math.max(sourceDepth, depth);
         }
+        // Если изменились только `cf.*` (в т.ч. `formulaWrite: true`), пересчитываем
+        // строго зависимые ячейки; при пустом списке номеров каскад останавливается.
+        const onlyDependentOwn = !hasSystemChange || payload.formulaWrite === true;
+        if (onlyDependentOwn && numbers.length === 0) return;
         this.logger.debug({ letterId: payload.letterId, numbers }, 'Пересчёт формул письма');
         await this.formulas.recalcCells(
           tx,
@@ -74,6 +87,7 @@ export class LetterFormulaRecalcHandler {
           payload.letterId,
           numbers,
           sourceDepth + 1,
+          { onlyDependentOwn },
         );
       }),
     );
@@ -100,7 +114,7 @@ export class LetterFormulaRegisteredHandler {
     if (!parsed.success) return;
     this.logger.debug({ letterId: parsed.data.letterId }, 'Пересчёт формул после регистрации');
     await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run((tx) =>
+      runLetterFormulaTx(this.txRunner, (tx) =>
         this.formulas.recalcCells(tx, event.actorId ?? null, parsed.data.letterId, [], 1),
       ),
     );
@@ -117,11 +131,29 @@ export class LetterFormulaDefinitionHandler {
     private readonly formulas: LetterFormulaService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly queue?: LetterFormulaRecalcQueue,
   ) {
     this.logger.setContext(LetterFormulaDefinitionHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const parsed = customFieldDefinitionChangedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) return;
+    const payload = parsed.data;
+    const defaultFormulaChanged = payload.fields?.includes('defaultFormula') === true;
+    const companyChanged = payload.fields?.includes('companyValue') === true;
+    const bindingsChanged = payload.fields?.includes('bindings') === true;
+    const deleted = payload.change === 'deleted';
+    if (!defaultFormulaChanged && !companyChanged && !bindingsChanged && !deleted) return;
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.processEvent(event);
+  }
+
+  /** Исполнение массового пересчёта определения (вызывается напрямую или из BullMQ-воркера). */
+  async processEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = customFieldDefinitionChangedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const payload = parsed.data;
@@ -157,10 +189,10 @@ export class LetterFormulaDefinitionHandler {
       const own = (await this.cells.dependentCellsByField(payload.definitionId)).filter(
         (cell) => cell.hostKind === 'letter',
       );
-      const hosts = [...new Set(own.map((cell) => cell.hostId))];
+      const hosts = [...new Set(own.map((cell) => cell.hostId))].sort();
       for (let index = 0; index < hosts.length; index += HOST_BATCH) {
         const batch = hosts.slice(index, index + HOST_BATCH);
-        await this.txRunner.run(async (tx) => {
+        await runLetterFormulaTx(this.txRunner, async (tx) => {
           for (const hostId of batch) {
             await this.formulas.recalcCells(tx, event.actorId ?? null, hostId, [], 1);
           }
@@ -173,17 +205,16 @@ export class LetterFormulaDefinitionHandler {
     const cells = await this.cells.dependentCellsByAttrNumber(attrNumber);
     const hosts = [
       ...new Set(cells.filter((cell) => cell.hostKind === 'letter').map((cell) => cell.hostId)),
-    ];
+    ].sort();
     if (hosts.length === 0) return;
     this.logger.debug(
       { number: attrNumber, hosts: hosts.length },
       'Массовый пересчёт формул писем',
     );
-    // Партии по 100 писем в отдельной транзакции: массовый пересчёт не
-    // должен упираться в таймаут одной tx; повтор события идемпотентен.
+    // Партии по 25 писем в отдельной транзакции в порядке `id ASC` с повтором при deadlock.
     for (let index = 0; index < hosts.length; index += HOST_BATCH) {
       const batch = hosts.slice(index, index + HOST_BATCH);
-      await this.txRunner.run(async (tx) => {
+      await runLetterFormulaTx(this.txRunner, async (tx) => {
         for (const hostId of batch) {
           await this.formulas.recalcCells(tx, event.actorId ?? null, hostId, [attrNumber], 1);
         }
@@ -212,7 +243,7 @@ export class LetterFormulaDefinitionHandler {
         }),
       );
       if (batch.length === 0) break;
-      await this.txRunner.run(async (tx) => {
+      await runLetterFormulaTx(this.txRunner, async (tx) => {
         for (const row of batch) {
           await this.formulas.materializeBindings(tx, actorId, row.id, row.typeId);
         }

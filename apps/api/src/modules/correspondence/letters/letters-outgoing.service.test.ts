@@ -52,6 +52,11 @@ function makeService() {
   const projects = {
     assertProjectAttachable: vi.fn(),
     assertTaskProjectVisible: vi.fn(),
+    refsFor: vi
+      .fn()
+      .mockImplementation((_user, ids: string[]) =>
+        Promise.resolve(ids.map((id) => ({ id, name: 'Проект' }))),
+      ),
   };
   const customFields = {
     prepareCreate: vi.fn().mockImplementation(({ input }) => Promise.resolve(input)),

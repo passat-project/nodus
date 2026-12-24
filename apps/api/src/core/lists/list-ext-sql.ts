@@ -8,7 +8,6 @@ import type {
   ListField,
   ListSort,
   ListSystemField,
-  ListTotal,
   MoneyValue,
 } from '@nodus/contracts';
 import {
@@ -21,11 +20,9 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { DomainException } from '../errors/domain-exception.js';
-import { companyTimeZone } from '../time/company-time.js';
-import { ancestorFieldSql, ancestorFilledSql, ancestorPredicateSql } from './list-ancestor-sql.js';
+import { ancestorFieldSql, ancestorPredicateSql } from './list-ancestor-sql.js';
 import {
   indicatorFieldSql,
-  indicatorFilledSql,
   indicatorPredicateSql,
   type ListIndicatorDef,
 } from './list-indicator-sql.js';
@@ -90,7 +87,16 @@ export interface ListSqlContext {
   /** id строки — детерминированный tie-break и хвост курсора. */
   idExpr: Prisma.Sql;
   systemPredicates: SystemPredicateColumns;
+  /** Скрытые секретные проекты актёра для маскировки ссылочных `cf.*` типа `project` (I8). */
+  hiddenProjectIds?: readonly string[];
+  /** Проверенные видимые актёру UUID ссылочных `cf.*` (`task`/`letter`/`node`/`registry_row`). */
+  visibleRefIdsByType?: Readonly<
+    Partial<Record<'task' | 'letter' | 'node' | 'registry_row', ReadonlySet<string>>>
+  >;
 }
+
+/** Ссылочные UUID-типы, для которых строковые и диапазонные операторы запрещены (I8). */
+const UUID_REF_FIELD_TYPES = new Set(['project', 'task', 'letter', 'node', 'registry_row']);
 
 const FALSE = Prisma.sql`false`;
 const TRUE_SQL = Prisma.sql`true`;
@@ -136,7 +142,7 @@ export function assertListField(field: ListField, ctx: ListSqlContext): void {
 const NUMERIC_TEXT = '^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$';
 
 /** ISO-момент в тексте JSONB (безопасный каст к timestamptz: мусор — NULL, не 500). */
-const ISO_DATETIME_TEXT =
+export const ISO_DATETIME_TEXT =
   '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?(Z|[+-]\\d{2}:?\\d{2})$';
 
 /** Легаси-пустота из дефисов (isDashOnlyMarker #632) — SQL-эквивалент. */
@@ -152,7 +158,8 @@ function isMoneyGuard(v: Prisma.Sql): Prisma.Sql {
 
 /** Выражение значения атрибута по типу: числа/деньги/длительности — numeric
  * (сортировка текстом давала бы «1, 11, 2»), остальное — текст (даты ISO
- * упорядочены лексикографически, как в вычислении #635). */
+ * упорядочены лексикографически, как в вычислении #635). Для `project`
+ * маскирует `hiddenProjectIds` в NULL (защита group/totals/sort). */
 function cfFieldSql(def: ListCfDef, ctx: ListSqlContext): FieldSql {
   const v = Prisma.sql`(${ctx.cfColumn} -> ${def.id})`;
   const text = Prisma.sql`(${v} #>> '{}')`;
@@ -166,6 +173,23 @@ function cfFieldSql(def: ListCfDef, ctx: ListSqlContext): FieldSql {
         expr: Prisma.sql`(CASE WHEN ${isMoneyGuard(v)} THEN ((${v} ->> 'amount')::numeric) ELSE NULL END)`,
         cast: 'numeric',
       };
+    case 'project':
+      if (ctx.hiddenProjectIds && ctx.hiddenProjectIds.length > 0) {
+        const hidden = [...ctx.hiddenProjectIds];
+        return {
+          expr: Prisma.sql`(CASE
+            WHEN jsonb_typeof(${v}) = 'array' THEN (
+              SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE jsonb_agg(e)::text END
+              FROM jsonb_array_elements_text(${v}) AS e
+              WHERE NOT (e = ANY(${hidden}::text[]))
+            )
+            WHEN ${text} = ANY(${hidden}::text[]) THEN NULL
+            ELSE ${text}
+          END)`,
+          cast: 'text',
+        };
+      }
+      return { expr: text, cast: 'text' };
     default:
       return { expr: text, cast: 'text' };
   }
@@ -198,10 +222,11 @@ export function fieldSql(field: ListField, ctx: ListSqlContext): FieldSql {
 }
 
 /** «Заполнено» (#635): пустая строка/дефис-маркер/пустой массив/null — не
- * заполнено; число (в т.ч. 0), `true` и деньги — заполнено. */
-function filledSql(fieldId: string, ctx: ListSqlContext): Prisma.Sql {
+ * заполнено; число (в т.ч. 0), `true` и деньги — заполнено. Для `project`
+ * значения из `hiddenProjectIds` считаются пустыми (fail-closed, I8). */
+export function filledSql(fieldId: string, ctx: ListSqlContext): Prisma.Sql {
   const v = Prisma.sql`(${ctx.cfColumn} -> ${fieldId})`;
-  return Prisma.sql`(CASE jsonb_typeof(${v})
+  const rawFilled = Prisma.sql`(CASE jsonb_typeof(${v})
     WHEN 'string' THEN (btrim(${v} #>> '{}') <> '' AND (${v} #>> '{}') !~ ${DASH_MARKER})
     WHEN 'number' THEN true
     WHEN 'boolean' THEN ${v} = 'true'::jsonb
@@ -209,6 +234,18 @@ function filledSql(fieldId: string, ctx: ListSqlContext): Prisma.Sql {
     WHEN 'object' THEN true
     ELSE false
   END)`;
+  const def = ctx.defs.get(fieldId);
+  if (def?.type === 'project' && ctx.hiddenProjectIds && ctx.hiddenProjectIds.length > 0) {
+    const hidden = [...ctx.hiddenProjectIds];
+    return Prisma.sql`(${rawFilled} AND CASE
+      WHEN jsonb_typeof(${v}) = 'array' THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(${v}) AS elem WHERE NOT (elem = ANY(${hidden}::text[]))
+      )
+      WHEN jsonb_typeof(${v}) = 'string' THEN NOT ((${ctx.cfColumn} ->> ${fieldId}) = ANY(${hidden}::text[]))
+      ELSE false
+    END)`;
+  }
+  return rawFilled;
 }
 
 function paramCast(value: string | number, cast: FieldSql['cast']): Prisma.Sql {
@@ -293,6 +330,22 @@ function fieldPredicateSql(
 
   const v = Prisma.sql`(${ctx.cfColumn} -> ${fieldId})`;
   const rawText = Prisma.sql`(${v} #>> '{}')`;
+  const hiddenProjectSet =
+    def.type === 'project' && ctx.hiddenProjectIds && ctx.hiddenProjectIds.length > 0
+      ? new Set(ctx.hiddenProjectIds)
+      : null;
+  const visibleRefSet =
+    def.type === 'task' ||
+    def.type === 'letter' ||
+    def.type === 'node' ||
+    def.type === 'registry_row'
+      ? ctx.visibleRefIdsByType?.[def.type]
+      : undefined;
+  const isRefAllowed = (id: string): boolean => {
+    if (hiddenProjectSet?.has(id)) return false;
+    if (visibleRefSet && !visibleRefSet.has(id)) return false;
+    return true;
+  };
 
   switch (predicate.op) {
     case 'eq':
@@ -310,6 +363,9 @@ function fieldPredicateSql(
         eq = Prisma.sql`${ctx.cfColumn} @> ${JSON.stringify({ [fieldId]: true })}::jsonb`;
       } else {
         if (typeof value !== 'string') invalid(predicate.field, 'value_type_mismatch');
+        if (!isRefAllowed(value)) {
+          return predicate.op === 'eq' ? FALSE : TRUE_SQL;
+        }
         // Для `eq` по скалярной строке `@>` использует GIN `jsonb_path_ops`;
         // для `ne` оставляем text-сравнение (отрицание @> всё равно не индексное).
         eq =
@@ -323,6 +379,7 @@ function fieldPredicateSql(
     case 'gte':
     case 'lt':
     case 'lte': {
+      if (UUID_REF_FIELD_TYPES.has(def.type)) invalid(predicate.field, 'op_not_supported');
       const op =
         predicate.op === 'gt'
           ? '>'
@@ -345,6 +402,7 @@ function fieldPredicateSql(
     }
     case 'contains':
     case 'not_contains': {
+      if (UUID_REF_FIELD_TYPES.has(def.type)) invalid(predicate.field, 'op_not_supported');
       if (typeof value !== 'string') invalid(predicate.field, 'value_type_mismatch');
       const needle = `%${escapeLikePattern(value)}%`;
       const contains = Prisma.sql`${rawText} ILIKE ${needle}`;
@@ -360,10 +418,12 @@ function fieldPredicateSql(
       ) {
         invalid(predicate.field, 'value_type_mismatch');
       }
+      const allowedItems = (value as string[]).filter(isRefAllowed);
+      if (allowedItems.length === 0) return FALSE;
       // PERF-05: оператор `@>` использует GIN-индекс `jsonb_path_ops` на 10k+
       // записей (в отличие от `?|`, не поддерживаемого `jsonb_path_ops`), и
       // одновременно сохраняет толерантное чтение массива и скаляра (Р3).
-      const clauses = (value as string[]).map((item) => {
+      const clauses = allowedItems.map((item) => {
         const asArray = JSON.stringify({ [fieldId]: [item] });
         const asScalar = JSON.stringify({ [fieldId]: item });
         return Prisma.sql`(${ctx.cfColumn} @> ${asArray}::jsonb OR ${ctx.cfColumn} @> ${asScalar}::jsonb)`;
@@ -495,92 +555,4 @@ function afterOf(
   return Prisma.sql`(${field.expr} IS NULL OR ${field.expr} ${op} ${param} OR (${field.expr} = ${param} AND ${rest}))`;
 }
 
-/** SELECT-фрагменты агрегатов итогов: count — строки, filled — заполненные значения поля,
- *  sum/min/max — по полю (sum только числовые типы атрибутов/показателей). */
-export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sql {
-  if (total.fn === 'count') return Prisma.sql`count(*)::int`;
-  if (total.fn === 'filled') {
-    return Prisma.sql`count(*) FILTER (WHERE ${fieldFilledExprSql(total.field, ctx)})::int`;
-  }
-  const field = fieldSql(total.field, ctx);
-  const numeric = isNumericTotal(total.field, ctx);
-  if (total.fn === 'sum') {
-    if (!numeric) invalid(total.field, 'sum_of_non_numeric');
-    return Prisma.sql`sum(${field.expr})::float8`;
-  }
-  // Явный allowlist агрегата у SQL-стока (защита на случай внутренних вызовов мимо zod).
-  const agg = total.fn === 'max' ? 'max' : 'min';
-  if (numeric) {
-    return Prisma.sql`${Prisma.raw(agg)}(${field.expr})::float8`;
-  }
-  // Для `timestamptz` агрегируем как момент времени, а для `uuid`/`text` — приводим аргумент к `::text`,
-  // т.к. PostgreSQL не имеет `min(uuid)`/`max(uuid)` (42883, W1-15).
-  return field.cast === 'timestamptz'
-    ? Prisma.sql`${Prisma.raw(agg)}(${field.expr})::text`
-    : Prisma.sql`${Prisma.raw(agg)}((${field.expr})::text)`;
-}
-
-/** Предикат «значение поля заполнено» для итога `fn: 'filled'` (#469). */
-function fieldFilledExprSql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
-  const ancKindId = ancestorKindIdOfKey(field);
-  if (ancKindId !== null) {
-    if (!ctx.ancestorColumn || !ctx.ancestorKindIds?.has(ancKindId)) {
-      invalid(field, 'unknown_ancestor_kind');
-    }
-    return ancestorFilledSql(ctx.ancestorColumn, ancKindId);
-  }
-  const indId = indicatorIdOfKey(field);
-  if (indId !== null) {
-    if (!ctx.indicatorColumn || !ctx.indicatorDefs?.has(indId)) invalid(field, 'unknown_indicator');
-    return indicatorFilledSql(ctx.indicatorColumn, indId);
-  }
-  const cfId = customFieldIdOfKey(field);
-  if (cfId !== null) {
-    if (!ctx.defs.has(cfId)) invalid(field, 'unknown_field');
-    return filledSql(cfId, ctx);
-  }
-  const sys = fieldSql(field, ctx);
-  // Явный `::text` защищает от `btrim(uuid)` на системных UUID-колонках (`kind`, `stage`, `assignee`, #469).
-  return sys.cast === 'text'
-    ? Prisma.sql`(${sys.expr} IS NOT NULL AND btrim((${sys.expr})::text) <> '')`
-    : Prisma.sql`(${sys.expr} IS NOT NULL)`;
-}
-
-/** Поле суммируемо: системное числовое (`number`, `assignmentsCount`, `spentMinutes`) или числовой атрибут. */
-function isNumericTotal(field: ListField, ctx: ListSqlContext): boolean {
-  const indId = indicatorIdOfKey(field);
-  if (indId !== null) {
-    const indDef = ctx.indicatorDefs?.get(indId);
-    return indDef?.valueKind === 'numeric' || indDef?.valueKind === 'money';
-  }
-  const cfId = customFieldIdOfKey(field);
-  if (cfId === null) {
-    return field === 'number' || ctx.systemExpr[field as ListSystemField]?.cast === 'numeric';
-  }
-  const def = ctx.defs.get(cfId);
-  return def?.type === 'number' || def?.type === 'duration' || def?.type === 'money';
-}
-
-/** Моментное ли поле JSONB: атрибут `cf.<uuid>` или показатель `ind.<uuid>` типа `datetime`. */
-function isDatetimeJsonField(field: ListField, ctx: ListSqlContext): boolean {
-  const indId = indicatorIdOfKey(field);
-  if (indId !== null) return ctx.indicatorDefs?.get(indId)?.valueKind === 'datetime';
-  const cfId = customFieldIdOfKey(field);
-  return cfId !== null && ctx.defs.get(cfId)?.type === 'datetime';
-}
-
-/** Ключ группировки: числа — float8, timestamptz и JSONB-моменты (`cf`/`ind`
- *  типа `datetime`) — день компании в его поясе (#1337), остальное — текст; NULL — «без значения». */
-export function groupKeySql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
-  const field0 = fieldSql(field, ctx);
-  if (isNumericTotal(field, ctx)) return Prisma.sql`(${field0.expr})::float8`;
-  if (field0.cast === 'timestamptz') {
-    const tz = companyTimeZone();
-    return Prisma.sql`to_char((${field0.expr}) AT TIME ZONE ${tz}, 'YYYY-MM-DD')`;
-  }
-  if (isDatetimeJsonField(field, ctx)) {
-    const tz = companyTimeZone();
-    return Prisma.sql`CASE WHEN (${field0.expr}) ~ ${ISO_DATETIME_TEXT} THEN to_char(((${field0.expr})::timestamptz) AT TIME ZONE ${tz}, 'YYYY-MM-DD') ELSE NULL END`;
-  }
-  return Prisma.sql`(${field0.expr})::text`;
-}
+export { groupKeySql, totalSelectSql } from './list-ext-agg.sql.js';

@@ -93,7 +93,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     actor: WorkflowActor,
   ): Promise<WorkflowActorSubject> {
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) throw DomainException.notFound('Letter not found');
+    if (!letter || letter.deletedAt != null) throw DomainException.notFound('Letter not found');
     const participants = await this.letters.participants(letterId, tx);
     // Роли актора — тот же словарь, что «люди роли» у шагов (#463).
     const roles = new Set<string>(letterRolesOf(letter, participants, actor.id));
@@ -151,7 +151,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     roles: readonly string[],
   ): Promise<string[]> {
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) return [];
+    if (!letter || letter.deletedAt != null) return [];
     const participants = await this.letters.participants(letterId, tx);
     const people = letterRolePeople(letter, participants, roles as readonly WorkflowActorRole[]);
     if (people.length === 0) return [];
@@ -166,7 +166,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
    *  Читается портом `WORKFLOW_PRESS` — таблиц раундов письмо не знает (I3). */
   async pressWaiting(tx: TransactionClient, letterId: string): Promise<string[]> {
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) return [];
+    if (!letter || letter.deletedAt != null) return [];
     const view = await this.press.viewForRecord(
       'letter',
       letterId,
@@ -197,7 +197,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       );
     }
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) throw DomainException.notFound('Letter not found');
+    if (!letter || letter.deletedAt != null) throw DomainException.notFound('Letter not found');
     // Сначала раздел «Регистрация» (как раньше), затем «Поля»: окно
     // регистрации могло сменить проект и адресата — дифф полей считается по
     // свежей строке. Комментарий окна применяет движок (`meta.comment`).
@@ -239,17 +239,18 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
           422,
         );
       }
-      const written = await this.fields.applyFormulaValues(tx, {
+      // Пользовательский ввод окна перехода проверяется с правами реального актёра;
+      // режим trusted включается только для системных шагов автоматизации.
+      const written = await this.fields.applyValues(tx, {
         letterId,
         values: windowFields as Record<string, CustomFieldValue | null>,
-        actorId: actor.id,
+        actor: { id: actor.id, permissions: actor.permissions },
+        trusted: Boolean(meta?.automation),
+        formulaWrite: false,
       });
-      for (const item of written) {
+      for (const item of written)
         formFields[`cf.${item.fieldId}`] = { from: item.from, to: item.to };
-      }
     }
-    // Исходящие секции окна перехода (#464): подтверждение подписи,
-    // отправка по почте / иным способом и зеркалирование `approvers`/`signers`.
     if (this.outgoingApplier) {
       const latest = (await this.letters.findDetailById(letterId, tx)) ?? fresh;
       await this.outgoingApplier.apply(
@@ -274,7 +275,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     meta: WorkflowStageChangeMeta,
   ): Promise<void> {
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) throw DomainException.notFound('Letter not found');
+    if (!letter || letter.deletedAt != null) throw DomainException.notFound('Letter not found');
     await this.mover.apply(tx, letter, target, actorId, meta);
     // Вход в стадию с коллективной кнопкой (#463, «Ознакомление»): раунд и
     // снимок состава стартуют той же транзакцией, что и смена стадии; выход
@@ -303,7 +304,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
           // переход пользователя не потерял историю и раунды сбора.
           await this.letters.lock(tx, row.id);
           const letter = await this.letters.findDetailById(row.id, tx);
-          if (!letter || letter.stageId !== fromStageId) return false;
+          if (!letter || letter.deletedAt != null || letter.stageId !== fromStageId) return false;
           // Имя исходной стадии не передаём: у миграции его нет под рукой,
           // а UUID в поле имени попал бы в историю (код-ревью #55).
           await this.mover.apply(tx, letter, toStage, null, {
@@ -334,7 +335,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     actor?: WorkflowActor,
   ): Promise<NumberTarget> {
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) throw DomainException.notFound('Letter not found');
+    if (!letter || letter.deletedAt != null) throw DomainException.notFound('Letter not found');
     return resolveLetterNumberTarget(this.projects, letter, tx, actor);
   }
 
@@ -345,7 +346,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     numbers: Readonly<Record<string, string>>,
   ): Promise<void> {
     const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter) return;
+    if (!letter || letter.deletedAt != null) return;
     const next = { ...((letter.customFields ?? {}) as Record<string, unknown>), ...numbers };
     await this.letters.update(tx, letterId, { customFields: next as never });
     const changes = Object.entries(numbers).map(([fieldId, display]) => ({
@@ -358,7 +359,11 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
       { letterId, changes, ...routing },
-      { actorId, aggregateType: 'letter', aggregateId: letterId },
+      {
+        actorId,
+        aggregateType: 'letter',
+        aggregateId: letterId,
+      },
     );
   }
 }

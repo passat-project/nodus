@@ -90,6 +90,31 @@ export function canViewLetter(
 }
 
 /**
+ * Имеет ли сотрудник с правом `correspondence.register` полномочия регистратора
+ * именно на ЭТО конфиденциальное письмо: регистратор этого письма, держатель
+ * `correspondence.view_confidential`, либо канцелярия до регистрации на входящем
+ * или подписанном исходящем.
+ */
+export function hasConfidentialRegistrarAccess(
+  user: { id: string; permissions: readonly string[] },
+  row: {
+    direction?: string;
+    registeredAt: Date | null;
+    registrarId?: string | null;
+    signedById?: string | null;
+    confidential: boolean;
+  },
+): boolean {
+  if (!row.confidential) return true;
+  if (canViewConfidential(user) || row.registrarId === user.id) return true;
+  const unregistered = row.registeredAt === null;
+  return (
+    (unregistered && row.direction !== 'outgoing') ||
+    (unregistered && row.direction === 'outgoing' && Boolean(row.signedById))
+  );
+}
+
+/**
  * Права карточки (сервер — истина, I8):
  * - входящее: правка реквизитов и удаление спама — канцелярия;
  * - исходящее (#464): в «Черновике» (`backlog`) реквизиты и файлы правят автор
@@ -107,25 +132,34 @@ export function letterAccessOf(
     systemState: string;
     addresseeId: string | null;
     registrarId: string | null;
+    signedById?: string | null;
     confidential: boolean;
     signMethod?: string | null;
   },
   isParticipant: boolean,
   isDiscussionMember: boolean = isParticipant,
+  projectHidden = false,
 ): LetterAccess {
   const registrar = canRegisterLetters(user);
   const registered = row.registeredAt !== null;
   const isOutgoing = row.direction === 'outgoing';
   const isAuthor = isOutgoing && row.createdBy === user.id;
-  const isDraftOutgoing = isOutgoing && row.systemState === 'backlog';
+  // Черновик исходящего — только незарегистрированное исходящее в состоянии backlog.
+  const isDraftOutgoing = isOutgoing && !registered && row.systemState === 'backlog';
   // Адресат входящего и автор исходящего — участники беседы по построению.
   const participant = isParticipant || row.addresseeId === user.id || isAuthor;
   const confidentialJoin =
     !row.confidential || row.registrarId === user.id || isAuthor || canViewConfidential(user);
+  const registrarOfLetter = registrar && hasConfidentialRegistrarAccess(user, row);
   return {
-    canEdit: isDraftOutgoing ? isAuthor || isDiscussionMember : registrar,
+    canEdit: isDraftOutgoing ? isAuthor || isDiscussionMember : registrarOfLetter,
     canDeleteSpam: !isOutgoing && !registered && row.systemState !== 'closed' && registrar,
-    canJoin: !participant && (registered || registrar) && confidentialJoin,
+    canJoin:
+      !participant &&
+      !isDraftOutgoing &&
+      !projectHidden &&
+      (registered || registrar) &&
+      confidentialJoin,
     isParticipant: participant,
     canEditFiles: isDraftOutgoing && (isAuthor || isDiscussionMember),
     canUploadSignedScan:
@@ -133,22 +167,48 @@ export function letterAccessOf(
       registered &&
       row.systemState !== 'closed' &&
       row.signMethod === 'paper' &&
-      registrar,
+      registrarOfLetter,
     canReply: !isOutgoing && registered,
-    canInvite: registrar || (isDraftOutgoing && isAuthor),
+    canInvite: isDraftOutgoing
+      ? isAuthor
+      : registrarOfLetter || (row.confidential && isAuthor && registrar),
   };
 }
 
-/** Связи правит канцелярия в любой момент; у исходящего в черновике — также автор (#464). */
+/** Связи правит канцелярия (с полномочиями на это конфиденциальное письмо); у исходящего в черновике — также автор (#464). */
 export function canManageRelations(
   user: { id?: string; permissions: readonly string[] },
-  row?: { direction?: string; systemState?: string; createdBy?: string },
+  row?: {
+    direction?: string;
+    systemState?: string;
+    createdBy?: string;
+    registeredAt?: Date | null;
+    registrarId?: string | null;
+    signedById?: string | null;
+    confidential?: boolean;
+  },
 ): boolean {
-  if (canRegisterLetters(user)) return true;
+  if (
+    canRegisterLetters(user) &&
+    (!row ||
+      hasConfidentialRegistrarAccess(
+        { id: user.id ?? '', permissions: user.permissions },
+        {
+          direction: row.direction,
+          registeredAt: row.registeredAt ?? null,
+          registrarId: row.registrarId ?? null,
+          signedById: row.signedById ?? null,
+          confidential: Boolean(row.confidential),
+        },
+      ))
+  ) {
+    return true;
+  }
   if (
     row &&
     row.direction === 'outgoing' &&
     row.systemState === 'backlog' &&
+    (row.registeredAt === undefined || row.registeredAt === null) &&
     user.id !== undefined &&
     row.createdBy === user.id
   ) {
@@ -159,10 +219,13 @@ export function canManageRelations(
 
 /**
  * Право пригласить сотрудника в письмо (`POST /letters/:id/participants`, #440):
- * - роль `'participant'` (полный участник, в черновике исходящего даёт правку
- *   реквизитов и файлов): только канцелярия или автор черновика исходящего;
+ * - в черновике исходящего (`outgoing && backlog && registeredAt === null`):
+ *   только автор черновика;
+ * - роль `'participant'` вне черновика: канцелярия при наличии видимости
+ *   конфиденциального письма (регистратор письма, `view_confidential` или
+ *   незарегистрированное входящее/подписанное исходящее);
  * - роль `'observer'` (наблюдатель из @упоминания в чате письма):
- *   - незарегистрированное письмо — только канцелярия или автор черновика;
+ *   - незарегистрированное письмо — канцелярия с доступом к письму или автор исходящего;
  *   - зарегистрированное конфиденциальное — адресат, расписавший, исполнитель
  *     письма, автор исходящего или держатель `correspondence.view_confidential`;
  *   - зарегистрированное обычное — адресат, расписавший, исполнитель письма,
@@ -176,20 +239,34 @@ export function canInviteLetterParticipants(
     createdBy?: string;
     registeredAt: Date | null;
     confidential: boolean;
+    registrarId?: string | null;
+    signedById?: string | null;
     addresseeId: string | null;
     executorId: string | null;
     resolverId: string | null;
   },
   role: 'participant' | 'observer' = 'participant',
 ): boolean {
-  const isDraftAuthor =
-    row.direction === 'outgoing' && row.systemState === 'backlog' && row.createdBy === user.id;
+  const isDraftOutgoing =
+    row.direction === 'outgoing' && row.registeredAt === null && row.systemState === 'backlog';
+  const isDraftAuthor = isDraftOutgoing && row.createdBy === user.id;
+  if (isDraftOutgoing) {
+    return isDraftAuthor;
+  }
+  // Для конфиденциального письма канцелярия без права view_confidential и вне
+  // статуса регистратора письма не может добавлять полных участников.
+  const registrarHasConfidentialAccess =
+    !row.confidential ||
+    canViewConfidential(user) ||
+    row.registrarId === user.id ||
+    (row.registeredAt === null && row.direction !== 'outgoing') ||
+    (row.registeredAt === null && row.direction === 'outgoing' && Boolean(row.signedById));
   if (role === 'participant') {
-    return canRegisterLetters(user) || isDraftAuthor;
+    return canRegisterLetters(user) && registrarHasConfidentialAccess;
   }
   // Роль наблюдателя (`observer`): до регистрации правила строгие (как у карточки).
   if (row.registeredAt === null) {
-    return canRegisterLetters(user) || isDraftAuthor;
+    return canRegisterLetters(user) && registrarHasConfidentialAccess;
   }
   const isResponsible =
     row.addresseeId === user.id ||

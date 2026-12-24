@@ -8,7 +8,6 @@ import {
   effectiveCreationForm,
   ErrorCode,
   isCreationValueFilled,
-  OUTGOING_FIELD_IDS,
   type AuthUser,
   type CreateOutgoingLetterBody,
   type CustomFieldValues,
@@ -32,46 +31,18 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { canViewLetter } from '../access/letter-access.js';
 import { LetterFieldsValidator } from './letter-fields.validator.js';
 import { LetterFormulaService } from './letter-formula.service.js';
-import { dateOnly } from './letter-refs.js';
+import {
+  buildReplySubject,
+  roundParticipantIdsFromCustomFields,
+} from './letter-outgoing.helpers.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
-/** Собирает тему ответа по входящему: «На № … от … . <тема>» без лишних разделителей. */
-function buildReplySubject(target: {
-  theirNumber: string | null;
-  regNumber: string | null;
-  theirDate: Date | null;
-  regDate: Date | null;
-  subject: string | null;
-}): string {
-  const num = target.theirNumber?.trim() || target.regNumber?.trim() || '';
-  const dt = dateOnly(target.theirDate ?? target.regDate) ?? '';
-  const prefix = num && dt ? `На № ${num} от ${dt}` : num ? `На № ${num}` : '';
-  const base = target.subject?.trim() ?? '';
-  const combined = prefix && base ? `${prefix}. ${base}` : prefix || base;
-  return combined.slice(0, 500);
-}
-
-/** Извлекает дедуплицированный список UUID согласующих и подписантов из атрибутов письма. */
-export function roundParticipantIdsFromCustomFields(
-  customFields: Record<string, unknown> | null | undefined,
-): string[] {
-  if (!customFields) return [];
-  const ids = new Set<string>();
-  for (const fieldId of [OUTGOING_FIELD_IDS.approvers, OUTGOING_FIELD_IDS.signers]) {
-    const raw = customFields[fieldId];
-    if (Array.isArray(raw)) {
-      for (const item of raw) {
-        if (typeof item === 'string' && item.length > 0) ids.add(item);
-      }
-    }
-  }
-  return [...ids];
-}
+export { roundParticipantIdsFromCustomFields };
 
 /**
  * Создание исходящего письма (#464):
@@ -118,8 +89,14 @@ export class LettersOutgoingService {
         : replyTarget && counterpartyId === replyTarget.counterpartyId
           ? replyTarget.signerId
           : null;
+    // Не наследуем скрытый секретный проект родительского письма, недоступный автору ответа.
+    let inheritedProjectId: string | null = replyTarget?.projectId ?? null;
+    if (body.projectId === undefined && inheritedProjectId) {
+      const visibleRefs = await this.projects.refsFor(user, [inheritedProjectId]);
+      if (visibleRefs.length === 0) inheritedProjectId = null;
+    }
     let projectId: string | null =
-      body.projectId !== undefined ? body.projectId : (replyTarget?.projectId ?? null);
+      body.projectId !== undefined ? body.projectId : inheritedProjectId;
     let confidential: boolean = replyTarget?.confidential ? true : (body.confidential ?? false);
     const subject: string | null =
       body.subject !== undefined
@@ -196,14 +173,8 @@ export class LettersOutgoingService {
       }
     }
     if (projectId) {
-      // Не-канцелярия не может привязать письмо к невидимому секретному проекту
-      // (security #464: закрывает оракул перебора UUID); наследуемый от родителя
-      // проект проверяется мягко через `assertProjectAttachable`.
-      if (!canRegisterLetters(user) && projectId !== replyTarget?.projectId) {
-        await this.projects.assertTaskProjectVisible(user, projectId);
-      } else {
-        await this.projects.assertProjectAttachable(projectId);
-      }
+      // Всегда проверяем видимость проекта создателю исходящего (без оракула для секретных проектов).
+      await this.projects.assertTaskProjectVisible(user, projectId);
       await this.validator.assertProjectAllowsType(type.id, projectId);
     }
 
@@ -216,11 +187,43 @@ export class LettersOutgoingService {
     const roundUsers = roundParticipantIdsFromCustomFields(preparedCustomFields);
     // BIZ-06.1 (решение A1): в секретном проекте автор и участники раунда обязаны быть его участниками.
     if (projectId) {
-      await this.validator.assertSecretProjectMembers?.(projectId, [user.id, ...roundUsers]);
+      await this.validator.assertSecretProjectMembers?.(
+        projectId,
+        [user.id, ...roundUsers],
+        undefined,
+        user,
+      );
     }
 
     const letterId = randomUUID();
     await this.txRunner.run(async (tx) => {
+      // Лочим родительское письмо и перепроверяем видимость/удаление/гриф внутри транзакции.
+      let effectiveConfidential = confidential;
+      if (replyTarget) {
+        if (typeof this.repo.lock === 'function') {
+          await this.repo.lock(tx, replyTarget.id);
+        }
+        const freshReply = await this.repo.findDetailById(replyTarget.id, tx);
+        if (!freshReply || freshReply.deletedAt !== null) {
+          throw DomainException.notFound('Reply target not found');
+        }
+        const needMembers = freshReply.confidential || freshReply.direction === 'outgoing';
+        const replyMembers =
+          needMembers && typeof this.repo.participants === 'function'
+            ? new Set((await this.repo.participants(replyTarget.id, tx)).map((p) => p.userId))
+            : undefined;
+        if (!canViewLetter(user, freshReply, replyMembers)) {
+          throw DomainException.notFound('Reply target not found');
+        }
+        if (freshReply.registeredAt === null) {
+          throw new DomainException(
+            ErrorCode.LETTER_RELATION_INVALID,
+            'Reply target is not registered',
+            { field: 'replyToLetterId', reason: 'not_registered' },
+          );
+        }
+        if (freshReply.confidential) effectiveConfidential = true;
+      }
       await this.repo.create(tx, {
         id: letterId,
         typeId: type.id,
@@ -236,7 +239,7 @@ export class LettersOutgoingService {
         counterpartyId,
         signerId,
         projectId,
-        confidential,
+        confidential: effectiveConfidential,
         customFields: preparedCustomFields as Prisma.InputJsonValue,
       });
       if (replyTarget) {
