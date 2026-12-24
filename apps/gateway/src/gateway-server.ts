@@ -27,6 +27,8 @@ export interface GatewayDeps {
   isTokenRevoked: TokenRevokedChecker | null;
   /** Опциональное зеркало `online`-статуса в Redis для отсрочки Web Push (#1624). */
   presenceOnlineStore?: PresenceOnlineStore;
+  /** Переопределение grace-окна ухода в `offline` (только для быстрых интеграционных тестов, #1844). */
+  presenceDisconnectGraceMs?: number;
 }
 
 export interface GatewayServer {
@@ -67,6 +69,7 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
   const typing = new TypingThrottler(io, deps.store);
   const presence = new PresenceTracker(deps.store, io, {
     onlineStore: deps.presenceOnlineStore,
+    disconnectGraceMs: deps.presenceDisconnectGraceMs,
   });
 
   // Периодическая проверка `exp` на открытых сокетах (W1-04): протухший JWT
