@@ -204,6 +204,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   async nodeRollups(
     projectId: string,
     actor?: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
   ): Promise<TaskNodeRollup[]> {
     // Прямые задачи узлов проекта одним GROUP BY (#467). При переданном `actor`
     // (#437) учитываем единую видимость `visibleTasksSql`, чтобы приватные
@@ -212,7 +213,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
       actor && this.viewers
         ? Prisma.sql` AND ${visibleTasksSql(await this.viewers.resolve(actor), 'all', 't')}`
         : Prisma.empty;
-    const rows = await this.prisma.$queryRaw<RollupRow[]>`
+    const rows = await (tx ?? this.prisma).$queryRaw<RollupRow[]>`
       SELECT n.id AS node_id,
              COUNT(t.id)::int AS task_count,
              (COUNT(*) FILTER (

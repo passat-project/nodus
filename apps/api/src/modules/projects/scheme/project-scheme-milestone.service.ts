@@ -86,27 +86,50 @@ export class ProjectSchemeMilestoneService {
     project: ProjectRow,
     transitionId: string,
   ): Promise<MilestoneEvaluation | null> {
-    const scheme = projectSchemeOf(project.schemeJson);
-    const milestone = scheme.milestones.find((m) => m.transitionId === transitionId);
-    const incomingEdges = scheme.edges.filter(
-      (e) =>
-        e.enabled !== false &&
-        e.target.kind === 'project_transition' &&
-        e.target.transitionId === transitionId,
-    );
-    if (!milestone && incomingEdges.length === 0) return null;
+    const batch = await this.evaluateMilestonesBatch(tx, project, [transitionId]);
+    return batch.get(transitionId) ?? null;
+  }
 
-    const autoApply = milestone?.autoApply ?? false;
-    if (incomingEdges.length === 0) {
-      return {
-        transitionId,
-        autoApply,
-        allInactive: true,
-        ready: false,
-        waitingAll: [],
-        satisfiedSignature: '',
-      };
+  /** Пакетно оценивает состояние набора вех проекта за один проход предзагрузки контекста. */
+  async evaluateMilestonesBatch(
+    tx: TransactionClient,
+    project: ProjectRow,
+    transitionIds: readonly string[],
+  ): Promise<Map<string, MilestoneEvaluation>> {
+    const results = new Map<string, MilestoneEvaluation>();
+    const uniqueIds = [...new Set(transitionIds)];
+    if (uniqueIds.length === 0) return results;
+
+    const scheme = projectSchemeOf(project.schemeJson);
+    const pendingWithEdges: {
+      transitionId: string;
+      autoApply: boolean;
+      incomingEdges: typeof scheme.edges;
+    }[] = [];
+    for (const transitionId of uniqueIds) {
+      const milestone = scheme.milestones.find((m) => m.transitionId === transitionId);
+      const incomingEdges = scheme.edges.filter(
+        (e) =>
+          e.enabled !== false &&
+          e.target.kind === 'project_transition' &&
+          e.target.transitionId === transitionId,
+      );
+      if (!milestone && incomingEdges.length === 0) continue;
+      const autoApply = milestone?.autoApply ?? false;
+      if (incomingEdges.length === 0) {
+        results.set(transitionId, {
+          transitionId,
+          autoApply,
+          allInactive: true,
+          ready: false,
+          waitingAll: [],
+          satisfiedSignature: '',
+        });
+        continue;
+      }
+      pendingWithEdges.push({ transitionId, autoApply, incomingEdges });
     }
+    if (pendingWithEdges.length === 0) return results;
 
     const [allNodes, allTasks, defs, firedRecordKeys] = await Promise.all([
       this.nodes.listByProject(project.id, tx),
@@ -119,7 +142,6 @@ export class ProjectSchemeMilestoneService {
         : Promise.resolve([]),
     ]);
     const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
-
     const projectValues =
       project.customFields !== null && typeof project.customFields === 'object'
         ? (project.customFields as Record<string, unknown>)
@@ -135,32 +157,35 @@ export class ProjectSchemeMilestoneService {
       ),
     ];
     if (neededStageIds.length > 0 && this.catalog) {
-      const stages = await this.catalog.stagesByIds(neededStageIds);
+      const stages = await this.catalog.stagesByIds(neededStageIds, tx);
       for (const s of stages) targetStageOrder.set(s.id, s.sortOrder);
     }
+    const firedSet = new Set(firedRecordKeys);
 
-    const { activeUnits, waitingAll, satisfiedSignature } = collectMilestoneWaitingItems({
-      scheme,
-      incomingEdges,
-      allNodes,
-      allTasks,
-      projectValues,
-      nodesByTreeNodeId,
-      nodesById,
-      targetStageOrder,
-      fieldIdByNumber,
-      firedEdgeRecordKeys: new Set(firedRecordKeys),
-    });
-
-    const allInactive = activeUnits === 0;
-    return {
-      transitionId,
-      autoApply,
-      allInactive,
-      ready: !allInactive && waitingAll.length === 0,
-      waitingAll,
-      satisfiedSignature,
-    };
+    for (const item of pendingWithEdges) {
+      const { activeUnits, waitingAll, satisfiedSignature } = collectMilestoneWaitingItems({
+        scheme,
+        incomingEdges: item.incomingEdges,
+        allNodes,
+        allTasks,
+        projectValues,
+        nodesByTreeNodeId,
+        nodesById,
+        targetStageOrder,
+        fieldIdByNumber,
+        firedEdgeRecordKeys: firedSet,
+      });
+      const allInactive = activeUnits === 0;
+      results.set(item.transitionId, {
+        transitionId: item.transitionId,
+        autoApply: item.autoApply,
+        allInactive,
+        ready: !allInactive && waitingAll.length === 0,
+        waitingAll,
+        satisfiedSignature,
+      });
+    }
+    return results;
   }
 
   /** Дополняет переходы проекта сведениями о вехах (с фильтрацией видимости `waiting`, #38 п.17). */

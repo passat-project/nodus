@@ -45,7 +45,7 @@ export async function assertKindAlive(
     });
   }
   if (!opts?.skipTypeKindCheck) {
-    const type = await types.findById(typeId);
+    const type = await types.findById(typeId, tx);
     if (type && !kindAllowedByType(type.kindIds, kindId)) {
       throw new DomainException(
         ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED,

@@ -60,26 +60,38 @@ export class ProjectNodeKindFormulaHandler {
     ) {
       return;
     }
-    const rows = await this.nodes.listByKind(parsed.data.kindId);
-    if (rows.length === 0) return;
-    const byProject = new Map<string, string[]>();
-    for (const row of rows) {
-      const list = byProject.get(row.projectId) ?? [];
-      list.push(row.id);
-      byProject.set(row.projectId, list);
-    }
-    const orderedProjects = [...byProject.entries()].sort(([a], [b]) => a.localeCompare(b));
-    for (const [projectId, nodeIds] of orderedProjects) {
-      const sortedIds = [...new Set(nodeIds)].sort();
-      for (let index = 0; index < sortedIds.length; index += PROJECT_FORMULA_HOST_BATCH) {
-        const batch = sortedIds.slice(index, index + PROJECT_FORMULA_HOST_BATCH);
-        await this.txRunner.run((tx) =>
-          this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, batch, 1),
-        );
+    const KIND_PAGE_SIZE = 200;
+    let totalNodes = 0;
+    let afterId: string | null = null;
+    const useKeyset = typeof this.nodes.listByKindPage === 'function';
+    for (;;) {
+      const page: { id: string; projectId: string }[] = useKeyset
+        ? await this.nodes.listByKindPage(parsed.data.kindId, afterId, KIND_PAGE_SIZE)
+        : await this.nodes.listByKind(parsed.data.kindId);
+      if (page.length === 0) break;
+      const byProject = new Map<string, string[]>();
+      for (const row of page) {
+        const list = byProject.get(row.projectId) ?? [];
+        list.push(row.id);
+        byProject.set(row.projectId, list);
       }
+      const orderedProjects = [...byProject.entries()].sort(([a], [b]) => a.localeCompare(b));
+      for (const [projectId, nodeIds] of orderedProjects) {
+        const sortedIds = [...new Set(nodeIds)].sort();
+        for (let index = 0; index < sortedIds.length; index += PROJECT_FORMULA_HOST_BATCH) {
+          const batch = sortedIds.slice(index, index + PROJECT_FORMULA_HOST_BATCH);
+          await this.txRunner.run((tx) =>
+            this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, batch, 1),
+          );
+        }
+      }
+      totalNodes += page.length;
+      if (!useKeyset || page.length < KIND_PAGE_SIZE) break;
+      afterId = page[page.length - 1]!.id;
     }
+    if (totalNodes === 0) return;
     this.logger.debug(
-      { kindId: parsed.data.kindId, nodes: rows.length },
+      { kindId: parsed.data.kindId, nodes: totalNodes },
       'Формулы папок сменённого вида пересчитаны',
     );
   }

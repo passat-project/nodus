@@ -99,7 +99,7 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
   ): Promise<ConditionRecordData[]> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return [];
-    const filterSecret = opts !== undefined && 'excludeSecretExceptProjectId' in opts;
+    // Fail-closed по умолчанию: закрытые проекты и их папки доступны только в контексте того же проекта.
     const allowedSecretProjectId = opts?.excludeSecretExceptProjectId ?? null;
 
     if (kind === 'project') {
@@ -114,7 +114,7 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
       for (const id of unique) {
         const row = byId.get(id);
         if (!row) continue;
-        if (filterSecret && row.visibility === 'secret' && row.id !== allowedSecretProjectId) {
+        if (row.visibility === 'secret' && row.id !== allowedSecretProjectId) {
           continue;
         }
         result.push(toConditionProject(row));
@@ -129,17 +129,15 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
             (row): row is ProjectNodeRow => row !== null,
           );
     if (nodeRows.length === 0) return [];
-    let visibilityByProject: Map<string, string> | null = null;
-    if (filterSecret) {
-      const projectIds = [...new Set(nodeRows.map((row) => row.projectId))];
-      if (typeof this.projects.findVisibilitiesByIds === 'function') {
-        visibilityByProject = await this.projects.findVisibilitiesByIds(projectIds, tx);
-      } else {
-        visibilityByProject = new Map();
-        for (const pid of projectIds) {
-          const proj = await this.projects.findVisibilityById(pid, tx);
-          if (proj) visibilityByProject.set(pid, proj.visibility);
-        }
+    const projectIds = [...new Set(nodeRows.map((row) => row.projectId))];
+    let visibilityByProject: Map<string, string>;
+    if (typeof this.projects.findVisibilitiesByIds === 'function') {
+      visibilityByProject = await this.projects.findVisibilitiesByIds(projectIds, tx);
+    } else {
+      visibilityByProject = new Map();
+      for (const pid of projectIds) {
+        const proj = await this.projects.findVisibilityById(pid, tx);
+        if (proj) visibilityByProject.set(pid, proj.visibility);
       }
     }
     const byId = new Map(nodeRows.map((row) => [row.id, row]));
@@ -147,12 +145,10 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
     for (const id of unique) {
       const row = byId.get(id);
       if (!row) continue;
-      if (filterSecret) {
-        const vis = visibilityByProject?.get(row.projectId);
-        // Fail-closed: если проект не найден или закрытый (и не равен разрешённому) — скрываем.
-        if (!vis || (vis === 'secret' && row.projectId !== allowedSecretProjectId)) {
-          continue;
-        }
+      const vis = visibilityByProject.get(row.projectId);
+      // Fail-closed: если проект не найден или закрытый (и не равен разрешённому) — скрываем.
+      if (!vis || (vis === 'secret' && row.projectId !== allowedSecretProjectId)) {
+        continue;
       }
       result.push(toConditionNode(row));
     }

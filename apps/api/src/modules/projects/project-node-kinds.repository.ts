@@ -75,8 +75,8 @@ export class NodeKindsRepository {
   }
 
   /** Все виды: живые по имени, архивные в конце (подсказка окна создания). */
-  async list(): Promise<NodeKind[]> {
-    const rows = await this.prisma.nodeKind.findMany({
+  async list(tx?: TransactionClient): Promise<NodeKind[]> {
+    const rows = await (tx ?? this.prisma).nodeKind.findMany({
       select: kindSelect,
       orderBy: [{ archivedAt: { sort: 'asc', nulls: 'first' } }, { name: 'asc' }],
     });

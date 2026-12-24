@@ -143,7 +143,10 @@ export class FolderActionsService {
     body: ExecuteFolderActionBody,
   ): Promise<ExecuteFolderActionResponse> {
     await this.projects.assertVisible(user, projectId);
-    const portalRoleIds = new Set(await this.roles.effectiveRoleIds(user.id));
+    const [portalRoleIds, stageData] = await Promise.all([
+      this.roles.effectiveRoleIds(user.id).then((ids) => new Set(ids)),
+      this.indicatorRecalc.prefetchStageData?.() ?? Promise.resolve(undefined),
+    ]);
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
 
     const { freshNode, kind, createdTaskIds, adminBypass } = await this.txRunner.runRetryable(
@@ -254,7 +257,10 @@ export class FolderActionsService {
           : [];
         const createdTaskIds = [...stepResult.createdTaskIds, ...schemeTaskIds];
 
-        await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, { emitEvent: false });
+        await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, {
+          emitEvent: false,
+          stageData,
+        });
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_ACTION_EXECUTED,

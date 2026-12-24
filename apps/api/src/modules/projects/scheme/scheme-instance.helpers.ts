@@ -104,7 +104,7 @@ export async function validateInstanceFolderTreeOrThrow(
     }
   }
   const [kinds, defs] = await Promise.all([
-    deps.nodeKinds.list(),
+    deps.nodeKinds.list(tx),
     deps.customFields.definitions({}, tx),
   ]);
   const listFieldIds = new Set(defs.filter((d) => d.type === 'enum').map((d) => d.id));

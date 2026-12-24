@@ -123,6 +123,7 @@ export interface TaskProjectReader {
   nodeRollups(
     projectId: string,
     actor?: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
   ): Promise<TaskNodeRollup[]>;
 
   /** Есть ли в узлах проекта хотя бы одна живая задача (structureSummary

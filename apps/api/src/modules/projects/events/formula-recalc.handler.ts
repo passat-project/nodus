@@ -20,6 +20,7 @@ import {
   isOnlyDependentOwnRecalc,
   numbersOfFormulaFields,
   recalcAfterNodeDeleted,
+  recalcExternalProjectsBatched,
   recalcNodeSystemDependents,
   recalcProjectSystemDependentNodes,
 } from './formula-recalc.helpers.js';
@@ -161,6 +162,7 @@ export class ProjectNodeFormulaRecalcHandler {
               : { numbers: [], depth: 0 };
           const depth = Math.max(cellDepth, payloadDepth);
           this.logger.debug({ projectId, nodeId, numbers, depth }, 'Пересчёт формул папки');
+          const nextDepth = depth + 1;
           // При изменении только кастомных атрибутов или формульной записи пересчитываем
           // только зависимые ячейки, не увеличивая глубину независимых формул.
           await this.formulas.recalcNodeCells(
@@ -169,35 +171,32 @@ export class ProjectNodeFormulaRecalcHandler {
             projectId,
             nodeId,
             numbers,
-            depth + 1,
+            nextDepth,
             ...(onlyDependentOwn ? [{ onlyDependentOwn: true }] : []),
           );
           if (!onlyDependentOwn) {
-            return recalcNodeSystemDependents(
+            const externalProjects = await recalcNodeSystemDependents(
               this.cells,
               this.formulas,
               tx,
               event.actorId ?? null,
               projectId,
               nodeId,
-              depth + 1,
+              nextDepth,
             );
+            return { externalProjects, nextDepth };
           }
-          return [];
+          return { externalProjects: [] as string[], nextDepth };
         })
-        .then(async (externalProjects) => {
-          if (!externalProjects || externalProjects.length === 0) return;
-          await this.txRunner.run(async (tx) => {
-            for (const hostProjectId of externalProjects) {
-              await this.formulas.recalcProjectCells(
-                tx,
-                event.actorId ?? null,
-                hostProjectId,
-                [],
-                payloadDepth + 1,
-              );
-            }
-          });
+        .then(async ({ externalProjects, nextDepth }) => {
+          if (externalProjects.length === 0) return;
+          await recalcExternalProjectsBatched(
+            this.txRunner,
+            this.formulas,
+            event.actorId ?? null,
+            externalProjects,
+            nextDepth,
+          );
         }),
     );
   }

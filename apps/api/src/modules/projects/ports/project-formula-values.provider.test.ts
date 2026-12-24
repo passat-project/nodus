@@ -149,6 +149,10 @@ describe('ProjectFormulaValuesProvider (#632, Р6)', () => {
     const otherSecretProj = { ...PROJECT, id: 'p-secret-other', visibility: 'secret' };
     projects.findByIds.mockResolvedValue([PROJECT, secretProj, otherSecretProj]);
 
+    // Вызов без opts работает fail-closed и скрывает закрытые проекты.
+    const defaultProjects = await provider.conditionRecords('project', ['p1', 'p-secret']);
+    expect(defaultProjects.map((r) => r.id)).toEqual(['p1']);
+
     // Внешний хост (письмо: excludeSecretExceptProjectId: null) видит только открытый проект.
     const externalProjects = await provider.conditionRecords(
       'project',

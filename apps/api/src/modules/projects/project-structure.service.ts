@@ -189,7 +189,8 @@ export class ProjectStructureService {
     },
   ): Promise<ProjectNode[]> {
     const { row: project } = await loadForStructureManage(this.projects, user, projectId);
-    return this.txRunner.run(async (tx) => {
+    const stageData = await this.indicatorRecalc?.prefetchStageData?.();
+    const { created, kind, states } = await this.txRunner.run(async (tx) => {
       // Гард до транзакции мог устареть (#875): архив/снятие руководства
       // между проверкой и локом — решение принимаем по свежей строке, как #705.
       const lockedRow = await this.nodes.lockStructure(tx, projectId);
@@ -277,6 +278,7 @@ export class ProjectStructureService {
         if ((kind.indicators?.length ?? 0) > 0 && this.indicatorRecalc) {
           const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
             emitEvent: false,
+            stageData,
           });
           node.indicatorValues = res.values as unknown as Prisma.JsonValue;
         }
@@ -322,13 +324,14 @@ export class ProjectStructureService {
         new Map(created.map((node) => [node.id, node.kindId])),
         user,
       );
-      const hydrated = this.indicatorHydrator
-        ? await this.indicatorHydrator.hydrateMany(user, created, [kind])
-        : undefined;
-      return created.map((node) =>
-        nodeToDto(node, null, states.get(node.id), hydrated?.get(node.id), kind.titleFormula),
-      );
+      return { created, kind, states };
     });
+    const hydrated = this.indicatorHydrator
+      ? await this.indicatorHydrator.hydrateMany(user, created, [kind])
+      : undefined;
+    return created.map((node) =>
+      nodeToDto(node, null, states.get(node.id), hydrated?.get(node.id), kind.titleFormula),
+    );
   }
 
   /** Правка папки: имя/шифр(null очищает)/вид/значения атрибутов. Смена вида
@@ -340,7 +343,8 @@ export class ProjectStructureService {
     body: UpdateProjectNodeBody,
   ): Promise<ProjectNode> {
     const { row: project } = await loadForStructureManage(this.projects, user, projectId);
-    return this.txRunner.run(async (tx) => {
+    const stageData = await this.indicatorRecalc?.prefetchStageData?.();
+    const { nextRow, kind, formulas, updatedIndicators } = await this.txRunner.run(async (tx) => {
       const lockedRow = await this.nodes.lockStructure(tx, projectId);
       const locked = await this.projects.assertManageLocked(user, projectId, lockedRow, tx, {
         archived: 'forbid',
@@ -473,6 +477,7 @@ export class ProjectStructureService {
       if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
         const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
           emitEvent: false,
+          stageData,
         });
         updatedIndicators = res.values as Record<string, unknown>;
       }
@@ -503,12 +508,13 @@ export class ProjectStructureService {
       const nextRow = updatedIndicators
         ? ({ ...node, ...patch, indicatorValues: updatedIndicators } as ProjectNodeRow)
         : ({ ...node, ...patch } as ProjectNodeRow);
-      const hydrated =
-        updatedIndicators && this.indicatorHydrator
-          ? (await this.indicatorHydrator.hydrateMany(user, [nextRow], [kind])).get(node.id)
-          : undefined;
-      return nodeToDto(nextRow, null, formulas, hydrated, kind.titleFormula);
+      return { nextRow, kind, formulas, updatedIndicators };
     });
+    const hydrated =
+      updatedIndicators && this.indicatorHydrator
+        ? (await this.indicatorHydrator.hydrateMany(user, [nextRow], [kind])).get(nextRow.id)
+        : undefined;
+    return nodeToDto(nextRow, null, formulas, hydrated, kind.titleFormula);
   }
 
   /** Удаление пустой папки насовсем (архивации папок нет, вердикт 30.10). */
@@ -521,7 +527,7 @@ export class ProjectStructureService {
       if (!node) throw nodeInvalid(nodeId);
       const [tree, rollups] = await Promise.all([
         this.nodes.listByProject(projectId, tx),
-        this.taskReader.nodeRollups(projectId),
+        this.taskReader.nodeRollups(projectId, undefined, tx),
       ]);
       const hasChildren = (childrenByParent(tree).get(node.id) ?? []).length > 0;
       const hasTasks = (rollups.find((e) => e.nodeId === node.id)?.taskCount ?? 0) > 0;

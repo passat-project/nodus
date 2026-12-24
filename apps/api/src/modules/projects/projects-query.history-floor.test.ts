@@ -106,7 +106,7 @@ describe('ProjectsQueryService.history — граница видимости п�
     await service.history(user(ACTOR), ID, null, 10);
     expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, 15n);
 
-    // Участник, добавленный позже раскрытия проекта, также видит только с 15n.
+    // Участник, добавленный позже или в ту же миллисекунду раскрытия, а также task-участник видят только с 15n.
     participantsRepo.rowsOfProject.mockResolvedValueOnce([
       {
         userId: ACTOR,
@@ -114,8 +114,26 @@ describe('ProjectsQueryService.history — граница видимости п�
         observerKind: null,
         createdAt: new Date('2026-11-09T10:00:00.000Z'),
       },
+      {
+        userId: ACTOR,
+        source: 'task',
+        observerKind: null,
+        createdAt: new Date('2026-11-07T10:00:00.000Z'),
+      },
     ]);
     await service.history(user(ACTOR), ID, null, 10);
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, 15n);
+
+    // Если reveal.audience не пустой, но актора в нём нет — fallback по rowsOfProject не снимает границу.
+    historyRepo.findLastVisibilityChange.mockResolvedValueOnce({
+      seq: 15n,
+      createdAt: revealAt,
+      audience: ['other-user'],
+      previousVisibilitySeq: null,
+    });
+    participantsRepo.rowsOfProject.mockClear();
+    await service.history(user(ACTOR), ID, null, 10);
+    expect(participantsRepo.rowsOfProject).not.toHaveBeenCalled();
     expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, 15n);
   });
 

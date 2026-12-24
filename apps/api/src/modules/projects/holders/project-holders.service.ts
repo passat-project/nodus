@@ -12,7 +12,11 @@ import {
 } from '../../workflows/ports/workflow-engine.port.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectSchemeMilestoneService } from '../scheme/project-scheme-milestone.service.js';
-import { resolveReadyManualMilestoneIds } from '../workflow/project-workflow-adapter.helpers.js';
+import {
+  getCachedReadyManualMilestoneIds,
+  resolveReadyManualMilestoneIds,
+  runWithReadyMilestonesCache,
+} from '../workflow/project-workflow-adapter.helpers.js';
 import { ProjectHoldersRepository } from './project-holders.repository.js';
 
 /** Пачка проектов при первичном прогреве пустой проекции `project_action_holders`. */
@@ -73,40 +77,45 @@ export class ProjectHoldersService implements OnApplicationBootstrap {
     projectId: string,
     options: { emit?: boolean } = {},
   ): Promise<{ awaiting: string[]; added: string[]; removed: string[] }> {
-    const project = await this.projects.lockForUpdate(tx, projectId);
-    if (!project) {
-      const diff = await this.holders.replaceHolders(tx, projectId, [], '');
-      return { awaiting: [], added: diff.added, removed: diff.removed };
-    }
-    const inactive = project.archivedAt !== null || isFinalState(project.systemState);
-    const awaiting = inactive ? [] : await this.engine.awaiting(tx, projectId, 'project');
-    let milestoneKey = '';
-    if (!inactive && awaiting.length > 0) {
-      if (this.milestones) {
-        const fullProject = await this.projects.findById(projectId, tx);
-        const readyIds = fullProject
-          ? await resolveReadyManualMilestoneIds(tx, fullProject, this.milestones)
-          : new Set<string>();
-        milestoneKey = `${project.stageId}:${[...readyIds].sort().join(',')}`;
-      } else {
-        milestoneKey = project.stageId;
+    return runWithReadyMilestonesCache(async () => {
+      const project = await this.projects.lockForUpdate(tx, projectId);
+      if (!project) {
+        const diff = await this.holders.replaceHolders(tx, projectId, [], '');
+        return { awaiting: [], added: diff.added, removed: diff.removed };
       }
-    }
-    const diff = await this.holders.replaceHolders(tx, projectId, awaiting, milestoneKey);
-    const reset = diff.reset ?? [];
-    if (
-      options.emit !== false &&
-      this.eventBus &&
-      (diff.added.length > 0 || diff.removed.length > 0 || reset.length > 0)
-    ) {
-      const audience = [...new Set([...diff.added, ...diff.removed, ...reset])];
-      await this.eventBus.emit(
-        tx,
-        PROJECT_EVENTS.HOLDERS_CHANGED,
-        { projectId, audience },
-        { aggregateType: 'project', aggregateId: projectId },
-      );
-    }
-    return { awaiting, added: diff.added, removed: diff.removed };
+      const inactive = project.archivedAt !== null || isFinalState(project.systemState);
+      const awaiting = inactive ? [] : await this.engine.awaiting(tx, projectId, 'project');
+      let milestoneKey = '';
+      if (!inactive && awaiting.length > 0) {
+        if (this.milestones) {
+          let readyIds = getCachedReadyManualMilestoneIds(projectId);
+          if (!readyIds) {
+            const fullProject = await this.projects.findById(projectId, tx);
+            readyIds = fullProject
+              ? await resolveReadyManualMilestoneIds(tx, fullProject, this.milestones)
+              : new Set<string>();
+          }
+          milestoneKey = `${project.stageId}:${[...readyIds].sort().join(',')}`;
+        } else {
+          milestoneKey = project.stageId;
+        }
+      }
+      const diff = await this.holders.replaceHolders(tx, projectId, awaiting, milestoneKey);
+      const reset = diff.reset ?? [];
+      if (
+        options.emit !== false &&
+        this.eventBus &&
+        (diff.added.length > 0 || diff.removed.length > 0 || reset.length > 0)
+      ) {
+        const audience = [...new Set([...diff.added, ...diff.removed, ...reset])];
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.HOLDERS_CHANGED,
+          { projectId, audience },
+          { aggregateType: 'project', aggregateId: projectId },
+        );
+      }
+      return { awaiting, added: diff.added, removed: diff.removed };
+    });
   }
 }

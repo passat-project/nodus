@@ -53,7 +53,8 @@ export class ProjectHoldersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Идемпотентная замена набора держателей проекта в транзакции;
-   *  при смене `milestoneKey` сбрасывает `createdAt`, чтобы новая веха не наследила просрочку прошлой. */
+   *  при смене непустого `milestoneKey` сбрасывает `createdAt`, чтобы новая веха не наследила просрочку прошлой;
+   *  при первичном заполнении после миграции (`'' → key`) сохраняет накопленный `createdAt`. */
   async replaceHolders(
     tx: TransactionClient,
     projectId: string,
@@ -69,12 +70,23 @@ export class ProjectHoldersRepository {
     const currentByUser = new Map(existing.map((row) => [row.userId, row.milestoneKey ?? '']));
     const removed = [...currentByUser.keys()].filter((userId) => !desiredSet.has(userId));
     const added = desired.filter((userId) => !currentByUser.has(userId));
-    const reset = desired.filter(
-      (userId) => currentByUser.has(userId) && currentByUser.get(userId) !== milestoneKey,
+    const backfill = desired.filter(
+      (userId) =>
+        currentByUser.has(userId) && currentByUser.get(userId) === '' && milestoneKey !== '',
     );
+    const reset = desired.filter((userId) => {
+      const prev = currentByUser.get(userId);
+      return prev !== undefined && prev !== '' && prev !== milestoneKey;
+    });
     if (removed.length > 0) {
       await tx.projectActionHolder.deleteMany({
         where: { projectId, userId: { in: removed } },
+      });
+    }
+    if (backfill.length > 0) {
+      await tx.projectActionHolder.updateMany({
+        where: { projectId, userId: { in: backfill } },
+        data: { milestoneKey },
       });
     }
     if (reset.length > 0) {

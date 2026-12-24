@@ -293,14 +293,20 @@ export class ProjectsQueryService {
     ) {
       return null;
     }
-    const rows = await this.participantsRepo.rowsOfProject(id);
-    const hadAccessBeforeReveal = rows.some(
-      (participant) =>
-        participant.userId === user.id &&
-        !(participant.source === 'observer' && participant.observerKind === 'joined') &&
-        participant.createdAt.getTime() <= reveal.createdAt.getTime(),
-    );
-    return hadAccessBeforeReveal ? null : reveal.seq;
+    // Для legacy-событий без заполненной аудитории проверяем состав до момента раскрытия
+    // (исключая самовступление observer/joined и task-участие, которого в закрытой эпохе не бывает).
+    if (reveal.audience.length === 0) {
+      const rows = await this.participantsRepo.rowsOfProject(id);
+      const hadAccessBeforeReveal = rows.some(
+        (participant) =>
+          participant.userId === user.id &&
+          participant.source !== 'task' &&
+          !(participant.source === 'observer' && participant.observerKind === 'joined') &&
+          participant.createdAt.getTime() < reveal.createdAt.getTime(),
+      );
+      if (hadAccessBeforeReveal) return null;
+    }
+    return reveal.seq;
   }
 
   /** Видимость карточки: секретный — участие или view_secret (404 без оракула). */

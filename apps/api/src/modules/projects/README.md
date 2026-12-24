@@ -255,7 +255,10 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   (advisory-лок структуры на привязку задачи — не гоняется с удалением узла),
   `projectTypeOf(projectId)` (тип проекта и имя — «где создаётся», #665) и
   `nodeKindOf(projectId, nodeId)` (вид папки задачи, #665).
-  Выключенный флаг — нейтрален.
+  При выключенном флаге `projects` write-гарды (`assertTaskProjectVisible`,
+  `assertProjectAttachable`, `assertNodeAllowed`) работают fail-closed, а охранные
+  проверки (`visibilityOf`, `lock*`, `assertMembersAllowed`,
+  `assertTaskMembersAllowed`, `canActorManageTaskParticipants`) читают БД независимо от флага.
 - `PROJECT_CHAT_READER` (потребитель: chat): `roster`/`canView`/`canPost`/
   `projectTitleForChat`, а также расширение #456/#1510 (`userProjectStates` c `membersCount`, `nodeInfo`, `nodeRefs`,
   `projectStatus`, `lockNodeStructureForChat`) для вкладки «Проекты», общей
@@ -274,9 +277,10 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 - `PROJECT_FORMULA_VALUES` (потребитель: custom-fields #632): проекты и папки
   как источники формул — `project(projectId)`, `node(nodeId)` (значения +
   системные поля: name/status/startDate/endDate/manager и name/kind/createdAt;
-  место — тип проекта / вид папки), `projectNodes(projectId)` (срез папок,
-  вид — одним запросом видов). Видимость не фильтруется: источники не выходят
-  за проект хоста (Р7), а хост уже проверен доступом.
+  место — тип проекта / вид папки; флаг `confidential: project.visibility === 'secret'`
+  fail-closed), `projectNodes(projectId)` (срез папок, вид — одним запросом видов)
+  и `conditionRecords` (батчевая выборка с fail-closed фильтрацией закрытых проектов
+  через `excludeSecretExceptProjectId`).
 - Цель шагов кнопок (#634): `WorkflowStepTarget` — `ProjectStepTarget`
   (`stepRecordKind = 'project'`) и `NodeStepTarget` (`'node'`) в
   `ports/project-step-target.provider.ts`. Атрибуты пишет

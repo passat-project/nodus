@@ -1,6 +1,10 @@
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type {
+  TransactionClient,
+  TransactionRunner,
+} from '../../../core/database/transaction-runner.js';
 import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import type { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
+import { PROJECT_FORMULA_HOST_BATCH } from './project-formula-registry.helpers.js';
 
 /** Номера атрибутов и максимальная глубина источника из ключей `cf.<uuid>` события хоста. */
 export async function numbersOfFormulaFields(
@@ -87,6 +91,24 @@ export async function recalcNodeSystemDependents(
     await formulas.recalcNodes(tx, actorId, projectId, nodes, depth);
   }
   return sameProjectOnly ? [] : projects;
+}
+
+/** Пересчитывает внешние зависимые проекты пачками по `PROJECT_FORMULA_HOST_BATCH` с заданной глубиной. */
+export async function recalcExternalProjectsBatched(
+  txRunner: TransactionRunner,
+  formulas: ProjectFormulaRecalcService,
+  actorId: string | null,
+  externalProjects: readonly string[],
+  nextDepth: number,
+): Promise<void> {
+  for (let i = 0; i < externalProjects.length; i += PROJECT_FORMULA_HOST_BATCH) {
+    const batch = externalProjects.slice(i, i + PROJECT_FORMULA_HOST_BATCH);
+    await txRunner.run(async (tx) => {
+      for (const hostProjectId of batch) {
+        await formulas.recalcProjectCells(tx, actorId, hostProjectId, [], nextDepth);
+      }
+    });
+  }
 }
 
 /** Очищает ячейки удалённой папки и пересчитывает структуру, зависимые папки и проект. */

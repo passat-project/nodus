@@ -27,8 +27,12 @@ import {
 export async function loadSchemeStageOrders(
   scheme: ProjectSchemeDocument,
   catalog?: {
-    stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
+    stagesByIds: (
+      ids: readonly string[],
+      tx?: TransactionClient,
+    ) => Promise<{ id: string; sortOrder: number }[]>;
   },
+  tx?: TransactionClient,
 ): Promise<Map<string, number>> {
   const map = new Map<string, number>();
   if (!catalog) return map;
@@ -40,7 +44,7 @@ export async function loadSchemeStageOrders(
     ),
   ];
   if (ids.length === 0) return map;
-  const stages = await catalog.stagesByIds(ids);
+  const stages = await catalog.stagesByIds(ids, tx);
   for (const s of stages) map.set(s.id, s.sortOrder);
   return map;
 }
@@ -67,7 +71,10 @@ export async function loadLockedTriggerContext(
     nodes: ProjectNodesRepository;
     taskOrigins: TaskOriginReader;
     catalog?: {
-      stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
+      stagesByIds: (
+        ids: readonly string[],
+        tx?: TransactionClient,
+      ) => Promise<{ id: string; sortOrder: number }[]>;
     };
     customFields?: CustomFieldRegistry;
     featureFlags?: { isEnabled: (flag: string) => Promise<boolean> };
@@ -86,7 +93,7 @@ export async function loadLockedTriggerContext(
     deps.taskOrigins.projectSchemeTasks?.(project.id, tx) ?? Promise.resolve([]),
     deps.customFields ? deps.customFields.definitions({}, tx) : Promise.resolve([]),
   ]);
-  const stageOrderMap = await loadSchemeStageOrders(scheme, deps.catalog);
+  const stageOrderMap = await loadSchemeStageOrders(scheme, deps.catalog, tx);
   return {
     project,
     scheme,

@@ -29,13 +29,14 @@ describe('ProjectHoldersRepository (#1416)', () => {
     });
   });
 
-  it('replaceHolders сбрасывает createdAt при смене milestoneKey у прежнего держателя', async () => {
+  it('replaceHolders сбрасывает createdAt при смене непустого milestoneKey и сохраняет createdAt при первичном бэкфилле', async () => {
     const repo = new ProjectHoldersRepository({} as never);
     const tx = {
       projectActionHolder: {
         findMany: vi.fn().mockResolvedValue([
           { userId: 'u1', milestoneKey: 'stage-1:m1' },
           { userId: 'u2', milestoneKey: 'stage-2:m2' },
+          { userId: 'u3', milestoneKey: '' },
         ]),
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -43,9 +44,14 @@ describe('ProjectHoldersRepository (#1416)', () => {
       },
     };
 
-    // Для u1 ключ вехи сменился, для u2 остался прежним — updateMany вызывается только для u1.
-    const diff = await repo.replaceHolders(tx as never, 'p1', ['u1', 'u2'], 'stage-2:m2');
+    // Для u3 первичный бэкфилл '' -> 'stage-2:m2' без сброса createdAt,
+    // для u1 смена ключа сбрасывает createdAt, для u2 ничего не меняется.
+    const diff = await repo.replaceHolders(tx as never, 'p1', ['u1', 'u2', 'u3'], 'stage-2:m2');
     expect(diff).toEqual({ added: [], removed: [], reset: ['u1'] });
+    expect(tx.projectActionHolder.updateMany).toHaveBeenCalledWith({
+      where: { projectId: 'p1', userId: { in: ['u3'] } },
+      data: { milestoneKey: 'stage-2:m2' },
+    });
     expect(tx.projectActionHolder.updateMany).toHaveBeenCalledWith({
       where: { projectId: 'p1', userId: { in: ['u1'] } },
       data: { milestoneKey: 'stage-2:m2', createdAt: expect.any(Date) },
