@@ -50,6 +50,8 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
     TASK_EVENTS.DELETED,
     TASK_EVENTS.UPDATED,
     TASK_EVENTS.TYPE_CHANGED,
+    TASK_EVENTS.RESULT_UPDATED,
+    TASK_EVENTS.RESULT_DELETED,
     PROJECT_EVENTS.UPDATED,
     WORKFLOW_EVENTS.TYPE_UPDATED,
   ] as const;
@@ -98,6 +100,11 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
       return;
     }
 
+    if (event.type === TASK_EVENTS.RESULT_UPDATED || event.type === TASK_EVENTS.RESULT_DELETED) {
+      await this.onResultFilesDetached(event.payload?.detachedFileIds, event.actorId ?? null);
+      return;
+    }
+
     if (event.type === TASK_EVENTS.TYPE_CHANGED) {
       await this.onPrivacyMaybeChanged(taskId, event.actorId ?? null);
       return;
@@ -132,6 +139,23 @@ export class TaskConfidentialFilesHandler implements DomainEventHandler<Record<s
     const fileIds = await this.attachments.findFileIdsByTask(taskId);
     if (fileIds.length === 0 || typeof this.fileStorage.trash !== 'function') return;
     await this.fileStorage.trash(fileIds, {
+      deletedBy: actorId,
+      reason: 'attachment_detached',
+    });
+  }
+
+  /** Гарантированная at-least-once отправка откреплённых файлов итога в 30-дневную корзину (#1848). */
+  private async onResultFilesDetached(rawFileIds: unknown, actorId: string | null): Promise<void> {
+    if (!Array.isArray(rawFileIds) || typeof this.fileStorage.trash !== 'function') return;
+    const candidates = rawFileIds.filter(
+      (id): id is string => typeof id === 'string' && id.length > 0,
+    );
+    if (candidates.length === 0) return;
+    // Перепроверяем, что файлы действительно больше не имеют активной привязки (на случай повтора/гонки).
+    const stillLive = await this.attachments.findLiveFileIds(candidates);
+    const toTrash = candidates.filter((id) => !stillLive.has(id));
+    if (toTrash.length === 0) return;
+    await this.fileStorage.trash(toTrash, {
       deletedBy: actorId,
       reason: 'attachment_detached',
     });

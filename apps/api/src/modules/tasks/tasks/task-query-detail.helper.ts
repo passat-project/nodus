@@ -3,6 +3,7 @@ import {
   customFieldIdOfKey,
   effectiveTaskCreationForm,
   extractActorTokens,
+  isFinalState,
   isLockableKey,
   isPdfDerivativeCandidate,
   normalizeTypeConfig,
@@ -40,6 +41,7 @@ import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import type { TaskProjectRights } from '../access/task-project-rights.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
+import { hydrateTaskResultFiles, toTaskResultDto } from '../activity/result-files.helper.js';
 import type { RelationsRepository } from '../activity/relations.repository.js';
 import type { ResultsRepository } from '../activity/results.repository.js';
 import type { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
@@ -110,10 +112,11 @@ export async function assembleTaskDetail(
   subtasksLimit: number,
   deps: TaskDetailAssembleDeps,
 ): Promise<TaskDetail> {
-  const [full, children, result, attachmentRows] = await Promise.all([
+  const [full, children, result, resultsCount, attachmentRows] = await Promise.all([
     deps.reads.findDetail(row.id),
     deps.reads.listSubtasks(row.id, visibleTasksWhere(viewer, 'all'), subtasksLimit, user.id),
     deps.results.findCurrent(row.id),
+    deps.results.countByTask ? deps.results.countByTask(row.id) : Promise.resolve(0),
     deps.attachments ? deps.attachments.findByTask(row.id) : Promise.resolve([]),
   ]);
   const observerIds = row.participants.filter((p) => p.role === 'observer').map((p) => p.userId);
@@ -220,6 +223,7 @@ export async function assembleTaskDetail(
       });
     }
   }
+  const resultFilesById = result ? await hydrateTaskResultFiles(row.id, [result], deps) : new Map();
   return {
     ...withFormulasParent!,
     parentId: parentVisible ? withFormulasParent!.parentId : null,
@@ -231,23 +235,21 @@ export async function assembleTaskDetail(
     subtasks: withFormulasChildren,
     chain: [
       ...origin,
-      selfChainNode({
-        ...row,
-        stageName: catalog.stages.get(row.stageId)?.name ?? row.stageId,
-      }),
+      selfChainNode({ ...row, stageName: catalog.stages.get(row.stageId)?.name ?? row.stageId }),
     ],
     plannedMinutes: full.plannedMinutes,
     acceptRequired: full.acceptRequired,
     result: result
-      ? {
-          id: result.id,
-          text: result.text,
-          messageIds: result.messageIds as string[],
-          attachmentIds: result.attachmentIds as string[],
-          author: deps.mapper.ref(refs, result.authorId),
-          createdAt: result.createdAt.toISOString(),
-        }
+      ? toTaskResultDto(
+          result,
+          deps.mapper.ref(refs, result.authorId),
+          resultFilesById,
+          access,
+          user.id,
+          { isClosed: isFinalState(row.systemState) },
+        )
       : null,
+    resultsCount: resultsCount || (result ? 1 : 0),
     completedAt: full.completedAt?.toISOString() ?? null,
     customFieldRefs: withFormulasParent?.customFieldRefs ?? [],
     layout,

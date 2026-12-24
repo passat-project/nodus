@@ -40,6 +40,8 @@ import {
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
+import { countTotalResultFiles } from '../activity/result-files.helper.js';
+import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import { lockProjectThenTask, runTaskTx } from '../tasks/task-lock.helper.js';
@@ -93,6 +95,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() private readonly attachments?: TaskAttachmentsRepository,
   ) {}
 
   lock = (tx: TransactionClient, taskId: string): Promise<void> =>
@@ -142,7 +145,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       tx,
     );
     const facts = await this.facts.gateFacts(taskId, tx);
-    const { resultMessageIds, resultAttachmentIds, ...gateFacts } = facts;
+    const { resultMessageIds, resultAttachmentIds, resultFileIds = [], ...gateFacts } = facts;
     // Атрибуты, привязанные к типу задачи (#431, Р7; #646): гейт
     // «Заполнены поля» знает только доступные в карточке ключи. Неизвестный
     // или снятый с типа ключ не блокирует переход — иначе гейт на невидимом
@@ -212,15 +215,14 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       facts: {
         ...gateFacts,
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        resultFileCount:
-          resultMessageIds.length > 0 || resultAttachmentIds.length > 0
-            ? await this.messages.countResultAttachments(
-                taskId,
-                resultMessageIds,
-                resultAttachmentIds,
-                tx,
-              )
-            : 0,
+        resultFileCount: await countTotalResultFiles(
+          taskId,
+          resultMessageIds,
+          resultAttachmentIds,
+          resultFileIds,
+          { messages: this.messages, attachments: this.attachments },
+          tx,
+        ),
       },
     };
   }
@@ -240,6 +242,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
         projects: this.projects,
         press: this.press,
         messages: this.messages,
+        attachments: this.attachments,
       },
       tx,
       taskIds,

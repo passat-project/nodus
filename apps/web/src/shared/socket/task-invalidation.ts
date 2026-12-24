@@ -156,6 +156,7 @@ export function pushTaskKeys(
       batcher.push(tasksKeys.detail(taskId), 'feed');
       batcher.push(tasksKeys.history(taskId), 'feed');
       if (type === TASK_EVENTS.ATTACHMENT_REMOVED) {
+        batcher.push(tasksKeys.results(taskId), 'feed');
         const conversationId = findTaskConversationId(queryClient, taskId);
         if (conversationId) {
           batcher.push(chatKeys.messages(conversationId), 'feed', { force: true });
@@ -170,6 +171,7 @@ export function pushTaskKeys(
   if (type === TASK_EVENTS.ATTACHMENT_UPDATED) {
     if (taskId) {
       batcher.push(tasksKeys.detail(taskId), 'feed');
+      batcher.push(tasksKeys.results(taskId), 'feed');
       const conversationId = findTaskConversationId(queryClient, taskId);
       if (conversationId) {
         batcher.push(chatKeys.messages(conversationId), 'feed', { force: true });
@@ -220,6 +222,20 @@ export function pushTaskKeys(
     if (type.startsWith('task.time') || type.startsWith('task.timer')) {
       batcher.push(tasksKeys.timeEntries(taskId), 'feed');
       batcher.push(tasksKeys.timeHistory(taskId), 'feed');
+    }
+    if (
+      type === TASK_EVENTS.RESULT_SET ||
+      type === TASK_EVENTS.RESULT_UPDATED ||
+      type === TASK_EVENTS.RESULT_DELETED
+    ) {
+      batcher.push(tasksKeys.results(taskId), 'feed');
+      // При правке/удалении итога его файлы могли быть откреплены — перегидрируем системную карточку в чате (#1848).
+      if (type === TASK_EVENTS.RESULT_UPDATED || type === TASK_EVENTS.RESULT_DELETED) {
+        const conversationId = findTaskConversationId(queryClient, taskId);
+        if (conversationId) {
+          batcher.push(chatKeys.messages(conversationId), 'feed', { force: true });
+        }
+      }
     }
     // Действия и вкладка «История» зависят от всех доменных изменений задачи (#1452).
     if (!PERSONAL_TIMER_EVENTS.has(type)) {

@@ -105,10 +105,12 @@ export const systemBlockSchema = z.object({
       'closed_unregistered',
     ])
     .optional(),
-  /** ID закреплённого сообщения (`chat_message_pinned`) — клик прыгает к нему. */
+  /** ID целевого сообщения (`chat_message_pinned` или источник `task_result_set`) — клик прыгает к нему. */
   targetMessageId: z.uuid().optional(),
+  /** ID записи результата задачи (`task_result_set`, #1848). */
+  resultId: z.uuid().optional(),
   /** Краткий фрагмент текста (закреплённое сообщение или результат задачи). */
-  excerpt: z.string().max(160).nullable().optional(),
+  excerpt: z.string().max(240).nullable().optional(),
   /** Название нажатой кнопки перехода или сбора отметок. */
   transitionName: z.string().max(60).nullable().optional(),
   /** Название действия без смены статуса (`action_pressed`). */

@@ -6,8 +6,6 @@ import type {
   TaskBulkResult,
   TaskDetail,
   TaskListItem,
-  TaskResult,
-  TaskResultCreateBody,
   TaskUpdateBody,
 } from '@nodus/contracts';
 import { errorMessages, ui } from '@nodus/contracts';
@@ -147,26 +145,12 @@ export function useShiftSubtaskDeadlines() {
   });
 }
 
-/** Новая ревизия результата (append-only; текущий — последняя). */
-export function useSaveTaskResult(taskId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: TaskResultCreateBody) =>
-      api<TaskResult>(`/tasks/${taskId}/results`, { method: 'POST', body }),
-    onSuccess: (result) => {
-      queryClient.setQueryData<TaskDetail>(tasksKeys.detail(taskId), (old) =>
-        old ? { ...old, result } : old,
-      );
-      toast.success(ui.tasks.resultSaved);
-    },
-    onError: () => toast.error(ui.common.saveError),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
-      void queryClient.invalidateQueries({ queryKey: tasksKeys.transitions(taskId) });
-      void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
-    },
-  });
-}
+export {
+  useDeleteTaskResult,
+  useSaveTaskResult,
+  useTaskResultsPages,
+  useUpdateTaskResult,
+} from './task-results-api.js';
 
 /** Массовая операция журнала (до 100 задач): ответ — по каждой задаче,
  *  частичный успех — норма (права и гейты индивидуальны). */

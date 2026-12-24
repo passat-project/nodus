@@ -7,10 +7,12 @@ import { userRefSchema } from '../directory/user-ref.schema.js';
  * (создание задачи vs уже открытая карточка) и DTO вложения в `TaskDetail`.
  */
 
-/** Пределы вложений одной задачи (вердикты В5, В8 от 15.12.2026). */
+/** Пределы вложений одной задачи (вердикты В5, В8 от 15.12.2026; #1848 — файлы итога). */
 export const TASK_ATTACHMENT_LIMITS = {
-  /** Максимум файлов на одну задачу. */
+  /** Максимум файлов на одну задачу (блок «Файлы» под описанием). */
   maxFiles: 20,
+  /** Максимум прямых файлов на один итог задачи (#1848). */
+  maxResultFiles: 20,
   /** Максимум размера одного файла (200 МиБ). */
   maxFileBytes: 200 * 1024 * 1024,
   /** Порог прямого рендера миниатюры <img> в плитке карточки (10 МиБ). */
@@ -21,8 +23,8 @@ export const TASK_ATTACHMENT_LIMITS = {
 export const taskAttachmentPreviewKindSchema = z.enum(['office', 'pdf', 'image', 'video', 'file']);
 export type TaskAttachmentPreviewKind = z.infer<typeof taskAttachmentPreviewKindSchema>;
 
-/** Контекст загрузки вложения: при создании задачи чат молчит, в карточке пишет тихую строку. */
-export const taskAttachmentUploadSourceSchema = z.enum(['create', 'card']);
+/** Контекст загрузки вложения: при создании задачи и в итоге чат молчит (`task_files_changed` не пишется), в карточке пишет тихую строку. */
+export const taskAttachmentUploadSourceSchema = z.enum(['create', 'card', 'result']);
 export type TaskAttachmentUploadSource = z.infer<typeof taskAttachmentUploadSourceSchema>;
 
 /** Вложение карточки задачи в `TaskDetail.attachments` и в ответе `POST /tasks/:id/attachments`. */

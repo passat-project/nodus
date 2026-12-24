@@ -25,6 +25,7 @@ import { processTypeRefSchema } from '../workflows/process-type.schemas.js';
 import { taskCardLayoutSchema } from '../workflows/process-type-config.js';
 import { workflowTransitionSchema } from '../workflows/workflow.schemas.js';
 import { taskAttachmentSchema } from './task-attachment.schemas.js';
+import { taskResultSchema } from './task-result.schemas.js';
 import {
   stageColorSchema,
   taskSystemStateSchema,
@@ -187,27 +188,18 @@ export const taskAccessSchema = z.object({
 });
 export type TaskAccess = z.infer<typeof taskAccessSchema>;
 
-/** Ревизия результата задачи (append-only; текущий результат — последняя). */
-export const taskResultSchema = z.object({
-  id: z.uuid(),
-  text: z.string(),
-  /** Закреплённые сообщения чата задачи как часть результата. */
-  messageIds: z.array(z.uuid()),
-  /** Выбранные вложения этих сообщений (файлы/изображения/видео). Пусто —
-   *  весь результат из сообщений (старые ревизии до выбора по файлам). */
-  attachmentIds: z.array(z.uuid()),
-  author: userRefSchema,
-  createdAt: z.iso.datetime(),
-});
-export type TaskResult = z.infer<typeof taskResultSchema>;
-
-export const taskResultCreateBodySchema = z.object({
-  text: z.string().trim().max(5000),
-  messageIds: z.array(z.uuid()).max(50).optional(),
-  /** Вложения выбранных сообщений; пусто — все вложения этих сообщений. */
-  attachmentIds: z.array(z.uuid()).max(100).optional(),
-});
-export type TaskResultCreateBody = z.infer<typeof taskResultCreateBodySchema>;
+export {
+  taskResultCreateBodySchema,
+  taskResultDeleteResponseSchema,
+  taskResultFileSchema,
+  taskResultSchema,
+  taskResultUpdateBodySchema,
+  type TaskResult,
+  type TaskResultCreateBody,
+  type TaskResultDeleteResponse,
+  type TaskResultFile,
+  type TaskResultUpdateBody,
+} from './task-result.schemas.js';
 
 export const taskDetailSchema = taskListItemSchema.extend({
   description: z.string(),
@@ -222,6 +214,8 @@ export const taskDetailSchema = taskListItemSchema.extend({
    *  поле в выдаче живёт до контракта #383 (колонка в БД остаётся). */
   acceptRequired: z.boolean(),
   result: taskResultSchema.nullable(),
+  /** Общее количество живых итогов задачи (#1848 — кнопка «Показать ещё N результатов» без лишнего запроса). */
+  resultsCount: z.number().int().min(0).default(0),
   completedAt: z.iso.datetime().nullable(),
   access: taskAccessSchema,
   /** Ссылки для показа значений кастомных полей (Р6): имя/аватар/архив. */

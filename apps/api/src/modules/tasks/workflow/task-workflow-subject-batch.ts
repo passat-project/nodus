@@ -13,6 +13,7 @@ import type {
   WorkflowPress,
 } from '../../workflows/press/workflow-press.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
+import type { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import type { TaskDeciders } from '../access/task-deciders.service.js';
 import type { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import type { TasksRepository } from '../tasks/tasks.repository.js';
@@ -26,6 +27,7 @@ export interface TaskSubjectBatchDeps {
   projects: ProjectReader;
   press: WorkflowPress;
   messages: ChatMessageAccess;
+  attachments?: TaskAttachmentsRepository;
 }
 
 /**
@@ -75,6 +77,39 @@ export async function buildTaskSubjectsBatch(
   const bypassConditions = actor.permissions.includes(Permission.TASK_MANAGE_ANY);
   const canOverrideGates = actor.permissions.includes(Permission.TASK_OVERRIDE_GATE);
 
+  // Один батч-запрос живых прямых файлов результатов на всю страницу задач (0 N+1, #1848).
+  const directTasksWithFiles: string[] = [];
+  const allResultFileIds = new Set<string>();
+  for (const [tId, f] of factsByTask) {
+    if (f.resultFileIds && f.resultFileIds.length > 0) {
+      directTasksWithFiles.push(tId);
+      for (const fid of f.resultFileIds) allResultFileIds.add(fid);
+    }
+  }
+  const liveDirectByTask = new Map<string, Set<string>>();
+  if (directTasksWithFiles.length > 0 && deps.attachments) {
+    if (typeof deps.attachments.findLiveByTasksAndFileIds === 'function') {
+      const liveRows = await deps.attachments.findLiveByTasksAndFileIds(
+        directTasksWithFiles,
+        [...allResultFileIds],
+        tx,
+      );
+      for (const row of liveRows) {
+        const set = liveDirectByTask.get(row.taskId) ?? new Set<string>();
+        set.add(row.fileId);
+        liveDirectByTask.set(row.taskId, set);
+      }
+    } else {
+      await Promise.all(
+        directTasksWithFiles.map(async (tId) => {
+          const ids = factsByTask.get(tId)?.resultFileIds ?? [];
+          const rows = await deps.attachments!.findLiveByTaskAndFileIds(tId, ids, tx);
+          liveDirectByTask.set(tId, new Set(rows.map((r) => r.fileId)));
+        }),
+      );
+    }
+  }
+
   for (const task of taskRows) {
     const roles = actorRoles(task, actor.id);
     const projectRoleList = task.projectId ? (rolesByProject[task.projectId] ?? []) : [];
@@ -86,10 +121,10 @@ export async function buildTaskSubjectsBatch(
 
     const facts = factsByTask.get(task.id);
     if (!facts) continue;
-    const { resultMessageIds, resultAttachmentIds, ...gateFacts } = facts;
+    const { resultMessageIds, resultAttachmentIds, resultFileIds = [], ...gateFacts } = facts;
 
     // Считаем вложения итога только если у задачи вообще есть ревизия с сообщениями/файлами.
-    const resultFileCount =
+    const chatResultFileCount =
       resultMessageIds.length > 0 || resultAttachmentIds.length > 0
         ? await deps.messages.countResultAttachments(
             task.id,
@@ -98,6 +133,14 @@ export async function buildTaskSubjectsBatch(
             tx,
           )
         : 0;
+    const liveDirectSet = liveDirectByTask.get(task.id);
+    const directResultFileCount =
+      resultFileIds.length > 0
+        ? deps.attachments
+          ? resultFileIds.filter((fid) => liveDirectSet?.has(fid)).length
+          : resultFileIds.length
+        : 0;
+    const resultFileCount = chatResultFileCount + directResultFileCount;
 
     const deciderContext = await deps.deciders.contextFor(
       tx,

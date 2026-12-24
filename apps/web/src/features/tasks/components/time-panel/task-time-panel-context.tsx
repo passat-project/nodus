@@ -13,19 +13,30 @@ export interface TaskTimePanelState {
 const TaskTimePanelContext = createContext<TaskTimePanelState | null>(null);
 
 /** Провайдер состояния парящей карточки «Учёт времени» для левой панели задачи (#1374). */
-export function TaskTimePanelProvider({ children }: { children: ReactNode }) {
+export function TaskTimePanelProvider({
+  children,
+  onWillOpen,
+}: {
+  children: ReactNode;
+  /** Колбэк взаимного закрытия соседних парящих панелей (например, «Все результаты», #1848). */
+  onWillOpen?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [sourceRect, setSourceRect] = useState<SourceRect | null>(null);
 
-  const openFrom = useCallback((trigger: HTMLElement | null) => {
-    if (trigger) {
-      const rect = trigger.getBoundingClientRect();
-      setSourceRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
-    } else {
-      setSourceRect(null);
-    }
-    setOpen(true);
-  }, []);
+  const openFrom = useCallback(
+    (trigger: HTMLElement | null) => {
+      onWillOpen?.();
+      if (trigger) {
+        const rect = trigger.getBoundingClientRect();
+        setSourceRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height });
+      } else {
+        setSourceRect(null);
+      }
+      setOpen(true);
+    },
+    [onWillOpen],
+  );
 
   const close = useCallback(() => {
     setOpen(false);

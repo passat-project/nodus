@@ -3,26 +3,20 @@ import type {
   LockableValues,
   RunningTimer,
   TaskListItem,
-  TaskResult,
   TimeEntry,
 } from '@nodus/contracts';
 import {
   changedLockKeys,
   ErrorCode,
   taskBulkBodySchema,
-  taskResultCreateBodySchema,
   timeEntryCreateBodySchema,
   timeEntryUpdateBodySchema,
 } from '@nodus/contracts';
+import { taskResultMockHandlers } from './tasks-results-handlers.js';
 
 import { http, HttpResponse } from 'msw';
 
-import {
-  demoSubtasks,
-  demoTasks,
-  detailsExtra,
-  taskDetailOf,
-} from '../../../../shared/mocks/data/tasks.js';
+import { demoSubtasks, demoTasks, taskDetailOf } from '../../../../shared/mocks/data/tasks.js';
 import { findDemoNodeRow } from '../../../../shared/mocks/data/project-nodes.js';
 import { demoStages } from '../../../../shared/mocks/data/task-stages.js';
 import { currentAuthUser, userRef } from '../../../../shared/mocks/data/users.js';
@@ -275,28 +269,7 @@ export const tasksWorkHandlers = [
     return HttpResponse.json(timerDto());
   }),
 
-  http.post('/api/v1/tasks/:id/results', async ({ params, request }) => {
-    const task = findTask(params.id);
-    if (!task) return notFound();
-    const parsed = taskResultCreateBodySchema.safeParse(await request.json());
-    if (!parsed.success) return invalid();
-    const result: TaskResult = {
-      id: crypto.randomUUID(),
-      text: parsed.data.text,
-      messageIds: parsed.data.messageIds ?? [],
-      attachmentIds: parsed.data.attachmentIds ?? [],
-      author: userRef(currentAuthUser.id),
-      createdAt: new Date().toISOString(),
-    };
-    const extra = (detailsExtra[task.id] ??= {
-      description: taskDetailOf(task).description,
-      observers: [],
-      checklist: [],
-      createdAt: task.updatedAt,
-    });
-    extra.result = result;
-    return HttpResponse.json(result, { status: 201 });
-  }),
+  ...taskResultMockHandlers,
 
   http.delete('/api/v1/tasks/:id', ({ params }) => {
     const index = demoTasks.findIndex((t) => t.id === params.id);

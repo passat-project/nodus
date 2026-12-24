@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
+  assertAttachmentUploadLimit,
+  assertResultAttachmentDeletable,
   assertTaskVisibleInTx,
   isProjectSecretFailClosed,
   loadSecretProjectIdsFailClosed,
@@ -114,5 +116,54 @@ describe('task-attachments-privacy.helper (#495)', () => {
     await expect(
       assertTaskVisibleInTx(undefined, makeUser('member'), secretTask, TX),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  });
+
+  it('assertAttachmentUploadLimit ограничивает число непривязанных черновиков scope=result, а assertResultAttachmentDeletable защищает используемые файлы (#1848)', async () => {
+    const twentyDrafts = Array.from({ length: 20 }, (_, i) => `f-${i}`);
+    const attachments = {
+      countByTask: vi.fn(async () => 0),
+      findLiveResultFileIdsByTask: vi.fn(async () => twentyDrafts),
+    };
+    const resultsRepo = {
+      findReferencedFileIds: vi.fn(async () => new Set<string>()),
+    };
+
+    await expect(
+      assertAttachmentUploadLimit(
+        't1',
+        true,
+        { attachments: attachments as never, resultsRepo: resultsRepo as never },
+        TX,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.TASK_ATTACHMENT_LIMIT });
+
+    // Если один файл привязан к живому итогу, черновиков 19 (< 20) — загрузка разрешена, но прямое удаление запрещено.
+    resultsRepo.findReferencedFileIds.mockResolvedValue(new Set(['f-0']));
+    await expect(
+      assertAttachmentUploadLimit(
+        't1',
+        true,
+        { attachments: attachments as never, resultsRepo: resultsRepo as never },
+        TX,
+      ),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      assertResultAttachmentDeletable(
+        't1',
+        { fileId: 'f-0', scope: 'result' },
+        resultsRepo as never,
+        TX,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+
+    await expect(
+      assertResultAttachmentDeletable(
+        't1',
+        { fileId: 'f-1', scope: 'result' },
+        resultsRepo as never,
+        TX,
+      ),
+    ).resolves.toBeUndefined();
   });
 });

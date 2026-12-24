@@ -1,100 +1,95 @@
-import { Plus } from 'lucide-react';
-import { useState } from 'react';
-import type { TaskDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
+import { ChevronRight, Plus } from 'lucide-react';
+import { ui, type TaskDetail } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
-import { formatDateTime, withoutPatronymic } from '../../../shared/lib/format.js';
-import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
-import { TaskResultView } from '../../../shared/tasks/task-result-view.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
-import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
-import { useSaveTaskResult } from '../api/task-edit-api.js';
+import { plural } from '../../../shared/lib/format.js';
+import { useDeleteTaskResult } from '../api/task-results-api.js';
+import { TaskResultCardItem } from './result-panel/task-result-card-item.js';
+import { useTaskResultPanel } from './result-panel/task-result-panel-context.js';
 
-/** Результат задачи (Битрикс24 «Результат», гейт DoD `result_present`):
- *  текст итога + сообщения обсуждения, отмеченные «Отметить как результат».
- *  Ревизии append-only: правка — новая ревизия (сообщения сохраняются).
- *  Писать могут постановщик, ответственный и соисполнители (`canCheck`). */
-export function TaskResultSection({ task }: { task: TaskDetail }) {
-  const save = useSaveTaskResult(task.id);
+/**
+ * Секция «Итог» в верхней части карточки задачи — сразу под блоком ключевых полей (#1848):
+ * - показывает только ПОСЛЕДНИЙ (актуальный) итог с датой/временем, автором, форматированным текстом,
+ *   кликабельными файлами с превью/размером и меню «…» (редактировать/удалить);
+ * - под ним — строки «Показать ещё N результатов >» (по счётчику `task.resultsCount` без лишнего запроса)
+ *   и «Добавить ещё результат +» (или «Добавить результат +», если итогов ещё нет);
+ * - оба действия открывают парящую панель поверх левой колонки, оставляя чат справа открытым.
+ */
+export function TaskResultSection({
+  task,
+  onOpenChat,
+}: {
+  task: TaskDetail;
+  onOpenChat?: () => void;
+}) {
   const { data: conversation } = useTaskConversation(task.id);
-  const [draft, setDraft] = useState<string | null>(null);
+  const resultPanel = useTaskResultPanel();
+  const remove = useDeleteTaskResult(task.id);
   const result = task.result;
   const canWrite = task.access.canCheck;
-
-  function submit() {
-    if (draft === null) return;
-    const text = draft.trim();
-    save.mutate(
-      {
-        text,
-        messageIds: result?.messageIds ?? [],
-        attachmentIds: result?.attachmentIds ?? [],
-      },
-      { onSuccess: () => setDraft(null) },
-    );
-  }
+  const totalCount = task.resultsCount ?? (result ? 1 : 0);
+  const moreCount = Math.max(0, totalCount - 1);
 
   return (
-    <section className="mt-7">
+    <section data-slot="task-result-section" className="mt-6">
       <div className="flex h-7 items-center gap-3">
         <NodeLabel label={ui.tasks.result} />
-        {canWrite && result && draft === null ? (
-          <button
-            type="button"
-            onClick={() => setDraft(result.text)}
-            className="ml-auto rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            {ui.tasks.resultEdit}
-          </button>
-        ) : null}
       </div>
-      {draft !== null ? (
-        <div className="mt-2 flex flex-col gap-2">
-          <RichTextEditor
-            autoFocus
-            value={draft}
-            maxLength={5000}
-            onChange={setDraft}
-            onSubmitShortcut={submit}
-            onCancelShortcut={() => setDraft(null)}
-            placeholder={ui.tasks.resultPlaceholder}
-            ariaLabel={ui.tasks.result}
-            minHeightClass="min-h-20"
+
+      {result ? (
+        <div className="mt-2 flex flex-col gap-1.5">
+          <TaskResultCardItem
+            result={result}
+            conversationId={conversation?.id ?? null}
+            highlighted
+            onOpenChat={onOpenChat}
+            onEdit={(item, trigger) => resultPanel?.openEdit(item, trigger)}
+            onDelete={(id) => remove.mutate(id)}
+            isDeleting={remove.isPending}
           />
-          <div className="flex items-center gap-2">
-            <Button size="sm" onClick={submit} disabled={save.isPending || draft.length > 5000}>
-              {ui.common.save}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
-              {ui.common.cancel}
-            </Button>
+
+          <div className="flex flex-col gap-0.5 pt-0.5">
+            {moreCount > 0 ? (
+              <button
+                type="button"
+                data-testid="task-result-show-all"
+                onClick={(event) => resultPanel?.openList(event.currentTarget)}
+                className="-mx-1.5 flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left text-sm font-medium text-foreground/85 transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <span>
+                  {ui.tasks.resultShowMorePrefix} {moreCount}{' '}
+                  {plural(moreCount, ui.tasks.resultCountForms)}
+                </span>
+                <ChevronRight
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+              </button>
+            ) : null}
+
+            {canWrite ? (
+              <button
+                type="button"
+                data-testid="task-result-add-more"
+                onClick={(event) => resultPanel?.openCreate(event.currentTarget)}
+                className="-mx-1.5 flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <Plus className="size-4 shrink-0" strokeWidth={1.75} />
+                <span>{ui.tasks.resultAddMore}</span>
+              </button>
+            ) : null}
           </div>
-        </div>
-      ) : result ? (
-        <div className="mt-2 rounded-lg bg-success-soft/40 px-3 py-2.5">
-          <TaskResultView result={result} conversationId={conversation?.id ?? null} />
-          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <PersonAvatar
-              name={result.author.displayName}
-              avatarUrl={result.author.avatarUrl}
-              className="size-4"
-            />
-            {withoutPatronymic(result.author.displayName)}
-            <UserDeactivatedBadge user={result.author} />
-            <span>· {formatDateTime(result.createdAt)}</span>
-          </p>
         </div>
       ) : canWrite ? (
         <button
           type="button"
-          onClick={() => setDraft('')}
-          className="-mx-1 mt-1 flex items-center gap-1.5 rounded-md px-1 py-1 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          data-testid="task-result-add"
+          onClick={(event) => resultPanel?.openCreate(event.currentTarget)}
+          className="-mx-1.5 mt-1 flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <Plus className="size-3.5 shrink-0" strokeWidth={1.75} />
-          {ui.tasks.resultAdd}
+          <Plus className="size-4 shrink-0" strokeWidth={1.75} />
+          <span>{ui.tasks.resultAdd}</span>
           <span className="hidden text-xs text-muted-foreground/80 @min-[40rem]:inline">
             — {ui.tasks.resultEmpty}
           </span>

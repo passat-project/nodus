@@ -18,8 +18,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('useMarkMessageAsResult (#1699)', () => {
-  it('очищает Markdown и экранирующие слэши для markdown-сообщений и сохраняет * для plain', async () => {
+describe('useMarkMessageAsResult (#1699, #1848)', () => {
+  it('прикрепляет сообщение как итог без дублирования текста сообщения в result.text', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client: queryClient }, children);
@@ -38,25 +38,7 @@ describe('useMarkMessageAsResult (#1699)', () => {
     expect(vi.mocked(api)).toHaveBeenLastCalledWith(`/tasks/${TASK_ID}/results`, {
       method: 'POST',
       body: {
-        text: 'Итог\n- 150 мм\nГотово',
-        messageIds: [MESSAGE_ID],
-      },
-    });
-
-    await act(async () => {
-      await result.current.mutateAsync({
-        taskId: TASK_ID,
-        message: {
-          id: MESSAGE_ID,
-          text: 'Формула 2*3*4 = 24',
-          textFormat: 'plain',
-        },
-      });
-    });
-    expect(vi.mocked(api)).toHaveBeenLastCalledWith(`/tasks/${TASK_ID}/results`, {
-      method: 'POST',
-      body: {
-        text: 'Формула 2*3*4 = 24',
+        text: '',
         messageIds: [MESSAGE_ID],
       },
     });

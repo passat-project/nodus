@@ -129,4 +129,62 @@ describe('hydrateSystemTaskFiles (#495, Р4)', () => {
       expect(block.files?.[0]).toMatchObject({ fileId: FILE_ALIVE, url: null, pdfUrl: null });
     }
   });
+
+  it('гидратирует files[] в системной карточке результата task_result_set (#1848)', async () => {
+    const rows = [{ id: 'm1', conversationId: 'c-task', deletedAt: null } as unknown as MessageRow];
+    const blocks: (ChatMessageBlock | null)[] = [
+      {
+        kind: 'system',
+        event: 'task_result_set',
+        excerpt: 'Готово',
+        files: [{ fileId: FILE_ALIVE, name: 'Фото.png' }],
+      },
+    ];
+    const fileReader = {
+      refs: vi.fn(async () => [
+        { id: FILE_ALIVE, name: 'Фото.png', mime: 'image/png', size: 512, version: 1 },
+      ]),
+    };
+    const signedUrls = {
+      fileContentUrl: vi.fn((id: string) => `/signed/${id}`),
+      fileDerivativeUrl: vi.fn(),
+    };
+
+    const hydrated = await hydrateSystemTaskFiles(
+      rows,
+      blocks,
+      new Map([['c-task', 'task']]),
+      fileReader as never,
+      signedUrls as never,
+    );
+    const block = hydrated[0];
+    expect(block?.kind).toBe('system');
+    if (block?.kind === 'system') {
+      expect(block.files?.[0]).toMatchObject({
+        fileId: FILE_ALIVE,
+        url: `/signed/${FILE_ALIVE}`,
+        size: 512,
+      });
+    }
+
+    // Откреплённый файл в task_result_set не должен получать подписанный URL даже при живом FileObject.
+    signedUrls.fileContentUrl.mockClear();
+    const detachedHydrated = await hydrateSystemTaskFiles(
+      rows,
+      blocks,
+      new Map([['c-task', 'task']]),
+      fileReader as never,
+      signedUrls as never,
+      { taskChat: { liveAttachmentFileIds: vi.fn(async () => new Set<string>()) } as never },
+    );
+    expect(signedUrls.fileContentUrl).not.toHaveBeenCalled();
+    const detachedBlock = detachedHydrated[0];
+    if (detachedBlock?.kind === 'system') {
+      expect(detachedBlock.files?.[0]).toMatchObject({
+        fileId: FILE_ALIVE,
+        url: null,
+        pdfUrl: null,
+      });
+    }
+  });
 });

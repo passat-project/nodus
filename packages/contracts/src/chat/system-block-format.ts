@@ -151,10 +151,12 @@ export function formatSystemBlockText(
       const formatted = Number.isNaN(parsed.getTime()) ? block.deadline : formatDeadlineRu(parsed);
       return `${s.entity.taskOverdue} · ${s.entity.taskOverdueDeadline} ${formatted}`;
     }
-    case 'task_result_set':
-      return block.excerpt
-        ? `${s.entity.taskResultSet}: «${block.excerpt}»`
+    case 'task_result_set': {
+      const prefix = block.targetMessageId
+        ? s.entity.taskResultFromMessage
         : s.entity.taskResultSet;
+      return block.excerpt ? `${prefix}: «${block.excerpt}»` : prefix;
+    }
     case 'task_files_changed': {
       const files = block.files ?? [];
       const names = files.map((file) => file.name).join(', ');

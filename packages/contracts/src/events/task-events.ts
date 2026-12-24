@@ -40,6 +40,10 @@ export const TASK_EVENTS = {
   TIMER_PAUSED: 'task.timer_paused',
   TIMER_RESUMED: 'task.timer_resumed',
   RESULT_SET: 'task.result_set',
+  /** Редактирование существующей записи результата (#1848). */
+  RESULT_UPDATED: 'task.result_updated',
+  /** Мягкое удаление записи результата (#1848). */
+  RESULT_DELETED: 'task.result_deleted',
   RELATION_CHANGED: 'task.relation_changed',
   DELETED: 'task.deleted',
   PERSONAL_STAGE_CREATED: 'task.personal_stage_created',

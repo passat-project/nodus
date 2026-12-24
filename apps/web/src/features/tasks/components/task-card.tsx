@@ -28,7 +28,7 @@ import { useTaskDetail, useTaskRelations } from '../api/tasks-api.js';
 import { useBranchWidth } from '../lib/use-branch-width.js';
 import { useTaskBranchNav } from '../lib/use-task-branch-nav.js';
 import { useTaskCardLayout } from '../lib/task-card-type-layout.js';
-import { fileTabId, type TaskTabId } from '../lib/task-tabs.js';
+import { fileTabId } from '../lib/task-tabs.js';
 import { useCloseRemovedTaskAttachmentTabs, useTaskTabs } from '../lib/use-task-tabs.js';
 import { TaskAboutSlot } from './task-about-slot.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
@@ -61,29 +61,16 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const { data: conversation } = useTaskConversation(taskId);
   const { tabs, openFile, closeFile, activateTab } = useTaskTabs(taskId);
   useCloseRemovedTaskAttachmentTabs(task, closeFile);
-  const {
-    rootId,
-    history,
-    branchOpen,
-    branchMounted,
-    navigateInCard,
-    navigateBack,
-    closeBranch,
-    toggleBranch,
-  } = useTaskBranchNav(taskId);
+  const branchNav = useTaskBranchNav(taskId);
 
   const { relatedTasks, tabHost, sourceTabs, stableTabs } = useTaskCardSourceTabs({
     taskId,
     task,
     relations: relationsPage?.items,
   });
-
   const rowRef = useRef<HTMLDivElement>(null);
   const branchRef = useRef<HTMLDivElement>(null);
   const dataRef = useRef<HTMLDivElement>(null);
-  // Ветка больше не диктует ширину чата формулой: перегородка меняет только
-  // свою колонку, остальное пересчитывает solver. Пустой ref — чтобы старая
-  // механика не трогала ширину рабочей зоны.
   const noChatRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const panelExpanded = usePanelExpanded();
@@ -94,15 +81,14 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const animateWidth = panelExpanded && rowWidth > 0;
   const branch = useBranchWidth({ rowRef, branchRef, chatRef: noChatRef });
   const [dataDragging, setDataDragging] = useState(false);
-  const fileTabs = tabs.files.map((file) => fileTabId(file.fileId));
   const cardTabs = useCardTabs({
     kind: 'task',
     stableTabs,
-    fileTabs,
+    fileTabs: tabs.files.map((file) => fileTabId(file.fileId)),
     defaultActive: 'chat',
     requestedActive: tabs.active,
   });
-  const { state } = cardTabs;
+  const { state, panelOpen: aboutOpen } = cardTabs;
   const {
     actionBarRef,
     dataPref,
@@ -115,8 +101,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
     userWidth: cardTabs.widths.data,
     paused: dataDragging,
   });
-  const aboutOpen = cardTabs.panelOpen;
-  const [aboutMounted, setAboutMounted] = useState(cardTabs.panelOpen);
+  const [aboutMounted, setAboutMounted] = useState(aboutOpen);
   // panelOpen может прийти с сервера/другого устройства уже после маунта:
   // держим панель смонтированной, иначе solver резервирует пустую колонку.
   useEffect(() => {
@@ -129,7 +114,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   // целевую ширину (не живой ResizeObserver), чтобы CSS-анимация выезда не
   // вызывала покадровые пересчёты раскладки (#1266).
   const branchRendered =
-    branchOpen &&
+    branchNav.branchOpen &&
     rowWidth >= dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branch.branchW, rowWidth / 2);
   const effectiveBranchW = branchRendered ? branch.branchW : 0;
 
@@ -182,6 +167,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
 
   const showChat = layout.blockVisible('chat');
   const showBranch = layout.blockVisible('subtasks') || layout.blockVisible('relations');
+  const openChat = showChat ? () => activateTab('chat') : undefined;
 
   // Мобильная одноколоночная раскладка карточки задачи (< 768px, #1283).
   if (isMobile) {
@@ -189,13 +175,13 @@ export function TaskCard({ taskId }: { taskId: string }) {
       <MobileTaskCard
         task={task}
         taskId={taskId}
-        rootId={rootId}
+        rootId={branchNav.rootId}
         layout={layout}
         showChat={showChat}
         showBranch={showBranch}
-        canBack={history.length > 0}
-        onNavigateInCard={navigateInCard}
-        onNavigateBack={navigateBack}
+        canBack={branchNav.history.length > 0}
+        onNavigateInCard={branchNav.navigateInCard}
+        onNavigateBack={branchNav.navigateBack}
         tabHost={tabHost}
         sourceTabs={sourceTabs}
         relatedTasks={relatedTasks ?? []}
@@ -207,7 +193,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
         onCardTabsStateChange={cardTabs.setState}
         onSplitTab={cardTabs.splitIntoTwo}
         onGroupWidthsChange={cardTabs.setGroupWidths}
-        onActivateTab={(tab: TaskTabId) => activateTab(tab)}
+        onActivateTab={activateTab}
         onOpenFile={openFile}
         onCloseFile={closeFile}
         onAddCustomTab={cardTabs.addCustomTab}
@@ -219,22 +205,26 @@ export function TaskCard({ taskId }: { taskId: string }) {
   return (
     <ViewerHostProvider open={openFile}>
       <div className="flex h-full min-w-0">
-        <div ref={rowRef} className="relative flex min-h-0 min-w-0 flex-1">
+        <div
+          ref={rowRef}
+          data-task-card-surface=""
+          className="relative flex min-h-0 min-w-0 flex-1"
+        >
           <CardBranchSlot
             branchRef={branchRef}
             open={branchRendered}
             width={branch.branchW}
             dragging={branch.dragging}
-            mounted={branchMounted}
+            mounted={branchNav.branchMounted}
             animate={animateWidth}
           >
             <TaskBranchDrawer
-              rootId={rootId}
+              rootId={branchNav.rootId}
               currentId={taskId}
-              canBack={history.length > 0}
-              onBack={navigateBack}
-              onNavigate={navigateInCard}
-              onClose={closeBranch}
+              canBack={branchNav.history.length > 0}
+              onBack={branchNav.navigateBack}
+              onNavigate={branchNav.navigateInCard}
+              onClose={branchNav.closeBranch}
             />
           </CardBranchSlot>
 
@@ -257,13 +247,14 @@ export function TaskCard({ taskId }: { taskId: string }) {
             <TaskCardDataPanel
               task={task}
               layout={layout}
-              onOpenSubtask={navigateInCard}
+              onOpenSubtask={branchNav.navigateInCard}
               showBranch={showBranch}
-              branchOpen={branchOpen}
-              onToggleBranch={toggleBranch}
+              branchOpen={branchNav.branchOpen}
+              onToggleBranch={branchNav.toggleBranch}
               onFileRemoved={closeFile}
               actionBarRef={actionBarRef}
               compact={actionBarCompact}
+              onOpenChat={openChat}
             />
             <CardDataSplitter
               dataRef={dataRef}
@@ -312,7 +303,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
                   onMerge={() => cardTabs.setState(mergeAllGroups(state))}
                 />
               }
-              onActivate={(tab: TaskTabId) => activateTab(tab)}
+              onActivate={activateTab}
               onClose={closeFile}
               onAddCustomTab={cardTabs.addCustomTab}
               onRemoveCustomTab={cardTabs.removeCustomTab}
@@ -329,7 +320,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
             animateWidth={animateWidth}
             width={ABOUT_W}
             task={task}
-            onJumpToChat={showChat ? () => activateTab('chat') : undefined}
+            onJumpToChat={openChat}
             onClose={closeAbout}
           />
         </div>

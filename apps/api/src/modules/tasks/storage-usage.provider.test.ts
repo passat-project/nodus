@@ -279,4 +279,45 @@ describe('TasksStorageUsageContributor (#495)', () => {
       privacyDomains: ['private_task'],
     });
   });
+
+  it('collectCleanupCandidates и runCleanup убирают брошенные непривязанные черновики scope=result старше 48ч и выставляют deletedContextOnly (#1848)', async () => {
+    const findStaleUnclaimedResultAttachments = vi.fn(async () => [
+      { id: 'att-orphan', taskId: 't1', fileId: FILE_1 },
+    ]);
+    const detachByIds = vi.fn(async () => 1);
+    const findAllByFileIdsForStorage = vi.fn(async () => [
+      {
+        fileId: FILE_1,
+        detachedAt: new Date('2026-12-24T12:00:00.000Z'),
+        task: {
+          id: 't1',
+          number: 1,
+          title: 'Задача',
+          projectId: null,
+          confidential: false,
+          deletedAt: null,
+        },
+      },
+    ]);
+    const contributor = new TasksStorageUsageContributor({
+      findStaleUnclaimedResultAttachments,
+      detachByIds,
+      findAllByFileIdsForStorage,
+    } as unknown as TaskAttachmentsRepository);
+
+    await expect(contributor.collectCleanupCandidates()).resolves.toEqual([
+      { kind: 'unclaimed-and-exports', fileIds: [FILE_1] },
+    ]);
+    await expect(contributor.runCleanup('stale-avatars-and-previews')).resolves.toEqual({
+      fileIds: [],
+    });
+    await expect(contributor.runCleanup('unclaimed-and-exports')).resolves.toEqual({
+      fileIds: [FILE_1],
+    });
+    expect(detachByIds).toHaveBeenCalledWith(['att-orphan']);
+
+    // После открепления `inspectFileIds` отдаёт `deletedContextOnly: true`, чтобы `StorageCleanupService.purgeSafeIds` удалил файл.
+    const inspected = await contributor.inspectFileIds([FILE_1]);
+    expect(inspected.get(FILE_1)?.deletedContextOnly).toBe(true);
+  });
 });
