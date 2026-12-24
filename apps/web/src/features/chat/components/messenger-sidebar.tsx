@@ -9,10 +9,12 @@ import {
 
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { ResizableLeftPane } from '../../../shared/ui/resizable-left-pane.js';
+import type { MessengerRecentSearchEntry } from '../lib/messenger-recent-search.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
 import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { ConversationList } from './conversation-list.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
+import { MessengerRecentSearch } from './messenger-recent-search.js';
 import { MessengerSearchInput, useOutsideDismiss } from './messenger-search-input.js';
 import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ProjectList } from './project-space/project-list.js';
@@ -62,10 +64,12 @@ export function MessengerSidebar({
   hasNextPage,
   isFetchingNextPage,
   peopleMatches,
+  recentSearch = [],
   createKind,
   onQueryChange,
   onSearchFocus,
   onDismissSearch,
+  onClearRecentSearch,
   onToggleUnreadOnly,
   onToggleIncludeClosed,
   onTabChange,
@@ -94,10 +98,13 @@ export function MessengerSidebar({
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   peopleMatches: UserListItem[];
+  /** Недавний поиск (персональная история, #1827). */
+  recentSearch?: MessengerRecentSearchEntry[];
   createKind: CreateConversationKind | null;
   onQueryChange: (value: string) => void;
   onSearchFocus?: () => void;
   onDismissSearch?: () => void;
+  onClearRecentSearch?: () => void;
   onToggleUnreadOnly: () => void;
   onToggleIncludeClosed: () => void;
   onTabChange?: (tab: MessengerTabId) => void;
@@ -184,6 +191,19 @@ export function MessengerSidebar({
           />
         ) : showPeopleDirectory ? (
           <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" data-no-scrollbar>
+            <MessengerRecentSearch
+              entries={recentSearch}
+              people={peopleMatches}
+              conversations={tabItems}
+              onPickUser={onOpenDirectChat}
+              onPickConversation={(entry) => {
+                // Закрываем фокус пустого поиска симметрично с выбором сотрудника (#1827),
+                // иначе «Недавний поиск» и справочник остаются открытыми вместо списка чатов.
+                onDismissSearch?.();
+                onSelectConversation(entry.id, entry.conversationType);
+              }}
+              onClear={onClearRecentSearch}
+            />
             <MessengerPeopleMatches
               people={peopleMatches}
               heading={ui.chat.searchPeopleAll}

@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui } from '@nodus/contracts';
+import { ui, type ConversationListItem } from '@nodus/contracts';
 
 import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
+import { useMessengerRecentSearch } from '../lib/use-messenger-recent-search.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import {
   useActiveConversation,
@@ -143,6 +145,39 @@ export function MessengerBody({
     onSelectConversation,
   });
 
+  // Недавний поиск (#1827): персональная история сотрудников/бесед,
+  // открытых из результатов поиска (только desktop-поиск и непустой запрос).
+  const meId = useAuthStore((s) => s.user?.id);
+  const {
+    entries: recentSearch,
+    rememberUser,
+    rememberConversation,
+    clear: clearRecentSearch,
+  } = useMessengerRecentSearch(meId);
+  function rememberSearchUser(userId: string) {
+    if (isMobile || !query.trim()) return;
+    const person = peopleMatches.find((item) => item.id === userId);
+    if (person) rememberUser(person);
+  }
+  function handleOpenDirectChat(userId: string) {
+    rememberSearchUser(userId);
+    void openDirectChat(userId);
+  }
+  function handleSelectConversation(conversationId: string, type?: string) {
+    if (!isMobile && query.trim()) {
+      const conversation =
+        visibleTabItems.find((item) => item.id === conversationId) ??
+        tabItems.find((item) => item.id === conversationId) ??
+        data?.items.find((item) => item.id === conversationId);
+      if (conversation) rememberConversation(conversation);
+    }
+    onSelectConversation(conversationId, type);
+  }
+  function handleRevealAndOpen(conversation: ConversationListItem) {
+    if (!isMobile && query.trim()) rememberConversation(conversation);
+    void revealAndOpen(conversation);
+  }
+
   const effectiveConversationId = conversationId || undefined;
   const active = useActiveConversation(
     effectiveConversationId,
@@ -247,10 +282,12 @@ export function MessengerBody({
               isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
             }
             peopleMatches={peopleMatches}
+            recentSearch={recentSearch}
             createKind={createKind}
             onQueryChange={setQuery}
             onSearchFocus={() => setSearchFocused(true)}
             onDismissSearch={() => setSearchFocused(false)}
+            onClearRecentSearch={clearRecentSearch}
             onToggleUnreadOnly={() =>
               setUnreadOnly((v) => {
                 if (!v) setSearchFocused(false);
@@ -259,9 +296,9 @@ export function MessengerBody({
             }
             onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
             onTabChange={onTabChange}
-            onSelectConversation={onSelectConversation}
-            onRevealAndOpen={(conv) => void revealAndOpen(conv)}
-            onOpenDirectChat={(uid) => void openDirectChat(uid)}
+            onSelectConversation={handleSelectConversation}
+            onRevealAndOpen={handleRevealAndOpen}
+            onOpenDirectChat={handleOpenDirectChat}
             onSelectProject={selectProject}
             onLoadMore={() =>
               void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())

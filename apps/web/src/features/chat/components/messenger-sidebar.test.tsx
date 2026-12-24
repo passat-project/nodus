@@ -179,6 +179,62 @@ describe('MessengerSidebar (#1589)', () => {
     expect(onOpenDirectChat).toHaveBeenCalledWith('u-2');
   });
 
+  it('при фокусе в пустом поиске показывает «Недавний поиск» над справочником и очищает его (#1827)', () => {
+    const person = makePerson('u-2', 'Буркунцова Сузанна');
+    const onOpenDirectChat = vi.fn();
+    const onSelectConversation = vi.fn();
+    const onDismissSearch = vi.fn();
+    const onClearRecentSearch = vi.fn();
+    const recentSearch = [
+      {
+        kind: 'user' as const,
+        id: 'u-1',
+        title: 'Иван Петров',
+        positionName: 'Инженер',
+        departmentName: 'Отдел ГИП',
+        avatarUrl: null,
+      },
+      {
+        kind: 'conversation' as const,
+        id: 'c-1',
+        title: 'Общий чат',
+        subtitle: 'Групповой чат · 5 участников',
+        conversationType: 'group' as const,
+        avatarUrl: null,
+      },
+    ];
+
+    mountSidebar({
+      query: '',
+      search: '',
+      searchFocused: true,
+      peopleMatches: [person],
+      recentSearch,
+      onOpenDirectChat,
+      onSelectConversation,
+      onDismissSearch,
+      onClearRecentSearch,
+    });
+
+    const recentHeading = screen.getByText(ui.chat.recentSearchTitle);
+    const allHeading = screen.getByText(ui.chat.searchPeopleAll);
+    expect(recentHeading).not.toBeNull();
+    expect(allHeading).not.toBeNull();
+    expect(
+      Boolean(recentHeading.compareDocumentPosition(allHeading) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Иван Петров/ }));
+    expect(onOpenDirectChat).toHaveBeenCalledWith('u-1');
+
+    fireEvent.click(screen.getByRole('button', { name: /Общий чат/ }));
+    expect(onDismissSearch).toHaveBeenCalledTimes(1);
+    expect(onSelectConversation).toHaveBeenCalledWith('c-1', 'group');
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.recentSearchClear }));
+    expect(onClearRecentSearch).toHaveBeenCalledTimes(1);
+  });
+
   it('при unreadOnly скрывает людей и показывает только непрочитанные чаты или пустое состояние «Новые»', () => {
     const person = makePerson('u-2', 'Буркунцова Сузанна');
     mountSidebar({
