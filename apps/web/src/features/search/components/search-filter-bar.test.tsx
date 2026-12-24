@@ -42,11 +42,11 @@ afterEach(cleanup);
 
 const facets = { task: 1, letter: 2, project: 4, kb_page: 3, file: 5 };
 
-describe('горизонтальная полоса фильтров поиска (#1259, #1833)', () => {
+describe('двухрядная полоса фильтров поиска (#1259, #1829, #1833)', () => {
   it('показывает 8 круглых пилюль источников (включая Файлы) с фасетами, без truncate и без горизонтального скролла', () => {
     render(<SearchFilterBar facets={facets} />);
     const toolbar = screen.getByRole('toolbar', { name: ui.search.filters.panel });
-    expect(toolbar.className).toContain('flex-wrap');
+    expect(toolbar.className).toContain('flex-col');
     expect(toolbar.className).not.toContain('overflow-x-auto');
     for (const type of [
       'task',
@@ -98,10 +98,21 @@ describe('горизонтальная полоса фильтров поиск�
     expect(useSearchStore.getState()).toMatchObject({ projectId: null, period: 'any' });
   });
 
-  it('поповер «Сортировка» переключает порядок и отображает выбранную сортировку на пилюле', () => {
+  it('поповер «Сортировка» переключает порядок, а полоса разделена на два ряда без скрытого скролла', () => {
     render(<SearchFilterBar facets={facets} />);
     const toolbar = screen.getByRole('toolbar', { name: ui.search.filters.panel });
-    expect(toolbar.className).toContain('flex-wrap');
+    expect(toolbar.hasAttribute('data-no-scrollbar')).toBe(false);
+    expect(toolbar.className).toContain('flex-col');
+    expect(toolbar.className).not.toContain('overflow-x-auto');
+
+    const sourcesRow = toolbar.children[0] as HTMLElement;
+    const actionsRow = toolbar.children[1] as HTMLElement;
+    expect(sourcesRow.className).toContain('flex-wrap');
+    expect(sourcesRow.querySelectorAll('[role="checkbox"]')).toHaveLength(8);
+    expect(sourcesRow.querySelector('[data-testid="search-filters-trigger"]')).toBeNull();
+    expect(actionsRow.className).toContain('flex');
+    expect(actionsRow.querySelector('[data-testid="search-filters-trigger"]')).not.toBeNull();
+    expect(actionsRow.querySelector('[data-testid="search-sort-trigger"]')).not.toBeNull();
 
     const trigger = screen.getByTestId('search-sort-trigger');
     expect(trigger.textContent).toBe(ui.search.filters.sort);
