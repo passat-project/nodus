@@ -97,7 +97,7 @@ export class ProjectValuesWriter {
     projectId: string,
     fieldId: string,
     value: CustomFieldValue | null,
-    opts: { trusted?: boolean } = {},
+    opts: { trusted?: boolean; formulaWrite?: boolean; formulaDepth?: number } = {},
   ): Promise<boolean> {
     return this.writeProjectBatch(tx, actorId, projectId, { [fieldId]: value }, opts);
   }
@@ -108,7 +108,7 @@ export class ProjectValuesWriter {
     actorId: string | null,
     projectId: string,
     patch: Record<string, CustomFieldValue | null>,
-    opts: { trusted?: boolean } = {},
+    opts: { trusted?: boolean; formulaWrite?: boolean; formulaDepth?: number } = {},
   ): Promise<boolean> {
     if (Object.keys(patch).length === 0) return false;
     if (!(await this.lockProject(tx, projectId))) return false;
@@ -158,6 +158,8 @@ export class ProjectValuesWriter {
         // Пересчёт формулы — не правка человека: история пометит строку
         // «Автоматически» (#699).
         automatic: true,
+        ...((opts.formulaWrite ?? opts.trusted !== false) ? { formulaWrite: true } : {}),
+        ...(opts.formulaDepth !== undefined ? { formulaDepth: opts.formulaDepth } : {}),
         // Аудитория — состояние ПОСЛЕ правки и в той же tx (#646).
         audience: await projectAudience(this.participants, next, tx),
       },
@@ -176,7 +178,12 @@ export class ProjectValuesWriter {
     nodeId: string,
     fieldId: string,
     value: CustomFieldValue | null,
-    opts: { includeActor?: boolean; trusted?: boolean } = {},
+    opts: {
+      includeActor?: boolean;
+      trusted?: boolean;
+      formulaWrite?: boolean;
+      formulaDepth?: number;
+    } = {},
   ): Promise<boolean> {
     return this.writeNodeBatch(tx, actorId, projectId, nodeId, { [fieldId]: value }, opts);
   }
@@ -188,7 +195,12 @@ export class ProjectValuesWriter {
     projectId: string,
     nodeId: string,
     patch: Record<string, CustomFieldValue | null>,
-    opts: { includeActor?: boolean; trusted?: boolean } = {},
+    opts: {
+      includeActor?: boolean;
+      trusted?: boolean;
+      formulaWrite?: boolean;
+      formulaDepth?: number;
+    } = {},
   ): Promise<boolean> {
     if (Object.keys(patch).length === 0) return false;
     await this.lockNode(tx, projectId, nodeId);
@@ -228,7 +240,8 @@ export class ProjectValuesWriter {
           from: eventValue(change.from),
           to: eventValue(change.to),
         })),
-        ...(opts.trusted !== false ? { formulaWrite: true } : {}),
+        ...((opts.formulaWrite ?? opts.trusted !== false) ? { formulaWrite: true } : {}),
+        ...(opts.formulaDepth !== undefined ? { formulaDepth: opts.formulaDepth } : {}),
         // Адресная рассылка участникам проекта (#632): без аудитории gateway
         // молча выбрасывает событие — правка атрибутов папки и пересчёт её
         // формул не видны никому (дерево и формулы наследников до F5).

@@ -2,7 +2,9 @@ import { Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   PROJECT_EVENTS,
+  TASK_EVENTS,
   WORKFLOW_EVENTS,
+  userActivatedPayloadSchema,
   userDeactivatedPayloadSchema,
   workflowPublishedPayloadSchema,
   type DomainEvent,
@@ -15,12 +17,12 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { ProjectHoldersRepository } from './project-holders.repository.js';
 import { ProjectHoldersService } from './project-holders.service.js';
 
-const BATCH_SIZE = 100;
+const BATCH_SIZE = 20;
 const projectEventSchema = z.object({ projectId: z.uuid() });
 
 /**
- * Пересчёт проекции `project_action_holders` по доменным событиям проекта (#1416):
- * создание, правка полей/руководства/архива, смена стадии, состав и правка схемы.
+ * Пересчёт проекции `project_action_holders` по доменным событиям проекта и задач (#1416):
+ * создание, правка полей/руководства/архива, смена стадии, состав, папки, задачи и правка схемы.
  */
 @Injectable()
 export class ProjectHoldersHandler {
@@ -32,6 +34,10 @@ export class ProjectHoldersHandler {
     PROJECT_EVENTS.PARTICIPANTS_CHANGED,
     PROJECT_EVENTS.ROSTER_SYNCED,
     PROJECT_EVENTS.SCHEME_UPDATED,
+    PROJECT_EVENTS.NODE_CREATED,
+    PROJECT_EVENTS.NODE_DELETED,
+    TASK_EVENTS.CREATED,
+    TASK_EVENTS.DELETED,
   ] as const;
 
   constructor(
@@ -48,7 +54,7 @@ export class ProjectHoldersHandler {
 
 /**
  * Публикация маршрута проекта (#1416): обновляет держателей для всех живых
- * проектов маршрута пачками по 100.
+ * проектов маршрута пачками по 20.
  */
 @Injectable()
 export class ProjectHoldersPublishedHandler implements DomainEventHandler<WorkflowPublishedPayload> {
@@ -77,11 +83,15 @@ export class ProjectHoldersPublishedHandler implements DomainEventHandler<Workfl
 }
 
 /**
- * Деактивация сотрудника (#1416): снимает уволенного из держателей проектов.
+ * Деактивация и повторная активация сотрудника (#1416): пересчитывает держателей
+ * затронутых проектов в детерминированном порядке `projectId ASC` чанками ≤20.
  */
 @Injectable()
 export class ProjectHoldersDirectoryHandler {
-  static readonly eventType = DIRECTORY_EVENTS.USER_DEACTIVATED;
+  static readonly eventTypes = [
+    DIRECTORY_EVENTS.USER_DEACTIVATED,
+    DIRECTORY_EVENTS.USER_ACTIVATED,
+  ] as const;
 
   constructor(
     private readonly txRunner: TransactionRunner,
@@ -90,12 +100,22 @@ export class ProjectHoldersDirectoryHandler {
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    const parsed = userDeactivatedPayloadSchema.safeParse(event.payload);
+    const isActivated = event.type === DIRECTORY_EVENTS.USER_ACTIVATED;
+    const parsed = isActivated
+      ? userActivatedPayloadSchema.safeParse(event.payload)
+      : userDeactivatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    const projectIds = await this.repo.projectIdsByUser(parsed.data.userId);
-    if (projectIds.length === 0) return;
-    await this.txRunner.run(async (tx) => {
-      for (const projectId of projectIds) await this.holders.recompute(tx, projectId);
-    });
+    const projectIds = isActivated
+      ? typeof this.repo.liveProjectIdsForUser === 'function'
+        ? await this.repo.liveProjectIdsForUser(parsed.data.userId)
+        : []
+      : await this.repo.projectIdsByUser(parsed.data.userId);
+    const ordered = [...new Set(projectIds)].sort();
+    for (let i = 0; i < ordered.length; i += BATCH_SIZE) {
+      const batch = ordered.slice(i, i + BATCH_SIZE);
+      await this.txRunner.run(async (tx) => {
+        for (const projectId of batch) await this.holders.recompute(tx, projectId);
+      });
+    }
   }
 }

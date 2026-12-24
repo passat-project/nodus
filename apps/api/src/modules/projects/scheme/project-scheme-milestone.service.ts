@@ -1,6 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  ErrorCode,
   Permission,
   projectSchemeOf,
   type AuthUser,
@@ -8,6 +7,7 @@ import {
   type WorkflowTransition,
 } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -79,43 +79,6 @@ export class ProjectSchemeMilestoneService {
     @Inject(PROJECT_WORKFLOW_BRIDGE)
     private readonly workflowBridge?: ProjectWorkflowBridge,
   ) {}
-
-  /**
-   * Проверяет готовность вехи и право обхода с причиной перед выполнением перехода проекта (#38 п.12).
-   * Возвращает `true`, если веха была заблокирована и успешно обойдена руководством с причиной.
-   */
-  async assertCanExecuteTransition(
-    tx: TransactionClient,
-    project: ProjectRow,
-    transitionId: string,
-    user: AuthUser,
-    body: { override?: boolean; reason?: string },
-  ): Promise<boolean> {
-    const evalRes = await this.evaluateMilestone(tx, project, transitionId);
-    if (!evalRes || evalRes.waitingAll.length === 0) return false;
-    if (!body.override) {
-      throw new DomainException(
-        ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
-        'Project milestone is waiting for pending scheme works',
-        { transitionId, waitingCount: evalRes.waitingAll.length },
-        409,
-      );
-    }
-    const canOverride =
-      project.managerId === user.id ||
-      (Array.isArray(project.assistantIds) &&
-        (project.assistantIds as string[]).includes(user.id)) ||
-      user.permissions.includes(Permission.PROJECT_MANAGE);
-    if (!canOverride || !body.reason?.trim()) {
-      throw new DomainException(
-        ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED,
-        'Milestone override requires project leadership and reason',
-        { transitionId },
-        422,
-      );
-    }
-    return true;
-  }
 
   /** Оценивает состояние вехи `transitionId` для проекта в транзакции. */
   async evaluateMilestone(
@@ -293,16 +256,29 @@ export class ProjectSchemeMilestoneService {
       }
 
       try {
-        // Изолируем выполнение автоперехода вехи в `SAVEPOINT`: при бизнес-откате стороннего гейта
-        // или пост-шага откатываются все записи `execute`, а внешняя транзакция и авто-задачи остаются целы.
+        // Изолируем выполнение автоперехода вехи в `SAVEPOINT` и передаём растущий `via.chain`
+        // через `AutomationContext.run`, чтобы цикл «авто-веха ↔ правило/триггер» гарантированно останавливался.
+        const nextChain = Math.min(depth + 1, 10);
         await withSavepoint(tx, 'scheme_milestone', () =>
-          this.engine.execute(
-            tx,
-            projectId,
-            'project',
-            systemUser,
-            { transitionId: milestone.transitionId },
-            { automation: { depth: depth + 1, runSteps: true } },
+          AutomationContext.run(
+            {
+              kind: 'rule',
+              ruleId: milestone.transitionId,
+              ruleName: tr.name,
+              sourceKind: 'project',
+              sourceId: projectId,
+              cascade: true,
+              chain: nextChain,
+            },
+            () =>
+              this.engine.execute(
+                tx,
+                projectId,
+                'project',
+                systemUser,
+                { transitionId: milestone.transitionId },
+                { automation: { depth: depth + 1, runSteps: true, chain: nextChain } },
+              ),
           ),
         );
       } catch (err) {

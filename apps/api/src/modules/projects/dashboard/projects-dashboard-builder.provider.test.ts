@@ -216,4 +216,106 @@ describe('ProjectsDashboardBuilder (#1466)', () => {
     expect(folderKeys).toContain(`ancestor.${KIND_ID}`);
     expect(folderKeys).toContain(`cf.${CF_ID}`);
   });
+
+  it('проверяет fail-closed портфеля и каталога процессов, resultIssued, bounds, no-type/no-portfolio и drilldownIdExpr', async () => {
+    // Портфельный скоуп без portfolioId закрывается безопасным false.
+    const emptyPortfolioScope = buildProjectsRbacSql(SECRET_VIEWER, [], {
+      kind: 'portfolio',
+      portfolioId: '',
+    });
+    expect(emptyPortfolioScope.map((p) => p.sql)).toContain('false');
+
+    // Без каталога процессов ветка задач закрыта (`AND false`), при этом учитывается resultIssued у разрешённых показателей;
+    // с каталогом процессов исключаются непубличные типы задач.
+    const { prisma, txQueries } = makePrismaSpy({ txRows: [{ total: 2, issued: 1 }] });
+    const hydrator = { hiddenIndicatorIds: vi.fn().mockResolvedValue(new Set<string>()) };
+    const rbac = buildProjectsRbacSql(REGULAR_USER, []);
+    await executeFoldersIssuedRatio(
+      prisma,
+      rbac,
+      REGULAR_USER,
+      '2026-12-12T00:00:00Z',
+      hydrator as never,
+    );
+    expect(txQueries[0]?.sql).toContain(`(kv.value ->> 'resultIssued')::boolean = true`);
+    expect(txQueries[0]?.sql).toContain('AND false');
+
+    txQueries.length = 0;
+    const processCatalog = {
+      nonPublicTaskTypeIds: vi.fn().mockResolvedValue(['00000000-0000-4000-8000-000000000201']),
+    };
+    await executeFoldersIssuedRatio(
+      prisma,
+      rbac,
+      REGULAR_USER,
+      '2026-12-12T00:00:00Z',
+      hydrator as never,
+      processCatalog as never,
+    );
+    expect(txQueries[0]?.sql).toContain('NOT (t."type_id" = ANY(');
+
+    // Период (7d) применяет bounds, значения 'no-type'/'no-portfolio' дают IS NULL, а drilldownIdExpr равен n."project_id".
+    txQueries.length = 0;
+    await executeProjectsBuilder(
+      prisma,
+      {
+        kind: 'kpi',
+        source: 'projects',
+        metric: 'projects_active',
+        period: '7d',
+        builderQuery: {
+          entity: 'projects',
+          measures: [{ fn: 'count' }],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+        },
+      },
+      SECRET_VIEWER,
+      [],
+    );
+    expect(txQueries[0]?.sql).toContain('p."created_at" >=');
+
+    txQueries.length = 0;
+    await executeProjectsDrilldown(
+      prisma,
+      {
+        query: { kind: 'kpi', source: 'projects', metric: 'projects_active', period: '7d' },
+        dimension: 'projectTypeId',
+        bucketKey: 'no-type',
+        limit: 10,
+      },
+      SECRET_VIEWER,
+      [],
+    );
+    expect(txQueries[0]?.sql).toContain('p."type_id" IS NULL');
+    expect(txQueries[0]?.sql).toContain('p."created_at" >=');
+
+    txQueries.length = 0;
+    await executeProjectsDrilldown(
+      prisma,
+      {
+        query: {
+          kind: 'kpi',
+          source: 'projects',
+          metric: 'projects_active',
+          period: 'all',
+          builderQuery: {
+            entity: 'folders',
+            measures: [{ fn: 'count' }],
+            where: [],
+            sortBy: 'value_desc',
+            limit: 10,
+          },
+        },
+        dimension: 'portfolioId',
+        bucketKey: 'no-portfolio',
+        limit: 10,
+      },
+      SECRET_VIEWER,
+      [],
+    );
+    expect(txQueries[0]?.sql).toContain('p."portfolio_id" IS NULL');
+    expect(txQueries[0]?.sql).toContain('DISTINCT ON (n."project_id")');
+  });
 });

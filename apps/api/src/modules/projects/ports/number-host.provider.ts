@@ -172,7 +172,9 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
       await tx.$queryRaw`SELECT id FROM project_nodes WHERE id = ${id}::uuid FOR UPDATE`;
       const node = await this.nodes.findById(id, tx);
       if (!node) return;
-      const next = { ...asValues(node.customFields), [fieldId]: display };
+      const current = asValues(node.customFields);
+      const prev = typeof current[fieldId] === 'string' ? current[fieldId] : null;
+      const next = { ...current, [fieldId]: display };
       await this.nodes.update(tx, id, { customFields: next as Prisma.InputJsonValue });
       const project = this.participants ? await this.projects.findById(node.projectId, tx) : null;
       const audience =
@@ -184,7 +186,7 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
           projectId: node.projectId,
           nodeId: node.id,
           fields: [`cf.${fieldId}`],
-          customFieldChanges: [{ fieldId, from: null, to: display }],
+          customFieldChanges: [{ fieldId, from: prev, to: display }],
           ...(audience.length > 0 ? { audience } : {}),
         },
         { aggregateType: 'project_node', aggregateId: node.id },
@@ -195,7 +197,9 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
       await tx.$queryRaw`SELECT id FROM projects WHERE id = ${id}::uuid FOR UPDATE`;
       const project = await this.projects.findById(id, tx);
       if (!project) return;
-      const next = { ...asValues(project.customFields), [fieldId]: display };
+      const current = asValues(project.customFields);
+      const prev = typeof current[fieldId] === 'string' ? current[fieldId] : null;
+      const next = { ...current, [fieldId]: display };
       await this.projects.update(tx, id, { customFields: next as Prisma.InputJsonValue });
       const audience = this.participants
         ? await projectAudience(this.participants, project, tx)
@@ -206,6 +210,7 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
         {
           projectId: id,
           fields: [`cf.${fieldId}`],
+          customFieldChanges: [{ fieldId, from: prev, to: display }],
           ...(audience.length > 0 ? { audience } : {}),
         },
         { aggregateType: 'project', aggregateId: id },

@@ -101,6 +101,8 @@ describe('ProjectsQueryService.list и history (#856)', () => {
           },
         },
       ]),
+      findLastVisibilityChange: vi.fn(async () => null),
+      wasRemovedAtReveal: vi.fn(async () => false),
       findLastVisibilityChangeSeq: vi.fn(async () => null),
     };
     const mapper = { toListItems: vi.fn(async () => [{ id: ID }]) };

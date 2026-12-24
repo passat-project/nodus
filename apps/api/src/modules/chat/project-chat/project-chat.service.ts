@@ -310,8 +310,9 @@ export class ProjectChatService {
     }
   }
 
+  /** Заголовок канала/чата проекта по его ID через узкий системный метод порта. */
   private async projectNameOf(projectId: string): Promise<string> {
-    const [ref] = await this.projects.refs([projectId]);
-    return ref?.name ?? projectId;
+    const title = await this.projects.projectTitleForChat?.(projectId);
+    return title ?? projectId;
   }
 }

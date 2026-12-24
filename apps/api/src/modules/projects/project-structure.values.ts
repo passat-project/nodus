@@ -1,6 +1,7 @@
 import {
   CUSTOM_FIELD_LIMITS,
   ErrorCode,
+  NODE_LIMITS,
   SYSTEM_FIELD_IDS,
   type CustomFieldValues,
 } from '@nodus/contracts';
@@ -13,6 +14,13 @@ import type { RegistryFieldChange } from '../custom-fields/ports/custom-field-re
 import type { FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
 import type { NumberTarget } from '../custom-fields/ports/number-host.port.js';
 import type { ProjectNodeRow } from './project-nodes.repository.js';
+import {
+  childrenByParent,
+  limitError,
+  nodeDepth,
+  parentOf,
+  type TreeNodeLike,
+} from './project-structure.tree.js';
 
 /** Значения папки как карта контрактов (JSONB хранит только валидную форму). */
 export function valuesOf(row: ProjectNodeRow): CustomFieldValues {
@@ -126,5 +134,34 @@ export function buildNodeUpdatedPayload(input: {
           })),
         }
       : {}),
+  };
+}
+
+/** Проверяет лимиты пакетного создания папок и возвращает список соседей под родителем. */
+export function assertCreateBatchLimits<T extends TreeNodeLike>(
+  tree: readonly T[],
+  parent: TreeNodeLike | null,
+  batchSize: number,
+): T[] {
+  if (batchSize > NODE_LIMITS.nodesPerProject - tree.length) {
+    throw limitError('nodes_per_project', NODE_LIMITS.nodesPerProject);
+  }
+  const siblings = (childrenByParent(tree).get(parent?.id ?? null) ?? []) as T[];
+  if (siblings.length + batchSize > NODE_LIMITS.childrenPerParent) {
+    throw limitError('children_per_parent', NODE_LIMITS.childrenPerParent);
+  }
+  const depth = parent ? nodeDepth(parentOf(tree), parent.id) + 1 : 1;
+  if (depth > NODE_LIMITS.depth) throw limitError('depth', NODE_LIMITS.depth);
+  return siblings;
+}
+
+/** Собирает значения атрибутов папки с наложенным патчем (без null-очисток) для расчёта номера. */
+export function mergeValuesForNumberPlan(
+  node: ProjectNodeRow,
+  customFields: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return {
+    ...(valuesOf(node) as Record<string, unknown>),
+    ...Object.fromEntries(Object.entries(customFields ?? {}).filter(([, value]) => value !== null)),
   };
 }

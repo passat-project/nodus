@@ -190,7 +190,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
           case 'project':
           case 'node':
             return singleSelection(
-              await this.projects.conditionRecords(origin.kind, [origin.id], tx),
+              await this.projects.conditionRecords(origin.kind, [origin.id], tx, {
+                excludeSecretExceptProjectId: hostRow.projectId,
+              }),
             );
         }
         return capSelection([]);
@@ -321,7 +323,11 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       }
       case 'project':
       case 'node':
-        return singleSelection(await this.projects.conditionRecords(targetKind, [value], tx));
+        return singleSelection(
+          await this.projects.conditionRecords(targetKind, [value], tx, {
+            excludeSecretExceptProjectId: hostRow.kind === 'letter' ? null : hostRow.projectId,
+          }),
+        );
       case 'registry_row': {
         const row = this.registries
           ? await this.registries.record(value, { unrestricted: true }, tx)

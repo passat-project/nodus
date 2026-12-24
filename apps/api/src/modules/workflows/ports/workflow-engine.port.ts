@@ -119,8 +119,6 @@ export interface WorkflowEnginePort {
         budget?: { opsRemaining: number };
         sharedCache?: unknown;
       };
-      /** Дополнительные внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
-      extraOverriddenGates?: readonly string[];
     },
   ): Promise<TransitionExecution>;
 

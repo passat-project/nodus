@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { ProjectNodeChatRef, ProjectRef } from '@nodus/contracts';
+import type { ProjectNodeChatRef } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -67,8 +67,10 @@ export class ProjectChatReaderProvider implements ProjectChatReader {
     return this.base.canPost(projectId, actor, tx);
   }
 
-  refs(ids: readonly string[]): Promise<ProjectRef[]> {
-    return this.base.refs(ids);
+  /** Служебное название проекта для именования его собственного канала/чата. */
+  async projectTitleForChat(projectId: string): Promise<string | null> {
+    const [ref] = await this.base.refs([projectId]);
+    return ref?.name ?? null;
   }
 
   async userProjectStates(userId: string): Promise<ProjectChatUserState[]> {

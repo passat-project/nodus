@@ -18,8 +18,13 @@ function ref(id: string) {
 
 describe('ProjectsQueryService.history (#52)', () => {
   const repo = { findById: vi.fn(), findPage: vi.fn() };
-  const participantsRepo = { hasRow: vi.fn() };
-  const historyRepo = { findPage: vi.fn(), findLastVisibilityChangeSeq: vi.fn() };
+  const participantsRepo = { hasRow: vi.fn(), rowsOfProject: vi.fn() };
+  const historyRepo = {
+    findPage: vi.fn(),
+    findLastVisibilityChange: vi.fn(),
+    wasRemovedAtReveal: vi.fn(),
+    findLastVisibilityChangeSeq: vi.fn(),
+  };
   const mapper = { toDetail: vi.fn(), toListItems: vi.fn() };
   const profiles = { findRefs: vi.fn() };
 
@@ -35,6 +40,9 @@ describe('ProjectsQueryService.history (#52)', () => {
     vi.clearAllMocks();
     repo.findById.mockResolvedValue({ id: ID, visibility: 'open' });
     participantsRepo.hasRow.mockResolvedValue(false);
+    participantsRepo.rowsOfProject.mockResolvedValue([]);
+    historyRepo.findLastVisibilityChange.mockResolvedValue(null);
+    historyRepo.wasRemovedAtReveal.mockResolvedValue(false);
     historyRepo.findLastVisibilityChangeSeq.mockResolvedValue(null);
     profiles.findRefs.mockImplementation(async (ids: string[]) => ids.map(ref));
   });
@@ -172,7 +180,12 @@ describe('ProjectsQueryService.history (#52)', () => {
   });
 
   it('открытый бывший секретным: не-участник видит ленту с последнего раскрытия (#748)', async () => {
-    historyRepo.findLastVisibilityChangeSeq.mockResolvedValue(15n);
+    historyRepo.findLastVisibilityChange.mockResolvedValue({
+      seq: 15n,
+      createdAt: new Date('2026-11-08T10:00:00.000Z'),
+      audience: [],
+      previousVisibilitySeq: null,
+    });
     historyRepo.findPage.mockResolvedValue([]);
 
     await service.history(user(ACTOR), ID, null, 10);
@@ -180,45 +193,108 @@ describe('ProjectsQueryService.history (#52)', () => {
     expect(historyRepo.findPage).toHaveBeenCalledWith(ID, null, 10, 15n);
   });
 
-  it('участник открытого проекта видит полную историю (#748)', async () => {
-    historyRepo.findLastVisibilityChangeSeq.mockResolvedValue(15n);
-    participantsRepo.hasRow.mockResolvedValue(true);
+  it('участник открытого проекта (createdAt <= reveal.createdAt, не joined) видит полную историю (#748)', async () => {
+    const revealAt = new Date('2026-11-08T10:00:00.000Z');
+    historyRepo.findLastVisibilityChange.mockResolvedValue({
+      seq: 15n,
+      createdAt: revealAt,
+      audience: [],
+      previousVisibilitySeq: null,
+    });
+    participantsRepo.rowsOfProject.mockResolvedValue([
+      {
+        userId: ACTOR,
+        source: 'member',
+        observerKind: null,
+        createdAt: new Date('2026-11-07T10:00:00.000Z'),
+      },
+    ]);
     historyRepo.findPage.mockResolvedValue([]);
 
     await service.history(user(ACTOR), ID, null, 10);
 
-    expect(historyRepo.findLastVisibilityChangeSeq).not.toHaveBeenCalled();
     expect(historyRepo.findPage).toHaveBeenCalledWith(ID, null, 10, null);
   });
 
-  it('project.view_secret видит полную историю открытого проекта (#748)', async () => {
-    historyRepo.findLastVisibilityChangeSeq.mockResolvedValue(15n);
+  it('observer (joined) и участник, добавленный ПОСЛЕ reveal.createdAt, не снимают minSeq (#748)', async () => {
+    const revealAt = new Date('2026-11-08T10:00:00.000Z');
+    historyRepo.findLastVisibilityChange.mockResolvedValue({
+      seq: 15n,
+      createdAt: revealAt,
+      audience: [],
+      previousVisibilitySeq: null,
+    });
+    historyRepo.findPage.mockResolvedValue([]);
+
+    // Самостоятельно вступивший наблюдатель с ранним createdAt не снимает границу.
+    participantsRepo.rowsOfProject.mockResolvedValueOnce([
+      {
+        userId: ACTOR,
+        source: 'observer',
+        observerKind: 'joined',
+        createdAt: new Date('2026-11-07T10:00:00.000Z'),
+      },
+    ]);
+    await service.history(user(ACTOR), ID, null, 10);
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, 15n);
+
+    // Участник, добавленный позже раскрытия проекта, также видит только с 15n.
+    participantsRepo.rowsOfProject.mockResolvedValueOnce([
+      {
+        userId: ACTOR,
+        source: 'member',
+        observerKind: null,
+        createdAt: new Date('2026-11-09T10:00:00.000Z'),
+      },
+    ]);
+    await service.history(user(ACTOR), ID, null, 10);
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, 15n);
+  });
+
+  it('участник из reveal.audience или снятый при раскрытии (wasRemovedAtReveal) видит полную историю (#748)', async () => {
+    const revealAt = new Date('2026-11-08T10:00:00.000Z');
+    historyRepo.findLastVisibilityChange.mockResolvedValueOnce({
+      seq: 15n,
+      createdAt: revealAt,
+      audience: [ACTOR],
+      previousVisibilitySeq: 5n,
+    });
+    historyRepo.findPage.mockResolvedValue([]);
+
+    await service.history(user(ACTOR), ID, null, 10);
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, null);
+    expect(historyRepo.wasRemovedAtReveal).not.toHaveBeenCalled();
+
+    historyRepo.findLastVisibilityChange.mockResolvedValueOnce({
+      seq: 15n,
+      createdAt: revealAt,
+      audience: [],
+      previousVisibilitySeq: 5n,
+    });
+    historyRepo.wasRemovedAtReveal.mockResolvedValueOnce(true);
+
+    await service.history(user(ACTOR), ID, null, 10);
+    expect(historyRepo.wasRemovedAtReveal).toHaveBeenCalledWith(ID, ACTOR, 15n, 5n);
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, null);
+  });
+
+  it('project.view_secret, без смен видимости и секретный проект участнику (#748)', async () => {
     historyRepo.findPage.mockResolvedValue([]);
 
     await service.history(user(ACTOR, ['project.view_secret']), ID, null, 10);
+    expect(historyRepo.findLastVisibilityChange).not.toHaveBeenCalled();
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, null);
 
-    expect(historyRepo.findLastVisibilityChangeSeq).not.toHaveBeenCalled();
-    expect(historyRepo.findPage).toHaveBeenCalledWith(ID, null, 10, null);
-  });
-
-  it('открытый проект без смен видимости — граница не нужна (#748)', async () => {
-    historyRepo.findLastVisibilityChangeSeq.mockResolvedValue(null);
-    historyRepo.findPage.mockResolvedValue([]);
-
+    historyRepo.findLastVisibilityChange.mockResolvedValueOnce(null);
     await service.history(user(ACTOR), ID, null, 10);
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, null);
 
-    expect(historyRepo.findPage).toHaveBeenCalledWith(ID, null, 10, null);
-  });
-
-  it('секретный проект участнику — полная лента, граница не запрашивается (#748)', async () => {
     repo.findById.mockResolvedValue({ id: ID, visibility: 'secret' });
     participantsRepo.hasRow.mockResolvedValue(true);
-    historyRepo.findPage.mockResolvedValue([]);
-
+    historyRepo.findLastVisibilityChange.mockClear();
     await service.history(user(ACTOR), ID, null, 10);
-
-    expect(historyRepo.findLastVisibilityChangeSeq).not.toHaveBeenCalled();
-    expect(historyRepo.findPage).toHaveBeenCalledWith(ID, null, 10, null);
+    expect(historyRepo.findLastVisibilityChange).not.toHaveBeenCalled();
+    expect(historyRepo.findPage).toHaveBeenLastCalledWith(ID, null, 10, null);
   });
 });
 

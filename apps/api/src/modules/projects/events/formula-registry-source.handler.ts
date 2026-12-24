@@ -17,8 +17,8 @@ import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/form
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectFormulaRecalcQueue } from './project-formula-recalc.queue.js';
+import { recalcRegistryFormulaRefs } from './formula-registry-source.helpers.js';
 import {
-  PROJECT_FORMULA_HOST_BATCH,
   materializeNodesByKinds,
   materializeProjectHostsByRef,
   materializeProjectsByTypes,
@@ -56,6 +56,24 @@ export class ProjectFormulaRegistryRunner {
   async processQueuedEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     await AutomationContext.runWithEventVia(event.payload, async () => {
       const actorId = event.actorId ?? null;
+      if (event.type === REGISTRY_EVENTS.ROW_CREATED) {
+        const parsed = registryRowCreatedEventPayloadSchema.safeParse(event.payload);
+        if (parsed.success)
+          await this.run(parsed.data.registryId, parsed.data.rowId, false, actorId);
+        return;
+      }
+      if (event.type === REGISTRY_EVENTS.ROW_UPDATED) {
+        const parsed = registryRowUpdatedEventPayloadSchema.safeParse(event.payload);
+        if (parsed.success)
+          await this.run(parsed.data.registryId, parsed.data.rowId, true, actorId);
+        return;
+      }
+      if (event.type === REGISTRY_EVENTS.ROW_DELETED) {
+        const parsed = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
+        if (parsed.success)
+          await this.run(parsed.data.registryId, parsed.data.rowId, true, actorId);
+        return;
+      }
       if (event.type === REGISTRY_EVENTS.UPDATED || event.type === REGISTRY_EVENTS.ARCHIVED) {
         const registryId = event.payload.registryId;
         if (typeof registryId === 'string') await this.runForRegistryAccess(registryId, actorId);
@@ -210,47 +228,15 @@ export class ProjectFormulaRegistryRunner {
     );
   }
 
-  private async recalcRefs(
+  private recalcRefs(
     refs: readonly { hostKind: string; hostId: string }[],
     actorId: string | null,
   ): Promise<void> {
-    const projects = [
-      ...new Set(refs.filter((c) => c.hostKind === 'project').map((c) => c.hostId)),
-    ].sort();
-    const nodeIds = [
-      ...new Set(refs.filter((c) => c.hostKind === 'node').map((c) => c.hostId)),
-    ].sort();
-    if (projects.length === 0 && nodeIds.length === 0) return;
-
-    for (let i = 0; i < projects.length; i += PROJECT_FORMULA_HOST_BATCH) {
-      const batch = projects.slice(i, i + PROJECT_FORMULA_HOST_BATCH);
-      await this.txRunner.run(async (tx) => {
-        for (const projectId of batch) {
-          await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
-        }
-      });
-    }
-
-    for (let i = 0; i < nodeIds.length; i += PROJECT_FORMULA_HOST_BATCH) {
-      const batch = nodeIds.slice(i, i + PROJECT_FORMULA_HOST_BATCH);
-      await this.txRunner.run(async (tx) => {
-        const rows = await this.nodes.listByIds(batch, tx);
-        const byProject = new Map<string, string[]>();
-        for (const row of rows) {
-          const list = byProject.get(row.projectId) ?? [];
-          list.push(row.id);
-          byProject.set(row.projectId, list);
-        }
-        const ordered = [...byProject.entries()].sort(([a], [b]) => a.localeCompare(b));
-        for (const [projectId, ids] of ordered) {
-          await this.formulas.recalcNodes(tx, actorId, projectId, ids, 1);
-        }
-      });
-    }
+    return recalcRegistryFormulaRefs(this.txRunner, this.formulas, this.nodes, refs, actorId);
   }
 }
 
-/** Новая строка реестра: пересчитывает проекты/папки с ВПР по этому реестру. */
+/** Новая строка реестра: пересчитывает проекты/папки с ВПР по этому реестру (через BullMQ). */
 @Injectable()
 export class ProjectFormulaRegistryCreatedHandler {
   static readonly eventType = REGISTRY_EVENTS.ROW_CREATED;
@@ -259,13 +245,11 @@ export class ProjectFormulaRegistryCreatedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowCreatedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await AutomationContext.runWithEventVia(event.payload, () =>
-      this.runner.run(parsed.data.registryId, parsed.data.rowId, false, event.actorId ?? null),
-    );
+    await this.runner.enqueueOrRun(event);
   }
 }
 
-/** Изменение строки реестра: пересчитывает проекты/папки с ВПР и ссылками на эту строку. */
+/** Изменение строки реестра: пересчитывает проекты/папки с ВПР и ссылками на эту строку (через BullMQ). */
 @Injectable()
 export class ProjectFormulaRegistryUpdatedHandler {
   static readonly eventType = REGISTRY_EVENTS.ROW_UPDATED;
@@ -274,13 +258,11 @@ export class ProjectFormulaRegistryUpdatedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowUpdatedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await AutomationContext.runWithEventVia(event.payload, () =>
-      this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null),
-    );
+    await this.runner.enqueueOrRun(event);
   }
 }
 
-/** Удаление строки реестра: пересчитывает проекты/папки с ВПР и ссылками на удалённую строку. */
+/** Удаление строки реестра: пересчитывает проекты/папки с ВПР и ссылками на удалённую строку (через BullMQ). */
 @Injectable()
 export class ProjectFormulaRegistryDeletedHandler {
   static readonly eventType = REGISTRY_EVENTS.ROW_DELETED;
@@ -289,9 +271,7 @@ export class ProjectFormulaRegistryDeletedHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    await AutomationContext.runWithEventVia(event.payload, () =>
-      this.runner.run(parsed.data.registryId, parsed.data.rowId, true, event.actorId ?? null),
-    );
+    await this.runner.enqueueOrRun(event);
   }
 }
 

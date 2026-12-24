@@ -313,9 +313,18 @@ export class RegistryRowsRepository {
       WHERE custom_fields ? ${fieldId}`;
   }
 
-  /** Синхронизирует `project_id`/`node_id` строк реестра при переносе задачи или письма (BIZ-09). */
+  /** Есть ли строки реестров, привязанные к указанной папке структуры (защита от сирот). */
+  async hasForNode(nodeId: string, tx?: TransactionClient): Promise<boolean> {
+    const row = await this.db(tx).registryRow.findFirst({
+      where: { nodeId },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  /** Синхронизирует `project_id`/`node_id` строк реестра при переносе задачи, письма или удалении папки (BIZ-09). */
   async syncContextByHost(
-    where: { taskId: string } | { letterId: string },
+    where: { taskId: string } | { letterId: string } | { nodeId: string },
     data: { projectId?: string | null; nodeId?: string | null },
     tx?: TransactionClient,
   ): Promise<number> {

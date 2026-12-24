@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, PROJECT_EVENTS, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, PROJECT_EVENTS, type AuthUser } from '@nodus/contracts';
 
 import { ProjectManualMembersService } from './project-manual-members.service.js';
 
@@ -295,5 +295,23 @@ describe('ProjectManualMembersService (#52/Р2, #714)', () => {
       }),
       expect.anything(),
     );
+  });
+
+  it('project.manage без project.view_secret при закрытом проекте получает 404 в addManual и removeManual', async () => {
+    const adminNoSecret = user(OUTSIDER, [Permission.PROJECT_MANAGE]);
+    // Имитация гонки: до лока проект открыт, а под lockForUpdate уже закрыт.
+    projects.findById.mockResolvedValue(projectRow({ visibility: 'open' }));
+    projects.lockForUpdate.mockResolvedValue({ id: ID, visibility: 'secret', status: 'active' });
+    participants.rowsOfProject.mockResolvedValue(managementRows());
+
+    await expect(service.addManual(adminNoSecret, ID, WORKER, 'observer')).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(participants.add).not.toHaveBeenCalled();
+
+    await expect(service.removeManual(adminNoSecret, ID, WORKER)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(participants.remove).not.toHaveBeenCalled();
   });
 });

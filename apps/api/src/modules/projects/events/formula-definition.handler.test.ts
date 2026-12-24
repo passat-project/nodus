@@ -28,11 +28,14 @@ function setup(
     byField?: { cellId: string; hostKind: string; hostId: string; fieldId: string }[];
     byNumber?: { cellId: string; hostKind: string; hostId: string; fieldId: string }[];
     number?: number | null;
+    queueReady?: boolean;
   } = {},
 ) {
   const formulas = {
+    lockProjects: vi.fn(async () => undefined),
     recalcProjectCells: vi.fn(async () => undefined),
     recalcNodeCells: vi.fn(async () => undefined),
+    recalcNodes: vi.fn(async () => undefined),
   };
   const cells = {
     dependentCellsByField: vi.fn(async () => over.byField ?? []),
@@ -40,17 +43,24 @@ function setup(
     numberByDefinitionId: vi.fn(async () => over.number ?? null),
   };
   const nodes = {
-    listByIds: vi.fn(async () => [{ id: NODE, projectId: PROJECT }]),
+    listByIds: vi.fn<(ids: readonly string[]) => Promise<{ id: string; projectId: string }[]>>(
+      async (ids) => ids.filter((id) => id === NODE).map((id) => ({ id, projectId: PROJECT })),
+    ),
   };
-  const txRunner = { run: (fn: (tx: unknown) => unknown) => fn({}) };
+  const txRunner = { run: vi.fn((fn: (tx: unknown) => unknown) => fn({})) };
+  const queue =
+    over.queueReady !== undefined
+      ? { isReady: vi.fn(() => over.queueReady!), enqueue: vi.fn(async () => undefined) }
+      : undefined;
   const handler = new ProjectFormulaDefinitionHandler(
     txRunner as never,
     formulas as never,
     nodes as never,
     cells as never,
     logger() as never,
+    queue as never,
   );
-  return { handler, formulas, cells, nodes };
+  return { handler, formulas, cells, nodes, txRunner, queue };
 }
 
 describe('ProjectFormulaDefinitionHandler (#632, Р13)', () => {
@@ -62,7 +72,7 @@ describe('ProjectFormulaDefinitionHandler (#632, Р13)', () => {
     expect(d.cells.dependentCellsByAttrNumber).not.toHaveBeenCalled();
   });
 
-  it('смена привязок: свои ячейки атрибута пересчитаны, папка — через проект', async () => {
+  it('смена привязок: свои ячейки атрибута пересчитаны через recalcProjectsThenNodes', async () => {
     const d = setup({
       byField: [
         { cellId: 'c1', hostKind: 'project', hostId: PROJECT, fieldId: DEF },
@@ -74,9 +84,10 @@ describe('ProjectFormulaDefinitionHandler (#632, Р13)', () => {
       event({ definitionId: DEF, change: 'updated', fields: ['bindings'] }, 'user-1'),
     );
     expect(d.formulas.recalcProjectCells).toHaveBeenCalledWith({}, 'user-1', PROJECT, [], 1);
-    expect(d.formulas.recalcNodeCells).toHaveBeenCalledWith({}, 'user-1', PROJECT, NODE, [], 1);
+    expect(d.formulas.lockProjects).toHaveBeenCalledWith({}, [PROJECT]);
+    expect(d.formulas.recalcNodes).toHaveBeenCalledWith({}, 'user-1', PROJECT, [NODE], 1);
     expect(d.formulas.recalcProjectCells).toHaveBeenCalledTimes(1);
-    expect(d.formulas.recalcNodeCells).toHaveBeenCalledTimes(1);
+    expect(d.formulas.recalcNodes).toHaveBeenCalledTimes(1);
   });
 
   it('удаление: номер из payload, потребители номера пересчитаны', async () => {
@@ -158,5 +169,46 @@ describe('ProjectFormulaDefinitionHandler (#632, Р13)', () => {
       'nk-1',
     );
     expect(cells.dependentCellsByField).not.toHaveBeenCalled();
+  });
+
+  it('батчинг по 20 хостов на транзакцию и маршрутизация в опциональную queue', async () => {
+    const projectCells = Array.from({ length: 25 }, (_, i) => ({
+      cellId: `cp-${i}`,
+      hostKind: 'project',
+      hostId: `p-${String(i).padStart(2, '0')}`,
+      fieldId: DEF,
+    }));
+    const nodeCells = Array.from({ length: 25 }, (_, i) => ({
+      cellId: `cn-${i}`,
+      hostKind: 'node',
+      hostId: `n-${String(i).padStart(2, '0')}`,
+      fieldId: DEF,
+    }));
+    const batched = setup({ byField: [...projectCells, ...nodeCells] });
+    batched.nodes.listByIds.mockImplementation(async (ids: readonly string[]) =>
+      ids.map((id) => ({ id, projectId: PROJECT })),
+    );
+    await batched.handler.handle(
+      event({ definitionId: DEF, change: 'updated', fields: ['bindings'] }, 'user-1'),
+    );
+    // 25 проектов → 2 транзакции (20 + 5), 25 папок → 2 транзакции (20 + 5).
+    expect(batched.txRunner.run).toHaveBeenCalledTimes(4);
+    expect(batched.formulas.recalcProjectCells).toHaveBeenCalledTimes(25);
+    expect(batched.formulas.recalcNodes).toHaveBeenCalledTimes(2);
+
+    // При готовой очереди handle ставит событие в BullMQ и не пересчитывает inline;
+    // processEvent исполняет пересчёт напрямую.
+    const queued = setup({
+      byNumber: [{ cellId: 'c1', hostKind: 'project', hostId: PROJECT, fieldId: 'f1' }],
+      number: 5,
+      queueReady: true,
+    });
+    const evt = event({ definitionId: DEF, change: 'deleted', number: 5 }, 'user-3');
+    await queued.handler.handle(evt);
+    expect(queued.queue!.enqueue).toHaveBeenCalledWith(evt);
+    expect(queued.formulas.recalcProjectCells).not.toHaveBeenCalled();
+
+    await queued.handler.processEvent(evt);
+    expect(queued.formulas.recalcProjectCells).toHaveBeenCalledWith({}, 'user-3', PROJECT, [5], 1);
   });
 });

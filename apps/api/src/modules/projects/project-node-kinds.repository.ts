@@ -224,7 +224,9 @@ export class NodeKindsRepository {
   }
 
   /** Убрать атрибут из формы одного вида (unbind, Р3): идемпотентно.
-   *  Слот формы места и есть привязка — снятие привязки чистит слот. */
+   *  Слот формы места и есть привязка — снятие привязки чистит слот.
+   *  NULL-безопасное сравнение и `WITH ORDINALITY` сохраняют системные/декоративные
+   *  элементы без `fieldId` в исходном порядке. */
   async removeFieldFromForm(
     tx: TransactionClient,
     kindId: string,
@@ -236,9 +238,10 @@ export class NodeKindsRepository {
               config,
               '{form,fields}',
               COALESCE((
-                SELECT jsonb_agg(slot)
-                FROM jsonb_array_elements(COALESCE(config->'form'->'fields', '[]'::jsonb)) AS slot
-                WHERE slot->>'fieldId' <> ${fieldId}
+                SELECT jsonb_agg(slot ORDER BY ord)
+                FROM jsonb_array_elements(COALESCE(config->'form'->'fields', '[]'::jsonb))
+                     WITH ORDINALITY AS t(slot, ord)
+                WHERE (slot->>'fieldId') IS DISTINCT FROM ${fieldId}::text
               ), '[]'::jsonb)
           ),
           updated_at = CURRENT_TIMESTAMP
@@ -251,7 +254,9 @@ export class NodeKindsRepository {
   }
 
   /** Убрать атрибут из форм всех видов (удаление определения, Р11):
-   *  идемпотентно, возвращает изменённые виды для события. */
+   *  идемпотентно, возвращает изменённые виды для события.
+   *  NULL-безопасное сравнение и `WITH ORDINALITY` сохраняют элементы без `fieldId`
+   *  и их исходный порядок. */
   async removeFieldFromForms(
     tx: TransactionClient,
     fieldId: string,
@@ -262,13 +267,15 @@ export class NodeKindsRepository {
               config,
               '{form,fields}',
               COALESCE((
-                SELECT jsonb_agg(slot)
-                FROM jsonb_array_elements(config->'form'->'fields') AS slot
-                WHERE slot->>'fieldId' <> ${fieldId}
+                SELECT jsonb_agg(slot ORDER BY ord)
+                FROM jsonb_array_elements(COALESCE(config->'form'->'fields', '[]'::jsonb))
+                     WITH ORDINALITY AS t(slot, ord)
+                WHERE (slot->>'fieldId') IS DISTINCT FROM ${fieldId}::text
               ), '[]'::jsonb)
           ),
           updated_at = CURRENT_TIMESTAMP
-      WHERE config->'form'->'fields' @> jsonb_build_array(jsonb_build_object('fieldId', ${fieldId}::text))
+      WHERE COALESCE(config->'form'->'fields', '[]'::jsonb)
+            @> jsonb_build_array(jsonb_build_object('fieldId', ${fieldId}::text))
       RETURNING id, name
     `);
   }

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   PROJECT_EVENTS,
@@ -9,12 +9,14 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
+import { ProjectFormulaRecalcQueue } from './project-formula-recalc.queue.js';
+import { PROJECT_FORMULA_HOST_BATCH } from './project-formula-registry.helpers.js';
 
 /**
  * Смена вида папки (`project.node_kind_changed`, каталожное): форма вида
  * задаёт привязки атрибутов — у папок этого вида меняется доступность
- * источников (`attribute_unavailable`). Пересчёт партиями по проектам
- * (≤100 папок в транзакции, Р4).
+ * источников (`attribute_unavailable`). Пересчёт выносится в BullMQ партиями
+ * по проектам в порядке `projectId ASC` (≤20 папок в транзакции, Р4).
  */
 @Injectable()
 export class ProjectNodeKindFormulaHandler {
@@ -25,11 +27,30 @@ export class ProjectNodeKindFormulaHandler {
     private readonly formulas: ProjectFormulaRecalcService,
     private readonly nodes: ProjectNodesRepository,
     private readonly logger: PinoLogger,
+    @Optional() private readonly queue?: ProjectFormulaRecalcQueue,
   ) {
     this.logger.setContext(ProjectNodeKindFormulaHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const parsed = projectNodeKindChangedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success || parsed.data.change === 'created') return;
+    if (
+      parsed.data.change === 'updated' &&
+      !parsed.data.fields.includes('form') &&
+      !parsed.data.fields.includes('name')
+    ) {
+      return;
+    }
+    if (this.queue?.isReady()) {
+      await this.queue.enqueue(event);
+      return;
+    }
+    await this.processEvent(event);
+  }
+
+  /** Исполнение пересчёта папок вида (из BullMQ-воркера или inline в тестах). */
+  async processEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectNodeKindChangedPayloadSchema.safeParse(event.payload);
     if (!parsed.success || parsed.data.change === 'created') return;
     if (
@@ -47,9 +68,11 @@ export class ProjectNodeKindFormulaHandler {
       list.push(row.id);
       byProject.set(row.projectId, list);
     }
-    for (const [projectId, nodeIds] of byProject) {
-      for (let index = 0; index < nodeIds.length; index += 100) {
-        const batch = nodeIds.slice(index, index + 100);
+    const orderedProjects = [...byProject.entries()].sort(([a], [b]) => a.localeCompare(b));
+    for (const [projectId, nodeIds] of orderedProjects) {
+      const sortedIds = [...new Set(nodeIds)].sort();
+      for (let index = 0; index < sortedIds.length; index += PROJECT_FORMULA_HOST_BATCH) {
+        const batch = sortedIds.slice(index, index + PROJECT_FORMULA_HOST_BATCH);
         await this.txRunner.run((tx) =>
           this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, batch, 1),
         );

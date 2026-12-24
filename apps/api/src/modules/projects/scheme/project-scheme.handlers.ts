@@ -1,10 +1,21 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { PROJECT_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+import {
+  PROJECT_EVENTS,
+  TASK_EVENTS,
+  automationViaSchema,
+  type DomainEvent,
+} from '@nodus/contracts';
 
 import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
 import { ProjectSchemeTriggerService } from './project-scheme-trigger.service.js';
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+
+/** Извлекает текущую глубину цепочки автоматизации `via.chain` из payload события (0 для ручных). */
+function readEventChain(payload: Record<string, unknown>): number {
+  const parsed = automationViaSchema.safeParse(payload['via']);
+  return parsed.success ? (parsed.data.chain ?? 1) : 0;
+}
 
 /** Извлекает набор изменённых ключей полей из payload события правки задачи, папки или проекта. */
 function changedFieldsOf(payload: Record<string, unknown>): Set<string> {
@@ -51,7 +62,12 @@ export class TaskStageChangedProjectSchemeHandler {
     if (!taskId) return;
     const projectId = await resolveTaskProjectId(event.payload, taskId, this.taskRefs);
     if (!projectId) return;
-    await this.triggers.onTaskEvent({ projectId, taskId, kind: 'stage_changed' });
+    await this.triggers.onTaskEvent({
+      projectId,
+      taskId,
+      kind: 'stage_changed',
+      chain: readEventChain(event.payload),
+    });
   }
 }
 
@@ -71,7 +87,13 @@ export class TaskUpdatedProjectSchemeHandler {
     if (changedFields.size === 0) return;
     const projectId = await resolveTaskProjectId(event.payload, taskId, this.taskRefs);
     if (!projectId) return;
-    await this.triggers.onTaskEvent({ projectId, taskId, kind: 'updated', changedFields });
+    await this.triggers.onTaskEvent({
+      projectId,
+      taskId,
+      kind: 'updated',
+      changedFields,
+      chain: readEventChain(event.payload),
+    });
   }
 }
 
@@ -87,7 +109,12 @@ export class ProjectNodeUpdatedProjectSchemeHandler {
     if (!projectId || !nodeId) return;
     const changedFields = changedFieldsOf(event.payload);
     if (changedFields.size === 0) return;
-    await this.triggers.onFolderOrProjectFieldChanged({ projectId, nodeId, changedFields });
+    await this.triggers.onFolderOrProjectFieldChanged({
+      projectId,
+      nodeId,
+      changedFields,
+      chain: readEventChain(event.payload),
+    });
   }
 }
 
@@ -102,7 +129,12 @@ export class ProjectUpdatedProjectSchemeHandler {
     if (!projectId) return;
     const changedFields = changedFieldsOf(event.payload);
     if (changedFields.size === 0) return;
-    await this.triggers.onFolderOrProjectFieldChanged({ projectId, nodeId: null, changedFields });
+    await this.triggers.onFolderOrProjectFieldChanged({
+      projectId,
+      nodeId: null,
+      changedFields,
+      chain: readEventChain(event.payload),
+    });
   }
 }
 
@@ -116,7 +148,11 @@ export class ProjectStageChangedProjectSchemeHandler {
     const projectId = str(event.payload.projectId);
     const toStageId = str(event.payload.toStageId);
     if (!projectId || !toStageId) return;
-    await this.triggers.onProjectStageChanged({ projectId, toStageId });
+    await this.triggers.onProjectStageChanged({
+      projectId,
+      toStageId,
+      chain: readEventChain(event.payload),
+    });
   }
 }
 
@@ -129,6 +165,9 @@ export class ProjectNodeDeletedProjectSchemeHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const projectId = str(event.payload.projectId);
     if (!projectId) return;
-    await this.triggers.onProjectNodeDeleted({ projectId });
+    await this.triggers.onProjectNodeDeleted({
+      projectId,
+      chain: readEventChain(event.payload),
+    });
   }
 }

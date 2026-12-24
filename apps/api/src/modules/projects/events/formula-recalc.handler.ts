@@ -13,40 +13,20 @@ import {
 
 import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
+import {
+  changedFormulaFieldIds,
+  isOnlyDependentOwnRecalc,
+  numbersOfFormulaFields,
+  recalcAfterNodeDeleted,
+  recalcNodeSystemDependents,
+  recalcProjectSystemDependentNodes,
+} from './formula-recalc.helpers.js';
 import { ProjectFormulaRegistryRunner } from './formula-registry-source.handler.js';
 
 export { ProjectTypeFormulaHandler } from './project-type-formula.handler.js';
 export { ProjectNodeKindFormulaHandler } from './project-node-kind-formula.handler.js';
-
-/** Номера атрибутов из ключей `cf.<uuid>` события хоста. */
-async function numbersOf(
-  cells: FormulaCells,
-  hostKind: 'project' | 'node',
-  hostId: string,
-  fieldIds: readonly string[],
-  tx: TransactionClient,
-): Promise<{ numbers: number[]; depth: number }> {
-  const numbers: number[] = [];
-  let depth = 0;
-  for (const fieldId of fieldIds) {
-    const number = await cells.numberByDefinitionId(fieldId, tx);
-    if (number === null) continue;
-    numbers.push(number);
-    const cellDepth = await cells.depthOf(hostKind, hostId, fieldId, tx);
-    if (cellDepth !== null) depth = Math.max(depth, cellDepth);
-  }
-  return { numbers, depth };
-}
-
-/** Ключи `cf.<uuid>` из списка изменённых полей события (канон ADR-0029). */
-function changedFieldIds(fields: readonly string[]): string[] {
-  return fields
-    .filter((field) => field.startsWith('cf.'))
-    .map((field) => field.slice('cf.'.length));
-}
 
 /**
  * Пересчёт формул проекта по значениям (#632, Р4/Р8): `project.updated` несёт
@@ -72,36 +52,38 @@ export class ProjectFormulaRecalcHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    const fieldIds = changedFieldIds(parsed.data.fields);
+    const fieldIds = changedFormulaFieldIds(parsed.data.fields);
     const { projectId } = parsed.data;
     const visibilityChanged = parsed.data.fields.includes('visibility');
+    const payloadDepth = parsed.data.formulaDepth ?? 0;
+    const onlyDependentOwn = isOnlyDependentOwnRecalc(parsed.data.fields, parsed.data.formulaWrite);
     await AutomationContext.runWithEventVia(event.payload, () =>
       this.txRunner.run(async (tx) => {
-        const { numbers, depth } =
+        const { numbers, depth: cellDepth } =
           fieldIds.length > 0
-            ? await numbersOf(this.cells, 'project', projectId, fieldIds, tx)
+            ? await numbersOfFormulaFields(this.cells, 'project', projectId, fieldIds, tx)
             : { numbers: [], depth: 0 };
-        this.logger.debug({ projectId, numbers }, 'Пересчёт формул проекта');
-        // Свои ячейки проекта пересчитываются всегда: системные поля
-        // (название/статус/даты/руководитель) меняются без атрибутов (Р4).
+        const depth = Math.max(cellDepth, payloadDepth);
+        this.logger.debug({ projectId, numbers, depth }, 'Пересчёт формул проекта');
+        // При изменении только кастомных атрибутов или формульной записи пересчитываем
+        // только зависимые ячейки, чтобы независимые формулы хоста не копили ложную глубину.
         await this.formulas.recalcProjectCells(
           tx,
           event.actorId ?? null,
           projectId,
           numbers,
           depth + 1,
+          ...(onlyDependentOwn ? [{ onlyDependentOwn: true }] : []),
         );
-        if (!visibilityChanged) {
-          const systemRefs = await this.cells.dependentCellsByDepKey(
-            `system:project:${projectId}`,
+        if (!visibilityChanged && !onlyDependentOwn) {
+          await recalcProjectSystemDependentNodes(
+            this.cells,
+            this.formulas,
             tx,
+            event.actorId ?? null,
+            projectId,
+            depth + 1,
           );
-          const nodes = [
-            ...new Set(systemRefs.filter((cell) => cell.hostKind === 'node').map((c) => c.hostId)),
-          ];
-          if (nodes.length > 0) {
-            await this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, nodes, depth + 1);
-          }
         }
       }),
     );
@@ -136,16 +118,14 @@ export class ProjectStageChangedFormulaHandler {
       this.txRunner.run(async (tx) => {
         this.logger.debug({ projectId }, 'Пересчёт формул проекта после смены статуса');
         await this.formulas.recalcProjectCells(tx, event.actorId ?? null, projectId, [], 1);
-        const systemRefs = await this.cells.dependentCellsByDepKey(
-          `system:project:${projectId}`,
+        await recalcProjectSystemDependentNodes(
+          this.cells,
+          this.formulas,
           tx,
+          event.actorId ?? null,
+          projectId,
+          1,
         );
-        const nodes = [
-          ...new Set(systemRefs.filter((cell) => cell.hostKind === 'node').map((c) => c.hostId)),
-        ];
-        if (nodes.length > 0) {
-          await this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, nodes, 1);
-        }
       }),
     );
   }
@@ -168,51 +148,57 @@ export class ProjectNodeFormulaRecalcHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectNodeUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
-    const fieldIds = changedFieldIds(parsed.data.fields);
+    const fieldIds = changedFormulaFieldIds(parsed.data.fields);
     const { projectId, nodeId } = parsed.data;
+    const payloadDepth = parsed.data.formulaDepth ?? 0;
+    const onlyDependentOwn = isOnlyDependentOwnRecalc(parsed.data.fields, parsed.data.formulaWrite);
     await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run(async (tx) => {
-        const { numbers, depth } =
-          fieldIds.length > 0
-            ? await numbersOf(this.cells, 'node', nodeId, fieldIds, tx)
-            : { numbers: [], depth: 0 };
-        this.logger.debug({ projectId, nodeId, numbers }, 'Пересчёт формул папки');
-        // Свои ячейки папки — всегда (системные поля названия/вида, Р4).
-        await this.formulas.recalcNodeCells(
-          tx,
-          event.actorId ?? null,
-          projectId,
-          nodeId,
-          numbers,
-          depth + 1,
-        );
-        const systemRefs = await this.cells.dependentCellsByDepKey(`system:node:${nodeId}`, tx);
-        // Проект-хост с зависимостью `system:node:<N>` (формула проекта читает
-        // системное поле папки через ref_field) — пересчитывается вместе с
-        // папками: иначе значение проекта держит устаревший снимок (Р4).
-        const projects = [
-          ...new Set(systemRefs.filter((cell) => cell.hostKind === 'project').map((c) => c.hostId)),
-        ];
-        for (const hostProjectId of projects) {
-          await this.formulas.recalcProjectCells(
+      this.txRunner
+        .run(async (tx) => {
+          const { numbers, depth: cellDepth } =
+            fieldIds.length > 0
+              ? await numbersOfFormulaFields(this.cells, 'node', nodeId, fieldIds, tx)
+              : { numbers: [], depth: 0 };
+          const depth = Math.max(cellDepth, payloadDepth);
+          this.logger.debug({ projectId, nodeId, numbers, depth }, 'Пересчёт формул папки');
+          // При изменении только кастомных атрибутов или формульной записи пересчитываем
+          // только зависимые ячейки, не увеличивая глубину независимых формул.
+          await this.formulas.recalcNodeCells(
             tx,
             event.actorId ?? null,
-            hostProjectId,
-            [],
+            projectId,
+            nodeId,
+            numbers,
             depth + 1,
+            ...(onlyDependentOwn ? [{ onlyDependentOwn: true }] : []),
           );
-        }
-        const nodes = [
-          ...new Set(
-            systemRefs
-              .filter((cell) => cell.hostKind === 'node' && cell.hostId !== nodeId)
-              .map((cell) => cell.hostId),
-          ),
-        ];
-        if (nodes.length > 0) {
-          await this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, nodes, depth + 1);
-        }
-      }),
+          if (!onlyDependentOwn) {
+            return recalcNodeSystemDependents(
+              this.cells,
+              this.formulas,
+              tx,
+              event.actorId ?? null,
+              projectId,
+              nodeId,
+              depth + 1,
+            );
+          }
+          return [];
+        })
+        .then(async (externalProjects) => {
+          if (!externalProjects || externalProjects.length === 0) return;
+          await this.txRunner.run(async (tx) => {
+            for (const hostProjectId of externalProjects) {
+              await this.formulas.recalcProjectCells(
+                tx,
+                event.actorId ?? null,
+                hostProjectId,
+                [],
+                payloadDepth + 1,
+              );
+            }
+          });
+        }),
     );
   }
 }
@@ -309,24 +295,15 @@ export class ProjectNodeDeletedFormulaHandler {
     const { projectId, nodeId, parentId } = parsed.data;
     await AutomationContext.runWithEventVia(event.payload, () =>
       this.txRunner.run(async (tx) => {
-        await this.cells.cleanupHost(tx, 'node', nodeId);
-        const roots = parentId ? [parentId] : [];
-        await this.formulas.recalcStructure(tx, event.actorId ?? null, projectId, roots, 1);
-        const refs = [
-          ...(await this.cells.dependentCellsByDepPrefix(`v:node:${nodeId}:`, tx)),
-          ...(await this.cells.dependentCellsByDepKey(`system:node:${nodeId}`, tx)),
-        ];
-        const dependents = [
-          ...new Set(
-            refs
-              .filter((cell) => cell.hostKind === 'node' && cell.hostId !== nodeId)
-              .map((cell) => cell.hostId),
-          ),
-        ];
-        if (dependents.length > 0) {
-          await this.formulas.recalcNodes(tx, event.actorId ?? null, projectId, dependents, 1);
-        }
-        await this.formulas.recalcProjectCells(tx, event.actorId ?? null, projectId, [], 1);
+        await recalcAfterNodeDeleted(
+          this.cells,
+          this.formulas,
+          tx,
+          event.actorId ?? null,
+          projectId,
+          nodeId,
+          parentId,
+        );
         this.logger.debug({ projectId, nodeId }, 'Формулы после удаления папки пересчитаны');
       }),
     );

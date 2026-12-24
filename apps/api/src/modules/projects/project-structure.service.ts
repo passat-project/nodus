@@ -1,7 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- дерево проекта (#630): создание пачки и смена вида с номерами — одна транзакция */
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
-  NODE_LIMITS,
   PROJECT_EVENTS,
   nodeFormKey,
   projectFolderTreeOf,
@@ -23,6 +22,7 @@ import {
   type RegistryFieldChange,
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
@@ -45,7 +45,13 @@ import { ProjectCompositionService } from './project-composition.service.js';
 import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
 import { nodeToDto } from './project-structure.mapper.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
-import { buildNodeUpdatedPayload, nodeNumberTarget, valuesOf } from './project-structure.values.js';
+import {
+  assertCreateBatchLimits,
+  buildNodeUpdatedPayload,
+  mergeValuesForNumberPlan,
+  nodeNumberTarget,
+  valuesOf,
+} from './project-structure.values.js';
 import { ProjectFormulaEvents } from './project-formula-events.js';
 import {
   NUMBER_ISSUE,
@@ -59,14 +65,7 @@ import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectNodesRepository, type ProjectNodeRow } from './project-nodes.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsService } from './projects.service.js';
-import {
-  childrenByParent,
-  limitError,
-  nodeDepth,
-  nodeInvalid,
-  orderKeyFor,
-  parentOf,
-} from './project-structure.tree.js';
+import { childrenByParent, nodeInvalid, orderKeyFor } from './project-structure.tree.js';
 
 /**
  * Дерево проекта (#467, #556; ADR-0030 «Дополнение»): папки со свободной
@@ -102,6 +101,9 @@ export class ProjectStructureService {
     @Optional() private readonly composition?: ProjectCompositionService,
     @Optional() private readonly schemeEngine?: ProjectSchemeEngineService,
     @Optional() @Inject(CHAT_NODE_READER) private readonly chatNodes?: ChatNodeReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /** GET /projects/:id/structure: папки (плоско, по order) + rollups + виды +
@@ -208,15 +210,7 @@ export class ProjectStructureService {
       const kind = await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId, {
         skipTypeKindCheck: resolvedTreeNodeId !== null,
       });
-      if (body.names.length > NODE_LIMITS.nodesPerProject - tree.length) {
-        throw limitError('nodes_per_project', NODE_LIMITS.nodesPerProject);
-      }
-      const siblings = childrenByParent(tree).get(parent?.id ?? null) ?? [];
-      if (siblings.length + body.names.length > NODE_LIMITS.childrenPerParent) {
-        throw limitError('children_per_parent', NODE_LIMITS.childrenPerParent);
-      }
-      const depth = parent ? nodeDepth(parentOf(tree), parent.id) + 1 : 1;
-      if (depth > NODE_LIMITS.depth) throw limitError('depth', NODE_LIMITS.depth);
+      const siblings = assertCreateBatchLimits(tree, parent, body.names.length);
       // Пресеты узла дерева накладываются поверх клиентского ввода, а `allowedOptionIds`
       // проверяется на сервере (API-first, I2, SEC-2.1).
       const mergedInputFields = prepareTreeCreateFields(
@@ -386,14 +380,7 @@ export class ProjectStructureService {
       if (kindChanged) {
         // Значения патча (без null-очисток) видны номеру: поле, заполненное
         // в том же окне, не считается пустой вставкой (#630, code-review).
-        const planValues = {
-          ...(valuesOf(node) as Record<string, unknown>),
-          ...Object.fromEntries(
-            Object.entries((body.customFields ?? {}) as Record<string, unknown>).filter(
-              ([, value]) => value !== null,
-            ),
-          ),
-        };
+        const planValues = mergeValuesForNumberPlan(node, body.customFields);
         numberPlan = await this.numberIssue.planOnCreate(
           tx,
           nodeNumberTarget(
@@ -540,7 +527,12 @@ export class ProjectStructureService {
       const hasTasks = (rollups.find((e) => e.nodeId === node.id)?.taskCount ?? 0) > 0;
       const hasChatMessages = () =>
         this.chatNodes?.hasLiveMessages(node.id, tx) ?? Promise.resolve(false);
-      await assertNodeRemovable({ hasChildren, hasTasks, hasChatMessages }, nodeId);
+      const hasRegistryRows = () =>
+        this.registries?.hasRowsForNode?.(node.id, tx) ?? Promise.resolve(false);
+      await assertNodeRemovable(
+        { hasChildren, hasTasks, hasChatMessages, hasRegistryRows },
+        nodeId,
+      );
       await this.nodes.remove(tx, node.id);
       const audience = await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id);
       await this.eventBus.emit(

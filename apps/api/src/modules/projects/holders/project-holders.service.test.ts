@@ -8,12 +8,13 @@ describe('ProjectHoldersService (#1416)', () => {
     const projects = {
       lockForUpdate: vi.fn().mockResolvedValue({
         id: 'p1',
+        stageId: 'st-1',
         archivedAt: null,
         systemState: 'active',
       }),
     };
     const holders = {
-      replaceHolders: vi.fn().mockResolvedValue({ added: ['u1'], removed: ['u2'] }),
+      replaceHolders: vi.fn().mockResolvedValue({ added: ['u1'], removed: ['u2'], reset: [] }),
     };
     const engine = { awaiting: vi.fn().mockResolvedValue(['u1']) };
     const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
@@ -30,10 +31,69 @@ describe('ProjectHoldersService (#1416)', () => {
     expect(projects.lockForUpdate).toHaveBeenCalledWith({}, 'p1');
     expect(res).toEqual({ awaiting: ['u1'], added: ['u1'], removed: ['u2'] });
     expect(engine.awaiting).toHaveBeenCalledWith({}, 'p1', 'project');
+    expect(holders.replaceHolders).toHaveBeenCalledWith({}, 'p1', ['u1'], 'st-1');
     expect(eventBus.emit).toHaveBeenCalledWith(
       {},
       PROJECT_EVENTS.HOLDERS_CHANGED,
       { projectId: 'p1', audience: ['u1', 'u2'] },
+      { aggregateType: 'project', aggregateId: 'p1' },
+    );
+  });
+
+  it('recompute передаёт milestoneKey по готовым вехам и эмитит HOLDERS_CHANGED при reset.length > 0', async () => {
+    const projects = {
+      lockForUpdate: vi.fn().mockResolvedValue({
+        id: 'p1',
+        stageId: 'st-1',
+        archivedAt: null,
+        systemState: 'active',
+      }),
+      findById: vi.fn().mockResolvedValue({
+        id: 'p1',
+        stageId: 'st-1',
+        schemeJson: {
+          areas: [],
+          cards: [],
+          edges: [
+            {
+              id: 'e-ready',
+              source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+              target: { kind: 'project_transition', transitionId: 'tr-ready' },
+              mode: 'auto',
+              enabled: true,
+            },
+          ],
+          milestones: [
+            { transitionId: 'tr-ready', autoApply: false },
+            { transitionId: 'tr-auto', autoApply: true },
+          ],
+        },
+      }),
+    };
+    const holders = {
+      replaceHolders: vi.fn().mockResolvedValue({ added: [], removed: [], reset: ['u1'] }),
+    };
+    const engine = { awaiting: vi.fn().mockResolvedValue(['u1']) };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const milestones = {
+      evaluateMilestone: vi.fn().mockResolvedValue({ ready: true }),
+    };
+
+    const service = new ProjectHoldersService(
+      projects as never,
+      holders as never,
+      engine as never,
+      undefined,
+      eventBus as never,
+      milestones as never,
+    );
+    await service.recompute({} as never, 'p1');
+
+    expect(holders.replaceHolders).toHaveBeenCalledWith({}, 'p1', ['u1'], 'st-1:tr-ready');
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      PROJECT_EVENTS.HOLDERS_CHANGED,
+      { projectId: 'p1', audience: ['u1'] },
       { aggregateType: 'project', aggregateId: 'p1' },
     );
   });
@@ -46,7 +106,7 @@ describe('ProjectHoldersService (#1416)', () => {
         .mockResolvedValueOnce(null),
     };
     const holders = {
-      replaceHolders: vi.fn().mockResolvedValue({ added: [], removed: ['u1'] }),
+      replaceHolders: vi.fn().mockResolvedValue({ added: [], removed: ['u1'], reset: [] }),
     };
     const engine = { awaiting: vi.fn() };
     const service = new ProjectHoldersService(projects as never, holders as never, engine as never);
@@ -57,13 +117,14 @@ describe('ProjectHoldersService (#1416)', () => {
 
     const resMissing = await service.recompute({} as never, 'p-missing');
     expect(resMissing.awaiting).toEqual([]);
-    expect(holders.replaceHolders).toHaveBeenCalledWith({}, 'p-missing', []);
+    expect(holders.replaceHolders).toHaveBeenCalledWith({}, 'p-missing', [], '');
   });
 
   it('onApplicationBootstrap прогревает пустую таблицу проекции без эмита событий', async () => {
     const projects = {
       lockForUpdate: vi.fn().mockResolvedValue({
         id: 'p1',
+        stageId: 'st-1',
         archivedAt: null,
         systemState: 'active',
       }),
@@ -71,7 +132,7 @@ describe('ProjectHoldersService (#1416)', () => {
     const holders = {
       hasAny: vi.fn().mockResolvedValue(false),
       liveAllPage: vi.fn().mockResolvedValueOnce([{ id: 'p1' }, { id: 'p2' }]),
-      replaceHolders: vi.fn().mockResolvedValue({ added: ['u1'], removed: [] }),
+      replaceHolders: vi.fn().mockResolvedValue({ added: ['u1'], removed: [], reset: [] }),
     };
     const engine = { awaiting: vi.fn().mockResolvedValue(['u1']) };
     const txRunner = { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) };
@@ -86,7 +147,7 @@ describe('ProjectHoldersService (#1416)', () => {
     );
     await service.onApplicationBootstrap();
 
-    expect(holders.liveAllPage).toHaveBeenCalledWith(null, 100);
+    expect(holders.liveAllPage).toHaveBeenCalledWith(null, 20);
     expect(engine.awaiting).toHaveBeenCalledTimes(2);
     expect(eventBus.emit).not.toHaveBeenCalled();
   });

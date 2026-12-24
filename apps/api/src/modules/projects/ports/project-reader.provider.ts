@@ -1,10 +1,17 @@
 /* eslint-disable nodus-internal/max-lines-warn -- чтения места счёта (#630) держат видимость и дерево в одной точке порта */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { Permission, type FilterGroup, type ProjectRef, type ProjectRole } from '@nodus/contracts';
+import {
+  ErrorCode,
+  Permission,
+  type FilterGroup,
+  type ProjectRef,
+  type ProjectRole,
+} from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
 import {
   countMatchingProjects,
@@ -326,40 +333,48 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     projectId: string,
     tx?: TransactionClient,
   ): Promise<void> {
-    if (!(await this.enabled())) return;
+    if (!(await this.enabled())) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Projects module is disabled', {
+        projectId,
+      });
+    }
     return guardTaskProjectVisible(this.guardDeps(), actor, projectId, tx);
   }
 
   async assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void> {
-    if (!(await this.enabled())) return;
+    if (!(await this.enabled())) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Projects module is disabled', {
+        projectId,
+      });
+    }
     return guardProjectAttachable(this.guardDeps(), projectId, tx);
   }
 
+  /** Проверка состава закрытого проекта выполняется по БД независимо от флага `projects` (fail-closed, I10). */
   async assertMembersAllowed(
     projectId: string,
     userIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void> {
-    if (!(await this.enabled())) return;
     return guardMembersAllowed(this.guardDeps(), projectId, userIds, tx);
   }
 
+  /** Проверка привлечения участников в задачу закрытого проекта выполняется по БД независимо от флага `projects`. */
   async assertTaskMembersAllowed(
     actor: ProjectActor,
     projectId: string,
     userIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void> {
-    if (!(await this.enabled())) return;
     return guardTaskMembersAllowed(this.guardDeps(), actor, projectId, userIds, tx);
   }
 
+  /** Проверка права управлять участниками задачи выполняется по БД независимо от флага `projects`. */
   async canActorManageTaskParticipants(
     actor: ProjectActor,
     projectId: string,
     tx?: TransactionClient,
   ): Promise<boolean> {
-    if (!(await this.enabled())) return true;
     return checkActorManageTaskParticipants(this.guardDeps(), actor, projectId, tx);
   }
 
@@ -372,24 +387,23 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     return { supervisor: await this.participants.isManagement(projectId, actorId, tx) };
   }
 
+  /** Блокировка строки проекта выполняется независимо от флага `projects`, чтобы сериализовать смежные транзакции. */
   async lockProject(
     tx: TransactionClient,
     projectId: string,
   ): Promise<{ visibility: 'open' | 'secret'; status: string } | null> {
-    if (!(await this.enabled())) return null;
     const row = await this.projects.lockForUpdate(tx, projectId);
     if (!row) return null;
     return { visibility: row.visibility as 'open' | 'secret', status: row.status };
   }
 
+  /** Блокировка структуры папок выполняется независимо от флага `projects`. */
   async lockNodeStructure(tx: TransactionClient, projectId: string): Promise<void> {
-    if (!(await this.enabled())) return;
     await this.nodes.lockStructure(tx, projectId);
   }
 
-  /** Блокирует строку папки (`FOR UPDATE`) перед оценкой правил и шагов автоматизации. */
+  /** Блокирует строку папки (`FOR UPDATE`) независимо от флага `projects` перед оценкой правил и шагов автоматизации. */
   async lockNode(tx: TransactionClient, nodeId: string): Promise<void> {
-    if (!(await this.enabled())) return;
     await tx.$queryRaw`SELECT id FROM project_nodes WHERE id = ${nodeId}::uuid FOR UPDATE`;
   }
 
@@ -398,12 +412,17 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     nodeId: string,
     tx?: TransactionClient,
   ): Promise<void> {
-    if (!(await this.enabled())) return;
+    if (!(await this.enabled())) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Projects module is disabled', {
+        projectId,
+        nodeId,
+      });
+    }
     return guardNodeAllowed(this.guardDeps(), projectId, nodeId, tx);
   }
 
+  /** Видимость проекта читается из БД независимо от флага `projects`, чтобы сохранять изоляцию закрытых проектов. */
   async visibilityOf(projectId: string, tx?: TransactionClient): Promise<'open' | 'secret' | null> {
-    if (!(await this.enabled())) return null;
     const project = await this.projects.findById(projectId, tx);
     return project ? (project.visibility as 'open' | 'secret') : null;
   }

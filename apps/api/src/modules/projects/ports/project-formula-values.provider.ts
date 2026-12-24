@@ -49,19 +49,27 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
   async node(nodeId: string, tx?: TransactionClient): Promise<FormulaRecordData | null> {
     const row = await this.nodes.findById(nodeId, tx);
     if (!row) return null;
-    const kind = await this.kinds.findById(row.kindId, tx);
-    return toNodeRecord(row, kind?.name ?? null);
+    const [kind, project] = await Promise.all([
+      this.kinds.findById(row.kindId, tx),
+      this.projects.findVisibilityById(row.projectId, tx),
+    ]);
+    const confidential = project ? project.visibility === 'secret' : true;
+    return toNodeRecord(row, kind?.name ?? null, confidential);
   }
 
   /** Срез папок проекта: вид каждой папки — одной пачкой (О2: N+1 не нужен). */
   async projectNodes(projectId: string, tx?: TransactionClient): Promise<FormulaRecordData[]> {
     const rows = await this.nodes.listByProject(projectId, tx);
     if (rows.length === 0) return [];
-    const kindNames = await this.kinds.namesByIds(
-      rows.map((row) => row.kindId),
-      tx,
-    );
-    return rows.map((row) => toNodeRecord(row, kindNames.get(row.kindId) ?? null));
+    const [kindNames, project] = await Promise.all([
+      this.kinds.namesByIds(
+        rows.map((row) => row.kindId),
+        tx,
+      ),
+      this.projects.findVisibilityById(projectId, tx),
+    ]);
+    const confidential = project ? project.visibility === 'secret' : true;
+    return rows.map((row) => toNodeRecord(row, kindNames.get(row.kindId) ?? null, confidential));
   }
 
   /** Проект полной выборки условий (#635): без фильтра видимости — квантор
@@ -81,21 +89,72 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
     return capSelection(rows.map((row) => toConditionNode(row)));
   }
 
-  /** Проекты/папки по ссылкам (#635, ref_field): несуществующие пропускаются. */
+  /** Проекты/папки по ссылкам (#635, ref_field) батчем: несуществующие и
+   *  закрытые проекты вне разрешённого `excludeSecretExceptProjectId` пропускаются. */
   async conditionRecords(
     kind: 'project' | 'node',
     ids: readonly string[],
     tx?: TransactionClient,
+    opts?: { excludeSecretExceptProjectId?: string | null },
   ): Promise<ConditionRecordData[]> {
-    const result: ConditionRecordData[] = [];
-    for (const id of ids) {
-      if (kind === 'project') {
-        const row = await this.projects.findById(id, tx);
-        if (row) result.push(toConditionProject(row));
-      } else {
-        const row = await this.nodes.findById(id, tx);
-        if (row) result.push(toConditionNode(row));
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    const filterSecret = opts !== undefined && 'excludeSecretExceptProjectId' in opts;
+    const allowedSecretProjectId = opts?.excludeSecretExceptProjectId ?? null;
+
+    if (kind === 'project') {
+      const rows =
+        typeof this.projects.findByIds === 'function'
+          ? await this.projects.findByIds(unique, tx)
+          : (await Promise.all(unique.map((id) => this.projects.findById(id, tx)))).filter(
+              (row): row is ProjectRow => row !== null,
+            );
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      const result: ConditionRecordData[] = [];
+      for (const id of unique) {
+        const row = byId.get(id);
+        if (!row) continue;
+        if (filterSecret && row.visibility === 'secret' && row.id !== allowedSecretProjectId) {
+          continue;
+        }
+        result.push(toConditionProject(row));
       }
+      return result;
+    }
+
+    const nodeRows =
+      typeof this.nodes.listByIds === 'function'
+        ? await this.nodes.listByIds(unique, tx)
+        : (await Promise.all(unique.map((id) => this.nodes.findById(id, tx)))).filter(
+            (row): row is ProjectNodeRow => row !== null,
+          );
+    if (nodeRows.length === 0) return [];
+    let visibilityByProject: Map<string, string> | null = null;
+    if (filterSecret) {
+      const projectIds = [...new Set(nodeRows.map((row) => row.projectId))];
+      if (typeof this.projects.findVisibilitiesByIds === 'function') {
+        visibilityByProject = await this.projects.findVisibilitiesByIds(projectIds, tx);
+      } else {
+        visibilityByProject = new Map();
+        for (const pid of projectIds) {
+          const proj = await this.projects.findVisibilityById(pid, tx);
+          if (proj) visibilityByProject.set(pid, proj.visibility);
+        }
+      }
+    }
+    const byId = new Map(nodeRows.map((row) => [row.id, row]));
+    const result: ConditionRecordData[] = [];
+    for (const id of unique) {
+      const row = byId.get(id);
+      if (!row) continue;
+      if (filterSecret) {
+        const vis = visibilityByProject?.get(row.projectId);
+        // Fail-closed: если проект не найден или закрытый (и не равен разрешённому) — скрываем.
+        if (!vis || (vis === 'secret' && row.projectId !== allowedSecretProjectId)) {
+          continue;
+        }
+      }
+      result.push(toConditionNode(row));
     }
     return result;
   }
@@ -164,7 +223,11 @@ function toProjectRecord(row: ProjectRow): FormulaRecordData {
 }
 
 /** Папка-источник: вид — системное поле `kind` (Р6, формула привязки вида). */
-function toNodeRecord(row: ProjectNodeRow, kindName: string | null): FormulaRecordData {
+function toNodeRecord(
+  row: ProjectNodeRow,
+  kindName: string | null,
+  confidential: boolean,
+): FormulaRecordData {
   const system: Record<string, FormulaValue | undefined> = {
     name: row.name,
     kind: kindName,
@@ -179,7 +242,7 @@ function toNodeRecord(row: ProjectNodeRow, kindName: string | null): FormulaReco
     parentId: row.parentId,
     nodeId: null,
     placeId: row.kindId,
-    confidential: false,
+    confidential,
   };
 }
 

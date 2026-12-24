@@ -2,8 +2,10 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   PROJECT_EVENTS,
   folderIndicatorValuesSchema,
+  type CustomFieldDefinition,
   type FolderIndicatorDef,
   type FolderIndicatorValues,
+  type NodeKind,
 } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -45,6 +47,12 @@ import {
   type FolderStageMeta,
 } from './folder-indicator.evaluator.js';
 
+/** Предзагруженные вне транзакции справочники стадий (защита пула БД от вложенных чтений внутри tx). */
+export interface PrefetchedFolderStageData {
+  stageFlagsRaw: Awaited<ReturnType<ProcessCatalogReader['liveStageFlags']>>;
+  stageCatalog: Awaited<ReturnType<ProcessCatalogReader['stagesCatalog']>>;
+}
+
 /**
  * Сервис пересчёта и материализации показателей папки (#865, ADR-0042):
  * вычисляет значения всех показателей типа папки по открытым задачам и
@@ -70,18 +78,43 @@ export class FolderIndicatorRecalcService {
     private readonly registryValues?: RegistryFormulaValues,
   ) {}
 
+  /** Загружает справочники стадий задач вне транзакции для переиспользования в пачке `recalcNodes`. */
+  async prefetchStageData(): Promise<PrefetchedFolderStageData> {
+    const [stageFlagsRaw, stageCatalog] = await Promise.all([
+      this.catalog.liveStageFlags('task'),
+      this.catalog.stagesCatalog({ category: 'task' }),
+    ]);
+    return { stageFlagsRaw, stageCatalog };
+  }
+
   /** Пересчитать показатели одной папки в транзакции; возвращает признак изменения и актуальные значения. */
   async recalcNode(
     tx: TransactionClient,
     projectId: string,
     nodeId: string,
     actorId: string | null,
-    opts: { emitEvent?: boolean } = {},
+    opts: {
+      emitEvent?: boolean;
+      skipStructureLock?: boolean;
+      stageData?: PrefetchedFolderStageData;
+      definitions?: readonly CustomFieldDefinition[];
+      kindCache?: Map<string, NodeKind | null>;
+    } = {},
   ): Promise<{ changed: boolean; values: FolderIndicatorValues }> {
-    await this.writer.lockNode(tx, projectId, nodeId);
+    if (opts.skipStructureLock) {
+      await this.nodes.lockNode(tx, projectId, nodeId);
+    } else {
+      await this.writer.lockNode(tx, projectId, nodeId);
+    }
     const node = await this.nodes.findInProject(projectId, nodeId, tx);
     if (!node) return { changed: false, values: {} };
-    const kind = await this.kinds.findById(node.kindId, tx);
+    let kind: NodeKind | null;
+    if (opts.kindCache?.has(node.kindId)) {
+      kind = opts.kindCache.get(node.kindId) ?? null;
+    } else {
+      kind = await this.kinds.findById(node.kindId, tx);
+      opts.kindCache?.set(node.kindId, kind);
+    }
     const indicators = kind?.indicators ?? [];
     const prev = parseStoredIndicatorValues(node.indicatorValues);
 
@@ -94,7 +127,14 @@ export class FolderIndicatorRecalcService {
       return { changed: true, values: {} };
     }
 
-    const evalCtx = await this.buildEvalContext(tx, projectId, nodeId, indicators);
+    const evalCtx = await this.buildEvalContext(
+      tx,
+      projectId,
+      nodeId,
+      indicators,
+      opts.stageData,
+      opts.definitions,
+    );
     const next: FolderIndicatorValues = {};
     for (const def of indicators) {
       next[def.id] = evaluateFolderIndicator(def, evalCtx);
@@ -111,16 +151,34 @@ export class FolderIndicatorRecalcService {
     return { changed: true, values: next };
   }
 
-  /** Пересчитать набор папок проекта в детерминированном порядке (защита от 40P01). */
+  /** Пересчитать набор папок проекта в детерминированном порядке с единым локом структуры и кэшем справочников. */
   async recalcNodes(
     tx: TransactionClient,
     projectId: string,
     nodeIds: readonly string[],
     actorId: string | null,
+    stageData?: PrefetchedFolderStageData,
   ): Promise<void> {
     const unique = [...new Set(nodeIds)].sort();
+    if (unique.length === 0) return;
+    // Замок структуры проекта берём один раз на всю пачку (канон `projects → structure → node`).
+    if (
+      typeof this.nodes.lockStructure === 'function' &&
+      typeof this.nodes.lockNode === 'function'
+    ) {
+      await this.nodes.lockStructure(tx, projectId);
+    }
+    const definitions = await this.registry.definitions({}, tx);
+    const kindCache = new Map<string, NodeKind | null>();
+    const skipStructureLock =
+      typeof this.nodes.lockStructure === 'function' && typeof this.nodes.lockNode === 'function';
     for (const nodeId of unique) {
-      await this.recalcNode(tx, projectId, nodeId, actorId);
+      await this.recalcNode(tx, projectId, nodeId, actorId, {
+        skipStructureLock,
+        stageData,
+        definitions,
+        kindCache,
+      });
     }
   }
 
@@ -130,6 +188,8 @@ export class FolderIndicatorRecalcService {
     projectId: string,
     nodeId: string,
     indicators: readonly FolderIndicatorDef[],
+    prefetchedStageData?: PrefetchedFolderStageData,
+    prefetchedDefinitions?: readonly CustomFieldDefinition[],
   ): Promise<FolderIndicatorEvalContext> {
     const needsTasks = indicators.some((ind) => ind.source.kind === 'folder_tasks');
     const registryIds = [
@@ -144,9 +204,19 @@ export class FolderIndicatorRecalcService {
       needsTasks || registryIds.length > 0
         ? (this.taskValues.folderIndicatorTasks?.(nodeId, projectId, tx) ?? Promise.resolve([]))
         : Promise.resolve([]),
-      needsTasks ? this.catalog.liveStageFlags('task') : Promise.resolve([]),
-      needsTasks ? this.catalog.stagesCatalog({ category: 'task' }) : Promise.resolve([]),
-      this.registry.definitions({}, tx),
+      needsTasks
+        ? prefetchedStageData
+          ? Promise.resolve(prefetchedStageData.stageFlagsRaw)
+          : this.catalog.liveStageFlags('task')
+        : Promise.resolve([]),
+      needsTasks
+        ? prefetchedStageData
+          ? Promise.resolve(prefetchedStageData.stageCatalog)
+          : this.catalog.stagesCatalog({ category: 'task' })
+        : Promise.resolve([]),
+      prefetchedDefinitions
+        ? Promise.resolve(prefetchedDefinitions)
+        : this.registry.definitions({}, tx),
     ]);
 
     const openTaskIds = new Set(tasks.map((task) => task.id));

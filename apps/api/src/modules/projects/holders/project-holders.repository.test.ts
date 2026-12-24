@@ -7,21 +7,51 @@ describe('ProjectHoldersRepository (#1416)', () => {
     const repo = new ProjectHoldersRepository({} as never);
     const tx = {
       projectActionHolder: {
-        findMany: vi.fn().mockResolvedValue([{ userId: 'u1' }, { userId: 'u2' }]),
+        findMany: vi.fn().mockResolvedValue([
+          { userId: 'u1', milestoneKey: '' },
+          { userId: 'u2', milestoneKey: '' },
+        ]),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         createMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
 
     const diff = await repo.replaceHolders(tx as never, 'p1', ['u2', 'u3', 'u3']);
-    expect(diff).toEqual({ added: ['u3'], removed: ['u1'] });
+    expect(diff).toEqual({ added: ['u3'], removed: ['u1'], reset: [] });
     expect(tx.projectActionHolder.deleteMany).toHaveBeenCalledWith({
       where: { projectId: 'p1', userId: { in: ['u1'] } },
     });
+    expect(tx.projectActionHolder.updateMany).not.toHaveBeenCalled();
     expect(tx.projectActionHolder.createMany).toHaveBeenCalledWith({
-      data: [{ projectId: 'p1', userId: 'u3' }],
+      data: [{ projectId: 'p1', userId: 'u3', milestoneKey: '' }],
       skipDuplicates: true,
     });
+  });
+
+  it('replaceHolders сбрасывает createdAt при смене milestoneKey у прежнего держателя', async () => {
+    const repo = new ProjectHoldersRepository({} as never);
+    const tx = {
+      projectActionHolder: {
+        findMany: vi.fn().mockResolvedValue([
+          { userId: 'u1', milestoneKey: 'stage-1:m1' },
+          { userId: 'u2', milestoneKey: 'stage-2:m2' },
+        ]),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        createMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+
+    // Для u1 ключ вехи сменился, для u2 остался прежним — updateMany вызывается только для u1.
+    const diff = await repo.replaceHolders(tx as never, 'p1', ['u1', 'u2'], 'stage-2:m2');
+    expect(diff).toEqual({ added: [], removed: [], reset: ['u1'] });
+    expect(tx.projectActionHolder.updateMany).toHaveBeenCalledWith({
+      where: { projectId: 'p1', userId: { in: ['u1'] } },
+      data: { milestoneKey: 'stage-2:m2', createdAt: expect.any(Date) },
+    });
+    expect(tx.projectActionHolder.deleteMany).not.toHaveBeenCalled();
+    expect(tx.projectActionHolder.createMany).not.toHaveBeenCalled();
   });
 
   it('heldProjectsMap, hasAny, liveAllPage, liveByWorkflowPage, projectIdsByUser и markViewed вызывают Prisma', async () => {

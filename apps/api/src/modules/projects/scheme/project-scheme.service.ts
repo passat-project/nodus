@@ -1,8 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  ErrorCode,
   Permission,
-  PROJECT_EVENTS,
   projectFolderTreeOf,
   projectSchemeOf,
   type AuthUser,
@@ -41,7 +39,6 @@ import {
   PROJECT_WORKFLOW_BRIDGE,
   type ProjectWorkflowBridge,
 } from '../../workflows/ports/project-workflow-bridge.port.js';
-import { projectAudience } from '../project-audience.js';
 import { NodeKindsRepository } from '../project-node-kinds.repository.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
@@ -49,15 +46,18 @@ import { ProjectTypesRepository } from '../project-types.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectsService } from '../projects.service.js';
 import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
+import {
+  assertFolderTreeClearAllowed,
+  loadProjectSchemeProgress,
+  persistSchemeAndEmitUpdate,
+  saveSchemeWorkflowAndReadCurrent,
+} from './project-scheme-instance-ops.helpers.js';
 import { buildStartWorksPreview } from './project-scheme-preview.helpers.js';
-import { computeSchemeCardProgress } from './scheme-graph.helpers.js';
-import { remapProjectSchemeIds } from './scheme-remap.js';
 import {
   assertLockedProjectVisible,
   assertNoRestrictedAutoMilestonesAdded,
   assertProjectSchemeEditable,
   canUserEditProjectScheme,
-  mergeFiredEdgeIds,
   validateInstanceFolderTreeOrThrow,
 } from './scheme-instance.helpers.js';
 import {
@@ -163,8 +163,8 @@ export class ProjectSchemeService {
         firedEdgeIds,
       });
 
-      const nextFolderTree =
-        body.folderTree !== undefined ? body.folderTree : projectFolderTreeOf(fresh.folderTreeJson);
+      const previousFolderTree = projectFolderTreeOf(fresh.folderTreeJson);
+      const nextFolderTree = body.folderTree !== undefined ? body.folderTree : previousFolderTree;
       if (body.folderTree !== undefined && body.folderTree !== null) {
         await validateInstanceFolderTreeOrThrow(
           { customFields: this.customFields, nodeKinds: this.nodeKinds },
@@ -172,52 +172,31 @@ export class ProjectSchemeService {
           body.folderTree,
           projectNodes,
           tx,
+          previousFolderTree,
         );
-      } else if (body.folderTree === null && projectNodes.some((n) => n.treeNodeId !== null)) {
-        throw new DomainException(
-          ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
-          'Cannot clear folder tree while project folders bound to tree nodes exist',
-          { projectId },
-          409,
-        );
+      } else {
+        assertFolderTreeClearAllowed(projectId, body.folderTree, projectNodes);
       }
 
       const canManageProject =
         fresh.managerId === user.id || user.permissions.includes(Permission.PROJECT_MANAGE);
-      let effectiveScheme: ProjectSchemeDocument = body.scheme;
-      if (body.workflow && this.workflowBridge.saveProjectInstanceWorkflow) {
-        const saved = await this.workflowBridge.saveProjectInstanceWorkflow(
-          tx,
-          fresh.workflowId,
-          body.workflow,
-          user,
-          {
-            projectId,
-            baseVersion: body.baseVersion!,
-            passedStageIds,
-            currentStageId: fresh.stageId,
-            canManageProject,
-          },
-        );
-        effectiveScheme = remapProjectSchemeIds(
-          body.scheme,
-          saved.stageIdMap,
-          saved.transitionIdMap,
-          saved.actionIdMap,
-        );
-      }
-      const currentWorkflow = await this.workflowBridge.getProjectInstanceWorkflow?.(
-        fresh.workflowId,
-        false,
+      const { effectiveScheme, workflowDoc } = await saveSchemeWorkflowAndReadCurrent({
+        workflowBridge: this.workflowBridge,
         tx,
-      );
-      if (!currentWorkflow) throw DomainException.notFound('Project workflow not found');
+        projectId,
+        workflowId: fresh.workflowId,
+        currentStageId: fresh.stageId,
+        passedStageIds,
+        canManageProject,
+        user,
+        body,
+      });
       assertNoRestrictedAutoMilestonesAdded({
         user,
         previousScheme,
         nextScheme: effectiveScheme,
-        transitions: currentWorkflow.document.transitions,
-        stages: currentWorkflow.document.stages,
+        transitions: workflowDoc.transitions,
+        stages: workflowDoc.stages,
         canExecuteOpenTransitions: canManageProject,
       });
       await validateProjectSchemeOrThrow(
@@ -231,7 +210,7 @@ export class ProjectSchemeService {
           projectTypeId: type.id,
           folderTree: nextFolderTree,
           roles: type.roles ?? [],
-          workflowDoc: currentWorkflow.document,
+          workflowDoc,
           scheme: effectiveScheme,
           actor: user,
           previousScheme,
@@ -239,33 +218,16 @@ export class ProjectSchemeService {
         tx,
       );
 
-      await this.projects.update(tx, projectId, {
-        schemeJson: effectiveScheme as unknown as Prisma.InputJsonValue,
-        ...(body.folderTree !== undefined
-          ? {
-              folderTreeJson:
-                body.folderTree === null
-                  ? Prisma.JsonNull
-                  : (body.folderTree as unknown as Prisma.InputJsonValue),
-            }
-          : {}),
-      });
-
-      const audience = [
-        ...new Set([...(await projectAudience(this.participants, fresh, tx)), user.id]),
-      ];
-      await this.eventBus.emit(
+      await persistSchemeAndEmitUpdate({
+        projects: this.projects,
+        participants: this.participants,
+        eventBus: this.eventBus,
         tx,
-        PROJECT_EVENTS.SCHEME_UPDATED,
-        {
-          projectId,
-          reason: body.reason,
-          cardsCount: effectiveScheme.cards.length,
-          edgesCount: effectiveScheme.edges.length,
-          audience,
-        },
-        { actorId: user.id, aggregateType: 'project', aggregateId: projectId },
-      );
+        userId: user.id,
+        project: fresh,
+        body,
+        effectiveScheme,
+      });
     });
     return this.getInstanceScheme(user, projectId);
   }
@@ -301,26 +263,21 @@ export class ProjectSchemeService {
   }
 
   /** Загружает пройденные стадии, сработавшие и завершённые карточки и связи схемы. */
-  private async loadSchemeProgress(
+  private loadSchemeProgress(
     project: { id: string; workflowId: string; stageId: string },
     scheme: ProjectSchemeDocument,
     tx?: Prisma.TransactionClient,
   ) {
-    const passed = (t: Prisma.TransactionClient) =>
-      this.workflowBridge.passedStageIdsOfProject?.(t, project.id, project.stageId) ??
-      Promise.resolve([]);
-    const [projectNodes, projectTasks, rawFiredEdges, passedStageIds] = await Promise.all([
-      this.nodes.listByProject(project.id, tx),
-      this.taskOrigins.projectSchemeTasks?.(project.id, tx) ?? Promise.resolve([]),
-      this.workflowBridge.firedSchemeEdgeIds?.(project.workflowId, tx) ?? Promise.resolve([]),
-      tx ? passed(tx) : this.txRunner.run(passed),
-    ]);
-    const progress = computeSchemeCardProgress(scheme, projectTasks, projectNodes);
-    return {
-      projectNodes,
-      passedStageIds,
-      ...progress,
-      firedEdgeIds: mergeFiredEdgeIds(rawFiredEdges, projectTasks, scheme),
-    };
+    return loadProjectSchemeProgress(
+      {
+        nodes: this.nodes,
+        taskOrigins: this.taskOrigins,
+        workflowBridge: this.workflowBridge,
+        txRunner: this.txRunner,
+      },
+      project,
+      scheme,
+      tx,
+    );
   }
 }

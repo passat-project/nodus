@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Permission, type WorkflowDetail, type WorkflowDocument } from '@nodus/contracts';
+import { Permission, type WorkflowDocument } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -12,7 +12,6 @@ import {
   assertProjectEditorRegistryAccess,
   collectWorkflowRegistryRefs,
 } from '../workflow/editor/publish-registry-checks.js';
-import { documentOf } from '../workflow/editor/document-of.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import type { ProcessCatalogReader } from './process-catalog-reader.port.js';
 import { remapBridgeJsonIds } from './project-workflow-bridge.helpers.js';
@@ -23,58 +22,18 @@ import {
   type InstanceWorkflowGuardOptions,
 } from './project-workflow-instance-guard.helpers.js';
 
+export {
+  bumpProjectInstanceWorkflowVersion,
+  passedStageIdsOfProject,
+  readProjectInstanceWorkflow,
+} from './project-workflow-version.helpers.js';
+
 /** Итог сохранения экземплярного маршрута проекта (`PUT /projects/:id/scheme`). */
 export interface SaveProjectInstanceWorkflowResult {
   version: number;
   stageIdMap: Map<string, string>;
   transitionIdMap: Map<string, string>;
   actionIdMap: Map<string, string>;
-}
-
-/** Читает полный `WorkflowDetail` экземплярного маршрута проекта (#38 п.15). */
-export async function readProjectInstanceWorkflow(
-  workflows: WorkflowRepository,
-  workflowId: string,
-  maskOverride: boolean,
-  tx?: TransactionClient,
-): Promise<WorkflowDetail | null> {
-  const [meta, loaded] = await Promise.all([
-    workflows.findMeta(workflowId, tx),
-    workflows.load(workflowId, tx),
-  ]);
-  if (!meta) return null;
-  const doc = documentOf(loaded, meta.layout, undefined, { maskOverride }, meta.rules);
-  return {
-    id: workflowId,
-    typeIds: [],
-    version: meta.version,
-    publishedAt: meta.publishedAt?.toISOString() ?? null,
-    publishedBy: null,
-    document: doc,
-    stageEntityCounts: {},
-  };
-}
-
-/**
- * Пройденные статусы идущего проекта (#38 п.15): все `fromStageId` из `transition_records`
- * данного проекта, кроме текущего статуса (в котором проект стоит сейчас).
- */
-export async function passedStageIdsOfProject(
-  tx: TransactionClient,
-  projectId: string,
-  currentStageId: string,
-): Promise<string[]> {
-  const rows = await tx.transitionRecord.findMany({
-    where: { entityKind: 'project', entityId: projectId },
-    select: { fromStageId: true },
-  });
-  const set = new Set<string>();
-  for (const row of rows) {
-    if (row.fromStageId && row.fromStageId !== currentStageId) {
-      set.add(row.fromStageId);
-    }
-  }
-  return [...set];
 }
 
 /**

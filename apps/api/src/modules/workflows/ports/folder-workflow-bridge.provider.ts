@@ -49,6 +49,61 @@ export class FolderWorkflowBridgeProvider implements FolderWorkflowBridge {
     return predicatePasses(row, predicate, stageIndex, defs);
   }
 
+  async evaluateActionConditions(
+    tx: TransactionClient,
+    nodeId: string,
+    actor: WorkflowActor,
+    conditions: readonly FolderActionCondition[],
+  ): Promise<boolean> {
+    if (conditions.length === 0) return true;
+    const runtime = await this.conditions.runtime(tx, { kind: 'node', id: nodeId }, actor, {
+      trustHost: true,
+    });
+    for (const condition of conditions) {
+      if (!(await runtime.conditionPasses(condition))) return false;
+    }
+    return true;
+  }
+
+  async evaluateActionValidators(
+    tx: TransactionClient,
+    nodeId: string,
+    actor: WorkflowActor,
+    projectRoles: ReadonlySet<ProjectRole>,
+    canOverrideGates: boolean,
+    validators: readonly FolderActionValidator[],
+  ): Promise<Omit<FolderActionEvalResult, 'visible'>> {
+    if (validators.length === 0) {
+      return { blockedBy: [], canOverride: false, overrideForbidden: false };
+    }
+    const runtime = await this.conditions.runtime(tx, { kind: 'node', id: nodeId }, actor, {
+      trustHost: true,
+    });
+    const blockedBy: TransitionBlockReason[] = [];
+    const failedValidators: FolderActionValidator[] = [];
+    for (const validator of validators) {
+      const reason = await runtime.validatorReason(validator);
+      if (reason) {
+        blockedBy.push(reason);
+        failedValidators.push(validator);
+      }
+    }
+    if (blockedBy.length === 0) {
+      return { blockedBy: [], canOverride: false, overrideForbidden: false };
+    }
+    const decision = overrideAllowed(
+      blockedBy,
+      failedValidators,
+      { canOverrideGates, projectRoles },
+      actor.id,
+    );
+    return {
+      blockedBy,
+      canOverride: decision.allowed,
+      overrideForbidden: decision.forbidden,
+    };
+  }
+
   async evaluateActionRules(
     tx: TransactionClient,
     nodeId: string,

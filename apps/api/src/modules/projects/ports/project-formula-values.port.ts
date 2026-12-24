@@ -37,10 +37,12 @@ export interface ProjectFormulaValues {
   conditionNodes(projectId: string, tx?: TransactionClient): Promise<ConditionSelection>;
 
   /** Проекты/папки по ссылкам поля-ссылки (#635, субъект ref_field):
-   *  единичные записи — потолка не превышают. */
+   *  при передаче `excludeSecretExceptProjectId` закрытые проекты вне указанного
+   *  `projectId` (и их папки) исключаются из выборки. */
   conditionRecords(
     kind: 'project' | 'node',
     ids: readonly string[],
     tx?: TransactionClient,
+    opts?: { excludeSecretExceptProjectId?: string | null },
   ): Promise<ConditionRecordData[]>;
 }

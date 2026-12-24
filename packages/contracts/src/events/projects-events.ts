@@ -141,6 +141,10 @@ export const projectUpdatedPayloadSchema = z.object({
   /** Правку сделал движок формул, а не человек (#699): история помечает
    *  строку «Автоматически», актёр — лишь триггер пересчёта. */
   automatic: z.boolean().optional(),
+  /** Запись выполнена движком формул (для фильтрации каскада и правил). */
+  formulaWrite: z.boolean().optional(),
+  /** Текущая глубина каскада пересчёта формул (защита от циклов). */
+  formulaDepth: z.number().int().min(0).max(50).optional(),
   /** Изменение системного архива (`true` — в архив, `false` — из архива, #856). */
   archived: z.boolean().optional(),
   /** Изменения атрибутов проекта для триггера правил `field_changed` (#856). */
@@ -269,6 +273,8 @@ export const projectNodeUpdatedPayloadSchema = z.object({
   customFieldChanges: z.array(customFieldChangeSchema).max(CUSTOM_FIELD_LIMITS.changes).optional(),
   /** Запись выполнена фоновым пересчётом формулы (игнорируется правилами с `onAutomation: false`). */
   formulaWrite: z.boolean().optional(),
+  /** Текущая глубина каскада пересчёта формул (защита от циклов). */
+  formulaDepth: z.number().int().min(0).max(50).optional(),
 });
 export type ProjectNodeUpdatedPayload = z.infer<typeof projectNodeUpdatedPayloadSchema>;
 

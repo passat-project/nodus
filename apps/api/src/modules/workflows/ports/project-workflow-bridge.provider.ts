@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { type ProjectStage, type WorkflowDetail, type WorkflowDocument } from '@nodus/contracts';
 
-import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -31,12 +30,11 @@ import {
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
   buildSimpleProjectWorkflowSeed,
-  remapBridgeJsonIds,
-  remapBridgeLayout,
-  remapBridgeRules,
+  insertCopiedProjectWorkflowRecords,
   toBridgeStageDto,
 } from './project-workflow-bridge.helpers.js';
 import {
+  bumpProjectInstanceWorkflowVersion,
   passedStageIdsOfProject,
   readProjectInstanceWorkflow,
   saveProjectInstanceWorkflowWithAccess,
@@ -140,78 +138,18 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     for (const transition of loaded.transitions) transitionIdMap.set(transition.id, randomUUID());
     for (const action of loaded.actions) actionIdMap.set(action.id, randomUUID());
 
-    const remappedLayout = remapBridgeLayout(meta.layout, stageIdMap, transitionIdMap);
-    const remappedRules = remapBridgeRules(meta.rules, stageIdMap, transitionIdMap);
-
-    await tx.workflow.create({
-      data: {
-        id: workflowId,
-        code: null,
-        name: opts?.ownerId ? 'project-instance' : name,
-        kind: 'project',
-        ownerId: opts?.ownerId ?? null,
-        isSystem: false,
-        isTemplate: false,
-        version: 1,
-        publishedAt: now,
-        catalogRevision: 0,
-        layout: remappedLayout as Prisma.InputJsonValue,
-        rules: remappedRules as Prisma.InputJsonValue,
-      },
+    await insertCopiedProjectWorkflowRecords({
+      tx,
+      workflowId,
+      name,
+      now,
+      opts,
+      meta,
+      loaded,
+      stageIdMap,
+      transitionIdMap,
+      actionIdMap,
     });
-
-    await tx.workflowStage.createMany({
-      data: loaded.stages.map((stage) => ({
-        id: stageIdMap.get(stage.id)!,
-        workflowId,
-        sourceStageId: opts?.trackSourceStages ? stage.id : null,
-        code: null,
-        name: stage.name,
-        color: stage.color,
-        sortOrder: stage.sortOrder,
-        systemState: stage.systemState,
-        outcome: stage.outcome,
-        resultIssued: stage.resultIssued,
-        readOnlyFields: stage.readOnlyFields as unknown as Prisma.InputJsonValue,
-        isInitial: stage.isInitial,
-      })),
-    });
-
-    if (loaded.transitions.length > 0) {
-      await tx.workflowTransition.createMany({
-        data: loaded.transitions.map((t) => ({
-          id: transitionIdMap.get(t.id)!,
-          workflowId,
-          code: null,
-          name: t.name,
-          fromStageId: t.fromStageId === null ? null : (stageIdMap.get(t.fromStageId) ?? null),
-          toStageId: stageIdMap.get(t.toStageId)!,
-          display: t.display,
-          intent: t.intent,
-          sortOrder: t.sortOrder,
-          rules: remapBridgeJsonIds(t.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
-          form: (t.form ?? {}) as unknown as Prisma.InputJsonValue,
-          press: t.press == null ? Prisma.DbNull : (t.press as unknown as Prisma.InputJsonValue),
-        })),
-      });
-    }
-
-    if (loaded.actions.length > 0) {
-      await tx.workflowAction.createMany({
-        data: loaded.actions.map((a) => ({
-          id: actionIdMap.get(a.id)!,
-          workflowId,
-          code: null,
-          name: a.name,
-          stageId: a.stageId === null ? null : (stageIdMap.get(a.stageId) ?? null),
-          display: a.display,
-          intent: a.intent ?? 'service',
-          sortOrder: a.sortOrder,
-          rules: remapBridgeJsonIds(a.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
-          form: a.form as unknown as Prisma.InputJsonValue,
-        })),
-      });
-    }
 
     const initialSource = loaded.stages.find((stage) => stage.isInitial) ?? loaded.stages[0]!;
     return {
@@ -305,6 +243,21 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       doc,
       actor,
       opts,
+    );
+  }
+
+  bumpProjectInstanceWorkflowVersion(
+    tx: TransactionClient,
+    workflowId: string,
+    projectId: string,
+    baseVersion?: number,
+  ) {
+    return bumpProjectInstanceWorkflowVersion(
+      tx,
+      this.workflows,
+      workflowId,
+      projectId,
+      baseVersion,
     );
   }
 

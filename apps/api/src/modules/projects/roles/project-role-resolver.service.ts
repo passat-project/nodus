@@ -79,11 +79,12 @@ export class ProjectRoleResolverService {
     const type = await this.projectTypes.findById(project.typeId, tx);
     const role = (type?.roles ?? []).find((entry) => entry.fieldId === roleFieldId) ?? null;
     if (!role) {
+      const fallbackUserId = await this.resolveActiveFallbackUserId(project, tx);
       return {
         userId: null,
         roleName: null,
         fallbackToManager: true,
-        effectiveUserId: project.managerId,
+        effectiveUserId: fallbackUserId,
       };
     }
 
@@ -122,12 +123,30 @@ export class ProjectRoleResolverService {
       };
     }
 
+    const fallbackUserId = await this.resolveActiveFallbackUserId(project, tx);
     return {
       userId: null,
       roleName: role.name,
       fallbackToManager: true,
-      effectiveUserId: project.managerId,
+      effectiveUserId: fallbackUserId,
     };
+  }
+
+  /**
+   * Резервный активный исполнитель при пустой роли: активный РП → активный помощник → `null`.
+   * Исключает назначение уволенного руководителя на автозадачи.
+   */
+  private async resolveActiveFallbackUserId(
+    project: { id: string; managerId: string },
+    tx?: TransactionClient,
+  ): Promise<string | null> {
+    const activeManager = await this.profiles.filterActiveUserIds([project.managerId], tx);
+    if (activeManager.includes(project.managerId)) return project.managerId;
+    const rows = await this.participants.rowsOfProject(project.id, tx);
+    const assistantIds = rows.filter((r) => r.source === 'assistant').map((r) => r.userId);
+    if (assistantIds.length === 0) return null;
+    const activeAssistants = new Set(await this.profiles.filterActiveUserIds(assistantIds, tx));
+    return assistantIds.find((id) => activeAssistants.has(id)) ?? null;
   }
 
   /** Вычисляет исполнителя по роли для превью стартовых работ (до создания проекта). */

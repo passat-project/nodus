@@ -17,12 +17,12 @@ interface KindRecalcJobData {
   actorId: string | null;
 }
 
-const CHUNK_SIZE = 100;
+const CHUNK_SIZE = 20;
 
 /**
  * Фоновый пересчёт показателей всех папок типа (#865, ADR-0042):
  * запускается при правке списка показателей у `NodeKind` или публикации
- * маршрута задач (`resultIssued`). Работает чанками по 100 папок по keyset `id`.
+ * маршрута задач (`resultIssued`). Работает чанками по 20 папок по keyset `id`.
  * Обязательно соблюдает `isWorkersDisabled()` (#1264) и `{ heartbeat: false }` (#507).
  */
 @Injectable()
@@ -62,6 +62,11 @@ export class FolderIndicatorsRecalcWorker implements OnModuleInit, OnModuleDestr
         removeOnFail: 50,
       },
     });
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (error) => {
+        this.logger.warn({ err: error }, 'Ошибка очереди пересчёта показателей типа папки');
+      });
+    }
 
     this.workerConnection = createRedisClient(
       url,
@@ -84,6 +89,11 @@ export class FolderIndicatorsRecalcWorker implements OnModuleInit, OnModuleDestr
         'Ошибка фонового пересчёта показателей типа папки',
       );
     });
+    if (typeof this.worker.on === 'function') {
+      this.worker.on('error', (error) => {
+        this.logger.warn({ err: error }, 'Ошибка воркера пересчёта показателей типа папки');
+      });
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -102,7 +112,10 @@ export class FolderIndicatorsRecalcWorker implements OnModuleInit, OnModuleDestr
     await this.queue.add(
       'recalc-kind',
       { kindId, actorId },
-      { jobId: `kind-${kindId}-${Date.now()}` },
+      {
+        deduplication: { id: `kind-${kindId}`, ttl: 2_000, extend: true, replace: true },
+        delay: 500,
+      },
     );
   }
 
@@ -110,8 +123,12 @@ export class FolderIndicatorsRecalcWorker implements OnModuleInit, OnModuleDestr
     await this.recalcAllForKind(job.data.kindId, job.data.actorId);
   }
 
-  /** Keyset-обход всех папок вида чанками по 100 шт. с группировкой по проектам. */
+  /** Keyset-обход всех папок вида чанками по 20 шт. в детерминированном порядке `projectId ASC`. */
   async recalcAllForKind(kindId: string, actorId: string | null): Promise<void> {
+    const stageData =
+      typeof this.recalc.prefetchStageData === 'function'
+        ? await this.recalc.prefetchStageData()
+        : undefined;
     let afterId: string | null = null;
     for (;;) {
       const page = await this.nodes.listByKindPage(kindId, afterId, CHUNK_SIZE);
@@ -122,8 +139,11 @@ export class FolderIndicatorsRecalcWorker implements OnModuleInit, OnModuleDestr
         list.push(row.id);
         byProject.set(row.projectId, list);
       }
-      for (const [projectId, nodeIds] of byProject) {
-        await this.txRunner.run((tx) => this.recalc.recalcNodes(tx, projectId, nodeIds, actorId));
+      const sortedProjects = [...byProject.entries()].sort(([a], [b]) => a.localeCompare(b));
+      for (const [projectId, nodeIds] of sortedProjects) {
+        await this.txRunner.run((tx) =>
+          this.recalc.recalcNodes(tx, projectId, nodeIds, actorId, stageData),
+        );
       }
       if (page.length < CHUNK_SIZE) break;
       afterId = page[page.length - 1]!.id;

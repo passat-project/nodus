@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, type AuthUser, type ProjectSchemeDocument } from '@nodus/contracts';
 
+import { AutomationContext } from '../../../core/automation/automation-context.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ProjectSchemeMilestoneService } from './project-scheme-milestone.service.js';
 
@@ -118,28 +119,10 @@ describe('ProjectSchemeMilestoneService (#38 п.12, п.17)', () => {
     });
     expect(decorated[0]!.milestoneWaiting).toEqual([]);
 
-    const managerUser: AuthUser = {
-      id: MANAGER,
-      email: 'm@nodus.by',
-      displayName: 'M',
-      permissions: [],
-    };
-    await expect(
-      svc.assertCanExecuteTransition({} as never, project as never, TR_MILE, managerUser, {}),
-    ).rejects.toMatchObject({ code: ErrorCode.WORKFLOW_TRANSITION_BLOCKED, httpStatus: 409 });
-
-    await expect(
-      svc.assertCanExecuteTransition({} as never, project as never, TR_MILE, managerUser, {
-        override: true,
-      }),
-    ).rejects.toMatchObject({ code: ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED, httpStatus: 422 });
-
-    await expect(
-      svc.assertCanExecuteTransition({} as never, project as never, TR_MILE, managerUser, {
-        override: true,
-        reason: 'Согласовано директором',
-      }),
-    ).resolves.toBe(true);
+    // Оценка вехи возвращает 1 незавершённую работу (проверка обхода перенесена в WorkflowEngine.execute через адаптер).
+    const freshEval = await svc.evaluateMilestone({} as never, project as never, TR_MILE);
+    expect(freshEval?.ready).toBe(false);
+    expect(freshEval?.waitingAll).toHaveLength(1);
   });
 
   it('tryAutoApplyInTx применяет веху без canShow, а при DomainException пишет skipped и не роняет tx', async () => {
@@ -185,7 +168,10 @@ describe('ProjectSchemeMilestoneService (#38 п.12, п.17)', () => {
       hasSchemeRuleRun: vi.fn(async () => false),
       recordSchemeRuleRun: vi.fn(async () => true),
     };
-    const execute = vi.fn();
+    let capturedVia: ReturnType<typeof AutomationContext.current>;
+    const execute = vi.fn(async () => {
+      capturedVia = AutomationContext.current();
+    });
     const svc = new ProjectSchemeMilestoneService(
       { findById: vi.fn(async () => project) } as never,
       { listByProject: vi.fn(async () => []) } as never,
@@ -199,14 +185,40 @@ describe('ProjectSchemeMilestoneService (#38 п.12, п.17)', () => {
 
     const ok = await svc.tryAutoApplyInTx({} as never, PROJ);
     expect(ok).toEqual({ applied: true, transitionId: TR_MILE });
+    expect(capturedVia).toEqual({
+      kind: 'rule',
+      ruleId: TR_MILE,
+      ruleName: 'В экспертизу',
+      sourceKind: 'project',
+      sourceId: PROJ,
+      cascade: true,
+      chain: 1,
+    });
     expect(execute).toHaveBeenCalledWith(
       expect.anything(),
       PROJ,
       'project',
       expect.objectContaining({ permissions: [] }),
       { transitionId: TR_MILE },
-      { automation: { depth: 1, runSteps: true } },
+      { automation: { depth: 1, runSteps: true, chain: 1 } },
     );
+
+    // Ограничение глубины: при depth >= 4 автопереход вехи немедленно останавливается.
+    const findById = vi.fn(async () => project);
+    const deepSvc = new ProjectSchemeMilestoneService(
+      { findById } as never,
+      { listByProject: vi.fn(async () => []) } as never,
+      { projectSchemeTasks: vi.fn(async () => [makeTask('t-done', 'c1')]) } as never,
+      { visibleForMany: vi.fn(async () => new Set<string>()) } as never,
+      { execute } as never,
+      undefined,
+      undefined,
+      wfBridge as never,
+    );
+    await expect(deepSvc.tryAutoApplyInTx({} as never, PROJ, 4)).resolves.toEqual({
+      applied: false,
+    });
+    expect(findById).not.toHaveBeenCalled();
 
     // Бизнес-отказ стороннего гейта не бросает исключение наружу, а пишет `skipped`.
     execute.mockRejectedValueOnce(

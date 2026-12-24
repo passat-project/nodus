@@ -48,16 +48,20 @@ export function buildProjectsRbacSql(
         ? Prisma.sql`p."id" = ${scopeContext.projectId}::uuid`
         : Prisma.sql`false`,
     );
-  } else if (scopeContext?.kind === 'portfolio' && scopeContext.portfolioId) {
-    parts.push(Prisma.sql`p."portfolio_id" = ${scopeContext.portfolioId}::uuid`);
+  } else if (scopeContext?.kind === 'portfolio') {
+    parts.push(
+      scopeContext.portfolioId
+        ? Prisma.sql`p."portfolio_id" = ${scopeContext.portfolioId}::uuid`
+        : Prisma.sql`false`,
+    );
   }
   return parts;
 }
 
 /**
  * Метрика `folders_issued_ratio`: доля папок с выданным результатом (I8):
- * проверяет ТОЛЬКО разрешённые актёру показатели `indicator_values` и исключает
- * конфиденциальные задачи и ограниченные (`restricted`) типы задач.
+ * проверяет ТОЛЬКО разрешённые актёру показатели `indicator_values` (`resultIssued === true`)
+ * и fail-closed исключает непубличные типы задач (`nonPublicTaskTypeIds`) и конфиденциальные задачи.
  */
 export async function executeFoldersIssuedRatio(
   prisma: PrismaService,
@@ -67,14 +71,13 @@ export async function executeFoldersIssuedRatio(
   hydrator?: FolderIndicatorHydratorService,
   processCatalog?: ProcessCatalogReader,
 ): Promise<WidgetQueryResult> {
-  const [{ indicatorDefs }, visScope] = await Promise.all([
+  const [{ indicatorDefs }, nonPublicTypes] = await Promise.all([
     loadProjectAndFolderMeta(prisma, actor, hydrator),
-    processCatalog?.taskVisibilityScope
-      ? processCatalog.taskVisibilityScope(actor.id)
-      : Promise.resolve({ restrictedTypeIds: [] as string[], allowedRestrictedTypeIds: [] }),
+    typeof processCatalog?.nonPublicTaskTypeIds === 'function'
+      ? processCatalog.nonPublicTaskTypeIds()
+      : Promise.resolve<string[] | null>(null),
   ]);
   const allowedIndIds = [...indicatorDefs.keys()];
-  const restrictedTypes = visScope.restrictedTypeIds;
   const where = rbacSql.length > 0 ? Prisma.join(rbacSql, ' AND ') : Prisma.sql`true`;
 
   const indCond =
@@ -82,13 +85,17 @@ export async function executeFoldersIssuedRatio(
       ? Prisma.sql`EXISTS (
           SELECT 1 FROM jsonb_each(n."indicator_values") kv
           WHERE kv.key = ANY(${allowedIndIds}::text[])
-            AND kv.value::text ILIKE '%"issued"%'
+            AND (kv.value ->> 'kind') = 'pointer_task'
+            AND (kv.value ->> 'resultIssued')::boolean = true
         )`
       : Prisma.sql`false`;
+  // Fail-closed: без каталога процессов ветка задач отключена, чтобы не учитывать закрытые типы.
   const taskTypeCond =
-    restrictedTypes.length > 0
-      ? Prisma.sql`AND NOT (t."type_id" = ANY(${restrictedTypes}::uuid[]))`
-      : Prisma.empty;
+    nonPublicTypes === null
+      ? Prisma.sql`AND false`
+      : nonPublicTypes.length > 0
+        ? Prisma.sql`AND NOT (t."type_id" = ANY(${nonPublicTypes}::uuid[]))`
+        : Prisma.empty;
 
   const rows = await runWithBiTimeout(
     prisma,
@@ -208,6 +215,9 @@ export async function executeProjectsDrilldown(
         ? body.query.builderQuery
         : undefined;
   const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
+  const period = 'period' in body.query ? body.query.period : 'all';
+  const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
+  const bounds = resolvePeriodBounds(period, new Date(), customRange);
   const spec =
     bq?.entity === 'folders'
       ? buildFoldersSqlSpec(cfDefs, indicatorDefs, ancestorDefs, {
@@ -221,11 +231,19 @@ export async function executeProjectsDrilldown(
   if (body.dimension === 'projectStatus' && body.bucketKey) {
     extra.push(Prisma.sql`p."status" = ${body.bucketKey}`);
   } else if (body.dimension === 'projectTypeId' && body.bucketKey) {
-    extra.push(Prisma.sql`p."type_id"::text = ${body.bucketKey}`);
+    extra.push(
+      body.bucketKey === 'no-type'
+        ? Prisma.sql`p."type_id" IS NULL`
+        : Prisma.sql`p."type_id"::text = ${body.bucketKey}`,
+    );
   } else if (body.dimension === 'portfolioId' && body.bucketKey) {
-    extra.push(Prisma.sql`p."portfolio_id"::text = ${body.bucketKey}`);
+    extra.push(
+      body.bucketKey === 'no-portfolio'
+        ? Prisma.sql`p."portfolio_id" IS NULL`
+        : Prisma.sql`p."portfolio_id"::text = ${body.bucketKey}`,
+    );
   }
-  return executeBiDrilldown(prisma, body, spec, rbacSql, null, extra);
+  return executeBiDrilldown(prisma, body, spec, rbacSql, bounds, extra);
 }
 
 /** Схемы сущностей `projects` и `folders` (с `cf.*`, видимыми `ind.*` и `ancestor.*`) для конструктора. */

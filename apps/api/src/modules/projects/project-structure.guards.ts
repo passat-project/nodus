@@ -82,13 +82,14 @@ export function assertParent(
 
 /**
  * Проверяет, можно ли удалить папку структуры (#467, #456): запрещено удаление
- * папки с дочерними узлами, привязанными задачами или живыми сообщениями чата.
+ * папки с дочерними узлами, привязанными задачами, строками реестров или живыми сообщениями чата.
  */
 export async function assertNodeRemovable(
   deps: {
     hasChildren: boolean;
     hasTasks: boolean;
     hasChatMessages: () => Promise<boolean>;
+    hasRegistryRows?: () => Promise<boolean>;
   },
   nodeId: string,
 ): Promise<void> {
@@ -97,6 +98,11 @@ export async function assertNodeRemovable(
   }
   if (deps.hasTasks) {
     throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has tasks', { nodeId });
+  }
+  if (deps.hasRegistryRows && (await deps.hasRegistryRows())) {
+    throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has registry rows', {
+      nodeId,
+    });
   }
   if (await deps.hasChatMessages()) {
     throw new DomainException(ErrorCode.PROJECT_NODE_NOT_EMPTY, 'Node has chat messages', {

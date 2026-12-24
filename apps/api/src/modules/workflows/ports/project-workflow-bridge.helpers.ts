@@ -6,8 +6,13 @@ import {
   type TaskSystemState,
 } from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
-import type { ProjectWorkflowStage } from './project-workflow-bridge.port.js';
+import { Prisma } from '../../../generated/prisma/client.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { WorkflowRepository } from '../workflow/workflow.repository.js';
+import type {
+  CopyProjectWorkflowOptions,
+  ProjectWorkflowStage,
+} from './project-workflow-bridge.port.js';
 
 /** Правило доступа по умолчанию для простого маршрута проекта: руководитель и помощники. */
 const DEFAULT_PROJECT_TRANSITION_RULES = {
@@ -184,4 +189,103 @@ export function buildSimpleProjectWorkflowSeed(workflowId: string, name: string,
       },
     ],
   };
+}
+
+/** Создаёт копию маршрута проекта, его стадий, переходов и действий с перемапленными id. */
+export async function insertCopiedProjectWorkflowRecords(params: {
+  tx: TransactionClient;
+  workflowId: string;
+  name: string;
+  now: Date;
+  opts?: CopyProjectWorkflowOptions;
+  meta: NonNullable<Awaited<ReturnType<WorkflowRepository['findMeta']>>>;
+  loaded: Awaited<ReturnType<WorkflowRepository['load']>>;
+  stageIdMap: ReadonlyMap<string, string>;
+  transitionIdMap: ReadonlyMap<string, string>;
+  actionIdMap: ReadonlyMap<string, string>;
+}): Promise<void> {
+  const {
+    tx,
+    workflowId,
+    name,
+    now,
+    opts,
+    meta,
+    loaded,
+    stageIdMap,
+    transitionIdMap,
+    actionIdMap,
+  } = params;
+  const remappedLayout = remapBridgeLayout(meta.layout, stageIdMap, transitionIdMap);
+  const remappedRules = remapBridgeRules(meta.rules, stageIdMap, transitionIdMap);
+
+  await tx.workflow.create({
+    data: {
+      id: workflowId,
+      code: null,
+      name: opts?.ownerId ? 'project-instance' : name,
+      kind: 'project',
+      ownerId: opts?.ownerId ?? null,
+      isSystem: false,
+      isTemplate: false,
+      version: 1,
+      publishedAt: now,
+      catalogRevision: 0,
+      layout: remappedLayout as Prisma.InputJsonValue,
+      rules: remappedRules as Prisma.InputJsonValue,
+    },
+  });
+
+  await tx.workflowStage.createMany({
+    data: loaded.stages.map((stage) => ({
+      id: stageIdMap.get(stage.id)!,
+      workflowId,
+      sourceStageId: opts?.trackSourceStages ? stage.id : null,
+      code: null,
+      name: stage.name,
+      color: stage.color,
+      sortOrder: stage.sortOrder,
+      systemState: stage.systemState,
+      outcome: stage.outcome,
+      resultIssued: stage.resultIssued,
+      readOnlyFields: stage.readOnlyFields as unknown as Prisma.InputJsonValue,
+      isInitial: stage.isInitial,
+    })),
+  });
+
+  if (loaded.transitions.length > 0) {
+    await tx.workflowTransition.createMany({
+      data: loaded.transitions.map((t) => ({
+        id: transitionIdMap.get(t.id)!,
+        workflowId,
+        code: null,
+        name: t.name,
+        fromStageId: t.fromStageId === null ? null : (stageIdMap.get(t.fromStageId) ?? null),
+        toStageId: stageIdMap.get(t.toStageId)!,
+        display: t.display,
+        intent: t.intent,
+        sortOrder: t.sortOrder,
+        rules: remapBridgeJsonIds(t.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
+        form: (t.form ?? {}) as unknown as Prisma.InputJsonValue,
+        press: t.press == null ? Prisma.DbNull : (t.press as unknown as Prisma.InputJsonValue),
+      })),
+    });
+  }
+
+  if (loaded.actions.length > 0) {
+    await tx.workflowAction.createMany({
+      data: loaded.actions.map((a) => ({
+        id: actionIdMap.get(a.id)!,
+        workflowId,
+        code: null,
+        name: a.name,
+        stageId: a.stageId === null ? null : (stageIdMap.get(a.stageId) ?? null),
+        display: a.display,
+        intent: a.intent ?? 'service',
+        sortOrder: a.sortOrder,
+        rules: remapBridgeJsonIds(a.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
+        form: a.form as unknown as Prisma.InputJsonValue,
+      })),
+    });
+  }
 }

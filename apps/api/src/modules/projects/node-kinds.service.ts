@@ -28,6 +28,7 @@ import {
   assertFolderActionsValid,
   assertNodeKindRegistriesAllowed,
 } from './folder-action-config.validator.js';
+import { cloneNodeKindConfigWithFreshIds } from './node-kind-copy.helper.js';
 import type { ProjectActor } from './ports/project-reader.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 
@@ -93,17 +94,8 @@ export class NodeKindsService {
         name: dto.name,
         icon: dto.icon,
         color: dto.color,
-        // Копия работает как оригинал: форма, показатели и действия едут вместе (#857, #865).
-        ...(source
-          ? {
-              config: {
-                form: structuredClone(source.form),
-                indicators: structuredClone(source.indicators ?? []),
-                actions: structuredClone(source.actions ?? []),
-                titleFormula: source.titleFormula ?? null,
-              },
-            }
-          : {}),
+        // Копия получает независимые UUID показателей и действий с ремапом ссылок `ind.<id>` (#857, #865).
+        ...(source ? { config: cloneNodeKindConfigWithFreshIds(source) } : {}),
       });
       if (source) {
         // Копируем привязки основы вместе с `defaultFormula` и `numberOnCreate`.

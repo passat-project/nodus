@@ -63,9 +63,9 @@ function setup(opts: {
       }
       return opts.roster === undefined ? ROSTER : opts.roster;
     }),
-    refs: vi.fn(async () => {
-      order.push('refs');
-      return [{ id: PROJECT, name: 'Проект' }];
+    projectTitleForChat: vi.fn(async () => {
+      order.push('projectTitleForChat');
+      return 'Проект';
     }),
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
@@ -92,7 +92,8 @@ describe('ProjectChatService.sync (#52 Р8, AUD-022)', () => {
     // Первое чтение — до tx (findOrCreate), название — тоже; свежий состав —
     // уже внутри транзакции, после FOR UPDATE беседы (гейт #252), соединением
     // самой транзакции (AUD-022: второй коннект пула не занимается).
-    expect(order).toEqual(['roster', 'refs', 'tx', 'roster']);
+    expect(order).toEqual(['roster', 'projectTitleForChat', 'tx', 'roster']);
+    expect(projects.projectTitleForChat).toHaveBeenCalledWith(PROJECT);
     expect(projects.roster).toHaveBeenNthCalledWith(1, PROJECT);
     expect(projects.roster).toHaveBeenNthCalledWith(2, PROJECT, TX);
   });
@@ -166,6 +167,20 @@ describe('ProjectChatService.sync (#52 Р8, AUD-022)', () => {
       'chat.conversation_created',
       expect.objectContaining({ type: 'project_channel' }),
       expect.anything(),
+    );
+  });
+
+  it('если projectTitleForChat вернул null — в заголовок подставляется projectId', async () => {
+    const { service, repo, projects } = setup({ existing: false });
+    projects.projectTitleForChat.mockResolvedValueOnce(null as never);
+    await expect(service.sync(PROJECT, 'actor-1')).resolves.toBe(CONV);
+    expect(repo.findOrCreate).toHaveBeenCalledWith(
+      TX,
+      PROJECT,
+      `Проект: ${PROJECT}`,
+      ROSTER.managerId,
+      'project_channel',
+      false,
     );
   });
 

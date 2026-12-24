@@ -133,9 +133,6 @@ export class ProjectTransitionsService {
             'Transition is not allowed for non-member of secret project',
           );
         }
-        const overriddenMilestone = this.milestones
-          ? await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body)
-          : false;
         const execution = await this.engine.execute(
           tx,
           projectId,
@@ -147,7 +144,6 @@ export class ProjectTransitionsService {
             override: body.override,
             reason: body.reason,
             confirmEmptyNumberParts: body.confirmEmptyNumberParts,
-            ...(overriddenMilestone ? { extraOverriddenGates: ['scheme_milestone'] } : {}),
           },
         );
         const [nextTransitions, nextActions] = await Promise.all([

@@ -44,6 +44,28 @@ export function isManagement(rows: readonly ParticipantRow[], user: AuthUser): b
   return mine || user.permissions.includes(Permission.PROJECT_MANAGE);
 }
 
+/**
+ * Повторная проверка видимости и прав управления составом под блокировкой `FOR UPDATE`:
+ * для закрытого проекта отсутствие участия и права надзора возвращает 404,
+ * после чего проверяются права руководства проекта.
+ */
+export function assertManageMembersLocked(
+  locked: { visibility: string },
+  rows: readonly ParticipantRow[],
+  user: AuthUser,
+): void {
+  if (
+    locked.visibility === 'secret' &&
+    !rows.some((row) => row.userId === user.id) &&
+    !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+  ) {
+    throw DomainException.notFound('Project not found');
+  }
+  if (!isManagement(rows, user)) {
+    throw DomainException.forbidden('Only project management can manage members');
+  }
+}
+
 /** Видимость — ДО прав, затем руководство проекта или `project.manage`:
  *  секретный проект не-участнику отдаёт 404 без оракула существования. */
 export async function assertManageMembers(

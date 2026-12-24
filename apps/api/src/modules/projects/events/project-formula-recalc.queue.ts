@@ -41,6 +41,11 @@ export class ProjectFormulaRecalcQueue implements OnModuleInit, OnModuleDestroy 
       connection: this.connection,
       prefix: PROJECT_FORMULA_RECALC_PREFIX,
     });
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (error) => {
+        this.logger.warn({ err: error }, 'Ошибка очереди пересчёта формул проектов');
+      });
+    }
   }
 
   /** Инициализирована ли очередь (в unit-тестах и без Redis возвращает `false`). */
