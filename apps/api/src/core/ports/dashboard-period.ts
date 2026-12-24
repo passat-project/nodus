@@ -32,6 +32,35 @@ function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
 }
 
+/** Возвращает понедельник календарной недели `YYYY-MM-DD` (пн–вс) для даты `isoDate`. */
+function isoWeekStart(isoDate: string): string {
+  const [y = 1970, m = 1, d = 1] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay() || 7;
+  return shiftIsoDate(isoDate, -(day - 1));
+}
+
+/**
+ * Переводит границы периода (`from..to`) в точные календарные даты компании для
+ * PostgreSQL-колонок типа `DATE` (`@db.Date`, например `time_entries.date`, #1843):
+ * исключает сдвиг суток из-за часового пояса (`UTC+3`) при сравнении с `TIMESTAMPTZ`.
+ */
+export function toCompanyDateBounds(
+  from: Date | null,
+  to: Date,
+  opts?: { exclusiveEnd?: boolean },
+): { from: Date | null; to: Date; fromIso: string | null; toIso: string } {
+  const fromIso = from ? companyDate(from) : null;
+  const endSample = opts?.exclusiveEnd ? new Date(to.getTime() - 1) : to;
+  const toIso = companyDate(endSample);
+  return {
+    from: fromIso ? new Date(`${fromIso}T00:00:00.000Z`) : null,
+    to: new Date(`${toIso}T00:00:00.000Z`),
+    fromIso,
+    toIso,
+  };
+}
+
 /** Возвращает 1-е число месяца `YYYY-MM-01` с нормализацией переходов через год (`month <= 0` / `> 12`). */
 function isoMonthStart(year: number, month1To12: number): string {
   const d = new Date(Date.UTC(year, month1To12 - 1, 1));
@@ -70,6 +99,39 @@ export function resolvePeriodBounds(
       const prevFrom = companyDayBounds(prevStartIso, prevStartIso).from;
       return { from, to, prevFrom, prevTo: from, days };
     }
+  }
+  if (period === 'today') {
+    const todayIso = companyDate(now);
+    const yesterdayIso = shiftIsoDate(todayIso, -1);
+    const { from, to } = companyDayBounds(todayIso, todayIso);
+    const prevFrom = companyDayBounds(yesterdayIso, yesterdayIso).from;
+    return { from, to, prevFrom, prevTo: from, days: 1 };
+  }
+  if (period === 'yesterday') {
+    const todayIso = companyDate(now);
+    const yesterdayIso = shiftIsoDate(todayIso, -1);
+    const prevPrevIso = shiftIsoDate(todayIso, -2);
+    const { from, to } = companyDayBounds(yesterdayIso, yesterdayIso);
+    const prevFrom = companyDayBounds(prevPrevIso, prevPrevIso).from;
+    return { from, to, prevFrom, prevTo: from, days: 1 };
+  }
+  if (period === 'this_week') {
+    const todayIso = companyDate(now);
+    const mondayIso = isoWeekStart(todayIso);
+    const sundayIso = shiftIsoDate(mondayIso, 6);
+    const prevMondayIso = shiftIsoDate(mondayIso, -7);
+    const { from, to } = companyDayBounds(mondayIso, sundayIso);
+    const prevFrom = companyDayBounds(prevMondayIso, prevMondayIso).from;
+    return { from, to, prevFrom, prevTo: from, days: 7 };
+  }
+  if (period === 'prev_week') {
+    const todayIso = companyDate(now);
+    const prevMondayIso = shiftIsoDate(isoWeekStart(todayIso), -7);
+    const prevSundayIso = shiftIsoDate(prevMondayIso, 6);
+    const prevPrevMondayIso = shiftIsoDate(prevMondayIso, -7);
+    const { from, to } = companyDayBounds(prevMondayIso, prevSundayIso);
+    const prevFrom = companyDayBounds(prevPrevMondayIso, prevPrevMondayIso).from;
+    return { from, to, prevFrom, prevTo: from, days: 7 };
   }
   if (period === 'this_month') {
     const todayIso = companyDate(now);

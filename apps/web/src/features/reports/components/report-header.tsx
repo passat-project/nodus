@@ -1,4 +1,4 @@
-import { Maximize2, Minimize2, Plus, Redo2, Save, Undo2, X } from 'lucide-react';
+import { Lock, Maximize2, Minimize2, Plus, Redo2, Save, Undo2, X } from 'lucide-react';
 import { ui, type DashboardWidthMode, type ReportDetail } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -74,6 +74,8 @@ export function ReportHeader({
   onDelete,
 }: ReportHeaderProps) {
   const Icon = WIDGET_ICON_MAP[report.icon] ?? WIDGET_ICON_MAP.chart;
+  const isPrivatePersonal =
+    report.section === 'personal' && !report.sharedWithMe && (report.sharesCount ?? 0) === 0;
 
   return (
     <header className="@container flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 print:border-b-0">
@@ -82,12 +84,25 @@ export function ReportHeader({
           <Icon className="size-4" strokeWidth={1.75} />
         </span>
         <div className="min-w-0 flex-1 overflow-hidden">
-          <h1
-            title={report.title}
-            className="truncate text-sm leading-normal font-semibold text-foreground"
-          >
-            {report.title}
-          </h1>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1
+              title={report.title}
+              className="truncate text-sm leading-normal font-semibold text-foreground"
+            >
+              {report.title}
+            </h1>
+            {isPrivatePersonal ? (
+              <span
+                title={ui.reports.header.onlyYouTooltip}
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-2 text-xs font-medium text-muted-foreground"
+              >
+                <Lock className="size-3 shrink-0" />
+                <span className="optical-center whitespace-nowrap">
+                  {ui.reports.header.onlyYouBadge}
+                </span>
+              </span>
+            ) : null}
+          </div>
           {report.description ? (
             <p title={report.description} className="truncate text-xs text-muted-foreground">
               {report.description}

@@ -163,7 +163,7 @@ export function buildTasksSqlSpec(
   };
 }
 
-/** SQL-спецификация сущности `time_entries` для No-Code BI-конструктора и Pivot. */
+/** SQL-спецификация сущности `time_entries` для No-Code BI-конструктора, Pivot и журнала списаний (#1843). */
 export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
   return {
     entity: 'time_entries',
@@ -171,6 +171,7 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
     fromSql: Prisma.sql`
       "time_entries" te
       LEFT JOIN "tasks" t ON t."id" = te."task_id"
+      LEFT JOIN "process_types" pt ON pt."id" = t."type_id"
       LEFT JOIN "users" u ON u."id" = te."user_id"
       LEFT JOIN "departments" d ON d."id" = u."department_id"
       LEFT JOIN "projects" pr ON pr."id" = COALESCE(te."project_id", t."project_id")
@@ -180,8 +181,36 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
     titleExpr: Prisma.sql`COALESCE(t."title", 'Списание времени')`,
     subtitleExpr: Prisma.sql`COALESCE(u."display_name", '')`,
     dateExpr: Prisma.sql`te."date"`,
+    dateOnly: true,
     drilldownEntityKind: 'task',
     columns: {
+      taskId: {
+        key: 'taskId',
+        label: 'Задача',
+        type: 'text',
+        expr: Prisma.sql`te."task_id"`,
+        labelExpr: Prisma.sql`COALESCE(t."title", 'Без задачи')`,
+        groupable: true,
+        aggregatable: false,
+      },
+      status: {
+        key: 'status',
+        label: 'Статус задачи',
+        type: 'enum',
+        expr: Prisma.sql`t."system_state"`,
+        labelExpr: Prisma.sql`CASE t."system_state" WHEN 'backlog' THEN 'Бэклог' WHEN 'active' THEN 'В работе' WHEN 'paused' THEN 'На паузе' WHEN 'done' THEN 'На утверждении' WHEN 'closed' THEN 'Завершена' ELSE 'Без задачи' END`,
+        groupable: true,
+        aggregatable: false,
+      },
+      typeId: {
+        key: 'typeId',
+        label: 'Тип задачи',
+        type: 'type',
+        expr: Prisma.sql`t."type_id"`,
+        labelExpr: Prisma.sql`COALESCE(pt."name", 'Без типа')`,
+        groupable: true,
+        aggregatable: false,
+      },
       userId: {
         key: 'userId',
         label: 'Сотрудник',
@@ -214,6 +243,7 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
         label: 'Дата',
         type: 'date',
         expr: Prisma.sql`te."date"`,
+        labelExpr: Prisma.sql`to_char(te."date", 'DD.MM.YYYY')`,
         groupable: true,
         aggregatable: false,
       },
@@ -222,9 +252,18 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
         label: 'Часы',
         type: 'number',
         expr: Prisma.sql`te."minutes"`,
+        labelExpr: Prisma.sql`ROUND((te."minutes"::numeric / 60.0), 2) || ' ч'`,
         groupable: false,
         aggregatable: true,
         scaleDivisor: 60,
+      },
+      comment: {
+        key: 'comment',
+        label: 'Комментарий',
+        type: 'text',
+        expr: Prisma.sql`COALESCE(te."comment", '')`,
+        groupable: false,
+        aggregatable: false,
       },
     },
   };

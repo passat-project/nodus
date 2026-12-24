@@ -1,11 +1,20 @@
 import type { DashboardDocumentV2, WidgetIcon } from '../home/dashboard.schemas.js';
 import {
+  defaultPersonalLaborReportDocument,
+  PERSONAL_LABOR_TEMPLATE_CODE,
+} from './default-report-personal.js';
+import {
   defaultLaborReportDocument,
   defaultProjectReportDocument,
 } from './default-report-template-docs.js';
 import type { ReportScopeKind, ReportSection } from './report.schemas.js';
 
-export { defaultLaborReportDocument, defaultProjectReportDocument };
+export {
+  defaultLaborReportDocument,
+  defaultPersonalLaborReportDocument,
+  defaultProjectReportDocument,
+  PERSONAL_LABOR_TEMPLATE_CODE,
+};
 
 /**
  * Системные шаблоны и отчёты «засев один раз» (#1466, эпик #40, ADR-0021):
@@ -208,8 +217,18 @@ export function defaultCorrespondenceReportDocument(): DashboardDocumentV2 {
   };
 }
 
-/** Каталог из 4 системных шаблонов и отчётов для посева «один раз». */
+/** Каталог из 5 системных шаблонов и отчётов для посева «один раз». */
 export const SYSTEM_REPORT_TEMPLATES: readonly SystemReportSeedDef[] = [
+  {
+    code: PERSONAL_LABOR_TEMPLATE_CODE,
+    section: 'templates',
+    scopeKind: 'personal',
+    title: 'Мои трудозатраты',
+    description: 'Личные списания времени за сегодня и период, разбивка по проектам и задачам',
+    icon: 'clock',
+    visibleToAll: true,
+    document: defaultPersonalLaborReportDocument,
+  },
   {
     code: 'sys-template-project-contract',
     section: 'templates',

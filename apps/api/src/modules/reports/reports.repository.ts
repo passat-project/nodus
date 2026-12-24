@@ -260,4 +260,28 @@ export class ReportsRepository {
       select: { ownerId: true },
     });
   }
+
+  /** Быстрая проверка наличия метки автопосева личного отчёта на сотрудника («засев один раз», #1843). */
+  async hasPersonalSeed(userId: string, templateCode: string): Promise<boolean> {
+    const row = await this.prisma.reportPersonalSeed.findUnique({
+      where: { userId_templateCode: { userId, templateCode } },
+      select: { userId: true },
+    });
+    return row !== null;
+  }
+
+  /** Атомарно резервирует право первичного автопосева в транзакции (`ON CONFLICT DO NOTHING`, #1843). */
+  async claimPersonalSeed(
+    tx: TransactionClient,
+    userId: string,
+    templateCode: string,
+  ): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ user_id: string }[]>`
+      INSERT INTO "report_personal_seeds" ("user_id", "template_code")
+      VALUES (${userId}::uuid, ${templateCode})
+      ON CONFLICT ("user_id", "template_code") DO NOTHING
+      RETURNING "user_id"
+    `;
+    return rows.length > 0;
+  }
 }

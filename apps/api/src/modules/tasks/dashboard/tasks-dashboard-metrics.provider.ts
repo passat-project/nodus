@@ -1,8 +1,9 @@
-import type {
-  AuthUser,
-  ChartPoint,
-  DashboardScopeContext,
-  WidgetQueryResult,
+import {
+  Permission,
+  type AuthUser,
+  type ChartPoint,
+  type DashboardScopeContext,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -10,7 +11,8 @@ import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { computeDeltaPercent, type PeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { buildClosedTimeWhere } from './tasks-dashboard-filters.js';
+import type { Viewer } from '../access/task-visibility.js';
+import { buildClosedTimeWhere, type TimeEntriesAccessScope } from './tasks-dashboard-filters.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
 
 /** Разрешает `scopeContext` (`project` / `portfolio`) в ограничение по `projectId[]` строго поверх RLS. */
@@ -19,7 +21,9 @@ export async function resolveScopeProjectIds(
   actor: AuthUser,
   projectReader: ProjectReader,
 ): Promise<string[] | null> {
-  if (!scopeContext || scopeContext.kind === 'company') return null;
+  if (!scopeContext || scopeContext.kind === 'company' || scopeContext.kind === 'personal') {
+    return null;
+  }
   if (scopeContext.kind === 'project') {
     if (!scopeContext.projectId) return [];
     const refs = await projectReader.refsFor(actor, [scopeContext.projectId]);
@@ -31,6 +35,28 @@ export async function resolveScopeProjectIds(
     return projectReader.visibleProjectIdsInPortfolio(actor, scopeContext.portfolioId);
   }
   return null;
+}
+
+/**
+ * Определяет проекты, в которых актор является руководителем или помощником (ГИП) либо
+ * обладает `project.manage`, одним батчевым запросом `rolesIn` без N+1 (#1843).
+ */
+export async function resolveSupervisedProjectIds(
+  actor: AuthUser,
+  viewer: Viewer,
+  projectReader: ProjectReader,
+): Promise<string[]> {
+  if (actor.permissions.includes(Permission.TASK_VIEW_ALL)) return [];
+  if (actor.permissions.includes(Permission.PROJECT_MANAGE)) return [...viewer.visibleProjectIds];
+  if (viewer.visibleProjectIds.length === 0 || typeof projectReader.rolesIn !== 'function') {
+    return [];
+  }
+  const rolesByProject = await projectReader.rolesIn(actor.id, viewer.visibleProjectIds);
+  const out: string[] = [];
+  for (const [pid, roles] of Object.entries(rolesByProject)) {
+    if (roles.includes('manager') || roles.includes('assistant')) out.push(pid);
+  }
+  return out;
 }
 
 /**
@@ -46,11 +72,30 @@ export async function computeLaborHoursKpi(params: {
   bounds: PeriodBounds;
   userId?: string;
   deptUserIds?: readonly string[];
+  timeAccess?: TimeEntriesAccessScope;
+  timeFilterOpts?: { taskFiltersActive?: boolean; projectIdFilter?: string };
   generatedAt: string;
 }): Promise<WidgetQueryResult> {
-  const { prisma, laborTaskWhere, bounds, userId, deptUserIds, generatedAt } = params;
+  const {
+    prisma,
+    laborTaskWhere,
+    bounds,
+    userId,
+    deptUserIds,
+    timeAccess,
+    timeFilterOpts,
+    generatedAt,
+  } = params;
   const agg = await prisma.timeEntry.aggregate({
-    where: buildClosedTimeWhere(laborTaskWhere, bounds.from, bounds.to, userId, deptUserIds),
+    where: buildClosedTimeWhere(
+      laborTaskWhere,
+      bounds.from,
+      bounds.to,
+      userId,
+      deptUserIds,
+      timeAccess,
+      timeFilterOpts,
+    ),
     _sum: { minutes: true },
   });
   const current = minutesToHours(agg._sum.minutes ?? 0);
@@ -63,6 +108,8 @@ export async function computeLaborHoursKpi(params: {
         bounds.prevTo,
         userId,
         deptUserIds,
+        timeAccess,
+        { ...timeFilterOpts, exclusiveEnd: true },
       ),
       _sum: { minutes: true },
     });

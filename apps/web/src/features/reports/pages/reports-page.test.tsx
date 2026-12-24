@@ -153,4 +153,69 @@ describe('ReportsWorkspacePage (#1466)', () => {
       expect(screen.getByRole('button', { name: ui.reports.tree.share })).toBeTruthy();
     });
   });
+
+  it('личный нерасшаренный отчёт с рамкой personal показывает бейдж «Только вы» и пилюлю «Только мои данные» (#1843)', async () => {
+    const personalTpl = SYSTEM_REPORT_TEMPLATES[0]!;
+    const personalSummary = {
+      id: REPORT_ID,
+      section: 'personal' as const,
+      scopeKind: 'personal' as const,
+      projectId: null,
+      portfolioId: null,
+      folderId: null,
+      ownerId: 'u-emp',
+      title: personalTpl.title,
+      description: personalTpl.description,
+      icon: personalTpl.icon,
+      isSystem: false,
+      isFavorite: false,
+      sharedWithMe: false,
+      canEdit: true,
+      canShare: true,
+      canDelete: true,
+      sharesCount: 0,
+      updatedAt: '2026-12-24T10:00:00.000Z',
+    };
+    const tree: ReportTreeResponse = {
+      section: 'personal',
+      folders: [],
+      reports: [personalSummary],
+      favorites: [],
+      sharedWithMe: [],
+      canCreateFolder: true,
+      canCreateReport: true,
+    };
+    const detail: ReportDetail = {
+      ...personalSummary,
+      revision: 1,
+      document: personalTpl.document(),
+    };
+    mockApi.mockImplementation(async (path: string) => {
+      if (path.startsWith('/reports/tree')) return tree;
+      if (path === `/reports/${REPORT_ID}`) return detail;
+      if (path.startsWith('/reports?')) return { items: [personalSummary] };
+      if (path === '/reports/builder/schema') return { entities: [], registries: [] };
+      if (path === '/home/sources') return { enabledSources: [], metrics: [], openChannels: [] };
+      if (path.endsWith('/widgets/query')) {
+        return { status: 'empty', generatedAt: '2026-12-24T10:00:00.000Z', data: null };
+      }
+      return {};
+    });
+
+    useAuthStore.setState({
+      user: { id: 'u-emp', displayName: 'Сотрудник', email: 'e@nodus.by', permissions: [] },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ReportsWorkspacePage section="personal" selectedReportId={REPORT_ID} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(ui.reports.header.onlyYouBadge)).toBeTruthy();
+      expect(screen.getByText(ui.reports.header.personalScopeBadge)).toBeTruthy();
+    });
+  });
 });
