@@ -8,6 +8,7 @@ import type { ConversationListItem } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { usePresenceStore } from '../../../shared/socket/presence-store.js';
+import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { takeEmployeeCardTab } from '../../../shared/chat/employee-card-nav.js';
 import { registerCardBridge } from '../../../shared/lib/card-bridge.js';
 import { ConversationBar } from './conversation-bar.js';
@@ -299,5 +300,28 @@ describe('ConversationBar: Esc в переименовании (#843)', () => {
       }),
     );
     expect(container.querySelector('[data-system-chat="company_news"]')).not.toBeNull();
+  });
+
+  it('показывает нескольких печатающих в группе (#1838)', () => {
+    const now = Date.now() + 60_000;
+    useTypingStore.setState({
+      entries: {
+        [ID]: { u1: now, u2: now },
+      },
+    });
+    renderBar(
+      conversation({
+        type: 'group',
+        membersCount: 3,
+        membersPreview: [
+          { id: 'u1', displayName: 'Иванов Иван Иванович', avatarUrl: null },
+          { id: 'u2', displayName: 'Петров Пётр Петрович', avatarUrl: null },
+        ],
+      }),
+    );
+    expect(
+      screen.getByText(`Иванов Иван ${ui.chat.andConjunction} Петров Пётр ${ui.chat.typingMany}`),
+    ).toBeTruthy();
+    useTypingStore.setState({ entries: {} });
   });
 });

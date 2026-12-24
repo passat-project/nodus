@@ -5,19 +5,18 @@ import { create } from 'zustand';
  * на пользователя; запись живёт до expiry (4 с > троттла) и гаснет таймером.
  * Свои события не показываем (фильтрует потребитель).
  *
+ * #1838: на ключ беседы/треда хранится словарь `userId → expiresAt` — все
+ * печатающие видны одновременно, таймер каждого гасит только свою запись.
  * Раунд 3: печать В ТРЕДЕ живёт под составным ключом `convId:rootId` —
  * индикатор снимается шапкой окна треда; список бесед и шапки бесед читают
  * только ключ беседы (thread-печать туда не попадает).
  */
-export interface TypingEntry {
-  userId: string;
-  expiresAt: number;
-}
+export type TypingUsers = Record<string, number>;
 
 interface TypingState {
-  entries: Record<string, TypingEntry | undefined>;
+  entries: Record<string, TypingUsers | undefined>;
   touch: (conversationId: string, userId: string, threadRootId?: string | null) => void;
-  dropExpired: (key: string, expiresAt: number) => void;
+  dropExpired: (key: string, userId: string, expiresAt: number) => void;
   reset: () => void;
 }
 
@@ -32,20 +31,29 @@ export const useTypingStore = create<TypingState>((set) => ({
   touch(conversationId, userId, threadRootId = null) {
     const key = typingKey(conversationId, threadRootId);
     const expiresAt = Date.now() + TYPING_TTL_MS;
-    set((state) => ({ entries: { ...state.entries, [key]: { userId, expiresAt } } }));
+    set((state) => {
+      const current = state.entries[key] ?? {};
+      return {
+        entries: { ...state.entries, [key]: { ...current, [userId]: expiresAt } },
+      };
+    });
     setTimeout(() => {
-      useTypingStore.getState().dropExpired(key, expiresAt);
+      useTypingStore.getState().dropExpired(key, userId, expiresAt);
     }, TYPING_TTL_MS + 50);
   },
-  dropExpired(key, expiresAt) {
-    // Гасим только свою запись: новый touch мог перезаписать её до таймера.
+  dropExpired(key, userId, expiresAt) {
+    // Гасим только свою запись: новый touch мог перезаписать её до таймера,
+    // а печатающие других пользователей продолжают жить.
     set((state) => {
       const current = state.entries[key];
-      if (!current || current.expiresAt !== expiresAt) {
+      if (!current || current[userId] !== expiresAt) {
         return state;
       }
+      const next = { ...current };
+      delete next[userId];
       const entries = { ...state.entries };
-      delete entries[key];
+      if (Object.keys(next).length === 0) delete entries[key];
+      else entries[key] = next;
       return { entries };
     });
   },

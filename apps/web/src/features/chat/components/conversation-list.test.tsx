@@ -319,7 +319,7 @@ describe('галки отправлено/прочитано в строке с�
 
   it('«печатает…» не гасит галки последнего сообщения', () => {
     useTypingStore.setState({
-      entries: { typing: { userId: OTHER, expiresAt: Date.now() + 60_000 } },
+      entries: { typing: { [OTHER]: Date.now() + 60_000 } },
     });
     const view = renderList([
       row('typing', {
