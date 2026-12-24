@@ -265,8 +265,8 @@ pub(crate) fn accepts_quns_state(
     suppress_on_busy: bool,
 ) -> bool {
     use windows::Win32::UI::Shell::{
-        QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_NOT_PRESENT,
-        QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
+        QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
+        QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     if state == QUNS_NOT_PRESENT {
         return false;

@@ -120,11 +120,7 @@ pub(crate) fn show_main(app: &AppHandle, reason: &'static str) {
 /// Атомарно на главном потоке поднимает и активирует `main`, доставляет `shell-focus`
 /// и `shell-visibility`, а затем выполняет `after` (например, `open-conversation` при
 /// клике по попапу, чтобы навигация приходила в уже сфокусированное окно, #1844).
-pub(crate) fn show_main_then(
-    app: &AppHandle,
-    reason: &'static str,
-    after: Option<AfterShowMain>,
-) {
+pub(crate) fn show_main_then(app: &AppHandle, reason: &'static str, after: Option<AfterShowMain>) {
     // Отменяем активные сторожа фокуса попапов немедленно, до постановки на главный поток.
     crate::focus::cancel_guards();
     let app_for_main = app.clone();
