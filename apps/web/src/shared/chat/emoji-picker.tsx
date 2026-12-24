@@ -14,9 +14,9 @@ import { cn } from '@nodus/ui/lib/utils';
  * Данные — 1906 эмодзи Unicode 16.0 (без тонов кожи) из
  * public/emoji/emoji-data.json (~60КБ gzip), грузятся fetch'ем при первом
  * открытии панели (бандл старта не платит); русские имена `t` (CLDR tts,
- * тултипы) дополняет scripts/emoji-tts.mjs (#165). Глифы — шрифтом Noto
- * Color Emoji (self-host, #130): единый «гугловский» вид на любом
- * устройстве.
+ * тултипы и поиск, #1831) дополняет scripts/emoji-tts.mjs (#165). Глифы —
+ * шрифтом Noto Color Emoji (self-host, #130): единый «гугловский» вид на
+ * любом устройстве.
  */
 
 const RECENT_KEY = 'nodus-emoji-recent-v1';
@@ -54,6 +54,23 @@ export interface EmojiEntry {
 function emojiTitle(entry: EmojiEntry): string {
   const label = entry.t ?? entry.n;
   return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/** Нормализация поискового текста эмодзи (#1831): регистр, ё→е, пунктуация
+ *  (двоеточие в «флаг: Кирибати») → пробел, чтобы «флаг кирибати» и «кири»
+ *  находили одну и ту же запись. */
+function normalizeEmojiSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^\p{L}\p{N}+#-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Поисковый хеш: английское имя + русские теги s + русское имя t. */
+function emojiSearchHaystack(entry: EmojiEntry): string {
+  return normalizeEmojiSearchText([entry.n, entry.s, entry.t].filter(Boolean).join(' '));
 }
 
 interface EmojiGroupJson {
@@ -131,11 +148,8 @@ export function EmojiPanel({
     if (trimmed.length > 0) {
       // Поиск эмодзи по английским и русским тегам с fallback по раскладке.
       const allEmojis = data.EMOJI_GROUPS.flatMap((group) => group.emojis);
-      const found = filterWithLayoutFallback(
-        allEmojis,
-        trimmed,
-        (entry, q) =>
-          entry.n.toLowerCase().includes(q) || (entry.s?.toLowerCase().includes(q) ?? false),
+      const found = filterWithLayoutFallback(allEmojis, trimmed, (entry, q) =>
+        emojiSearchHaystack(entry).includes(normalizeEmojiSearchText(q)),
       );
       return [{ id: 'search', title: ui.chat.emojiSearchResults, emojis: found.slice(0, 120) }];
     }
