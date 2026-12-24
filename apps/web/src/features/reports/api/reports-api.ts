@@ -21,8 +21,8 @@ import type {
   WidgetQueryResult,
 } from '@nodus/contracts';
 
-import { api, apiBlob, apiUpload } from '../../../shared/api-client.js';
-import { downloadBlobFile } from '../../../shared/lib/download-blob.js';
+import { api, apiUpload } from '../../../shared/api-client.js';
+import { downloadSessionApiBlob } from '../../../shared/lib/download-blob.js';
 
 /** Загрузка дерева папок и отчётов для вкладки (`shared` | `personal` | `templates`). */
 export function fetchReportTree(section: ReportSection, signal?: AbortSignal) {
@@ -150,18 +150,16 @@ export async function uploadReportMedia(
   return apiUpload<{ fileId: string; url: string }>(`/reports/${reportId}/media`, form);
 }
 
-/** Серверная выгрузка отчёта (или одного виджета) в Excel `.xlsx`. */
-export async function exportReportXlsx(
+/**
+ * Серверная выгрузка отчёта (или одного виджета) в Excel `.xlsx`.
+ * Привязана к эпохе сессии и `AbortController`: при смене/выходе из сессии
+ * запрос отменяется и скачивание файла не инициируется.
+ */
+export function exportReportXlsx(
   reportId: string,
   title: string,
   body: ExportReportBody = {},
-): Promise<void> {
-  const { blob, fileName } = await apiBlob(`/reports/${reportId}/export.xlsx`, {
-    method: 'POST',
-    body,
-  });
-  downloadBlobFile(
-    blob,
-    fileName || `${title.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'report'}.xlsx`,
-  );
+): Promise<'done' | 'aborted'> {
+  const fallbackName = `${title.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'report'}.xlsx`;
+  return downloadSessionApiBlob(`/reports/${reportId}/export.xlsx`, body, fallbackName);
 }

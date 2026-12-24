@@ -13,10 +13,10 @@ import {
   type WidgetQueryResult,
 } from '@nodus/contracts';
 
-import { api, apiBlob, apiUpload } from '../../../shared/api-client.js';
+import { api, apiUpload } from '../../../shared/api-client.js';
 import { homeKeys } from '../../../shared/api/home-keys.js';
 import { reportKeys } from '../../../shared/api/reports-keys.js';
-import { downloadBlobFile } from '../../../shared/lib/download-blob.js';
+import { downloadSessionApiBlob } from '../../../shared/lib/download-blob.js';
 
 export { buildWidgetQuery, canonicalWidgetQueryKey } from '../../../shared/dashboard/index.js';
 
@@ -76,14 +76,10 @@ export async function uploadHomeMedia(file: File): Promise<{ fileId: string; url
   return apiUpload<{ fileId: string; url: string }>('/home/media', form);
 }
 
-/** Серверный экспорт Главной (или одного виджета) в Excel `.xlsx` с учётом периода и фильтров. */
-export async function exportHomeXlsx(params?: ExportReportBody | string): Promise<void> {
+/** Серверный экспорт Главной (или одного виджета) в Excel `.xlsx` с сессионной отменой и учётом фильтров. */
+export function exportHomeXlsx(params?: ExportReportBody | string): Promise<'done' | 'aborted'> {
   const body: ExportReportBody = typeof params === 'string' ? { widgetId: params } : (params ?? {});
-  const { blob, fileName } = await apiBlob('/home/dashboard/export.xlsx', {
-    method: 'POST',
-    body,
-  });
-  downloadBlobFile(blob, fileName || 'nodus-home.xlsx');
+  return downloadSessionApiBlob('/home/dashboard/export.xlsx', body, 'nodus-home.xlsx');
 }
 
 /** Сохранение корпоративного дашборда Главной с проверкой ревизии (`409` при конфликте). */

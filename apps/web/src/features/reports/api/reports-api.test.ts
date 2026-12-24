@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetSessionState } from '../../../shared/session-reset.js';
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -193,9 +194,33 @@ describe('reports-api', () => {
     expect(mocks.apiBlob).toHaveBeenCalledWith('/reports/r-1/export.xlsx', {
       method: 'POST',
       body: {},
+      signal: expect.any(AbortSignal),
     });
     expect(anchor.download).toBe('Отчёт_2026_.xlsx');
     expect(anchor.click).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+  });
+
+  it('exportReportXlsx отменяет запрос и не инициирует скачивание после resetSessionState', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveBlob!: (val: { blob: Blob; fileName: string }) => void;
+    mocks.apiBlob.mockImplementationOnce(
+      (_path: string, opts?: { signal?: AbortSignal }) =>
+        new Promise<{ blob: Blob; fileName: string }>((resolve) => {
+          capturedSignal = opts?.signal;
+          resolveBlob = resolve;
+        }),
+    );
+    const click = vi.fn();
+    vi.stubGlobal('document', { createElement: vi.fn(() => ({ href: '', download: '', click })) });
+
+    const promise = exportReportXlsx('r-secret', 'Секретный');
+    expect(capturedSignal?.aborted).toBe(false);
+    resetSessionState('user-a');
+    expect(capturedSignal?.aborted).toBe(true);
+    resolveBlob({ blob: new Blob(['data']), fileName: 'secret.xlsx' });
+
+    await expect(promise).resolves.toBe('aborted');
+    expect(click).not.toHaveBeenCalled();
   });
 });

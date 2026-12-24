@@ -51,13 +51,14 @@ export function useDashboardEditor(
   dashboardId: string | undefined,
   serverDoc: DashboardDocument | undefined,
   serverRevision: number,
+  canEdit = true,
 ) {
   const [isEditing, setIsEditing] = useState(false);
   const [baseRevision, setBaseRevision] = useState(0);
   const [history, setHistory] = useState<EditorHistoryState>(EMPTY_HISTORY);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // #1538: черновик переживает размонтирование вкладки (sessionStorage).
+  // #1538: черновик переживает размонтирование вкладки (sessionStorage), но только при наличии прав правки.
   useDashboardDraftPersistence(
     dashboardId,
     isEditing,
@@ -74,6 +75,7 @@ export function useDashboardEditor(
       setHistory(EMPTY_HISTORY);
       setSelectedId(null);
     },
+    canEdit,
   );
 
   const commitDraft = useCallback((updater: (prev: DashboardDocumentV2) => DashboardDocumentV2) => {
@@ -91,6 +93,7 @@ export function useDashboardEditor(
 
   const enterEdit = useCallback(
     (overrideDoc?: DashboardDocument) => {
+      if (!canEdit) return;
       const source = overrideDoc ?? serverDoc;
       if (!source) return;
       const normalized = normalizeDashboardDocument(structuredClone(source));
@@ -99,7 +102,7 @@ export function useDashboardEditor(
       setSelectedId(null);
       setIsEditing(true);
     },
-    [serverDoc, serverRevision],
+    [canEdit, serverDoc, serverRevision],
   );
 
   const cancelEdit = useCallback(() => {
@@ -289,11 +292,12 @@ export function useDashboardEditor(
     [history.draft, selectedId],
   );
 
-  const hasRemoteUpdate = isEditing && serverRevision > baseRevision;
-  const dirty = isEditing && history.past.length > 0;
+  const effectiveEditing = canEdit && isEditing;
+  const hasRemoteUpdate = effectiveEditing && serverRevision > baseRevision;
+  const dirty = effectiveEditing && history.past.length > 0;
 
   return {
-    isEditing,
+    isEditing: effectiveEditing,
     baseRevision,
     draft: history.draft,
     dirty,

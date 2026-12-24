@@ -62,6 +62,7 @@ export function RefPopover({
   onClosed,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
+  clientFilter = true,
   isError = false,
   onRetry,
 }: {
@@ -75,6 +76,8 @@ export function RefPopover({
   onClosed?: () => void;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
+  /** Применять ли клиентскую фильтрацию `options` (для серверного поиска отключается). */
+  clientFilter?: boolean;
   /** Ошибка загрузки опций с сервера (показывает «Повторить» внутри поповера). */
   isError?: boolean;
   onRetry?: () => void;
@@ -90,10 +93,16 @@ export function RefPopover({
     multiple && !onPick && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
   const refsMap = refsById(props.refs);
 
-  // Локальная фильтрация опций с поддержкой смены раскладки.
-  const visible = filterWithLayoutFallback(options, text, (option, q) =>
-    option.label.toLowerCase().includes(q),
-  );
+  // Локальная фильтрация опций по подписи и подсказке (для серверных списков отключается через `clientFilter: false`).
+  const visible = clientFilter
+    ? filterWithLayoutFallback(
+        options,
+        text,
+        (option, q) =>
+          option.label.toLowerCase().includes(q) ||
+          (option.hint?.toLowerCase().includes(q) ?? false),
+      )
+    : options;
 
   const close = () => {
     setOpen(false);
@@ -126,12 +135,13 @@ export function RefPopover({
   }
 
   const optionById = new Map(options.map((o) => [o.id, o]));
-  // Фильтруем выбранные ссылки на вкладке «Выбрано» с поддержкой смены раскладки.
+  // Фильтруем выбранные ссылки на вкладке «Выбрано» по названию и подсказке с поддержкой смены раскладки.
   const filteredSelectedIds = filterWithLayoutFallback(ids, text, (id, q) => {
     const live = optionById.get(id);
     const ref = refsMap.get(id);
     const label = (live?.label ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
-    return label.includes(q);
+    const hint = (live?.hint ?? ref?.hint ?? '').toLowerCase();
+    return label.includes(q) || hint.includes(q);
   });
 
   return (

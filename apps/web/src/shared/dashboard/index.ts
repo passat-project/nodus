@@ -63,6 +63,7 @@ export {
   sortWidgetsReadingOrder,
   type DashboardLayoutMode,
 } from './model/responsive-layout.js';
+export { clearAllDashboardDrafts, clearDashboardDraft } from './model/dashboard-editor-draft.js';
 export { useDashboardEditor } from './model/use-dashboard-editor.js';
 export { openDashboardEntityCard, useSignedMediaUrls } from './model/use-signed-media-urls.js';
 export { useWidthPreference } from './model/use-width-preference.js';

@@ -1,7 +1,6 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BarChart3 } from 'lucide-react';
-import { toast } from 'sonner';
 import {
   ui,
   type BiBuilderSchemaResponse,
@@ -17,7 +16,7 @@ import {
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { Spinner } from '@nodus/ui/components/spinner';
 
-import { api, apiBlob, apiUpload } from '../api-client.js';
+import { api, apiUpload } from '../api-client.js';
 import { homeKeys } from '../api/home-keys.js';
 import { reportsAvailable } from '../api/reports-available.js';
 import { reportKeys } from '../api/reports-keys.js';
@@ -26,7 +25,8 @@ import {
   openDashboardEntityCard,
   useSignedMediaUrls,
 } from '../dashboard/index.js';
-import { downloadBlobFile } from '../lib/download-blob.js';
+import { downloadSessionApiBlob } from '../lib/download-blob.js';
+import { useSessionXlsxExport } from '../lib/use-session-xlsx-export.js';
 
 export { useProjectReportOptions } from './use-project-report-options.js';
 
@@ -94,6 +94,16 @@ export function CardReportTabBody({
     [canEditOwnProjectReport, reportId],
   );
   const media = useSignedMediaUrls(report?.mediaUrls, rawUploadMedia);
+  const runProjectExport = useCallback(
+    (opts?: ExportReportBody) =>
+      downloadSessionApiBlob(
+        `/reports/${reportId}/export.xlsx`,
+        { ...(opts ?? {}), scopeContext },
+        'project-report.xlsx',
+      ),
+    [reportId, scopeContext],
+  );
+  const { exportXlsx, exportPending } = useSessionXlsxExport(runProjectExport);
 
   const runtime = useMemo(
     () => ({
@@ -113,19 +123,7 @@ export function CardReportTabBody({
       uploadMedia: media.uploadMedia,
       resolveFileUrl: media.resolveFileUrl,
       onOpenEntityCard: openDashboardEntityCard,
-      exportXlsx: async (opts?: ExportReportBody) => {
-        try {
-          toast.message(ui.reports.header.exportingToast);
-          const { blob, fileName } = await apiBlob(`/reports/${reportId}/export.xlsx`, {
-            method: 'POST',
-            body: { ...(opts ?? {}), scopeContext },
-          });
-          downloadBlobFile(blob, fileName || 'project-report.xlsx');
-          toast.success(ui.reports.header.exportedToast);
-        } catch {
-          toast.error(ui.reports.header.exportError);
-        }
-      },
+      exportXlsx,
       sources: sourcesQuery.data,
       builderSchema: builderSchemaQuery.data,
       scopeContext,
@@ -133,6 +131,7 @@ export function CardReportTabBody({
     }),
     [
       builderSchemaQuery.data,
+      exportXlsx,
       media.resolveFileUrl,
       media.uploadMedia,
       projectId,
@@ -179,6 +178,7 @@ export function CardReportTabBody({
         revision={report.revision}
         canEdit={canEditOwnProjectReport}
         runtime={runtime}
+        exportPending={exportPending}
         onSaveDocument={
           canEditOwnProjectReport
             ? (body) => saveMutation.mutateAsync({ targetId: reportId, body })

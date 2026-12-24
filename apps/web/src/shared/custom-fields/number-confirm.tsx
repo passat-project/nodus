@@ -18,6 +18,8 @@ import {
 import { create } from 'zustand';
 
 import { ApiError } from '../api-client.js';
+import { currentSessionEpoch } from '../lib/session-epoch.js';
+import { registerSessionReset } from '../session-reset.js';
 
 const counter = ui.customFields.dialog.counter;
 
@@ -52,6 +54,11 @@ export const useNumberConfirmStore = create<NumberConfirmState>()((set, get) => 
   },
 }));
 
+// Закрываем открытый диалог подтверждения номера при смене или завершении сессии.
+registerSessionReset(() => {
+  useNumberConfirmStore.getState().answer(false);
+});
+
 /** Человек выбрал «Вернуться и заполнить» — действие отменено без тоста. */
 export class NumberConfirmCancelled extends Error {
   constructor() {
@@ -78,13 +85,15 @@ function emptyDetailsOf(error: unknown): NumberSegmentEmptyDetails | null {
 export async function withEmptyNumberConfirm<T>(
   run: (confirmed: boolean) => Promise<T>,
 ): Promise<T> {
+  const startEpoch = currentSessionEpoch();
   try {
     return await run(false);
   } catch (error) {
+    if (currentSessionEpoch() !== startEpoch) throw new NumberConfirmCancelled();
     const details = emptyDetailsOf(error);
     if (!details) throw error;
     const ok = await useNumberConfirmStore.getState().ask(details);
-    if (!ok) throw new NumberConfirmCancelled();
+    if (!ok || currentSessionEpoch() !== startEpoch) throw new NumberConfirmCancelled();
     return run(true);
   }
 }

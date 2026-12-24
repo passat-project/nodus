@@ -63,8 +63,10 @@ export function useDashboardCanvasState({
   onResetDocument,
 }: UseDashboardCanvasStateParams) {
   const isMobile = useIsMobile();
+  const effectiveCanEdit = canEdit && !isMobile && Boolean(onSaveDocument);
   const normalizedDoc = useMemo(() => normalizeDashboardTexts(document), [document]);
-  const editor = useDashboardEditor(resetKey, normalizedDoc, revision);
+  const editor = useDashboardEditor(resetKey, normalizedDoc, revision, effectiveCanEdit);
+  const isEditing = effectiveCanEdit && editor.isEditing;
 
   const [periodOverride, setPeriodOverride] = useState<DashboardPeriod | null>(null);
   const [customRange, setCustomRange] = useState<DashboardCustomRange | undefined>(
@@ -99,39 +101,39 @@ export function useDashboardCanvasState({
   // Автоматический вход в Edit для только что созданного пустого отчёта.
   const autoEnteredRef = useRef<string | null>(null);
   useEffect(() => {
-    if (autoEnterEdit && canEdit && !isMobile && autoEnteredRef.current !== resetKey) {
+    if (autoEnterEdit && effectiveCanEdit && autoEnteredRef.current !== resetKey) {
       autoEnteredRef.current = resetKey;
       // #1538: если под этим полотном есть черновик — persistence-хук уже
       // восстановил правку; авто-вход с серверным документом затёр бы её.
       if (!loadDashboardDraft(resetKey)) editor.enterEdit(normalizedDoc);
     }
-  }, [autoEnterEdit, canEdit, editor, isMobile, normalizedDoc, resetKey]);
+  }, [autoEnterEdit, editor, effectiveCanEdit, normalizedDoc, resetKey]);
 
-  const activeDoc = editor.isEditing && editor.draft ? editor.draft : normalizedDoc;
+  const activeDoc = isEditing && editor.draft ? editor.draft : normalizedDoc;
   const activeWidgets = getDashboardWidgets(activeDoc);
   const globalPeriod: DashboardPeriod = periodOverride ?? activeDoc.defaults.period ?? '30d';
 
   const layoutMode = resolveDashboardLayoutMode({
     containerWidth,
-    isEditing: editor.isEditing,
+    isEditing,
   });
   const effectiveWidthMode = resolveEffectiveWidthMode({
     authorMode: activeDoc.layoutSettings.widthMode,
     personalOverride: widthOverride,
     containerWidth,
-    isEditing: editor.isEditing,
+    isEditing,
   });
-  const showWidthToggle = editor.isEditing || containerWidth >= DASHBOARD_WIDE_OVERRIDE_MIN_PX;
+  const showWidthToggle = isEditing || containerWidth >= DASHBOARD_WIDE_OVERRIDE_MIN_PX;
 
   const handleWidthModeChange = useCallback(
     (next: DashboardWidthMode) => {
-      if (editor.isEditing) {
+      if (isEditing) {
         editor.setWidthMode(next);
       } else {
         setWidthOverride(next);
       }
     },
-    [editor, setWidthOverride],
+    [editor, isEditing, setWidthOverride],
   );
 
   const handleGlobalFilterChange = useCallback(
@@ -219,22 +221,20 @@ export function useDashboardCanvasState({
     [customRange, globalFilterValues, runtime],
   );
 
-  const rightPanelOpen = Boolean(
-    (editor.isEditing && editor.selectedWidget) || (!editor.isEditing && drilldown),
-  );
+  const rightPanelOpen = Boolean((isEditing && editor.selectedWidget) || (!isEditing && drilldown));
   const containerMaxWidth = resolveDashboardContainerMaxWidth(effectiveWidthMode, rightPanelOpen);
-  const effectiveCanEdit = canEdit && !isMobile && Boolean(onSaveDocument);
   // Чип периода показываем только когда в отчёте есть виджеты, зависящие от периода (не для чистых медиа-витрин).
   const hasPeriodWidgets = activeWidgets.some((w) => 'period' in w);
 
   const handleEnterEdit = useCallback(() => {
+    if (!effectiveCanEdit) return;
     setCrossFilters([]);
     setDrilldown(null);
     editor.enterEdit();
-  }, [editor]);
+  }, [editor, effectiveCanEdit]);
 
   const headerActions: DashboardHeaderActions = {
-    isEditing: !isMobile && editor.isEditing,
+    isEditing,
     canEdit: effectiveCanEdit,
     canUndo: editor.canUndo,
     canRedo: editor.canRedo,
@@ -262,6 +262,7 @@ export function useDashboardCanvasState({
 
   return {
     isMobile,
+    isEditing,
     editor,
     activeDoc,
     activeWidgets,

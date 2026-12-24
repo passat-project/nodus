@@ -74,6 +74,8 @@ export interface DashboardCanvasProps {
   /** Копировать в «Мои отчёты». */
   onCopyToMyReports?: () => void;
   copyPending?: boolean;
+  /** Идёт ли сейчас выгрузка отчёта в Excel (блокирует повторный клик). */
+  exportPending?: boolean;
   /** Компактный режим (для встроенной вкладки внутри карточки проекта). */
   compact?: boolean;
   /** Внешняя полноширинная шапка над областью прокрутки (например, `ReportHeader` в «Отчётах»). */
@@ -102,6 +104,7 @@ export function DashboardCanvas({
   onReloadDocument,
   onCopyToMyReports,
   copyPending = false,
+  exportPending = false,
   compact = false,
   renderHeader,
   headerSlot,
@@ -145,7 +148,7 @@ export function DashboardCanvas({
         {headerSlot}
 
         <DashboardToolbar
-          isEditing={!state.isMobile && editor.isEditing}
+          isEditing={state.isEditing}
           canEdit={state.effectiveCanEdit}
           hasRemoteUpdate={editor.hasRemoteUpdate}
           canUndo={editor.canUndo}
@@ -187,6 +190,7 @@ export function DashboardCanvas({
           onSave={() => void state.handleSave()}
           onCopyToMyReports={onCopyToMyReports}
           copyPending={copyPending}
+          exportPending={exportPending}
           onExportExcel={state.headerActions.onExportExcel}
           onPrint={() => window.print()}
           hideViewActions={Boolean(renderHeader)}
@@ -203,7 +207,7 @@ export function DashboardCanvas({
               <p className="max-w-md text-sm text-muted-foreground">
                 {ui.home.dashboard.emptyCanvasHint}
               </p>
-              {editor.isEditing ? (
+              {state.isEditing ? (
                 <Button type="button" size="sm" onClick={() => state.setCatalogOpen(true)}>
                   <Plus className="mr-1.5 size-4" />
                   {ui.home.dashboard.addWidget}
@@ -222,9 +226,9 @@ export function DashboardCanvas({
             <DashboardGrid
               widgets={activeWidgets}
               globalPeriod={state.globalPeriod}
-              isEditing={editor.isEditing}
+              isEditing={state.isEditing}
               selectedId={editor.selectedId}
-              crossFilters={editor.isEditing ? [] : state.crossFilters}
+              crossFilters={state.isEditing ? [] : state.crossFilters}
               onToggleCrossFilter={state.handleToggleCrossFilter}
               onLayoutChange={editor.applyLayout}
               onSelect={editor.setSelectedId}
@@ -234,7 +238,7 @@ export function DashboardCanvas({
           )}
 
           <WidgetInspectorPanel
-            widget={editor.isEditing ? editor.selectedWidget : null}
+            widget={state.isEditing ? editor.selectedWidget : null}
             sources={runtime.sources}
             builderSchema={runtime.builderSchema}
             onChange={(next) => editor.updateWidget(next.id, next)}
@@ -244,7 +248,7 @@ export function DashboardCanvas({
           />
 
           <WidgetDrilldownDrawer
-            request={editor.isEditing ? null : state.drilldown}
+            request={state.isEditing ? null : state.drilldown}
             onClose={() => state.setDrilldown(null)}
           />
         </div>

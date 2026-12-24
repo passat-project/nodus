@@ -161,7 +161,7 @@ export function dispatchDomainInvalidation(
     return;
   } else if (pushViewsKeys(batcher, envelope.type, envelope.payload)) {
     return;
-  } else if (pushReportKeys(batcher, envelope.type, payload)) {
+  } else if (pushReportKeys(batcher, envelope.type, payload, queryClient)) {
     return;
   } else if (pushKbKeys(batcher, envelope.type, payload)) {
     return;

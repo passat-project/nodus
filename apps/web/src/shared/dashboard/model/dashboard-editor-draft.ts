@@ -1,9 +1,13 @@
 import type { DashboardDocumentV2 } from '@nodus/contracts';
 import { useEffect, useRef } from 'react';
 
+import { useAuthStore } from '../../auth-store.js';
+import { registerSessionReset } from '../../session-reset.js';
+
 /** Черновик несохранённого редактирования полотна (#1538): переживает
  *  размонтирование страницы (переход на другую вкладку оболочки) в рамках
- *  сессии браузера; хранит историю для Undo и признака dirty. */
+ *  сессии браузера; хранит историю для Undo и признака dirty. Ключ привязан
+ *  к `userId`, а при смене/выходе из сессии все черновики очищаются. */
 const KEY_PREFIX = 'nodus-dashboard-draft-v1:';
 
 export interface StoredDashboardDraft {
@@ -17,9 +21,30 @@ export interface StoredDashboardDraft {
   savedAt: string;
 }
 
+/** Возвращает ключ `sessionStorage` черновика полотна с привязкой к текущему пользователю. */
 function storageKey(dashboardId: string): string {
-  return KEY_PREFIX + dashboardId;
+  const userId = useAuthStore.getState().user?.id ?? 'anonymous';
+  return `${KEY_PREFIX}${userId}:${dashboardId}`;
 }
+
+/** Очищает все черновики полотен текущего и прежнего формата в `sessionStorage`. */
+export function clearAllDashboardDrafts(): void {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith(KEY_PREFIX)) keysToRemove.push(key);
+    }
+    for (const key of keysToRemove) sessionStorage.removeItem(key);
+  } catch {
+    // no-op
+  }
+}
+
+// Сбрасываем все несохранённые черновики полотен при выходе или смене сессии.
+registerSessionReset(() => {
+  clearAllDashboardDrafts();
+});
 
 export function saveDashboardDraft(
   dashboardId: string,
@@ -64,9 +89,21 @@ export function loadDashboardDraft(dashboardId: string): StoredDashboardDraft | 
   }
 }
 
+/** Удаляет черновик указанного полотна (включая составные ключи проектных вкладок `<projectId>:<reportId>`). */
 export function clearDashboardDraft(dashboardId: string): void {
   try {
-    sessionStorage.removeItem(storageKey(dashboardId));
+    const exactKey = storageKey(dashboardId);
+    sessionStorage.removeItem(exactKey);
+    const userPrefix = `${KEY_PREFIX}${useAuthStore.getState().user?.id ?? 'anonymous'}:`;
+    const suffix = `:${dashboardId}`;
+    const toRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith(userPrefix) && key.endsWith(suffix)) {
+        toRemove.push(key);
+      }
+    }
+    for (const key of toRemove) sessionStorage.removeItem(key);
   } catch {
     // no-op
   }
@@ -86,6 +123,7 @@ export function useDashboardDraftPersistence(
   history: StoredDashboardDraft['history'] | null,
   applyRestored: (saved: StoredDashboardDraft) => void,
   onSwitchEmpty?: () => void,
+  canEdit = true,
 ): void {
   // Для какого ключа черновик уже восстановлен (загрузка один раз на ключ).
   const restoredForRef = useRef<string | undefined>(undefined);
@@ -95,6 +133,12 @@ export function useDashboardDraftPersistence(
 
   useEffect(() => {
     if (!dashboardId) return;
+    if (!canEdit) {
+      // Сбрасываем маркер восстановления, чтобы при возврате прав/десктопа черновик снова загрузился.
+      restoredForRef.current = undefined;
+      if (isEditing) callbacksRef.current.onSwitchEmpty?.();
+      return;
+    }
     if (restoredForRef.current !== dashboardId) {
       const hadPrevious = restoredForRef.current !== undefined;
       restoredForRef.current = dashboardId;
@@ -113,5 +157,5 @@ export function useDashboardDraftPersistence(
     if (isEditing && history?.draft) {
       saveDashboardDraft(dashboardId, history, baseRevision);
     }
-  }, [dashboardId, isEditing, baseRevision, history]);
+  }, [dashboardId, isEditing, baseRevision, history, canEdit]);
 }

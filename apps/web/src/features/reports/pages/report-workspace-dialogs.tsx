@@ -22,8 +22,8 @@ export interface ReportWorkspaceDialogsProps {
   createTemplateId: string | null;
   createPending: boolean;
   onCreateSubmit: (body: CreateReportBody) => void;
-  shareTarget: { id: string; title: string } | null;
-  setShareTarget: (target: { id: string; title: string } | null) => void;
+  shareTarget: { id: string; title: string; section: ReportSection } | null;
+  setShareTarget: (target: { id: string; title: string; section: ReportSection } | null) => void;
   deleteReportTarget: ReportSummary | null;
   setDeleteReportTarget: (target: ReportSummary | null) => void;
   deleteReportPending: boolean;
@@ -81,6 +81,7 @@ export function ReportWorkspaceDialogs({
       <ReportShareDialog
         reportId={shareTarget?.id ?? null}
         reportTitle={shareTarget?.title ?? ''}
+        reportSection={shareTarget?.section}
         onClose={() => setShareTarget(null)}
       />
 

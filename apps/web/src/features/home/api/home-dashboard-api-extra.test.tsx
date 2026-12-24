@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetSessionState } from '../../../shared/session-reset.js';
 
 const apiMocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -65,5 +66,28 @@ describe('home-dashboard-api (v2: drilldown, media, xlsx, copy)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('exportHomeXlsx прерывается при resetSessionState без скачивания файла', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveBlob!: (val: { blob: Blob; fileName: string }) => void;
+    apiMocks.apiBlob.mockImplementationOnce(
+      (_path: string, opts?: { signal?: AbortSignal }) =>
+        new Promise<{ blob: Blob; fileName: string }>((resolve) => {
+          capturedSignal = opts?.signal;
+          resolveBlob = resolve;
+        }),
+    );
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const promise = exportHomeXlsx({ widgetId: 'w-secret' });
+    expect(capturedSignal?.aborted).toBe(false);
+    resetSessionState('user-a');
+    expect(capturedSignal?.aborted).toBe(true);
+    resolveBlob({ blob: new Blob(['xlsx']), fileName: 'home.xlsx' });
+
+    await expect(promise).resolves.toBe('aborted');
+    expect(clickSpy).not.toHaveBeenCalled();
+    clickSpy.mockRestore();
   });
 });

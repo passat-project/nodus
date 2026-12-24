@@ -156,8 +156,8 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     act(() => first.result.current.enterEdit());
     act(() => first.result.current.addWidget('kpi'));
     expect(first.result.current.dirty).toBe(true);
-    // Черновик записан в sessionStorage при каждом изменении.
-    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538')).not.toBeNull();
+    // Черновик записан в sessionStorage с привязкой к пользователю при каждом изменении.
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:anonymous:report-1538')).not.toBeNull();
     first.unmount();
 
     // Новая гора той же страницы: черновик восстановлен сразу в режим
@@ -176,7 +176,7 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     // Отмена — черновик очищается из хранилища.
     act(() => second.result.current.cancelEdit());
     expect(second.result.current.isEditing).toBe(false);
-    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538')).toBeNull();
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:anonymous:report-1538')).toBeNull();
   });
 
   it('сохранение документа снимает черновик из sessionStorage (#1538)', () => {
@@ -184,9 +184,13 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     const hook = renderHook(() => useDashboardEditor('report-1538-save', serverDoc, 2));
     act(() => hook.result.current.enterEdit());
     act(() => hook.result.current.addWidget('kpi'));
-    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538-save')).not.toBeNull();
+    expect(
+      sessionStorage.getItem('nodus-dashboard-draft-v1:anonymous:report-1538-save'),
+    ).not.toBeNull();
     act(() => hook.result.current.finishEdit(3));
-    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:report-1538-save')).toBeNull();
+    expect(
+      sessionStorage.getItem('nodus-dashboard-draft-v1:anonymous:report-1538-save'),
+    ).toBeNull();
   });
 
   it('переключение dashboardId без перемонтажа изолирует и восстанавливает черновики (#1538)', () => {
@@ -202,7 +206,7 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
     // Переключаемся на пустой rep-b — режим правки сбрасывается, но черновик rep-a сохраняется.
     rerender({ id: 'rep-b' });
     expect(result.current.isEditing).toBe(false);
-    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:rep-a')).not.toBeNull();
+    expect(sessionStorage.getItem('nodus-dashboard-draft-v1:anonymous:rep-a')).not.toBeNull();
 
     // Возвращаемся на rep-a — его черновик восстанавливается.
     rerender({ id: 'rep-a' });

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
-import { Permission, ui, type ExportReportBody } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { reportsAvailableForModules } from '../../../shared/api/reports-available.js';
@@ -11,6 +11,7 @@ import {
   openDashboardEntityCard,
   useSignedMediaUrls,
 } from '../../../shared/dashboard/index.js';
+import { useSessionXlsxExport } from '../../../shared/lib/use-session-xlsx-export.js';
 import {
   drilldownHomeWidget,
   exportHomeXlsx,
@@ -47,6 +48,7 @@ export function HomeDashboardPage() {
     dashboardQuery.data?.mediaUrls,
     canEdit ? uploadHomeMedia : undefined,
   );
+  const { exportXlsx, exportPending } = useSessionXlsxExport(exportHomeXlsx);
 
   const runtime = useMemo(
     () => ({
@@ -56,21 +58,19 @@ export function HomeDashboardPage() {
       uploadMedia: media.uploadMedia,
       resolveFileUrl: media.resolveFileUrl,
       onOpenEntityCard: openDashboardEntityCard,
-      exportXlsx: async (options?: ExportReportBody) => {
-        try {
-          toast.message(ui.reports.header.exportingToast);
-          await exportHomeXlsx(options);
-          toast.success(ui.reports.header.exportedToast);
-        } catch {
-          toast.error(ui.reports.header.exportError);
-        }
-      },
+      exportXlsx,
       sources: sourcesQuery.data,
       builderSchema: builderSchemaQuery.data,
       scopeContext: { kind: 'company' as const },
       allowCompanyWidgets: true,
     }),
-    [builderSchemaQuery.data, media.resolveFileUrl, media.uploadMedia, sourcesQuery.data],
+    [
+      builderSchemaQuery.data,
+      exportXlsx,
+      media.resolveFileUrl,
+      media.uploadMedia,
+      sourcesQuery.data,
+    ],
   );
 
   if (dashboardQuery.isPending) {
@@ -129,6 +129,7 @@ export function HomeDashboardPage() {
       onReloadDocument={() => void dashboardQuery.refetch()}
       onCopyToMyReports={reportsEnabled ? () => void handleCopyToMy() : undefined}
       copyPending={copyMutation.isPending}
+      exportPending={exportPending}
     />
   );
 }

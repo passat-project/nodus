@@ -22,6 +22,7 @@ import {
   type WorkspaceExtras,
 } from './advanced-filter-rule-row.js';
 import { AdvancedFilterRulesBuilder } from './advanced-filter-rules-builder.js';
+import { sanitizeFilterTree } from './advanced-filter-sanitize.js';
 import { AdvancedFilterSidebar } from './advanced-filter-sidebar.js';
 import type { ApplyForAllDraft } from './apply-defaults-target.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
@@ -153,6 +154,7 @@ export function AdvancedFilterDialog<T>({
   const handleSave = async (asNew: boolean) => {
     const trimmed = name.trim();
     if (!trimmed || busy) return;
+    const cleanedTree = sanitizeFilterTree(tree);
     setBusy(true);
     try {
       if (!asNew && editingViewId) {
@@ -161,7 +163,7 @@ export function AdvancedFilterDialog<T>({
           buildUpdateViewPatch({
             wsExt,
             name: trimmed,
-            tree,
+            tree: cleanedTree,
             includeColumns,
             forAll,
             canCreateCompany,
@@ -173,7 +175,7 @@ export function AdvancedFilterDialog<T>({
           name: trimmed,
           includeColumns,
           forAll: canCreateCompany && forAll,
-          treeOverride: tree,
+          treeOverride: cleanedTree,
         });
         setEditingViewId(created.id);
         setEditingBuiltin(null);
@@ -188,7 +190,8 @@ export function AdvancedFilterDialog<T>({
   };
 
   const handleApply = () => {
-    workspace.applyAdvancedTree(tree.items.length > 0 ? tree : null);
+    const cleanedTree = sanitizeFilterTree(tree);
+    workspace.applyAdvancedTree(cleanedTree.items.length > 0 ? cleanedTree : null);
     onOpenChange(false);
   };
 
@@ -276,7 +279,7 @@ export function AdvancedFilterDialog<T>({
                     editingBuiltin,
                     name,
                     includeColumns,
-                    tree,
+                    tree: sanitizeFilterTree(tree),
                   })
               : undefined
           }

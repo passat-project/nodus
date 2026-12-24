@@ -27,6 +27,7 @@ export const reportsStrings = {
     emptyPersonal: 'У вас пока нет личных отчётов',
     emptyTemplates: 'Шаблонов пока нет',
     emptyHint: 'Создайте первый отчёт с нуля или возьмите готовый шаблон',
+    loadError: 'Не удалось загрузить список отчётов',
     moveToRoot: 'Перенести в корень',
     rename: 'Переименовать',
     duplicate: 'Дублировать',
@@ -83,6 +84,7 @@ export const reportsStrings = {
     deleteTemplateUsageWarning: 'Шаблон закреплён в типах проектов:',
     deleteTemplateUsageHint:
       'После удаления вкладка с этим шаблоном исчезнет из указанных типов проектов. Уникальные копии внутри конкретных проектов сохранятся.',
+    deleteUsageLoadError: 'Не удалось проверить привязку шаблона к типам проектов',
     shareTitle: 'Доступ к отчёту',
     shareSubtitle: 'Настройте, кто может просматривать или редактировать этот отчёт',
     shareAddRule: 'Добавить доступ',
@@ -93,6 +95,7 @@ export const reportsStrings = {
     shareLevelView: 'Просмотр',
     shareLevelEdit: 'Редактирование',
     shareEmpty: 'Отчёт виден только автору и администраторам отчётов',
+    shareLoadError: 'Не удалось загрузить правила доступа',
     shareSavedToast: 'Доступ к отчёту обновлён',
     rlsNotice:
       'Цифры и графики внутри отчёта всегда рассчитываются по правам того сотрудника, который его открыл.',
@@ -247,6 +250,7 @@ export const reportsStrings = {
     chartPlan: 'План',
     chartMetric: 'Показатель',
     chartValue: 'Значение',
+    chartLoadError: 'Не удалось загрузить график',
     savedToast: 'Отчёт сохранён',
     saveErrorToast: 'Не удалось сохранить изменения',
     actionErrorToast: 'Не удалось выполнить действие',

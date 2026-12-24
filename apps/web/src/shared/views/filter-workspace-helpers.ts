@@ -1,9 +1,18 @@
 import {
   BUILTIN_TASK_RECENT_14D_ID,
+  builtinFilterTreeById,
   effectiveFilterTree,
   systemBuiltinDefaultForViewKey,
+  type CreateSavedViewBody,
   type FilterGroup,
   type FilterWorkspaceResponse,
+  type ListEntity,
+  type ListGroup,
+  type ListSort,
+  type ListTotal,
+  type ListViewColumn,
+  type PinRef,
+  type SavedView,
 } from '@nodus/contracts';
 
 import {
@@ -146,4 +155,79 @@ export function computeVisibleFieldIds<T>(
   }
   const marked = defs.filter((d) => !d.hidden && d.defaultVisible).map((d) => d.id);
   return marked.length > 0 ? marked : allIds.slice(0, 5);
+}
+
+/** Вычисляет `FilterState` для встроенного пресета (включая `recent_14d` и серверные пресеты). */
+export function resolveBuiltinFilterState(
+  builtinId: string,
+  builtinPresets: readonly FilterPreset[],
+  reverseKeyMap?: Readonly<Record<string, string>>,
+): FilterState {
+  if (builtinId === BUILTIN_TASK_RECENT_14D_ID) return { [CLOSED_SLICE_FIELD_ID]: '14' };
+  const preset = builtinPresets.find((p) => p.id === builtinId);
+  if (preset) return { ...preset.state };
+  const tree = builtinFilterTreeById(builtinId);
+  return tree ? filterTreeToFilterState(tree, reverseKeyMap) : {};
+}
+
+/** Сигнатура содержимого сохранённого вида для переприменения при обновлении с сервера без F5. */
+export function savedViewContentSig(view: SavedView): string {
+  return `${JSON.stringify(view.filterTree ?? null)}|${view.includeColumns}|${JSON.stringify(view.columns)}`;
+}
+
+/** Проверяет, совпадают ли две ссылки на закреплённый фильтр (`PinRef`). */
+export function isSamePinRef(current: PinRef | null, candidate: PinRef): boolean {
+  if (!current || current.kind !== candidate.kind) return false;
+  return candidate.kind === 'view'
+    ? current.kind === 'view' && candidate.viewId === current.viewId
+    : current.kind === 'builtin' && candidate.builtinId === current.builtinId;
+}
+
+/** Формирует тело создания нового сохранённого представления `POST /views`. */
+export function buildCreateSavedViewBody(params: {
+  name: string;
+  entity: ListEntity;
+  viewKey: string;
+  projectId?: string;
+  registryId?: string;
+  includeColumns?: boolean;
+  forAll?: boolean;
+  tree: FilterGroup | null;
+  extSnap?: {
+    sort: ListSort[];
+    group?: ListGroup;
+    totals: ListTotal[];
+    columns: ListViewColumn[];
+  };
+  snappedColumns?: string[];
+}): CreateSavedViewBody {
+  const { name, entity, viewKey, projectId, registryId, includeColumns, forAll, tree, extSnap } =
+    params;
+  const scope = projectId
+    ? ({ kind: 'project', projectId } as const)
+    : registryId
+      ? ({ kind: 'registry', registryId } as const)
+      : ({ kind: 'journal', viewKey } as const);
+  const level =
+    forAll && scope.kind === 'journal'
+      ? 'company'
+      : forAll && scope.kind === 'project'
+        ? 'project'
+        : 'personal';
+  return {
+    name: name.trim(),
+    entity,
+    scope,
+    level,
+    filter: [],
+    ...(tree ? { filterTree: tree } : {}),
+    includeColumns: includeColumns ?? false,
+    sort: extSnap?.sort ?? [],
+    ...(extSnap?.group ? { group: extSnap.group } : {}),
+    totals: extSnap?.totals ?? [],
+    columns:
+      includeColumns && params.snappedColumns
+        ? params.snappedColumns.map((field) => ({ field: field as ListViewColumn['field'] }))
+        : (extSnap?.columns ?? []),
+  };
 }

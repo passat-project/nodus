@@ -11,6 +11,7 @@ import {
 
 import { absencesKeys } from '../absences/absences-keys.js';
 import { kbKeys } from '../api/kb-keys.js';
+import { reportKeys } from '../api/reports-keys.js';
 import { rolesKeys } from '../api/roles.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
@@ -120,10 +121,12 @@ export function invalidateAfterReconnect(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: kbKeys.all });
   void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
   void queryClient.invalidateQueries({ queryKey: fileServersQueryKey });
+  void queryClient.invalidateQueries({ queryKey: reportKeys.all });
+  void queryClient.invalidateQueries({ queryKey: ['dashboard-widget'] });
   notifySocketReconnect();
 }
 
-/** Инвалидирует роли, карточки профилей и кэши отсутствий после смены прав роли (#1639). */
+/** Инвалидирует роли, карточки профилей, отсутствия, БЗ и отчёты после смены прав роли (#1639). */
 export function invalidateAfterRoleAccessChanged(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
   void queryClient.invalidateQueries({ queryKey: ['directory', 'user'] });
@@ -133,4 +136,6 @@ export function invalidateAfterRoleAccessChanged(queryClient: QueryClient): void
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
   void queryClient.invalidateQueries({ queryKey: kbKeys.all });
+  void queryClient.invalidateQueries({ queryKey: reportKeys.all });
+  void queryClient.invalidateQueries({ queryKey: ['dashboard-widget'] });
 }

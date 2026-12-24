@@ -17,6 +17,8 @@ interface ReportHeaderProps {
   canUndo?: boolean;
   canRedo?: boolean;
   saving?: boolean;
+  copyPending?: boolean;
+  exportPending?: boolean;
   /** Текущий режим ширины и флаг показа переключения на широких мониторах. */
   widthMode?: DashboardWidthMode;
   showWidthToggle?: boolean;
@@ -50,6 +52,8 @@ export function ReportHeader({
   canUndo = false,
   canRedo = false,
   saving = false,
+  copyPending = false,
+  exportPending = false,
   widthMode = 'standard',
   showWidthToggle = false,
   onWidthModeChange,
@@ -195,6 +199,8 @@ export function ReportHeader({
       ) : (
         <ReportHeaderViewActions
           report={report}
+          copyPending={copyPending}
+          exportPending={exportPending}
           widthMode={widthMode}
           showWidthToggle={showWidthToggle}
           onWidthModeChange={onWidthModeChange}

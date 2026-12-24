@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { useContext, useRef } from 'react';
 import {
   QueryClient,
   QueryClientContext,
@@ -76,16 +76,23 @@ export function useFilterWorkspaceQuery(params: {
   );
 }
 
+/** Ключ мутаций обновления предпочтений фильтра (сериализация и учёт активных запросов). */
+const UPSERT_FILTER_PREFS_MUTATION_KEY = [...savedViewsKeys.all, 'prefs'] as const;
+
 /** Обновление личных предпочтений панели (`PUT /views/prefs/:viewKey`, #1319). */
 export function useUpsertFilterPrefs() {
   const queryClient = useQueryClient();
+  /** Счётчик поколений мутаций, чтобы запоздавший ответ не затирал более свежее состояние. */
+  const seqRef = useRef(0);
   return useMutation({
+    mutationKey: UPSERT_FILTER_PREFS_MUTATION_KEY,
     mutationFn: ({ viewKey, body }: { viewKey: string; body: UpdateUserFilterPrefsBody }) =>
       api<FilterWorkspaceResponse>(`/views/prefs/${encodeURIComponent(viewKey)}`, {
         method: 'PUT',
         body,
       }),
     onMutate: async ({ viewKey, body }) => {
+      const seq = ++seqRef.current;
       const queryKey = savedViewsKeys.workspace(
         viewKey,
         body.entity,
@@ -103,15 +110,22 @@ export function useUpsertFilterPrefs() {
             : {}),
         });
       }
-      return { previous, queryKey };
+      return { previous, queryKey, seq };
     },
     onError: (_error, _vars, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(context.queryKey, context.previous);
+      if (context) {
+        const hasOtherPending =
+          queryClient.isMutating({ mutationKey: UPSERT_FILTER_PREFS_MUTATION_KEY }) > 1;
+        if (hasOtherPending || context.seq !== seqRef.current) {
+          void queryClient.invalidateQueries({ queryKey: context.queryKey });
+        } else if (context.previous) {
+          queryClient.setQueryData(context.queryKey, context.previous);
+        }
       }
       toast.error(listsStrings.panel.saveViewError);
     },
-    onSuccess: (workspace, { viewKey, body }) => {
+    onSuccess: (workspace, { viewKey, body }, context) => {
+      if (context && context.seq !== seqRef.current) return;
       queryClient.setQueryData(
         savedViewsKeys.workspace(viewKey, body.entity, body.projectId, body.registryId),
         workspace,

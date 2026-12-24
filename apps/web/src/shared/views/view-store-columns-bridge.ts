@@ -42,7 +42,7 @@ export function createViewStoreColumnsBridge(
     return withOrder;
   };
 
-  /** Применяет порядок и видимость локальных колонок таблицы в `useViewStore`. */
+  /** Атомарно применяет порядок и видимость локальных колонок таблицы в `useViewStore`. */
   const applyLocalIds = (localIds: readonly string[]) => {
     const visible = new Set<string>(localIds);
     const byId = new Map(allFields.map((f) => [f.id, f]));
@@ -50,16 +50,10 @@ export function createViewStoreColumnsBridge(
       ...localIds.flatMap((id) => byId.get(id) ?? []),
       ...allFields.filter((f) => !visible.has(f.id)),
     ];
-    const store = useViewStore.getState();
-    store.applyOrder(
+    useViewStore.getState().applyColumnsLayout(
       viewKey,
       ordered.map((f) => ({ id: f.id, visible: visible.has(f.id) })),
     );
-    // `applyOrder` сохраняет прежнюю видимость при drag-n-drop, поэтому при переключении
-    // колонок фильтра (и откате к базовому набору) явно фиксируем `visible` для каждого поля.
-    for (const f of ordered) {
-      store.setFieldVisible(viewKey, f.id, visible.has(f.id));
-    }
   };
 
   return {

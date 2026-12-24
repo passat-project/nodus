@@ -24,6 +24,8 @@ import { cn } from '@nodus/ui/lib/utils';
 
 export interface ReportHeaderViewActionsProps {
   report: ReportDetail;
+  copyPending?: boolean;
+  exportPending?: boolean;
   widthMode: DashboardWidthMode;
   showWidthToggle: boolean;
   onWidthModeChange?: (next: DashboardWidthMode) => void;
@@ -42,6 +44,8 @@ export interface ReportHeaderViewActionsProps {
 /** Действия шапки отчёта в режиме просмотра и выпадающее меню `⋯`. */
 export function ReportHeaderViewActions({
   report,
+  copyPending = false,
+  exportPending = false,
   widthMode,
   showWidthToggle,
   onWidthModeChange,
@@ -134,12 +138,12 @@ export function ReportHeaderViewActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
           {onCopyToMyReports ? (
-            <DropdownMenuItem onSelect={onCopyToMyReports}>
+            <DropdownMenuItem disabled={copyPending} onSelect={onCopyToMyReports}>
               <CopyPlus className="mr-2 size-4" />
               {ui.reports.tree.copyToMyReports}
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem onSelect={onDuplicate}>
+            <DropdownMenuItem disabled={copyPending} onSelect={onDuplicate}>
               <Copy className="mr-2 size-4" />
               {ui.reports.tree.duplicate}
             </DropdownMenuItem>
@@ -147,7 +151,7 @@ export function ReportHeaderViewActions({
 
           {onExportExcel || onPrint ? <DropdownMenuSeparator /> : null}
           {onExportExcel ? (
-            <DropdownMenuItem onSelect={onExportExcel}>
+            <DropdownMenuItem disabled={exportPending} onSelect={onExportExcel}>
               <FileSpreadsheet className="mr-2 size-4" />
               {ui.reports.header.exportExcel}
             </DropdownMenuItem>

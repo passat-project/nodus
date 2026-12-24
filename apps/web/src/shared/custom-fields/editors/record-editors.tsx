@@ -63,6 +63,7 @@ export function TaskEditor(props: EditorProps) {
       onTextChange={setText}
       open={open}
       onOpenChange={setOpen}
+      clientFilter={false}
       isError={isError}
       onRetry={() => void refetch()}
     />
@@ -95,6 +96,7 @@ export function LetterEditor(props: EditorProps) {
       onTextChange={setText}
       open={open}
       onOpenChange={setOpen}
+      clientFilter={false}
       isError={isError}
       onRetry={() => void refetch()}
     />

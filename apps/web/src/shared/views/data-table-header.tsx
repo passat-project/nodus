@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ViewSort } from '@nodus/contracts';
@@ -96,13 +96,27 @@ export function DataTableHeader({
     landing: number;
   } | null>(null);
 
+  /** Активная функция снятия глобальных слушателей и сброса стилей перетаскивания. */
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+    },
+    [],
+  );
+
   /** Колонка поля: хедер-ячейка + все ячейки данных (скролл-контейнер таблицы). */
   function columnEls(fieldId: string): HTMLElement[] {
     const scope = headerRef.current?.parentElement;
     if (!scope) return [];
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(fieldId)
+        : fieldId.replace(/["\\]/g, '\\$&');
     return [
       ...scope.querySelectorAll<HTMLElement>(
-        `[data-header-field="${fieldId}"], [data-cell-field="${fieldId}"]`,
+        `[data-header-field="${escaped}"], [data-cell-field="${escaped}"]`,
       ),
     ];
   }
@@ -161,6 +175,7 @@ export function DataTableHeader({
     if (e.button !== 0) return;
     const headerEl = headerRef.current;
     if (!headerEl) return;
+    cleanupDragRef.current?.();
     const startX = e.clientX;
     drag.current = {
       fieldId: field.id,
@@ -208,9 +223,10 @@ export function DataTableHeader({
       }
     };
 
-    const finish = (commit: boolean) => {
+    const finish = (commit: boolean, syncReset = false) => {
       const d = drag.current;
       drag.current = null;
+      cleanupDragRef.current = null;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -232,6 +248,10 @@ export function DataTableHeader({
         ids.splice(d.landing, 0, d.fieldId);
         onReorder(ids);
       }
+      if (syncReset) {
+        for (const f of fields) setColTransform(f.id, 0, false);
+        return;
+      }
       // Трансформы снимаем ПОСЛЕ коммита React, до кадра — одна отрисовка.
       requestAnimationFrame(() => {
         for (const f of fields) setColTransform(f.id, 0, false);
@@ -239,6 +259,7 @@ export function DataTableHeader({
     };
     const onUp = () => finish(true);
     const onCancel = () => finish(false);
+    cleanupDragRef.current = () => finish(false, true);
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);

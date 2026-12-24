@@ -281,9 +281,10 @@ export function DataTable<T>({
   const containerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
+  const isTableMounted = !isLoading && !isError && rows.length > 0;
   const edge = useBoardEdgeScroll(containerRef, {
     pan: false,
-    mounted: !isLoading && rows.length > 0,
+    mounted: isTableMounted,
   });
   const collapsedGroups = useCollapsedGroups();
 
@@ -306,7 +307,12 @@ export function DataTable<T>({
   const { selected, toggle, toggleAll, headerChecked } = externalSelection ?? internalSelection;
 
   // Бесконечная подгрузка страниц: sentinel у дна контейнера (shared-хук).
-  useInfiniteSentinel(containerRef, sentinelRef, { hasNextPage, isFetchingNextPage, onLoadMore });
+  useInfiniteSentinel(containerRef, sentinelRef, {
+    hasNextPage,
+    isFetchingNextPage,
+    onLoadMore,
+    mounted: isTableMounted,
+  });
 
   // Единая раскладка, ручной ресайз без сдвига соседей и Excel-автоподбор (#937, #1490).
   const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
@@ -317,7 +323,7 @@ export function DataTable<T>({
     fixedTracksPx: LEADING_COL_W,
     fixedTracksCount: 1,
     hasActions: actions !== undefined,
-    hasRows: sortedRows.length > 0,
+    hasRows: !isLoading && !isError && sortedRows.length > 0,
     viewKey,
   });
 

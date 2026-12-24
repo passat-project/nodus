@@ -10,13 +10,17 @@ export function useInfiniteSentinel(
     hasNextPage,
     isFetchingNextPage,
     onLoadMore,
+    mounted = true,
   }: {
     hasNextPage?: boolean;
     isFetchingNextPage?: boolean;
     onLoadMore?: () => void;
+    /** Признак того, что скролл-контейнер и sentinel уже смонтированы в DOM (после выхода из загрузки/ошибки). */
+    mounted?: boolean;
   },
 ) {
   useEffect(() => {
+    if (!mounted) return;
     const sentinel = sentinelRef.current;
     const root = containerRef.current;
     if (!sentinel || !root || !hasNextPage || isFetchingNextPage || !onLoadMore) return;
@@ -28,5 +32,5 @@ export function useInfiniteSentinel(
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [containerRef, sentinelRef, hasNextPage, isFetchingNextPage, onLoadMore]);
+  }, [containerRef, sentinelRef, hasNextPage, isFetchingNextPage, onLoadMore, mounted]);
 }

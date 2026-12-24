@@ -63,7 +63,9 @@ function ReportTreeRowView({
 }) {
   const Icon = WIDGET_ICON_MAP[report.icon] ?? WIDGET_ICON_MAP.chart;
   const isActive = report.id === actions.selectedReportId;
-  const canMoveToRoot = canMoveReport(report, actions.canCreateFolder);
+  // Избранный отчёт из другой вкладки нельзя переносить в корень текущей секции.
+  const canMoveToRoot =
+    report.section === actions.section && canMoveReport(report, actions.canCreateFolder);
   // Слот под шеврон гарантирует, что иконка дочернего отчёта стоит строго правее иконки папки.
   const reserveSlot = !flatSection && (actions.hasAnyFolders || depth > 0);
   const padLeft = reserveSlot ? TREE_BASE_PAD_PX + depth * TREE_INDENT_PX : 10;

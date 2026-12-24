@@ -22,6 +22,7 @@ export function ToolbarViewActions({
   canEdit,
   hasMoreMenu,
   copyPending,
+  exportPending = false,
   showWidthToggle,
   widthMode,
   onEnterEdit,
@@ -33,6 +34,7 @@ export function ToolbarViewActions({
   canEdit: boolean;
   hasMoreMenu: boolean;
   copyPending: boolean;
+  exportPending?: boolean;
   showWidthToggle: boolean;
   widthMode: DashboardWidthMode;
   onEnterEdit: () => void;
@@ -81,7 +83,7 @@ export function ToolbarViewActions({
             ) : null}
             {onCopyToMyReports && (onExportExcel || onPrint) ? <DropdownMenuSeparator /> : null}
             {onExportExcel ? (
-              <DropdownMenuItem onSelect={onExportExcel}>
+              <DropdownMenuItem disabled={exportPending} onSelect={onExportExcel}>
                 <FileSpreadsheet className="mr-2 size-4" />
                 {ui.reports.header.exportExcel}
               </DropdownMenuItem>
