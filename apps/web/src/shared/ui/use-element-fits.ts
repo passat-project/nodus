@@ -14,12 +14,20 @@ export function useElementFits(
   fitsRef.current = fits;
   const resultRef = useRef<boolean | null>(null);
   const [result, setResult] = useState<boolean | null>(null);
+  const [element, setElement] = useState<HTMLElement | null>(null);
+
+  // Узел может появиться позже первого маунта (скелетон): следим за ref на
+  // каждом коммите и перезапускаем наблюдение на смену узла (как useElementWidth).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ref появляется позже маунта
+  useLayoutEffect(() => {
+    const next = ref.current;
+    if (next !== element) setElement(next);
+  });
 
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
+    if (!element) return;
     const measure = (layoutWidth?: number) => {
-      const next = fitsRef.current(layoutWidth ?? el.offsetWidth);
+      const next = fitsRef.current(layoutWidth ?? element.offsetWidth);
       if (resultRef.current === next) return;
       resultRef.current = next;
       setResult(next);
@@ -30,9 +38,9 @@ export function useElementFits(
       const box = entries[0]?.borderBoxSize?.[0];
       measure(box?.inlineSize);
     });
-    observer.observe(el);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [element]);
 
   return result;
 }

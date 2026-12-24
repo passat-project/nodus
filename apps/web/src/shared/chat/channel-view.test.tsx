@@ -44,6 +44,7 @@ import { MIN_SIDE_BY_SIDE } from './channel-layout.js';
 
 const CONV = '11111111-1111-4111-8111-111111111111';
 const ROOT = '22222222-2222-4222-8222-222222222222';
+const ROOT2 = '33333333-3333-4333-8333-333333333333';
 
 /** jsdom без раскладки: каналу нужен ResizeObserver (замер контейнера). */
 class ResizeObserverStub {
@@ -168,16 +169,18 @@ describe('ChannelView: окно треда монтируется по заме�
     stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
     const view = renderView(null);
     const feed = screen.getByTestId('thread-feed');
-    view.rerender(
-      <ChannelView
-        conversationId={CONV}
-        threadRootId={ROOT}
-        onOpenThread={vi.fn()}
-        onCloseThread={vi.fn()}
-      />,
-    );
+    const props = {
+      conversationId: CONV,
+      onOpenThread: vi.fn(),
+      onCloseThread: vi.fn(),
+    };
+    view.rerender(<ChannelView {...props} threadRootId={ROOT} />);
     expect(screen.getByTestId('thread-feed')).toBe(feed);
-    expect(screen.getByTestId('thread-pane-side')).toBeTruthy();
+    expect(screen.getAllByTestId('thread-pane-side')).toHaveLength(1);
+
+    view.rerender(<ChannelView {...props} threadRootId={ROOT2} />);
+    expect(screen.getByTestId('thread-feed')).toBe(feed);
+    expect(screen.getAllByTestId('thread-pane-side')).toHaveLength(1);
   });
 });
 
