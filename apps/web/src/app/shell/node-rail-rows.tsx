@@ -1,13 +1,21 @@
 import { useSortable } from '@dnd-kit/sortable';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Plus } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { ui, type UnreadBuckets } from '@nodus/contracts';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@nodus/ui/components/context-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { NavModuleDef } from './nav-registry.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
 
 /** Центр порта модуля (конец отвода). */
@@ -118,13 +126,31 @@ export function RailRowLink({
       ) : null}
     </Link>
   );
-  return collapsed ? (
+  // В десктоп-оболочке ПКМ по модулю заменяет нативное меню WebView2 (его
+  // «Открыть ссылку» уводит в системный браузер) на фоновую вкладку портала —
+  // паритет с подвкладками топбара (#1038, #1821). В браузере остаётся
+  // штатное контекстное меню.
+  const inShell = isDesktopShell();
+  const trigger = inShell ? <ContextMenuTrigger asChild>{link}</ContextMenuTrigger> : link;
+  const row = collapsed ? (
     <Tooltip>
-      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
       <TooltipContent side="right">{m.label}</TooltipContent>
     </Tooltip>
   ) : (
-    link
+    trigger
+  );
+  if (!inShell) return row;
+  return (
+    <ContextMenu>
+      {row}
+      <ContextMenuContent className="w-56">
+        <ContextMenuItem onClick={() => openInNewTab(m.to, { focus: false })}>
+          <Plus className="size-4" strokeWidth={1.75} />
+          {ui.desktop.tabOpenInNew}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
