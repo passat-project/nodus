@@ -100,6 +100,22 @@ describe('tasks-dashboard RLS и drill-down трудозатрат (#1843)', () 
     );
     expect(queries[0]?.sql).toContain('te."date" >=');
     expect(queries[0]?.values).toContain('2026-12-21');
+
+    // Невалидная дата в weekStart возвращает fail-closed false без RangeError/500.
+    queries.length = 0;
+    await executeTasksDrilldown(
+      prisma,
+      {
+        query: { kind: 'chart', source: 'tasks', metric: 'labor_hours_trend', period: '30d' },
+        dimension: 'weekStart',
+        bucketKey: '__empty__',
+        limit: 20,
+      },
+      REGULAR_VIEWER,
+      null,
+      null,
+    );
+    expect(queries[0]?.sql).toContain('false');
   });
 
   it('buildTasksSqlSpec и buildTimeEntriesSqlSpec маскируют hiddenProjectIds и применяют 4-уровневую RLS для spentHours', async () => {

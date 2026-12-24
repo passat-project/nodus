@@ -219,12 +219,23 @@ export async function executeTasksDrilldown(
             : Prisma.sql`u."department_id"::text = ${body.bucketKey}`,
         );
       } else if (body.dimension === 'weekStart') {
-        const weekBounds = resolveWeekBounds(body.bucketKey);
-        const dateBounds = toCompanyDateBounds(weekBounds.from, weekBounds.to);
-        if (dateBounds.from) {
-          const fromIso = dateBounds.from.toISOString().slice(0, 10);
-          const toIso = dateBounds.to.toISOString().slice(0, 10);
-          extra.push(Prisma.sql`te."date" >= ${fromIso}::date AND te."date" <= ${toIso}::date`);
+        const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(body.bucketKey);
+        const [y, m, d] = isIsoDate ? body.bucketKey.split('-').map(Number) : [NaN, NaN, NaN];
+        const parsed = isIsoDate ? new Date(Date.UTC(y!, m! - 1, d!)) : null;
+        const isValidDate =
+          parsed !== null &&
+          Number.isFinite(parsed.getTime()) &&
+          parsed.toISOString().slice(0, 10) === body.bucketKey;
+        if (!isValidDate) {
+          extra.push(Prisma.sql`false`);
+        } else {
+          const weekBounds = resolveWeekBounds(body.bucketKey);
+          const dateBounds = toCompanyDateBounds(weekBounds.from, weekBounds.to);
+          if (dateBounds.from) {
+            const fromIso = dateBounds.from.toISOString().slice(0, 10);
+            const toIso = dateBounds.to.toISOString().slice(0, 10);
+            extra.push(Prisma.sql`te."date" >= ${fromIso}::date AND te."date" <= ${toIso}::date`);
+          }
         }
       } else if (body.dimension === 'taskStatus') {
         extra.push(Prisma.sql`t."system_state" = ${body.bucketKey}`);
