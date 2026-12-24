@@ -177,6 +177,10 @@ export async function evaluateFormula(
   if (!type) {
     return { value: (evaluation.value ?? null) as CustomFieldValue | null, error: null };
   }
+  // Грамматика `bool`: хранится только `true`, а `false` материализуется в пусто (null) без ошибки.
+  if (type === 'bool' && evaluation.value === false) {
+    return { value: null, error: null };
+  }
   const materialized = await deps.values.materialize(
     { type, settings: (definition?.settings ?? {}) as never },
     evaluation.value,

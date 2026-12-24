@@ -1,69 +1,26 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   TASK_EVENTS,
   taskCreatedPayloadSchema,
   taskDeletedPayloadSchema,
+  taskEventBaseSchema,
   taskUpdatedPayloadSchema,
   type DomainEvent,
 } from '@nodus/contracts';
 
 import { AutomationContext } from '../../../core/automation/automation-context.js';
-import {
-  TransactionRunner,
-  type TransactionClient,
-} from '../../../core/database/transaction-runner.js';
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
-
-/** Узлы, сгруппированные по проекту: писателю значения папки нужен проект. */
-async function nodesByProject(
-  nodes: ProjectNodesRepository,
-  nodeIds: readonly string[],
-  tx: TransactionClient,
-): Promise<Map<string, string[]>> {
-  const ids = [...new Set(nodeIds)];
-  if (ids.length === 0) return new Map();
-  const rows = await nodes.listByIds(ids, tx);
-  const grouped = new Map<string, string[]>();
-  for (const row of rows) {
-    const list = grouped.get(row.projectId) ?? [];
-    list.push(row.id);
-    grouped.set(row.projectId, list);
-  }
-  return grouped;
-}
-
-/** Хосты-потребители (проект/папка): их ячейки пишет их модуль (I3). */
-interface FormulaHostDeps {
-  formulas: ProjectFormulaRecalcService;
-  nodes: ProjectNodesRepository;
-}
-
-/** Пересчёт найденных по зависимостям хостов проекта и папок. Порядок локов
- *  общий для всех вызовов (проекты → папки), сбои ячеек изолирует сервис. */
-async function recalcHostRefs(
-  deps: FormulaHostDeps,
-  tx: TransactionClient,
-  actorId: string | null,
-  refs: readonly { hostKind: string; hostId: string }[],
-  depth: number,
-): Promise<void> {
-  if (refs.length === 0) return;
-  const projects = [
-    ...new Set(refs.filter((cell) => cell.hostKind === 'project').map((cell) => cell.hostId)),
-  ];
-  for (const projectId of projects) {
-    await deps.formulas.recalcProjectCells(tx, actorId, projectId, [], depth);
-  }
-  const nodeHosts = [
-    ...new Set(refs.filter((cell) => cell.hostKind === 'node').map((cell) => cell.hostId)),
-  ];
-  for (const [projectId, nodeIds] of await nodesByProject(deps.nodes, nodeHosts, tx)) {
-    await deps.formulas.recalcNodes(tx, actorId, projectId, nodeIds, depth);
-  }
-}
+import { ProjectFormulaRegistryRunner } from './formula-registry-source.handler.js';
+import {
+  addCellRefs,
+  addHostDepth,
+  recalcProjectHostRefs,
+  recalcProjectsThenNodes,
+} from './project-formula-registry.helpers.js';
 
 /**
  * Пересчёт формул ПРОЕКТОВ и ПАПОК по событиям задач (#632, Р4/Р8): задачи —
@@ -83,6 +40,7 @@ export class TaskUpdatedProjectFormulaHandler {
     private readonly nodes: ProjectNodesRepository,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly registryRunner?: ProjectFormulaRegistryRunner,
   ) {
     this.logger.setContext(TaskUpdatedProjectFormulaHandler.name);
   }
@@ -95,61 +53,70 @@ export class TaskUpdatedProjectFormulaHandler {
     const moved = [payload.nodeId, payload.previousNodeId].filter(
       (id): id is string => typeof id === 'string',
     );
+    const projectMoved =
+      payload.projectId !== undefined &&
+      payload.previousProjectId !== undefined &&
+      payload.projectId !== payload.previousProjectId;
+    const confidentialityChanged = payload.fields.includes('confidential');
     await AutomationContext.runWithEventVia(event.payload, () =>
       this.txRunner.run(async (tx) => {
         const actorId = event.actorId ?? null;
-        for (const [projectId, nodeIds] of await nodesByProject(this.nodes, moved, tx)) {
-          await this.formulas.recalcNodes(tx, actorId, projectId, nodeIds, 1);
-        }
-        const systemRefs = (
-          await this.cells.dependentCellsByDepKey(`system:task:${payload.taskId}`, tx)
-        ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
-        if (
-          payload.projectId !== undefined &&
-          payload.previousProjectId !== undefined &&
-          payload.projectId !== payload.previousProjectId
-        ) {
-          for (const projectId of new Set([payload.projectId, payload.previousProjectId])) {
-            if (projectId) await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
+        const projectDepths = new Map<string, number>();
+        const nodeDepths = new Map<string, number>();
+        const systemRefs = await this.cells.dependentCellsByDepKey(
+          `system:task:${payload.taskId}`,
+          tx,
+        );
+        if (projectMoved || confidentialityChanged) {
+          for (const pid of [payload.projectId, payload.previousProjectId]) {
+            if (typeof pid === 'string') addHostDepth(projectDepths, pid, 1);
           }
-          const refs = (
-            await this.cells.dependentCellsByDepPrefix(`v:task:${payload.taskId}:`, tx)
-          ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
-          await this.recalcHosts(tx, actorId, refs, 1);
+          const visRefs = await this.cells.dependentCellsByDepPrefix(
+            `v:task:${payload.taskId}:`,
+            tx,
+          );
+          addCellRefs(projectDepths, nodeDepths, visRefs, 1);
         }
+        for (const nodeId of moved) addHostDepth(nodeDepths, nodeId, 1);
+
         if (changes.length === 0) {
-          await this.recalcHosts(tx, actorId, systemRefs, 1);
-          return;
-        }
-        const numbers: number[] = [];
-        let depth = 0;
-        for (const change of changes) {
-          const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
-          if (number === null) continue;
-          numbers.push(number);
-          const cellDepth = await this.cells.depthOf('task', payload.taskId, change.fieldId, tx);
-          if (cellDepth !== null) depth = Math.max(depth, cellDepth);
-        }
-        if (numbers.length > 0) {
-          const refs = (
-            await this.cells.dependentCellsByValues('task', payload.taskId, numbers, tx)
-          ).filter((cell) => cell.hostKind === 'project' || cell.hostKind === 'node');
-          await this.recalcHosts(tx, actorId, [...refs, ...systemRefs], depth + 1);
+          addCellRefs(projectDepths, nodeDepths, systemRefs, 1);
         } else {
-          await this.recalcHosts(tx, actorId, systemRefs, 1);
+          const numbers: number[] = [];
+          let depth = 0;
+          for (const change of changes) {
+            const number = await this.cells.numberByDefinitionId(change.fieldId, tx);
+            if (number === null) continue;
+            numbers.push(number);
+            const cellDepth = await this.cells.depthOf('task', payload.taskId, change.fieldId, tx);
+            if (cellDepth !== null) depth = Math.max(depth, cellDepth);
+          }
+          if (numbers.length > 0) {
+            const valRefs = await this.cells.dependentCellsByValues(
+              'task',
+              payload.taskId,
+              numbers,
+              tx,
+            );
+            addCellRefs(projectDepths, nodeDepths, valRefs, depth + 1);
+            addCellRefs(projectDepths, nodeDepths, systemRefs, depth + 1);
+          } else {
+            addCellRefs(projectDepths, nodeDepths, systemRefs, 1);
+          }
         }
+        // Единый детерминированный проход: сначала все проекты по id ASC, потом все папки.
+        await recalcProjectsThenNodes(
+          { formulas: this.formulas, nodes: this.nodes },
+          tx,
+          actorId,
+          projectDepths,
+          nodeDepths,
+        );
       }),
     );
-  }
-
-  /** Проекты и папки: их ячейки пишет их модуль (I3). */
-  private recalcHosts(
-    tx: TransactionClient,
-    actorId: string | null,
-    refs: readonly { hostKind: string; hostId: string }[],
-    depth: number,
-  ): Promise<void> {
-    return recalcHostRefs({ formulas: this.formulas, nodes: this.nodes }, tx, actorId, refs, depth);
+    if (projectMoved || confidentialityChanged) {
+      await this.registryRunner?.enqueueOrRun(event);
+    }
   }
 }
 
@@ -211,18 +178,23 @@ export class TaskDeletedProjectFormulaHandler {
     await AutomationContext.runWithEventVia(event.payload, () =>
       this.txRunner.run(async (tx) => {
         const actorId = event.actorId ?? null;
+        const projectDepths = new Map<string, number>();
+        const nodeDepths = new Map<string, number>();
         const refs = [
           ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
           ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
-        ].filter(
-          (cell) =>
-            (cell.hostKind === 'project' || cell.hostKind === 'node') &&
-            !(cell.hostKind === 'project' && cell.hostId === projectId) &&
-            !(cell.hostKind === 'node' && cell.hostId === nodeId),
+        ];
+        addCellRefs(projectDepths, nodeDepths, refs, 1);
+        addHostDepth(projectDepths, projectId, 1);
+        if (nodeId) addHostDepth(nodeDepths, nodeId, 1);
+        // Единый канонический порядок блокировок `projects (id ASC) → nodes`.
+        await recalcProjectsThenNodes(
+          { formulas: this.formulas, nodes: this.nodes },
+          tx,
+          actorId,
+          projectDepths,
+          nodeDepths,
         );
-        await recalcHostRefs({ formulas: this.formulas, nodes: this.nodes }, tx, actorId, refs, 1);
-        if (nodeId) await this.formulas.recalcNodes(tx, actorId, projectId, [nodeId], 1);
-        await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
       }),
     );
   }
@@ -256,7 +228,7 @@ class ProjectFormulaTaskSystemHandler {
         const refs = (await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)).filter(
           (cell) => cell.hostKind === 'project' || cell.hostKind === 'node',
         );
-        await recalcHostRefs(
+        await recalcProjectHostRefs(
           { formulas: this.formulas, nodes: this.nodes },
           tx,
           event.actorId ?? null,
@@ -269,3 +241,50 @@ class ProjectFormulaTaskSystemHandler {
 }
 
 export { ProjectFormulaTaskSystemHandler };
+
+/**
+ * Смена типа задачи (`task.type_changed`): задача могла перейти в тип с ограниченной
+ * видимостью (`restricted`) — пересчитываем зависимые формулы проектов/папок и `default_formula`.
+ */
+@Injectable()
+export class TaskTypeChangedProjectFormulaHandler {
+  static readonly eventType = TASK_EVENTS.TYPE_CHANGED;
+
+  constructor(
+    private readonly txRunner: TransactionRunner,
+    private readonly formulas: ProjectFormulaRecalcService,
+    private readonly nodes: ProjectNodesRepository,
+    @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
+    @Optional() private readonly registryRunner?: ProjectFormulaRegistryRunner,
+  ) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const parsed = taskEventBaseSchema.safeParse(event.payload);
+    if (!parsed.success) return;
+    const { taskId } = parsed.data;
+    const projectId = typeof event.payload.projectId === 'string' ? event.payload.projectId : null;
+    const nodeId = typeof event.payload.nodeId === 'string' ? event.payload.nodeId : null;
+    await AutomationContext.runWithEventVia(event.payload, () =>
+      this.txRunner.run(async (tx) => {
+        const actorId = event.actorId ?? null;
+        const projectDepths = new Map<string, number>();
+        const nodeDepths = new Map<string, number>();
+        const refs = [
+          ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
+        ];
+        addCellRefs(projectDepths, nodeDepths, refs, 1);
+        if (projectId) addHostDepth(projectDepths, projectId, 1);
+        if (nodeId) addHostDepth(nodeDepths, nodeId, 1);
+        await recalcProjectsThenNodes(
+          { formulas: this.formulas, nodes: this.nodes },
+          tx,
+          actorId,
+          projectDepths,
+          nodeDepths,
+        );
+      }),
+    );
+    await this.registryRunner?.enqueueOrRun(event);
+  }
+}

@@ -1,8 +1,11 @@
-import { ErrorCode, isMultipleCustomField } from '@nodus/contracts';
+import { ErrorCode, formulaRegistryIds, isMultipleCustomField } from '@nodus/contracts';
 import type { FormulaCellError, FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import type { FormulaValidationIssue } from '@nodus/formula-engine';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { FormulaCellRef, FormulaStateMap } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
 import type { FormulaCellRow } from './formula-cells.repository.js';
@@ -120,4 +123,46 @@ export function assertFormulaAstValid(
     { issues: blocking },
     422,
   );
+}
+
+/**
+ * Проверяет существование, неархивность и доступ автора ко всем реестрам,
+ * упомянутым в `registry_lookup` формулы. Отклоняет недоступный/архивный
+ * реестр единым 422 `FORMULA_SOURCE_FORBIDDEN` без раскрытия существования.
+ */
+export async function assertFormulaRegistriesAccessible(
+  registries: RegistryReader | undefined,
+  ast: FormulaNode,
+  actor: ProjectActor | undefined,
+  tx?: TransactionClient,
+): Promise<void> {
+  const registryIds = formulaRegistryIds(ast);
+  if (registryIds.length === 0) return;
+  if (!registries) {
+    throw new DomainException(
+      ErrorCode.FORMULA_SOURCE_FORBIDDEN,
+      'Referenced registry is not accessible',
+      { issues: [{ code: 'source_forbidden', path: '', message: 'Registry is not accessible' }] },
+      422,
+    );
+  }
+  for (const registryId of registryIds) {
+    const active = await registries.existsActive(registryId, tx);
+    if (!active) {
+      throw new DomainException(
+        ErrorCode.FORMULA_SOURCE_FORBIDDEN,
+        'Referenced registry is not accessible',
+        { issues: [{ code: 'source_forbidden', path: '', message: 'Registry is not accessible' }] },
+        422,
+      );
+    }
+    if (actor && !(await registries.canViewRegistry(registryId, actor, tx))) {
+      throw new DomainException(
+        ErrorCode.FORMULA_SOURCE_FORBIDDEN,
+        'Referenced registry is not accessible',
+        { issues: [{ code: 'source_forbidden', path: '', message: 'Registry is not accessible' }] },
+        422,
+      );
+    }
+  }
 }

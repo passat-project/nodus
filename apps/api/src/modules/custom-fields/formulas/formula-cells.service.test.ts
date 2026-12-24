@@ -229,7 +229,7 @@ describe('FormulaCellsService.recalc: каскад, контекст и реес
 });
 
 describe('FormulaCellsService.recalc: значение и шум каскада (Р4)', () => {
-  it('то же значение — changed=false, зависимости всё равно обновляются', async () => {
+  it('то же значение — changed=false, зависимости обновляются, глубина recalcDepth не накручивается', async () => {
     const { service, repo, contextService } = stand({
       value: 14,
       context: context({ [FIELD_ID]: 14 }),
@@ -248,15 +248,16 @@ describe('FormulaCellsService.recalc: значение и шум каскада 
       TX,
     );
     expect(repo.replaceDeps).toHaveBeenCalledWith(TX, CELL_ID, context().depKeys);
-    expect(repo.updateState).toHaveBeenCalledWith(TX, CELL_ID, { error: null, depth: 1 });
+    expect(repo.updateState).not.toHaveBeenCalled();
   });
 
-  it('новое значение — changed=true (каскад продолжается)', async () => {
-    const { service } = stand({ value: 14, context: context({ [FIELD_ID]: 10 }) });
+  it('новое значение — changed=true (каскад продолжается) и фиксируется recalcDepth', async () => {
+    const { service, repo } = stand({ value: 14, context: context({ [FIELD_ID]: 10 }) });
 
-    const outcome = await service.recalc(TX, REF, 1);
+    const outcome = await service.recalc(TX, REF, 2);
 
     expect(outcome).toMatchObject({ value: 14, changed: true, silent: false });
+    expect(repo.updateState).toHaveBeenCalledWith(TX, CELL_ID, { error: null, depth: 2 });
   });
 });
 

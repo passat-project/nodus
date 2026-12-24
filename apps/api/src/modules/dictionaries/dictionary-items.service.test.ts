@@ -34,6 +34,13 @@ function make() {
     findItemById: vi.fn(async () => item()),
     findActiveItemByName: vi.fn(async () => null as { id: string } | null),
     updateItem: vi.fn(async (_id: string, data: Record<string, unknown>) => item(data)),
+    renameDictionary: vi.fn(async (_id: string, data: { name: string }) => ({
+      ...DICT,
+      name: data.name,
+    })),
+    deleteItem: vi.fn(async () => undefined),
+    allItems: vi.fn(async () => [item()]),
+    applyItemOrder: vi.fn(async () => undefined),
   };
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
   const eventBus = { emit: vi.fn(async () => undefined) };
@@ -118,5 +125,38 @@ describe('DictionaryItemsService.updateItem (Р6 #631)', () => {
     await expect(
       kit.service.updateItem('list-1', ITEM_ID, { color: 'teal' }, ACTOR),
     ).rejects.toMatchObject({ code: ErrorCode.DICTIONARY_SYSTEM_LOCKED });
+  });
+});
+
+describe('DictionaryItemsService — блокировки и валидация reorderItems/deleteItem/rename', () => {
+  const ITEM_ID_2 = '00000000-0000-4000-8000-0000000000d4';
+
+  it('reorderItems берёт advisory-лок справочника и отклоняет дубликаты в ids', async () => {
+    const kit = make();
+    kit.dictionaries.allItems.mockResolvedValue([
+      item({ id: ITEM_ID, sortOrder: 0 }),
+      item({ id: ITEM_ID_2, sortOrder: 1 }),
+    ]);
+
+    await expect(
+      kit.service.reorderItems('list-1', { ids: [ITEM_ID, ITEM_ID] }, ACTOR),
+    ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+    expect(kit.dictionaries.lockDictionary).toHaveBeenCalledWith(DICT_ID, expect.anything());
+    expect(kit.dictionaries.applyItemOrder).not.toHaveBeenCalled();
+
+    await kit.service.reorderItems('list-1', { ids: [ITEM_ID_2, ITEM_ID] }, ACTOR);
+    expect(kit.dictionaries.applyItemOrder).toHaveBeenCalledWith(
+      [ITEM_ID_2, ITEM_ID],
+      expect.anything(),
+    );
+  });
+
+  it('deleteItem и rename берут advisory-лок справочника перед мутацией', async () => {
+    const kit = make();
+    await kit.service.deleteItem('list-1', ITEM_ID, ACTOR);
+    await kit.service.rename('list-1', { name: 'Новое имя' }, ACTOR);
+    expect(kit.dictionaries.lockDictionary).toHaveBeenCalledTimes(2);
+    expect(kit.dictionaries.lockDictionary).toHaveBeenNthCalledWith(1, DICT_ID, expect.anything());
+    expect(kit.dictionaries.lockDictionary).toHaveBeenNthCalledWith(2, DICT_ID, expect.anything());
   });
 });

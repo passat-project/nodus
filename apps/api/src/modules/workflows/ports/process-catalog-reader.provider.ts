@@ -127,6 +127,12 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return processTypeDto(type, workflowId, { creation, startBranches });
   }
 
+  /** Категория типа процесса в той же транзакции (без обращения к пулу мимо `tx`). */
+  async typeCategoryById(id: string, tx?: TransactionClient): Promise<ProcessCategory | null> {
+    const [row] = await this.types.findByIds([id], tx);
+    return (row?.category as ProcessCategory | undefined) ?? null;
+  }
+
   async resolveTypeByCode(
     code: string,
     opts: { category: ProcessCategory },

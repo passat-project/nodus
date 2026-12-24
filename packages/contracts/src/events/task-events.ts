@@ -358,9 +358,10 @@ export const taskTypeChangedPayloadSchema = taskEventBaseSchema.extend({
   workflowId: z.uuid(),
   stageId: z.uuid(),
   stageName: z.string(),
-  /** Родитель и проект задачи (#1452) — для обновления родителя и дерева структуры. */
+  /** Родитель, проект и папка задачи (#1452) — для обновления родителя, структуры и формул. */
   parentId: z.uuid().nullable().optional(),
   projectId: z.uuid().nullable().optional(),
+  nodeId: z.uuid().nullable().optional(),
 });
 export type TaskTypeChangedPayload = z.infer<typeof taskTypeChangedPayloadSchema>;
 

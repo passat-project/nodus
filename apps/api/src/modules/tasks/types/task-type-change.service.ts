@@ -234,6 +234,7 @@ export class TaskTypeChangeService {
           stageName: freshTarget.name,
           parentId: task.parentId,
           projectId: task.projectId,
+          nodeId: task.nodeId,
           ...(parentAudience.length > 0 ? { parentAudience } : {}),
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: task.id },

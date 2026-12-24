@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   PROJECT_EVENTS,
@@ -16,6 +16,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { LetterFormulaService } from '../letters/letter-formula.service.js';
+import { LetterFormulaRegistryRunner } from './letter-formula-registry.handler.js';
 
 /** Ключи `cf.<uuid>` изменённых атрибутов в событии (канон ADR-0029). */
 function changedFieldIds(fields: readonly string[]): string[] {
@@ -84,6 +85,7 @@ export class LetterFormulaTaskSourceHandler {
     private readonly formulas: LetterFormulaService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly registryRunner?: LetterFormulaRegistryRunner,
   ) {
     this.logger.setContext(LetterFormulaTaskSourceHandler.name);
   }
@@ -92,41 +94,55 @@ export class LetterFormulaTaskSourceHandler {
     const parsed = taskUpdatedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId, customFieldChanges: changes = [] } = parsed.data;
-    await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run(async (tx) => {
-        const { numbers, depth } =
-          changes.length > 0
-            ? await sourceNumbers(
-                this.cells,
-                'task',
-                taskId,
-                changes.map((change) => change.fieldId),
-                tx,
-              )
-            : { numbers: [], depth: 0 };
-        const hosts = [
-          ...new Set([
-            ...(await letterHostsBySystem(this.cells, 'task', taskId, tx)),
-            ...(await letterHosts(this.cells, 'task', taskId, numbers, tx)),
-            ...(parsed.data.projectId !== undefined &&
-            parsed.data.previousProjectId !== undefined &&
-            parsed.data.projectId !== parsed.data.previousProjectId
-              ? (await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx))
-                  .filter((cell) => cell.hostKind === 'letter')
-                  .map((cell) => cell.hostId)
-              : []),
-          ]),
-        ];
-        if (hosts.length === 0) return;
-        this.logger.debug(
-          { taskId, hosts: hosts.length },
-          'Пересчёт формул писем по значениям задачи',
-        );
-        for (const letterId of hosts) {
-          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-        }
-      }),
-    );
+    const projectMoved =
+      parsed.data.projectId !== undefined &&
+      parsed.data.previousProjectId !== undefined &&
+      parsed.data.projectId !== parsed.data.previousProjectId;
+    const confidentialityChanged = parsed.data.fields.includes('confidential');
+    const visibilityChanged = projectMoved || confidentialityChanged;
+    // При смене видимости/проекта задачи пересчёт `v:task:*`/`system:task:*` и `default_formula`
+    // выполняет `LetterFormulaRegistryRunner` пачками по 25 в BullMQ без синхронного дубля.
+    const deferVisibilityToRunner = visibilityChanged && Boolean(this.registryRunner);
+    if (!deferVisibilityToRunner || changes.length > 0) {
+      await AutomationContext.runWithEventVia(event.payload, () =>
+        this.txRunner.run(async (tx) => {
+          const { numbers, depth } =
+            changes.length > 0
+              ? await sourceNumbers(
+                  this.cells,
+                  'task',
+                  taskId,
+                  changes.map((change) => change.fieldId),
+                  tx,
+                )
+              : { numbers: [], depth: 0 };
+          const hosts = [
+            ...new Set([
+              ...(deferVisibilityToRunner
+                ? []
+                : await letterHostsBySystem(this.cells, 'task', taskId, tx)),
+              ...(await letterHosts(this.cells, 'task', taskId, numbers, tx)),
+              ...(visibilityChanged && !deferVisibilityToRunner
+                ? (await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx))
+                    .filter((cell) => cell.hostKind === 'letter')
+                    .map((cell) => cell.hostId)
+                : []),
+            ]),
+          ].sort();
+          if (hosts.length === 0) return;
+          this.logger.debug(
+            { taskId, hosts: hosts.length },
+            'Пересчёт формул писем по значениям задачи',
+          );
+          for (const letterId of hosts) {
+            await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
+          }
+        }),
+      );
+    }
+    if (visibilityChanged) {
+      await this.registryRunner?.enqueueOrRun(event);
+    }
   }
 }
 
@@ -140,6 +156,7 @@ export class LetterFormulaProjectSourceHandler {
     private readonly formulas: LetterFormulaService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly registryRunner?: LetterFormulaRegistryRunner,
   ) {
     this.logger.setContext(LetterFormulaProjectSourceHandler.name);
   }
@@ -149,28 +166,38 @@ export class LetterFormulaProjectSourceHandler {
     if (!parsed.success) return;
     const { projectId } = parsed.data;
     const fieldIds = changedFieldIds(parsed.data.fields);
-    await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run(async (tx) => {
-        const { numbers, depth } =
-          fieldIds.length > 0
-            ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
-            : { numbers: [], depth: 0 };
-        const hosts = [
-          ...new Set([
-            ...(await letterHostsBySystem(this.cells, 'project', projectId, tx)),
-            ...(await letterHosts(this.cells, 'project', projectId, numbers, tx)),
-          ]),
-        ];
-        if (hosts.length === 0) return;
-        this.logger.debug(
-          { projectId, hosts: hosts.length },
-          'Пересчёт формул писем по значениям проекта',
-        );
-        for (const letterId of hosts) {
-          await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
-        }
-      }),
-    );
+    const visibilityChanged = parsed.data.fields.includes('visibility');
+    // Смена видимости проекта уходит в BullMQ (`LetterFormulaRegistryRunner`) пачками по 25,
+    // чтобы не перегружать синхронную транзакцию `EventDispatcher`.
+    if (!visibilityChanged || fieldIds.length > 0) {
+      await AutomationContext.runWithEventVia(event.payload, () =>
+        this.txRunner.run(async (tx) => {
+          const { numbers, depth } =
+            fieldIds.length > 0
+              ? await sourceNumbers(this.cells, 'project', projectId, fieldIds, tx)
+              : { numbers: [], depth: 0 };
+          const hosts = [
+            ...new Set([
+              ...(visibilityChanged
+                ? []
+                : await letterHostsBySystem(this.cells, 'project', projectId, tx)),
+              ...(await letterHosts(this.cells, 'project', projectId, numbers, tx)),
+            ]),
+          ].sort();
+          if (hosts.length === 0) return;
+          this.logger.debug(
+            { projectId, hosts: hosts.length },
+            'Пересчёт формул писем по значениям проекта',
+          );
+          for (const letterId of hosts) {
+            await this.formulas.recalcCells(tx, event.actorId ?? null, letterId, [], depth + 1);
+          }
+        }),
+      );
+    }
+    if (visibilityChanged) {
+      await this.registryRunner?.enqueueOrRun(event);
+    }
   }
 }
 
@@ -204,7 +231,7 @@ export class LetterFormulaNodeSourceHandler {
             ...(await letterHostsBySystem(this.cells, 'node', nodeId, tx)),
             ...(await letterHosts(this.cells, 'node', nodeId, numbers, tx)),
           ]),
-        ];
+        ].sort();
         if (hosts.length === 0) return;
         this.logger.debug(
           { projectId, nodeId, hosts: hosts.length },
@@ -215,5 +242,18 @@ export class LetterFormulaNodeSourceHandler {
         }
       }),
     );
+  }
+}
+
+/** Смена типа задачи (`task.type_changed`): очистка материализованных формул писем при ограничении доступа. */
+@Injectable()
+export class LetterFormulaTaskTypeChangedHandler {
+  static readonly eventType = TASK_EVENTS.TYPE_CHANGED;
+
+  constructor(private readonly registryRunner: LetterFormulaRegistryRunner) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (typeof event.payload.taskId !== 'string') return;
+    await this.registryRunner.enqueueOrRun(event);
   }
 }

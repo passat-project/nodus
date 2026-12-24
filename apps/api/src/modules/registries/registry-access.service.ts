@@ -72,6 +72,10 @@ export class RegistryAccessService {
   >();
   /** Single-flight карта параллельных вычислений видимости (PERF-03). */
   private readonly visibilityInFlight = new Map<string, Promise<RegistryVisibilitySqlFilter>>();
+  /** Глобальная эпоха кэша: растёт при общей инвалидации и отсекает запись устаревших in-flight. */
+  private globalCacheEpoch = 0;
+  /** Персональные эпохи реестров для точечной инвалидации без отбрасывания чужих записей. */
+  private readonly registryEpochs = new Map<string, number>();
 
   constructor(
     @Inject(ROLE_MEMBERSHIP_READER) private readonly roles: RoleMembershipReader,
@@ -83,15 +87,27 @@ export class RegistryAccessService {
     private readonly rowsRepo?: RegistryRowsRepository,
   ) {}
 
-  /** Сбрасывает кэш видимости (по конкретному реестру или целиком при смене контекста). */
+  /** Сбрасывает кэш видимости и in-flight слоты (по конкретному реестру или целиком). */
   invalidateCache(registryId?: string): void {
     if (!registryId) {
+      this.globalCacheEpoch += 1;
       this.visibilityCache.clear();
+      this.visibilityInFlight.clear();
+      this.registryEpochs.clear();
       return;
+    }
+    if (this.registryEpochs.size >= VISIBILITY_CACHE_MAX_ENTRIES) {
+      this.globalCacheEpoch += 1;
+      this.registryEpochs.clear();
+    } else {
+      this.registryEpochs.set(registryId, (this.registryEpochs.get(registryId) ?? 0) + 1);
     }
     const marker = `:${registryId}:`;
     for (const key of this.visibilityCache.keys()) {
       if (key.includes(marker) || key.includes(':*:')) this.visibilityCache.delete(key);
+    }
+    for (const key of this.visibilityInFlight.keys()) {
+      if (key.includes(marker) || key.includes(':*:')) this.visibilityInFlight.delete(key);
     }
   }
 
@@ -118,12 +134,12 @@ export class RegistryAccessService {
     return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor, opts);
   }
 
-  /** Фильтр контекстной видимости (с TTL/single-flight кэшем при `!opts.fresh`, PERF-03). */
+  /** Фильтр контекстной видимости (с TTL/single-flight кэшем и эпохой при `!opts.fresh`). */
   async resolveVisibilityFilter(
     actor: ProjectActor,
     opts: { fresh?: boolean; registryId: string },
   ): Promise<RegistryVisibilitySqlFilter> {
-    if (opts.fresh) return this.computeVisibilityFilter(actor, opts);
+    if (opts.fresh) return this.computeVisibilityFilter(actor, [opts.registryId], true);
 
     const cacheKey = `${actor.id}:${opts.registryId}:${[...actor.permissions].sort().join(',')}`;
     const now = Date.now();
@@ -133,46 +149,81 @@ export class RegistryAccessService {
     const pending = this.visibilityInFlight.get(cacheKey);
     if (pending) return pending;
 
-    const promise = this.computeVisibilityFilter(actor, opts)
+    const startGlobal = this.globalCacheEpoch;
+    const startReg = this.registryEpochs.get(opts.registryId) ?? 0;
+
+    const promise = this.computeVisibilityFilter(actor, [opts.registryId], false)
       .then((value) => {
-        if (this.visibilityCache.size >= VISIBILITY_CACHE_MAX_ENTRIES) {
-          const ts = Date.now();
-          for (const [k, entry] of this.visibilityCache) {
-            if (entry.expiresAt <= ts) this.visibilityCache.delete(k);
-          }
+        // Не записываем результат, если пока шёл запрос произошла инвалидация кэша.
+        const stillFresh =
+          this.globalCacheEpoch === startGlobal &&
+          (this.registryEpochs.get(opts.registryId) ?? 0) === startReg;
+        if (stillFresh) {
           if (this.visibilityCache.size >= VISIBILITY_CACHE_MAX_ENTRIES) {
-            this.visibilityCache.clear();
+            const ts = Date.now();
+            for (const [k, entry] of this.visibilityCache) {
+              if (entry.expiresAt <= ts) this.visibilityCache.delete(k);
+            }
+            if (this.visibilityCache.size >= VISIBILITY_CACHE_MAX_ENTRIES) {
+              this.visibilityCache.clear();
+            }
           }
+          this.visibilityCache.set(cacheKey, {
+            expiresAt: Date.now() + VISIBILITY_CACHE_TTL_MS,
+            value,
+          });
         }
-        this.visibilityCache.set(cacheKey, {
-          expiresAt: Date.now() + VISIBILITY_CACHE_TTL_MS,
-          value,
-        });
         return value;
       })
       .finally(() => {
-        this.visibilityInFlight.delete(cacheKey);
+        if (this.visibilityInFlight.get(cacheKey) === promise) {
+          this.visibilityInFlight.delete(cacheKey);
+        }
       });
     this.visibilityInFlight.set(cacheKey, promise);
     return promise;
   }
 
-  /** Вычисляет фильтр видимости реестра без обращения к кэшу (fail-closed: `rowsRepo` обязателен). */
+  /**
+   * Батчевый расчёт фильтра видимости сразу для набора реестров (BI-отчёты без N+1):
+   * 1 чтение `viewScopeFor`, 1 SQL по контекстам всех реестров и 1 параллельный раунд проверок.
+   */
+  async resolveVisibilityFilterMany(
+    actor: ProjectActor,
+    registryIds: readonly string[],
+    opts: { fresh?: boolean } = {},
+  ): Promise<RegistryVisibilitySqlFilter> {
+    const unique = [...new Set(registryIds)];
+    if (unique.length === 0) {
+      return {
+        hiddenProjectIds: [],
+        hiddenTaskIds: [],
+        hiddenLetterIds: [],
+        hiddenNodeIds: [],
+      };
+    }
+    return this.computeVisibilityFilter(actor, unique, Boolean(opts.fresh));
+  }
+
+  /** Вычисляет фильтр видимости для одного или нескольких реестров без кэша (fail-closed). */
   private async computeVisibilityFilter(
     actor: ProjectActor,
-    opts: { fresh?: boolean; registryId: string },
+    registryIds: readonly string[],
+    fresh: boolean,
   ): Promise<RegistryVisibilitySqlFilter> {
     if (!this.rowsRepo) {
       throw new Error('RegistryRowsRepository обязателен для вычисления видимости реестра');
     }
-    const projectScopePromise = opts.fresh
+    const projectScopePromise = fresh
       ? this.projects.freshViewScopeFor(actor)
       : this.projects.viewScopeFor(actor);
 
-    const [projectScope, ctxIds] = await Promise.all([
-      projectScopePromise,
-      this.rowsRepo.distinctContextIds(opts.registryId),
-    ]);
+    const ctxPromise =
+      registryIds.length === 1 && typeof this.rowsRepo.distinctContextIds === 'function'
+        ? this.rowsRepo.distinctContextIds(registryIds[0]!)
+        : this.rowsRepo.distinctContextIdsMany(registryIds);
+
+    const [projectScope, ctxIds] = await Promise.all([projectScopePromise, ctxPromise]);
     const [visibleTasks, visibleLetters, visibleNodes] = await Promise.all([
       ctxIds.taskIds.length > 0
         ? chunkedVisibleIds(ctxIds.taskIds, (c) => this.tasks.visibleForMany(c, actor))
@@ -182,7 +233,7 @@ export class RegistryAccessService {
         : Promise.resolve(new Set<string>()),
       ctxIds.orphanNodeIds.length > 0 && this.nodes
         ? chunkedVisibleIds(ctxIds.orphanNodeIds, (c) =>
-            this.nodes!.visibleForMany(c, actor, { fresh: opts.fresh }),
+            this.nodes!.visibleForMany(c, actor, { fresh }),
           )
         : Promise.resolve(new Set<string>()),
     ]);

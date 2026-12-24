@@ -252,11 +252,15 @@ export class RegistryReaderProvider implements RegistryReader {
     return regs.some((r) => this.access.viewerAccessFor(r.accessJson, accessActor).canView);
   }
 
-  async canViewRegistry(registryId: string, actor: ProjectActor): Promise<boolean> {
+  async canViewRegistry(
+    registryId: string,
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
     if (!(await this.isModuleEnabled())) return false;
-    const reg = await this.registries.findById(registryId);
+    const reg = await this.registries.findById(registryId, tx);
     if (!reg) return false;
-    const accessActor = await this.access.resolveActor(actor);
+    const accessActor = await this.access.resolveActor(actor, tx);
     const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
       appendOnly: reg.appendOnly,
     });

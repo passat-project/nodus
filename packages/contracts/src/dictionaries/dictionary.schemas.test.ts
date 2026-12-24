@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dictionaryCodeSchema,
   listDictionaryItemsQuerySchema,
+  reorderDictionaryItemsBodySchema,
   SystemDictionary,
 } from './dictionary.schemas.js';
 
@@ -26,5 +27,18 @@ describe('listDictionaryItemsQuerySchema', () => {
     expect(listDictionaryItemsQuerySchema.parse({ includeArchived: 'true' }).includeArchived).toBe(
       true,
     );
+  });
+});
+
+describe('reorderDictionaryItemsBodySchema', () => {
+  const id1 = '00000000-0000-4000-8000-000000000001';
+  const id2 = '00000000-0000-4000-8000-000000000002';
+
+  it('принимает список уникальных UUID', () => {
+    expect(reorderDictionaryItemsBodySchema.safeParse({ ids: [id1, id2] }).success).toBe(true);
+  });
+
+  it('отвергает дубликаты UUID в ids', () => {
+    expect(reorderDictionaryItemsBodySchema.safeParse({ ids: [id1, id1] }).success).toBe(false);
   });
 });

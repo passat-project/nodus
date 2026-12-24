@@ -37,9 +37,11 @@ export async function sourceNumbers(
   return { numbers, depth };
 }
 
-/** Хосты-задачи из зависимых ячеек: чужие хосты пишут их модули (I3). */
+/** Хосты-задачи из зависимых ячеек в детерминированном порядке `id ASC` (40P01, I3). */
 export function taskHosts(cells: readonly FormulaCellRef[]): string[] {
-  return [...new Set(cells.filter((cell) => cell.hostKind === 'task').map((cell) => cell.hostId))];
+  return [
+    ...new Set(cells.filter((cell) => cell.hostKind === 'task').map((cell) => cell.hostId)),
+  ].sort();
 }
 
 /** Пересчёт всех ячеек найденных задач: только свои хосты (I3). */

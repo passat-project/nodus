@@ -132,6 +132,7 @@ function makeService(resourceTypes?: unknown) {
     cleaner as never,
     procCleaner as never,
     logger as never,
+    counterRules as never,
     undefined,
     resourceTypes as never,
   );

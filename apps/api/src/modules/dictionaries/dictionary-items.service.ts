@@ -77,11 +77,12 @@ export class DictionaryItemsService {
     });
   }
 
-  /** Переименование несистемного справочника. */
+  /** Переименование несистемного справочника под advisory-локом. */
   async rename(code: string, dto: UpdateDictionaryBody, actorId: string): Promise<Dictionary> {
     const dictionary = await requireDictionary(this.dictionaries, code);
     assertEditable(dictionary, code);
     return this.txRunner.run(async (tx) => {
+      await this.dictionaries.lockDictionary(dictionary.id, tx);
       const updated = await this.dictionaries.renameDictionary(
         dictionary.id,
         { name: dto.name },
@@ -179,6 +180,7 @@ export class DictionaryItemsService {
     const dictionary = await requireDictionary(this.dictionaries, code);
     assertEditable(dictionary, code);
     await this.txRunner.run(async (tx) => {
+      await this.dictionaries.lockDictionary(dictionary.id, tx);
       const item = await this.dictionaries.findItemById(itemId, tx);
       if (!item || item.dictionaryId !== dictionary.id) throw itemNotFound(itemId);
       await this.dictionaries.deleteItem(item.id, tx);
@@ -205,11 +207,17 @@ export class DictionaryItemsService {
     const dictionary = await requireDictionary(this.dictionaries, code);
     assertEditable(dictionary, code);
     await this.txRunner.run(async (tx) => {
+      await this.dictionaries.lockDictionary(dictionary.id, tx);
       const active = (await this.dictionaries.allItems(dictionary.id, tx)).filter(
         (item) => item.isActive,
       );
       const expected = new Set(active.map((item) => item.id));
-      if (dto.ids.length !== expected.size || dto.ids.some((id) => !expected.has(id))) {
+      const uniqueIds = new Set(dto.ids);
+      if (
+        dto.ids.length !== expected.size ||
+        uniqueIds.size !== expected.size ||
+        dto.ids.some((id) => !expected.has(id))
+      ) {
         throw new DomainException(ErrorCode.CONFLICT, 'Item order is stale', { code });
       }
       const changed = dto.ids.some((id, index) => active[index]?.id !== id);

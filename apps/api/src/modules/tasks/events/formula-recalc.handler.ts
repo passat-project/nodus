@@ -18,6 +18,7 @@ import {
   recalcTaskHosts,
   taskHosts,
 } from './formula-source.helpers.js';
+import { TaskFormulaRegistryRunner } from './formula-registry-source.handler.js';
 import { TaskFormulaRecalcQueue } from './task-formula-recalc.queue.js';
 
 /**
@@ -42,6 +43,7 @@ export class TaskFormulaRecalcHandler {
     private readonly formulas: TaskFormulaService,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly registryRunner?: TaskFormulaRegistryRunner,
   ) {
     this.logger.setContext(TaskFormulaRecalcHandler.name);
   }
@@ -72,8 +74,12 @@ export class TaskFormulaRecalcHandler {
           // Человеческая правка — актёр в аудитории своей записи; каскадная
           // запись (formulaWrite) могла прийти для ЧУЖОГО хоста с исходным
           // актёром в meta — второй хоп не «отмывает» его в аудиторию
-          // (security #632); своя запись пересчитана синхронно в tx PATCH.
-          { includeActorForOwnHost: parsed.data.formulaWrite !== true },
+          // (security #632); при `formulaWrite` на том же хосте пересчитываем
+          // только зависимые ячейки, чтобы независимые формулы не накручивали глубину.
+          {
+            includeActorForOwnHost: parsed.data.formulaWrite !== true,
+            ...(parsed.data.formulaWrite === true ? { onlyDependentOwn: true } : {}),
+          },
         );
         // Перепривязка (#632): состав подзадач сменился у старого и нового
         // родителя — их формулы-агрегаты пересчитываются (ручная правка — 1).
@@ -87,13 +93,14 @@ export class TaskFormulaRecalcHandler {
           payload.nodeId,
           payload.previousNodeId,
         ]);
-        // Смена проекта меняет видимость ref-источника (Р7 «своё дерево»):
-        // потребители значений задачи пересчитываются, иначе держат старое.
-        if (
+        // Смена проекта или грифа `confidential` меняет видимость ref-источника:
+        // потребители значений задачи пересчитываются, чтобы не держать устаревшие данные.
+        const projectMoved =
           payload.projectId !== undefined &&
           payload.previousProjectId !== undefined &&
-          payload.projectId !== payload.previousProjectId
-        ) {
+          payload.projectId !== payload.previousProjectId;
+        const confidentialityChanged = payload.fields.includes('confidential');
+        if (projectMoved || confidentialityChanged) {
           const refs = [
             ...(await this.cells.dependentCellsByDepPrefix(`v:task:${payload.taskId}:`, tx)),
             ...(await this.cells.dependentCellsByDepKey(`system:task:${payload.taskId}`, tx)),
@@ -108,6 +115,13 @@ export class TaskFormulaRecalcHandler {
         }
       }),
     );
+    const projectMoved =
+      payload.projectId !== undefined &&
+      payload.previousProjectId !== undefined &&
+      payload.projectId !== payload.previousProjectId;
+    if (projectMoved || payload.fields.includes('confidential')) {
+      await this.registryRunner?.enqueueOrRun(event);
+    }
   }
 }
 

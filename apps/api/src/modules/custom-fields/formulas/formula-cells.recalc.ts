@@ -48,12 +48,15 @@ export async function recalcCell(
       code: 'cycle',
       message: 'formula recalculation cycle detected',
     };
-    await repo.updateState(tx, cell.id, { error, depth });
+    const alreadyCycle = previousError?.code === error.code;
+    if (!alreadyCycle) {
+      await repo.updateState(tx, cell.id, { error, depth });
+    }
     return {
       value: null,
       error,
-      changed: true,
-      errorChanged: previousError?.code !== error.code,
+      changed: !alreadyCycle,
+      errorChanged: !alreadyCycle,
       silent: true,
     };
   }
@@ -80,7 +83,9 @@ export async function recalcCell(
     const previous = ctx.host.values[ref.fieldId] ?? null;
     const changed = !sameFormulaValue(previous, null);
     const errorChanged = (previousError?.code ?? null) !== rejection.code;
-    await repo.updateState(tx, cell.id, { error: rejection, depth });
+    if (changed || errorChanged) {
+      await repo.updateState(tx, cell.id, { error: rejection, depth });
+    }
     return { value: null, error: rejection, changed, errorChanged, silent: false };
   }
   const outcome = await computeFormula({
@@ -95,6 +100,10 @@ export async function recalcCell(
   const changed = !sameFormulaValue(previous, outcome.value);
   const errorChanged = (previousError?.code ?? null) !== (outcome.error?.code ?? null);
   await repo.replaceDeps(tx, cell.id, ctx.depKeys);
-  await repo.updateState(tx, cell.id, { error: outcome.error, depth });
+  // Обновляем `recalcDepth` только при фактическом изменении результата/ошибки:
+  // иначе независимые формулы одного хоста накручивают глубину и дают ложный `cycle`.
+  if (changed || errorChanged) {
+    await repo.updateState(tx, cell.id, { error: outcome.error, depth });
+  }
   return { ...outcome, changed, errorChanged, silent: false };
 }

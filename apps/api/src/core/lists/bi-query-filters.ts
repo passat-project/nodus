@@ -11,6 +11,7 @@ import type { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import { DomainException } from '../errors/domain-exception.js';
 import { companyTimeZone } from '../time/company-time.js';
+import { safeIsoTimestampInTzExpr } from './bi-query-date-sql.js';
 import {
   BI_QUERY_TIMEOUT_MS,
   resolveBiField,
@@ -34,7 +35,7 @@ export function buildDateBucketSql(
           : bucket === 'quarter'
             ? 'quarter'
             : 'year';
-  const truncated = Prisma.sql`date_trunc(${unit}, CASE WHEN (${expr})::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN left((${expr})::text, 10)::timestamp WHEN (${expr})::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN ((${expr})::text)::timestamptz AT TIME ZONE ${tz} ELSE NULL END)`;
+  const truncated = Prisma.sql`date_trunc(${unit}, ${safeIsoTimestampInTzExpr(Prisma.sql`(${expr})::text`, tz)})`;
   const fmt =
     bucket === 'day'
       ? 'DD.MM.YYYY'

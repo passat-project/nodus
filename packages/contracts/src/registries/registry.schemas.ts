@@ -1,14 +1,16 @@
 import { z } from 'zod';
 
 import { attributeFormSchema } from '../forms/attribute-form.js';
-import { customFieldValueSchema } from '../custom-fields/custom-field-values.js';
+import {
+  customFieldValuesInputSchema,
+  customFieldValuesPatchSchema,
+  customFieldValuesSchema,
+} from '../custom-fields/custom-field-values.js';
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.js';
 import { listQueryExtParamsSchema } from '../lists/list-view.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 
-const customFieldValuesMapSchema = z.record(z.uuid(), customFieldValueSchema);
-const customFieldValuesPatchMapSchema = z.record(z.uuid(), customFieldValueSchema.nullable());
 const customFieldRefsListSchema = z.array(customFieldRefSchema);
 
 /**
@@ -180,7 +182,7 @@ export const registryRowSchema = z
     taskId: z.uuid().nullable(),
     letterId: z.uuid().nullable(),
     context: registryRowContextSchema,
-    customFields: customFieldValuesMapSchema,
+    customFields: customFieldValuesSchema,
     customFieldRefs: customFieldRefsListSchema,
     customFieldFormulas: customFieldFormulasSchema.optional(),
     /** Подпись строки (номер/заголовок) для ссылок, пикеров и поиска. */
@@ -226,7 +228,7 @@ export type ListRegistryRowsQuery = z.infer<typeof listRegistryRowsQuerySchema>;
 /** Добавление строки вручную (`POST /registries/:id/rows`). */
 export const createRegistryRowBodySchema = z
   .object({
-    customFields: customFieldValuesMapSchema.default({}),
+    customFields: customFieldValuesInputSchema.default({}),
     projectId: z.uuid().nullable().optional(),
     nodeId: z.uuid().nullable().optional(),
     taskId: z.uuid().nullable().optional(),
@@ -240,7 +242,7 @@ export type CreateRegistryRowBody = z.infer<typeof createRegistryRowBodySchema>;
 /** Правка строки реестра (`PATCH /registries/:id/rows/:rowId`). */
 export const updateRegistryRowBodySchema = z
   .object({
-    customFields: customFieldValuesPatchMapSchema,
+    customFields: customFieldValuesPatchSchema,
   })
   .strict();
 export type UpdateRegistryRowBody = z.infer<typeof updateRegistryRowBodySchema>;

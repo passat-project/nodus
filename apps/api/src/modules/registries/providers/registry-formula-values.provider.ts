@@ -36,7 +36,7 @@ const PROJECT_SCOPE_TASK_PROBE = {
 const FORMULA_SCAN_PAGE = 500;
 
 /** Преобразует запись `registry_rows` в `FormulaRecordData`. */
-function toFormulaRecord(row: RegistryRowRecord): FormulaRecordData {
+export function toFormulaRecord(row: RegistryRowRecord): FormulaRecordData {
   return {
     kind: 'registry_row',
     id: row.id,

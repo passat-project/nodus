@@ -50,6 +50,7 @@ import {
 import { DefinitionMapper, bindingsOf, type FieldDefinitionRow } from './definition.mapper.js';
 import { DefinitionsQueryService } from './definitions-query.service.js';
 import { DefinitionsUsageService } from './definitions-usage.service.js';
+import { validateAndNormalizeCompanyValueInTx } from './definition-company-value.js';
 import { emitDefinitionChanged } from './definition-events.js';
 import { CounterRuleService } from './counter-rule.service.js';
 import {
@@ -61,6 +62,7 @@ import {
   assertSettingsUsable,
   assertUpdateAllowed,
   nameTaken,
+  normalizeStaticDefault,
   cleanRemovedFormSlots,
   replaceBindings,
   requireDefinition,
@@ -72,7 +74,6 @@ import {
 import { assertEmployeeCardShape, assertRequiredOnInviteShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
-import { extractScalarIds } from '../values/reference-check.js';
 import { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -187,13 +188,18 @@ export class DefinitionsService {
       }
       const number = await this.definitions.nextNumber(tx);
       const sortOrder = (await this.definitions.maxSortOrder(tx)) + 1;
+      const normalizedDefault = normalizeStaticDefault(
+        dto.type,
+        dto.settings ?? {},
+        dto.defaultValue ?? null,
+      );
       const data: FieldDefinitionWriteData = {
         number,
         type: dto.type,
         name: dto.name,
         hint: dto.hint ?? null,
         settings: dto.settings as FieldDefinitionWriteData['settings'],
-        defaultValue: (dto.defaultValue ?? null) as FieldDefinitionWriteData['defaultValue'],
+        defaultValue: normalizedDefault as FieldDefinitionWriteData['defaultValue'],
         reportIndexed: dto.reportIndexed,
         isCompany: dto.isCompany,
         employeeCard: bindings.employeeCard,
@@ -221,7 +227,10 @@ export class DefinitionsService {
       // Формулы мест в том же диалоге (Г-1 #632): раньше тело молча
       // игнорировалось сервером — формула типа ставилась только в моках.
       if (dto.bindingFormulas && Object.keys(dto.bindingFormulas).length > 0) {
-        await this.bindingFormulas.applyWithinTx(tx, row, dto.bindingFormulas, actorId);
+        await this.bindingFormulas.applyWithinTx(tx, row, dto.bindingFormulas, actorId, {
+          id: actorId,
+          permissions,
+        });
         // Ответ API обязан нести только что сохранённые формулы мест —
         // перечитываем строку ПОСЛЕ записи (симметрично update).
         row = (await this.definitions.findById(created.id, tx)) ?? row;
@@ -278,9 +287,12 @@ export class DefinitionsService {
 
     return this.txRunner.run(async (tx) => {
       await this.definitions.lockRegistry(tx);
-      // Снимок привязок для дельты слотов — под локом и в транзакции:
-      // внешний `current` мог устареть между чтением и мутацией (#646).
-      const fresh = (await this.definitions.findById(id, tx)) ?? current;
+      // Снимок определения под локом: при конкурентном удалении — 404,
+      // а все проверки типа/настроек/умолчания пересчитываются против `fresh`.
+      const fresh = await this.definitions.findById(id, tx);
+      if (!fresh) throw DomainException.notFound('Custom field not found', { definitionId: id });
+      const txNextType = dto.type ?? (fresh.type as CustomFieldDefinition['type']);
+      this.counterRules.assertShape(txNextType, dto);
       // Повторная проверка целей привязок ПОД локом реестра (#646): между
       // пре-проверкой и заменой цель могли удалить/архивировать — иначе
       // привязка-сирота или FK-ошибка (P2003 → 400) вместо 404/422.
@@ -304,13 +316,13 @@ export class DefinitionsService {
       // Счётчик (#630): условия после выдач заморожены, привязки достижимы,
       // «при создании» — у привязанных типов. Проверки ДО мутации.
       const nextBindings = dto.bindings ?? bindingsOf(fresh);
-      assertNoCounterResourceBindings(nextType, nextBindings.resourceTypeIds);
+      assertNoCounterResourceBindings(txNextType, nextBindings.resourceTypeIds);
       // «Карточка сотрудника» (#814) проверяется по НОВОМУ набору и типу
       // ПОД ЛОКОМ (`fresh`): параллельная смена типа на счётчик не должна
       // обойти запрет устаревшим снимком `current` (TOCTOU). Снятие галочки
       // разрешено всегда, постановка — по типу и виду атрибута.
       assertEmployeeCardShape(nextBindings.employeeCard, {
-        type: dto.type ?? fresh.type,
+        type: txNextType,
         isCompany: fresh.isCompany,
       });
       // #815: обязательность при приглашении проверяется по новому состоянию под
@@ -332,7 +344,7 @@ export class DefinitionsService {
       const nextOnCreate =
         dto.numberingOnCreate ?? currentOnCreate.filter((targetId) => boundIds.has(targetId));
       const currentRule =
-        nextType === 'counter' && fresh.numberSeriesId
+        txNextType === 'counter' && fresh.numberSeriesId
           ? await this.counterRules.ruleOf(tx, fresh.numberSeriesId)
           : null;
       const nextRule = dto.numbering ?? currentRule;
@@ -340,7 +352,7 @@ export class DefinitionsService {
         await this.counterRules.assertInsertions(tx, dto.numbering);
         await this.counterRules.assertNotLocked(tx, fresh.numberSeriesId ?? null, dto.numbering);
       }
-      if (nextType === 'counter' && nextRule) {
+      if (txNextType === 'counter' && nextRule) {
         if (dto.numbering !== undefined || dto.bindings !== undefined) {
           await this.counterRules.assertReachable(nextRule, nextBindings);
         }
@@ -349,10 +361,14 @@ export class DefinitionsService {
       const { mergedSettings, mergedDefault, freshDefault } = await mergeAndNarrowMultipleInTx({
         tx,
         fresh,
-        nextType,
+        nextType: txNextType,
         dto,
         actorId,
+        permissions,
         definitions: this.definitions,
+        validator: this.validator,
+        dictionaries: this.dictionaries,
+        registries: this.registries,
         usageService: this.usageService,
       });
       if (dto.name !== undefined && dto.name !== fresh.name) {
@@ -389,11 +405,14 @@ export class DefinitionsService {
       // после замены привязок — формулы валидны против свежих целей.
       if (dto.bindingFormulas !== undefined) {
         const withBindings = (await this.definitions.findById(id, tx)) ?? fresh;
-        await this.bindingFormulas.applyWithinTx(tx, withBindings, dto.bindingFormulas, actorId);
+        await this.bindingFormulas.applyWithinTx(tx, withBindings, dto.bindingFormulas, actorId, {
+          id: actorId,
+          permissions,
+        });
       }
       // Счётчик (#630): правило и «при создании» — после замены привязок
       // (флаг живёт на привязке), той же транзакцией.
-      if (nextType === 'counter' && dto.numbering) {
+      if (txNextType === 'counter' && dto.numbering) {
         await this.counterRules.applyRule(
           tx,
           id,
@@ -403,7 +422,7 @@ export class DefinitionsService {
         );
       }
       if (
-        nextType === 'counter' &&
+        txNextType === 'counter' &&
         (dto.numberingOnCreate !== undefined || dto.bindings !== undefined)
       ) {
         await this.counterRules.applyOnCreate(tx, id, nextOnCreate);
@@ -505,55 +524,22 @@ export class DefinitionsService {
     value: CustomFieldValue | null,
     actor: ProjectActor,
   ): Promise<CustomFieldDefinition> {
-    const definition = await requireDefinition(this.definitions, id);
-    if (!definition.isCompany) {
-      throw new DomainException(
-        ErrorCode.CUSTOM_FIELD_VALUE_INVALID,
-        'Field is not a company variable',
-        {
-          issues: [{ fieldId: id, reason: 'invalid', message: 'Field is not a company variable' }],
-        },
-      );
-    }
-    if (value !== null) {
-      const dto = await this.mapper.toDto(definition);
-      const existing = extractScalarIds(definition.companyValue?.value as CustomFieldValue | null);
-      const preservedIdsByField =
-        existing.length > 0 ? new Map([[id, new Set(existing)]]) : undefined;
-      const allDefinitions = dto?.settings?.filterTree?.items.length
-        ? await loadAllDefinitionsMeta(this.definitions)
-        : undefined;
-      const issues =
-        preservedIdsByField || allDefinitions
-          ? await this.validator.validate([dto], { [id]: value }, undefined, actor, {
-              ...(preservedIdsByField ? { preservedIdsByField } : {}),
-              ...(allDefinitions ? { allDefinitions } : {}),
-            })
-          : await this.validator.validate([dto], { [id]: value }, undefined, actor);
-      if (issues.length > 0) {
-        throw new DomainException(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Value is invalid', {
-          issues,
-        });
-      }
-    }
     return this.txRunner.run(async (tx) => {
-      // Лок реестра и перечитывание (#646): конкурентное удаление между
-      // проверкой и записью давало FK-ошибку → 500 вместо 404.
+      // Лок реестра и валидация против `fresh` внутри транзакции: исключает
+      // TOCTOU при параллельной смене типа/настроек/удалении определения (#646).
       await this.definitions.lockRegistry(tx);
       const fresh = await this.definitions.findById(id, tx);
       if (!fresh) throw DomainException.notFound('Custom field not found', { definitionId: id });
-      if (!fresh.isCompany) {
-        throw new DomainException(
-          ErrorCode.CUSTOM_FIELD_VALUE_INVALID,
-          'Field is not a company variable',
-          {
-            issues: [
-              { fieldId: id, reason: 'invalid', message: 'Field is not a company variable' },
-            ],
-          },
-        );
-      }
-      await this.definitions.putCompanyValue(id, value, actor.id, tx);
+      const nextValue = await validateAndNormalizeCompanyValueInTx({
+        id,
+        fresh,
+        value,
+        actor,
+        tx,
+        definitions: this.definitions,
+        validator: this.validator,
+      });
+      await this.definitions.putCompanyValue(id, nextValue, actor.id, tx);
       const row = (await this.definitions.findById(id, tx)) ?? fresh;
       await this.emitChanged(tx, row, 'updated', actor.id, ['companyValue']);
       return this.mapper.toDto(row, tx, actor);

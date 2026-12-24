@@ -6,6 +6,7 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -64,7 +65,15 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     @Inject(forwardRef(() => FORMULA_CELLS))
     private readonly formulaCells?: FormulaCells,
     @Optional() private readonly access?: RegistryAccessService,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
+
+  /** Проверяет доступность модуля реестров по фичефлагу (I10, fail-closed). */
+  private async assertModuleEnabled(): Promise<void> {
+    if (this.flags && !(await this.flags.isEnabled('registries'))) {
+      throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
+    }
+  }
 
   async addRowFromStep(
     tx: TransactionClient,
@@ -77,6 +86,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult> {
+    await this.assertModuleEnabled();
     const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
     // Берём FOR SHARE на `registries` внутри tx — защита от TOCTOU-гонки с архивацией.
     await assertFreshRegistryActive(tx, registry);
@@ -179,6 +189,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult[]> {
+    await this.assertModuleEnabled();
     const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
     // Берём FOR SHARE на `registries` внутри tx — защита от TOCTOU-гонки с архивацией.
     await assertFreshRegistryActive(tx, registry);
@@ -281,6 +292,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     tx: TransactionClient,
     params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]> {
+    await this.assertModuleEnabled();
     const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
     // Берём FOR SHARE на `registries` и перепроверяем `appendOnly` + `archivedAt` внутри tx.
     await assertFreshRegistryAllowsDelete(tx, registry);

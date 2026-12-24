@@ -33,8 +33,9 @@ import {
   RESOURCE_TYPE_READER,
   type ResourceTypeReader,
 } from '../../calendar/ports/resource-type-reader.port.js';
-import { DefinitionMapper, type FieldDefinitionRow } from './definition.mapper.js';
+import { DefinitionMapper, bindingsOf, type FieldDefinitionRow } from './definition.mapper.js';
 import { emitDefinitionChanged } from './definition-events.js';
+import { CounterRuleService } from './counter-rule.service.js';
 import {
   assertTargetsBindable,
   bindingRowKind,
@@ -66,6 +67,7 @@ export class DefinitionsBindingService {
     @Inject(PROCESS_TYPE_FORM_CLEANER)
     private readonly processTypeCleaner: ProcessTypeFormCleaner,
     private readonly logger: PinoLogger,
+    private readonly counterRules: CounterRuleService,
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
@@ -106,7 +108,30 @@ export class DefinitionsBindingService {
         resourceTypes: this.resourceTypes,
         tx,
       });
+      // Для счётчика проверяем достижимость и триггеры через CounterRuleService;
+      // проектам, папкам и реестрам сразу ставим `numberOnCreate = true`.
+      let counterOnCreateTargets: string[] | null = null;
+      if (fresh.type === 'counter' && fresh.numberSeriesId) {
+        const rule = await this.counterRules.ruleOf(tx, fresh.numberSeriesId);
+        if (rule) {
+          const nextBindings = withAddedBinding(bindingsOf(fresh), kind, targetId);
+          await this.counterRules.assertReachable(rule, nextBindings);
+          const needsOnCreate =
+            kind === 'project-type' || kind === 'node-kind' || kind === 'registry-kind';
+          const currentOnCreate = fresh.bindings
+            .filter((binding) => binding.numberOnCreate === true)
+            .map((binding) => binding.targetId);
+          const nextOnCreate = needsOnCreate
+            ? [...new Set([...currentOnCreate, targetId])]
+            : currentOnCreate;
+          await this.counterRules.assertTriggers(rule, nextOnCreate, nextBindings);
+          if (needsOnCreate) counterOnCreateTargets = nextOnCreate;
+        }
+      }
       await this.definitions.bindTarget(id, bindingRowKind(kind), targetId, tx);
+      if (counterOnCreateTargets !== null) {
+        await this.counterRules.applyOnCreate(tx, id, counterOnCreateTargets);
+      }
       return this.afterChange(tx, id, actorId);
     });
   }
@@ -122,6 +147,12 @@ export class DefinitionsBindingService {
     // Снятие разрешено ВСЕГДА (О3): цель могла быть заархивирована или
     // удалена — привязка-сирота не должна блокировать уборку (N-5 #646).
     return this.txRunner.run(async (tx) => {
+      await this.definitions.lockRegistry(tx);
+      const freshBefore = await this.definitions.findById(id, tx);
+      if (!freshBefore) {
+        throw DomainException.notFound('Custom field not found', { definitionId: id });
+      }
+      assertNotCompany(freshBefore, kind, targetId);
       await this.definitions.unbindTarget(id, bindingRowKind(kind), targetId, tx);
       const rowKind = bindingRowKind(kind);
       if (rowKind === 'process_type') {
@@ -190,6 +221,20 @@ function assertNotCompany(
       { targetKind: kind, targetId },
     );
   }
+}
+
+/** Возвращает копию привязок с добавленной целью для проверки правил счётчика. */
+function withAddedBinding(
+  base: ReturnType<typeof bindingsOf>,
+  kind: BindingTargetKind,
+  targetId: string,
+): ReturnType<typeof bindingsOf> {
+  const add = (list: readonly string[] | undefined) => [...new Set([...(list ?? []), targetId])];
+  if (kind === 'process-type') return { ...base, processTypeIds: add(base.processTypeIds) };
+  if (kind === 'project-type') return { ...base, projectTypeIds: add(base.projectTypeIds) };
+  if (kind === 'node-kind') return { ...base, nodeKindIds: add(base.nodeKindIds) };
+  if (kind === 'registry-kind') return { ...base, registryIds: add(base.registryIds) };
+  return { ...base, resourceTypeIds: add(base.resourceTypeIds) };
 }
 
 /** Запрещает точечную привязку атрибута-счётчика к типу ресурса (#470). */

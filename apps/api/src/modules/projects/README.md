@@ -314,12 +314,18 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   (`buildUpdatePatch`, `project-structure-formulas.ts`). Пересчёт ячеек
   папки/проекта — синхронно в tx PATCH: ответ несёт свежие значения.
 - Пересчёт по зависимостям (`events/formula-recalc.handler.ts`,
-  `events/formula-definition.handler.ts`): `project.updated` и
+  `events/formula-definition.handler.ts`, `events/formula-task-source.handler.ts`,
+  `events/formula-registry-source.handler.ts`): `project.updated` и
   `project.node_updated` — значения; `project.node_moved` / `node_deleted` —
   поддерево + прежний/новый родитель; `project.node_kind_changed` — папки
   вида; `custom_field.definition_changed` — `companyValue` и удаление
-  атрибута. Партии ≤100 хостов, глубина = глубина источника + 1, сбой одной
-  ячейки изолирован (Р4).
+  атрибута; `task.type_changed`, смена видимости проекта/типа и доступа к
+  реестрам — очистка материализованных ячеек и `default_formula`. Запись
+  ячеек батчится по хосту с `SAVEPOINT`-изоляцией сбоя и единым порядком
+  блокировок `projects (id ASC) → structure → nodes`; тяжёлые волны
+  пересчёта вынесены в BullMQ-очередь `project-formula-recalc`
+  (`events/project-formula-recalc.queue.ts` + `worker.ts`, `concurrency: 1`,
+  партии по 25 хостов).
 - DTO: `customFieldFormulas` в карточке проекта и у папок структуры
   (`stateFor`, Р9); значения формулы типа/вида считаны на чтении и наложены
   поверх хранимых (Р6).

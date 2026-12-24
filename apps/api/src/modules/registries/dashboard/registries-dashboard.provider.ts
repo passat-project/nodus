@@ -12,6 +12,7 @@ import {
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   executeBiBuilderQuery,
   executeBiDrilldown,
@@ -30,7 +31,7 @@ import { RegistryAccessService } from '../registry-access.service.js';
 /**
  * BI-провайдер модуля `registries` (#1466, ADR-0058):
  * агрегации, Pivot, мини-таблицы и Drill-down по строкам операционных реестров (`registry_rows`)
- * строго в рамках реестров, видимых актёру (`RegistriesService.list`, I8).
+ * строго в рамках включённого фичефлага (I10) и реестров, видимых актёру (`RegistriesService.list`, I8).
  */
 @Injectable()
 export class RegistriesDashboardProvider implements DashboardSourceProvider {
@@ -41,10 +42,12 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
     private readonly registries: RegistriesService,
     private readonly access: RegistryAccessService,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
   async isAvailable(): Promise<boolean> {
-    return true;
+    if (!this.flags) return false;
+    return this.flags.isEnabled('registries');
   }
 
   private async visibleRegistries(actor: AuthUser): Promise<{ id: string; name: string }[]> {
@@ -55,17 +58,38 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
   private async buildSpec(actor: AuthUser): Promise<{
     spec: BiEntitySqlSpec;
     visibleIds: string[];
+    cfDefsByRegistry: Map<string, Map<string, BiCfDef>>;
   }> {
-    const [visible, defs] = await Promise.all([
-      this.visibleRegistries(actor),
-      this.prisma.fieldDefinition.findMany({
-        select: { id: true, name: true, type: true },
-        take: 250,
-      }),
-    ]);
-    const cfDefs = new Map<string, BiCfDef>(
-      defs.map((d) => [d.id, { id: d.id, name: d.name, type: d.type as BiCfDef['type'] }]),
-    );
+    const visible = await this.visibleRegistries(actor);
+    const visibleIds = visible.map((v) => v.id);
+    const cfDefs = new Map<string, BiCfDef>();
+    const cfDefsByRegistry = new Map<string, Map<string, BiCfDef>>();
+    if (visibleIds.length > 0) {
+      // Загружаем только определения, привязанные к видимым реестрам, с полными settings и порядком.
+      const bindings = await this.prisma.fieldBinding.findMany({
+        where: { targetKind: 'registry_kind', targetId: { in: visibleIds } },
+        select: {
+          targetId: true,
+          definition: { select: { id: true, name: true, type: true, settings: true } },
+        },
+        orderBy: [{ definition: { sortOrder: 'asc' } }, { definitionId: 'asc' }],
+      });
+      for (const b of bindings) {
+        const def: BiCfDef = {
+          id: b.definition.id,
+          name: b.definition.name,
+          type: b.definition.type as BiCfDef['type'],
+          settings: (b.definition.settings ?? {}) as Record<string, unknown>,
+        };
+        if (!cfDefs.has(def.id)) cfDefs.set(def.id, def);
+        let regMap = cfDefsByRegistry.get(b.targetId);
+        if (!regMap) {
+          regMap = new Map();
+          cfDefsByRegistry.set(b.targetId, regMap);
+        }
+        regMap.set(def.id, def);
+      }
+    }
     const spec: BiEntitySqlSpec = {
       entity: 'registry_rows',
       label: 'Строки реестра',
@@ -73,6 +97,7 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
         "registry_rows" rr
         INNER JOIN "registries" r ON r."id" = rr."registry_id"
         LEFT JOIN "users" u ON u."id" = rr."created_by"
+        LEFT JOIN "projects" p ON p."id" = rr."project_id"
       `,
       idExpr: Prisma.sql`rr."id"`,
       titleExpr: Prisma.sql`r."name"`,
@@ -103,6 +128,7 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
           label: 'Проект',
           type: 'project',
           expr: Prisma.sql`rr."project_id"`,
+          labelExpr: Prisma.sql`COALESCE(p."name", 'Проект')`,
           groupable: true,
           aggregatable: false,
         },
@@ -119,15 +145,15 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
       cfDefs,
       registries: visible,
     };
-    return { spec, visibleIds: visible.map((v) => v.id) };
+    return { spec, visibleIds, cfDefsByRegistry };
   }
 
   private async buildRbacSql(
     visibleIds: readonly string[],
     actor: AuthUser,
     query: WidgetQueryBody,
-  ): Promise<{ parts: Prisma.Sql[]; hiddenProjectIds?: string[] }> {
-    if (visibleIds.length === 0) return { parts: [Prisma.sql`false`] };
+  ): Promise<{ parts: Prisma.Sql[]; hiddenProjectIds: string[] }> {
+    if (visibleIds.length === 0) return { parts: [Prisma.sql`false`], hiddenProjectIds: [] };
     const bq =
       query.kind === 'pivot' || query.kind === 'table'
         ? query.builderQuery
@@ -135,34 +161,21 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
           ? query.builderQuery
           : undefined;
     if (bq?.registryId && !visibleIds.includes(bq.registryId)) {
-      return { parts: [Prisma.sql`false`] };
+      return { parts: [Prisma.sql`false`], hiddenProjectIds: [] };
     }
 
-    // Единое множество реестров для SQL-фильтра и контекстного RLS (I8):
-    // для сводки без registryId ограничиваем и выборку, и проверку первыми 20 видимыми
-    // реестрами, чтобы ни одна строка из 21..N не прошла без контекстной фильтрации.
-    const targetRegIds = bq?.registryId ? [bq.registryId] : visibleIds.slice(0, 20);
+    const targetRegIds = bq?.registryId ? [bq.registryId] : [...visibleIds];
     const parts: Prisma.Sql[] = [
       Prisma.sql`r."archived_at" IS NULL`,
       Prisma.sql`rr."registry_id" = ANY(${targetRegIds}::uuid[])`,
     ];
 
-    // Контекстный RLS строк реестра (секретные проекты, скрытые задачи/письма/папки, I8):
-    // проверяем батчами по 5 с fresh: true против stale-кэша видимости после отзыва прав.
-    const visFilters = [];
-    for (let i = 0; i < targetRegIds.length; i += 5) {
-      const batch = targetRegIds.slice(i, i + 5);
-      const res = await Promise.all(
-        batch.map((registryId) =>
-          this.access.resolveVisibilityFilter(actor, { registryId, fresh: true }),
-        ),
-      );
-      visFilters.push(...res);
-    }
-    const hiddenProjects = [...new Set(visFilters.flatMap((f) => f.hiddenProjectIds))];
-    const hiddenTasks = [...new Set(visFilters.flatMap((f) => f.hiddenTaskIds))];
-    const hiddenLetters = [...new Set(visFilters.flatMap((f) => f.hiddenLetterIds ?? []))];
-    const hiddenNodes = [...new Set(visFilters.flatMap((f) => f.hiddenNodeIds ?? []))];
+    // Батчевый контекстный RLS строк реестра (1 запрос видимости проектов + 1 SQL контекстов).
+    const vis = await this.access.resolveVisibilityFilterMany(actor, targetRegIds, { fresh: true });
+    const hiddenProjects = [...vis.hiddenProjectIds];
+    const hiddenTasks = [...vis.hiddenTaskIds];
+    const hiddenLetters = [...(vis.hiddenLetterIds ?? [])];
+    const hiddenNodes = [...(vis.hiddenNodeIds ?? [])];
     if (hiddenProjects.length > 0) {
       parts.push(
         Prisma.sql`(rr."project_id" IS NULL OR NOT (rr."project_id" = ANY(${hiddenProjects}::uuid[])))`,
@@ -213,13 +226,15 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
   }
 
   async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    if (!(await this.isAvailable())) {
+      return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
+    }
     const { spec, visibleIds } = await this.buildSpec(actor);
     if (visibleIds.length === 0) {
       return { status: 'no_access', generatedAt: new Date().toISOString(), data: null };
     }
     const { parts: rbacSql, hiddenProjectIds } = await this.buildRbacSql(visibleIds, actor, query);
-    const scopedSpec: BiEntitySqlSpec =
-      hiddenProjectIds !== undefined ? { ...spec, hiddenProjectIds } : spec;
+    const scopedSpec: BiEntitySqlSpec = { ...spec, hiddenProjectIds };
     const period = 'period' in query ? query.period : '30d';
     const customRange = 'customRange' in query ? query.customRange : undefined;
     const bounds = resolvePeriodBounds(period, new Date(), customRange);
@@ -227,6 +242,7 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
   }
 
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
+    if (!(await this.isAvailable())) return { title: 'Строки реестра', items: [], total: 0 };
     const { spec, visibleIds } = await this.buildSpec(actor);
     if (visibleIds.length === 0) return { title: 'Строки реестра', items: [], total: 0 };
     const { parts: rbacSql, hiddenProjectIds } = await this.buildRbacSql(
@@ -234,25 +250,35 @@ export class RegistriesDashboardProvider implements DashboardSourceProvider {
       actor,
       body.query,
     );
-    const scopedSpec: BiEntitySqlSpec =
-      hiddenProjectIds !== undefined ? { ...spec, hiddenProjectIds } : spec;
-    return executeBiDrilldown(this.prisma, body, scopedSpec, rbacSql, null);
+    const scopedSpec: BiEntitySqlSpec = { ...spec, hiddenProjectIds };
+    const period = 'period' in body.query ? body.query.period : '30d';
+    const customRange = 'customRange' in body.query ? body.query.customRange : undefined;
+    const bounds = resolvePeriodBounds(period, new Date(), customRange);
+    return executeBiDrilldown(this.prisma, body, scopedSpec, rbacSql, bounds);
   }
 
   async describeSchema(actor: AuthUser): Promise<BiBuilderEntitySchemaMeta[]> {
+    if (!(await this.isAvailable())) return [];
     const { spec, visibleIds } = await this.buildSpec(actor);
     if (visibleIds.length === 0) return [];
     return [buildBiEntitySchema({ ...spec, hiddenProjectIds: [] })];
   }
 
   async describeRegistries(actor: AuthUser): Promise<BiBuilderRegistryOption[]> {
-    const { spec, visibleIds } = await this.buildSpec(actor);
+    if (!(await this.isAvailable())) return [];
+    const { spec, visibleIds, cfDefsByRegistry } = await this.buildSpec(actor);
     if (visibleIds.length === 0) return [];
-    const schema = buildBiEntitySchema({ ...spec, hiddenProjectIds: [] });
-    return (spec.registries ?? []).map((reg) => ({
-      id: reg.id,
-      name: reg.name,
-      fields: schema.fields,
-    }));
+    return (spec.registries ?? []).map((reg) => {
+      const regSchema = buildBiEntitySchema({
+        ...spec,
+        cfDefs: cfDefsByRegistry.get(reg.id) ?? new Map(),
+        hiddenProjectIds: [],
+      });
+      return {
+        id: reg.id,
+        name: reg.name,
+        fields: regSchema.fields,
+      };
+    });
   }
 }

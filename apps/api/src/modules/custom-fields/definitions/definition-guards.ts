@@ -3,10 +3,12 @@ import {
   checkDefinitionShape,
   ErrorCode,
   isCompatibleTypeChange,
+  normalizeCustomFieldValue,
   Permission,
   SystemDictionary,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
@@ -59,6 +61,19 @@ export function adaptDefaultForMultiple(
   return currentDefault;
 }
 
+/** Нормализует статическое умолчание по схеме определения (в т.ч. `.trim()`). */
+export function normalizeStaticDefault(
+  type: CustomFieldDefinition['type'],
+  settings: CustomFieldDefinition['settings'],
+  defaultValue: CustomFieldDefinition['defaultValue'],
+): CustomFieldDefinition['defaultValue'] {
+  if (defaultValue?.kind !== 'static') return defaultValue;
+  return {
+    kind: 'static',
+    value: normalizeCustomFieldValue({ type, settings }, defaultValue.value),
+  };
+}
+
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
  *  грамматика типа + существование/видимость ссылок + `filterTree`. На создании это
  *  отдельный вызов — id определения ещё нет (#646, #1749). */
@@ -69,6 +84,7 @@ export async function assertDefaultUsable(
   settings: CustomFieldDefinition['settings'],
   defaultValue: CustomFieldDefinition['defaultValue'],
   opts?: {
+    tx?: TransactionClient;
     actor?: ProjectActor;
     allDefinitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
   },
@@ -76,11 +92,11 @@ export async function assertDefaultUsable(
   if (defaultValue?.kind !== 'static') return;
   const target = [{ id: definitionId, type, settings }];
   const issues =
-    opts?.actor || opts?.allDefinitions
+    opts?.tx || opts?.actor || opts?.allDefinitions
       ? await validator.validate(
           target,
           { [definitionId]: defaultValue.value },
-          undefined,
+          opts.tx,
           opts.actor,
           opts.allDefinitions ? { allDefinitions: opts.allDefinitions } : undefined,
         )
@@ -103,9 +119,10 @@ export async function assertSettingsUsable(
   registryId?: string | undefined,
   registries?: RegistryReader,
   allowUnchanged?: { currencyId?: string | null; registryId?: string },
+  tx?: TransactionClient,
 ): Promise<void> {
   if (type === 'enum' && dictionaryId) {
-    const [dictionary] = await dictionaries.dictionaryRefs([dictionaryId]);
+    const [dictionary] = await dictionaries.dictionaryRefs([dictionaryId], tx);
     if (!dictionary) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Dictionary not found', {
         dictionaryId,
@@ -113,8 +130,8 @@ export async function assertSettingsUsable(
     }
   }
   if (type === 'money' && currencyId && currencyId !== allowUnchanged?.currencyId) {
-    const [item] = await dictionaries.itemRefs([currencyId]);
-    const [dictionary] = item ? await dictionaries.dictionaryRefs([item.dictionaryId]) : [];
+    const [item] = await dictionaries.itemRefs([currencyId], tx);
+    const [dictionary] = item ? await dictionaries.dictionaryRefs([item.dictionaryId], tx) : [];
     if (!item?.isActive || dictionary?.code !== SystemDictionary.CURRENCY) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Currency not found', {
         currencyId,
@@ -127,7 +144,7 @@ export async function assertSettingsUsable(
     registries &&
     registryId !== allowUnchanged?.registryId
   ) {
-    const active = await registries.existsActive(registryId);
+    const active = await registries.existsActive(registryId, tx);
     if (!active) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Registry not found or archived', {
         registryId,

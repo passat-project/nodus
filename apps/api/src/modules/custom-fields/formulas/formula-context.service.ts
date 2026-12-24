@@ -48,6 +48,18 @@ import { FormulaValuesService } from './formula-values.service.js';
 /** Служебный нулевой UUID системного актора: не считается живым сотрудником для `current_user`. */
 export const NIL_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 
+/** Формирует стабильный ключ кэша записи `FormulaContextCache.records`. */
+export function formulaRecordCacheKey(
+  kind: FormulaHostKind,
+  id: string,
+  actor: ProjectActor | undefined,
+  asHost: boolean,
+  refHost?: RecordReadOptions['refHost'],
+): string {
+  const refKey = refHost ? `${refHost.kind}:${refHost.id}` : '-';
+  return `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}:${refKey}`;
+}
+
 /** Собранный контекст вычисления: резолвер движка + зависимости + хост. */
 export interface FormulaContext {
   resolver: FormulaResolver;
@@ -285,8 +297,7 @@ export class FormulaContextService {
     asHost = false,
     refHost?: RecordReadOptions['refHost'],
   ): Promise<FormulaRecordData | null> {
-    const refKey = refHost ? `${refHost.kind}:${refHost.id}` : '-';
-    const key = `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}:${refKey}`;
+    const key = formulaRecordCacheKey(kind, id, actor, asHost, refHost);
     const cached = cache.records.get(key);
     if (cached) return cached;
     const opts: RecordReadOptions | undefined =

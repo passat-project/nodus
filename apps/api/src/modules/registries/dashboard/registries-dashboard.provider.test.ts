@@ -3,6 +3,7 @@ import { Permission, type AuthUser, type WidgetQueryBody } from '@nodus/contract
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
+import type { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { RegistriesService } from '../registries.service.js';
 import type { RegistryAccessService } from '../registry-access.service.js';
@@ -16,6 +17,7 @@ const L_HID = '00000000-0000-4000-8000-000000000305';
 const N_HID = '00000000-0000-4000-8000-000000000306';
 const P_SCOPE = '00000000-0000-4000-8000-000000000307';
 const CF_ID = '00000000-0000-4000-8000-000000000308';
+const CF_ID_B = '00000000-0000-4000-8000-000000000309';
 
 const NO_ACCESS_USER: AuthUser = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -39,11 +41,16 @@ function captureRaw(first: unknown, ...rest: unknown[]) {
   return { sql: q.sql, values: [...q.values] };
 }
 
-/** Фабрика провайдера реестров с моками списка реестров, видимости и Prisma. */
+/** Фабрика провайдера реестров с моками списка реестров, видимости, флагов и Prisma. */
 function makeProvider(options?: {
   visibleRegs?: { id: string; name: string }[];
   projectReader?: ProjectReader;
   txRows?: unknown[];
+  enabled?: boolean;
+  bindings?: {
+    targetId: string;
+    definition: { id: string; name: string; type: string; settings?: unknown };
+  }[];
 }) {
   const txQueries: { sql: string; values: unknown[] }[] = [];
   const tx = {
@@ -53,31 +60,41 @@ function makeProvider(options?: {
       return Promise.resolve(options?.txRows ?? [{ val: 3, currencies: 0 }]);
     }),
   };
+  const defaultBindings = (options?.visibleRegs ?? []).map((reg) => ({
+    targetId: reg.id,
+    definition: { id: CF_ID, name: 'Статус акта', type: 'text', settings: {} },
+  }));
   const prisma = {
-    fieldDefinition: {
-      findMany: vi.fn().mockResolvedValue([{ id: CF_ID, name: 'Статус акта', type: 'text' }]),
+    fieldBinding: {
+      findMany: vi.fn().mockResolvedValue(options?.bindings ?? defaultBindings),
     },
     $transaction: vi.fn().mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx)),
   } as unknown as PrismaService;
   const registries = {
     list: vi.fn().mockResolvedValue(options?.visibleRegs ?? []),
   } as unknown as RegistriesService;
+  const visResult = {
+    hiddenProjectIds: [P_HID],
+    hiddenTaskIds: [T_HID],
+    hiddenLetterIds: [L_HID],
+    hiddenNodeIds: [N_HID],
+  };
   const access = {
-    resolveVisibilityFilter: vi.fn().mockResolvedValue({
-      hiddenProjectIds: [P_HID],
-      hiddenTaskIds: [T_HID],
-      hiddenLetterIds: [L_HID],
-      hiddenNodeIds: [N_HID],
-    }),
+    resolveVisibilityFilter: vi.fn().mockResolvedValue(visResult),
+    resolveVisibilityFilterMany: vi.fn().mockResolvedValue(visResult),
   } as unknown as RegistryAccessService;
+  const flags = {
+    isEnabled: vi.fn().mockResolvedValue(options?.enabled ?? true),
+  } as unknown as FeatureFlagService;
 
   const provider = new RegistriesDashboardProvider(
     prisma,
     registries,
     access,
     options?.projectReader,
+    flags,
   );
-  return { provider, txQueries, access };
+  return { provider, txQueries, access, flags };
 }
 
 /** Юнит-тесты BI-провайдера операционных реестров (#1466, I8). */
@@ -204,7 +221,37 @@ describe('RegistriesDashboardProvider (#1466)', () => {
     expect(regs[0]?.name).toBe('Реестр замечаний');
   });
 
-  it('при >20 видимых реестрах без registryId ограничивает и SQL-выборку, и контекстный RLS одним множеством targetRegIds (I8)', async () => {
+  it('возвращает module_disabled и пустые схемы при выключенном фичефлаге registries (I10)', async () => {
+    const { provider } = makeProvider({
+      visibleRegs: [{ id: REG_A, name: 'Реестр ПД' }],
+      enabled: false,
+    });
+    const q: WidgetQueryBody = {
+      kind: 'kpi',
+      source: 'registries',
+      metric: 'tasks_overdue',
+      period: '30d',
+      builderQuery: {
+        entity: 'registry_rows',
+        registryId: REG_A,
+        measures: [{ fn: 'count' }],
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+    };
+    expect(await provider.isAvailable()).toBe(false);
+    expect((await provider.execute(q, REG_USER)).status).toBe('module_disabled');
+    expect(await provider.drillDown({ query: q, limit: 10 }, REG_USER)).toEqual({
+      title: 'Строки реестра',
+      items: [],
+      total: 0,
+    });
+    expect(await provider.describeSchema(REG_USER)).toEqual([]);
+    expect(await provider.describeRegistries(REG_USER)).toEqual([]);
+  });
+
+  it('при >20 видимых реестрах использует один батчевый resolveVisibilityFilterMany и передаёт все реестры', async () => {
     const manyRegs = Array.from({ length: 25 }, (_, i) => ({
       id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
       name: `Реестр ${i + 1}`,
@@ -225,12 +272,46 @@ describe('RegistriesDashboardProvider (#1466)', () => {
     };
     const res = await provider.executeBuilderQuery(q, REG_USER);
     expect(res.status).toBe('ok');
-    expect(access.resolveVisibilityFilter).toHaveBeenCalledTimes(20);
+    expect(access.resolveVisibilityFilterMany).toHaveBeenCalledTimes(1);
     const serializedValues = JSON.stringify(txQueries[0]?.values ?? []);
-    // Первые 20 реестров попадают в SQL, а 21..25 не могут утечь в обход контекстного RLS.
     expect(serializedValues).toContain(manyRegs[0]!.id);
-    expect(serializedValues).toContain(manyRegs[19]!.id);
-    expect(serializedValues).not.toContain(manyRegs[20]!.id);
-    expect(serializedValues).not.toContain(manyRegs[24]!.id);
+    expect(serializedValues).toContain(manyRegs[24]!.id);
+    // В FROM присутствует LEFT JOIN projects для человекочитаемой подписи projectId.
+    expect(txQueries[0]?.sql).toContain('LEFT JOIN "projects" p ON p."id" = rr."project_id"');
+  });
+
+  it('describeRegistries отдаёт каждому реестру только его привязанные колонки и drillDown применяет период', async () => {
+    const { provider, txQueries } = makeProvider({
+      visibleRegs: [
+        { id: REG_A, name: 'Реестр А' },
+        { id: REG_OTHER, name: 'Реестр Б' },
+      ],
+      bindings: [
+        { targetId: REG_A, definition: { id: CF_ID, name: 'Поле А', type: 'text', settings: {} } },
+        {
+          targetId: REG_OTHER,
+          definition: { id: CF_ID_B, name: 'Поле Б', type: 'number', settings: {} },
+        },
+      ],
+      txRows: [{ cnt: 1 }],
+    });
+    const regs = await provider.describeRegistries(REG_USER);
+    expect(regs.find((r) => r.id === REG_A)?.fields.map((f) => f.key)).toContain(`cf.${CF_ID}`);
+    expect(regs.find((r) => r.id === REG_A)?.fields.map((f) => f.key)).not.toContain(
+      `cf.${CF_ID_B}`,
+    );
+    expect(regs.find((r) => r.id === REG_OTHER)?.fields.map((f) => f.key)).toContain(
+      `cf.${CF_ID_B}`,
+    );
+
+    const q: WidgetQueryBody = {
+      kind: 'kpi',
+      source: 'registries',
+      metric: 'tasks_overdue',
+      period: '30d',
+    };
+    await provider.drillDown({ query: q, limit: 10 }, REG_USER);
+    // Границы периода (`rr."created_at" >= ...`) обязаны попасть в SQL drillDown.
+    expect(txQueries[0]?.sql).toContain('rr."created_at" >=');
   });
 });

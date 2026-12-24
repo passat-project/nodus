@@ -61,6 +61,12 @@ function makeService() {
   const logger = { setContext: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const formCleaner = { removeFieldFromForm: vi.fn(async () => undefined) };
   const processTypeCleaner = { removeFieldFromCreationForms: vi.fn(async () => []) };
+  const counterRules = {
+    ruleOf: vi.fn(async (): Promise<unknown> => null),
+    assertReachable: vi.fn(async () => undefined),
+    assertTriggers: vi.fn(async () => undefined),
+    applyOnCreate: vi.fn(async () => undefined),
+  };
   const service = new DefinitionsBindingService(
     definitions as never,
     mapper as never,
@@ -71,8 +77,18 @@ function makeService() {
     formCleaner as never,
     processTypeCleaner as never,
     logger as never,
+    counterRules as never,
   );
-  return { service, definitions, eventBus, catalog, targets, formCleaner, processTypeCleaner };
+  return {
+    service,
+    definitions,
+    eventBus,
+    catalog,
+    targets,
+    formCleaner,
+    processTypeCleaner,
+    counterRules,
+  };
 }
 
 describe('DefinitionsBindingService.bind (#631, Р3)', () => {

@@ -242,6 +242,7 @@ describe('DefinitionsService.update: формулы мест (Г-1 #632)', () =>
       expect.objectContaining({ id: ROW.id }),
       { 'nk-1': ast },
       'actor-1',
+      { id: 'actor-1', permissions: [] },
     );
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),

@@ -7,6 +7,7 @@ import {
   assertRequiredFormSlots,
   buildRegistryRowNumberTarget,
   matchesRegistryRowFilter,
+  resolveRowCreateContext,
   stripReadOnlyOnCreate,
 } from './registry-row.helpers.js';
 
@@ -197,5 +198,77 @@ describe('registry-row.helpers (#636)', () => {
         { fieldId: FIELD_TEXT, op: 'eq', value: 'b' },
       ),
     ).toBe(true);
+  });
+
+  it('resolveRowCreateContext: проверяет projectId первым, унифицирует 404 и не подставляет скрытый проект письма', async () => {
+    const actor = {
+      id: '00000000-0000-4000-8000-000000000001',
+      email: 'u@nodus.local',
+      displayName: 'Иван',
+      permissions: [],
+    };
+    const hiddenProject = '00000000-0000-4000-8000-000000000201';
+    const letterId = '00000000-0000-4000-8000-000000000202';
+
+    // При явном скрытом `projectId` письмо даже не читается, ошибка унифицирована.
+    const letters = {
+      visibleFor: vi.fn(async () => true),
+      refs: vi.fn(async () => [{ id: letterId, projectId: hiddenProject, deleted: false }]),
+    };
+    const projects = {
+      refsFor: vi.fn(async () => []),
+      assertNodeAllowed: vi.fn(async () => undefined),
+    };
+    const tasks = {
+      visibleFor: vi.fn(async () => true),
+      refs: vi.fn(async () => []),
+    };
+    await expect(
+      resolveRowCreateContext(
+        actor as never,
+        { projectId: hiddenProject, letterId },
+        { projects: projects as never, tasks: tasks as never, letters: letters as never },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_SCOPE_FORBIDDEN,
+      message: 'Scope not accessible',
+      httpStatus: 404,
+    });
+    expect(letters.visibleFor).not.toHaveBeenCalled();
+
+    // Без явного `projectId`, если письмо доступно, но его проект скрыт — `projectId` остаётся null.
+    const resolved = await resolveRowCreateContext(
+      actor as never,
+      { letterId },
+      { projects: projects as never, tasks: tasks as never, letters: letters as never },
+    );
+    expect(resolved).toEqual({
+      projectId: null,
+      nodeId: null,
+      taskId: null,
+      letterId,
+    });
+
+    // Явный открытый `projectId` при письме без проекта (`projectId: null`) даёт тот же 404,
+    // что и письмо из секретного проекта (нет оракула привязки письма к скрытому проекту).
+    const openProject = '00000000-0000-4000-8000-000000000299';
+    const openProjects = {
+      refsFor: vi.fn(async () => [{ id: openProject }]),
+      assertNodeAllowed: vi.fn(async () => undefined),
+    };
+    const noProjLetters = {
+      visibleFor: vi.fn(async () => true),
+      refs: vi.fn(async () => [{ id: letterId, projectId: null, deleted: false }]),
+    };
+    await expect(
+      resolveRowCreateContext(
+        actor as never,
+        { projectId: openProject, letterId },
+        { projects: openProjects as never, tasks: tasks as never, letters: noProjLetters as never },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_SCOPE_FORBIDDEN,
+      httpStatus: 404,
+    });
   });
 });

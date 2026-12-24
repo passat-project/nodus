@@ -90,7 +90,8 @@ export function inferRegistryLookupNode(
   issue: AddIssue,
 ): FormulaValueType | null {
   inferChild(node.lookup, meta, `${path}.lookup`, issues);
-  if (!meta.byNumber.has(node.matchAttr)) {
+  const matchField = meta.byNumber.get(node.matchAttr);
+  if (!matchField) {
     issue(
       issues,
       'attribute_deleted',
@@ -98,15 +99,30 @@ export function inferRegistryLookupNode(
       `attribute ${node.matchAttr} is deleted`,
       node.matchAttr,
     );
+  } else {
+    const matchType = formulaTypeOfField(matchField.type, matchField.multiple);
+    if (matchType === 'list') {
+      issue(issues, 'type_mismatch', path, 'registry_lookup matchAttr cannot be multi-valued');
+    } else if (node.mode === 'interval' && !ORDERED_TYPES.has(matchType)) {
+      issue(issues, 'type_mismatch', path, 'interval registry_lookup needs an ordered matchAttr');
+    }
   }
-  if (node.upperAttr !== undefined && !meta.byNumber.has(node.upperAttr)) {
-    issue(
-      issues,
-      'attribute_deleted',
-      path,
-      `attribute ${node.upperAttr} is deleted`,
-      node.upperAttr,
-    );
+  if (node.upperAttr !== undefined) {
+    const upperField = meta.byNumber.get(node.upperAttr);
+    if (!upperField) {
+      issue(
+        issues,
+        'attribute_deleted',
+        path,
+        `attribute ${node.upperAttr} is deleted`,
+        node.upperAttr,
+      );
+    } else if (node.mode === 'interval') {
+      const upperType = formulaTypeOfField(upperField.type, upperField.multiple);
+      if (!ORDERED_TYPES.has(upperType)) {
+        issue(issues, 'type_mismatch', path, 'interval registry_lookup needs an ordered upperAttr');
+      }
+    }
   }
   const returnField = meta.byNumber.get(node.returnAttr);
   if (!returnField) {

@@ -76,6 +76,11 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
         ) {
           add(`v:${definition.type}:${String(raw)}:${dep.number ?? 0}`, dep.number ?? null);
         }
+        // Привязка ссылки на строку реестра к ключу самого реестра для адресного пересчёта.
+        if (definition?.type === 'registry_row') {
+          const refRegId = (definition.settings as { registryId?: unknown } | null)?.registryId;
+          if (typeof refRegId === 'string') add(`registry:${refRegId}`, null);
+        }
         break;
       }
       case 'folder': {
@@ -160,6 +165,10 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
           const raw = definition ? args.host.values[definition.id] : undefined;
           if (definition && raw !== undefined && raw !== null && !Array.isArray(raw)) {
             add(`system:${definition.type}:${String(raw)}`);
+          }
+          if (definition?.type === 'registry_row') {
+            const refRegId = (definition.settings as { registryId?: unknown } | null)?.registryId;
+            if (typeof refRegId === 'string') add(`registry:${refRegId}`, null);
           }
         }
         break;

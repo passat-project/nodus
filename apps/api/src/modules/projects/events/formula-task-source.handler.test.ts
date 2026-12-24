@@ -203,9 +203,17 @@ describe('TaskDeletedProjectFormulaHandler: task.deleted (#632, Р4)', () => {
     );
     expect(cells.dependentCellsByDepPrefix).toHaveBeenCalledWith(`v:task:${TASK}:`, {});
     expect(cells.dependentCellsByDepKey).toHaveBeenCalledWith(`system:task:${TASK}`, {});
-    // Папка-потребитель ссылки: проект дочитывается пачкой по узлам.
-    expect(formulas.recalcNodes).toHaveBeenCalledWith({}, null, PROJECT, [LINKED_NODE], 1);
-    // Чужой проект-потребитель — целиком; свой проект не дублируется.
+    // Папки проекта (своя и потребитель ссылки) пересчитываются единым отсортированным батчем
+    // строго после всех затронутых проектов (канонический порядок блокировок).
+    expect(formulas.recalcNodes).toHaveBeenCalledWith(
+      {},
+      null,
+      PROJECT,
+      [NODE, LINKED_NODE].sort(),
+      1,
+    );
+    expect(formulas.recalcNodes).toHaveBeenCalledTimes(1);
+    // Чужой проект-потребитель и свой проект — без дублей.
     expect(formulas.recalcProjectCells).toHaveBeenCalledWith({}, null, OTHER_PROJECT, [], 1);
     expect(formulas.recalcProjectCells).toHaveBeenCalledTimes(2);
   });

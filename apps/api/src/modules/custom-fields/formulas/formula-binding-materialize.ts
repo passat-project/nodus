@@ -195,6 +195,7 @@ export async function computeBindingValues(
 function matchesChangeDeps(
   deps: readonly FormulaDependency[],
   query: BindingTargetsChangeQuery,
+  byNumber: FormulaRegistrySnapshot['byNumber'],
 ): boolean {
   if (query.attrNumber !== undefined) {
     if (deps.some((dep) => dep.number === query.attrNumber || dep.refField === query.attrNumber)) {
@@ -202,14 +203,20 @@ function matchesChangeDeps(
     }
   }
   if (query.registryId !== undefined) {
-    if (deps.some((dep) => dep.kind === 'registry_lookup' && dep.registryId === query.registryId)) {
-      return true;
+    for (const dep of deps) {
+      if (dep.kind === 'registry_lookup' && dep.registryId === query.registryId) return true;
+      // Ссылка на строку реестра через `ref_field` (`type === 'registry_row'`, `settings.registryId`).
+      if (dep.refField !== undefined) {
+        const refDef = byNumber.get(dep.refField);
+        const refRegId = (refDef?.settings as { registryId?: unknown } | null)?.registryId;
+        if (refDef?.type === 'registry_row' && refRegId === query.registryId) return true;
+      }
     }
   }
   if (query.sourceKind !== undefined) {
     for (const dep of deps) {
       if (dep.kind === query.sourceKind) return true;
-      if (dep.kind === 'system') return true;
+      if (query.sourceKind !== 'registry_lookup' && dep.kind === 'system') return true;
       if (
         query.sourceKind === 'folder' &&
         (dep.kind === 'node_tasks' || (dep.kind === 'related' && dep.selector === 'node_tasks'))
@@ -251,7 +258,7 @@ export async function findBindingTargetsForChange(
         query.registryId !== undefined ||
         query.sourceKind !== undefined)
     ) {
-      matched = matchesChangeDeps(deps.engine.extractDeps(entry.ast), query);
+      matched = matchesChangeDeps(deps.engine.extractDeps(entry.ast), query, snapshot.byNumber);
     }
     if (matched) {
       seen.add(key);
@@ -259,4 +266,21 @@ export async function findBindingTargetsForChange(
     }
   }
   return targets;
+}
+
+/** Номера определений атрибутов типа `registry_row`, ссылающихся на конкретный реестр. */
+export function registryRowAttrNumbersOf(
+  snapshot: FormulaRegistrySnapshot,
+  registryId: string,
+): number[] {
+  const numbers: number[] = [];
+  for (const def of snapshot.byId.values()) {
+    if (
+      def.type === 'registry_row' &&
+      (def.settings as { registryId?: unknown } | null)?.registryId === registryId
+    ) {
+      numbers.push(def.number);
+    }
+  }
+  return numbers;
 }

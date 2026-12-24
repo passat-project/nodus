@@ -28,7 +28,9 @@ export interface ResolvedRowCreateContext {
 /**
  * Проверяет права актора на все переданные контексты строки реестра и согласует
  * производные ссылки (`taskId` → `projectId`/`nodeId`, `letterId` → `projectId`,
- * `nodeId` → `projectId`). При отсутствии доступа или конфликте отвечает 404 без оракула.
+ * `nodeId` → `projectId`). Явно переданный проект/папка проверяются первыми,
+ * ответ при любом отказе унифицирован (404 `Scope not accessible`), скрытый
+ * проект письма не подставляется автоматически.
  */
 export async function resolveRowCreateContext(
   user: AuthUser,
@@ -45,53 +47,74 @@ export async function resolveRowCreateContext(
   const taskId = body.taskId ?? null;
   const letterId = body.letterId ?? null;
 
-  const failScope = (msg: string): DomainException =>
-    new DomainException(ErrorCode.REGISTRY_SCOPE_FORBIDDEN, msg, undefined, 404);
+  const failScope = (): DomainException =>
+    new DomainException(ErrorCode.REGISTRY_SCOPE_FORBIDDEN, 'Scope not accessible', undefined, 404);
+
+  // Сначала проверяем явно переданный `projectId`/`nodeId` до чтения задач и писем.
+  if (projectId) {
+    const visibleProjects = await ports.projects.refsFor(user, [projectId]);
+    if (visibleProjects.length === 0) throw failScope();
+  }
+  if (nodeId) {
+    if (!ports.nodes || !(await ports.nodes.visibleFor(nodeId, user))) {
+      throw failScope();
+    }
+    const [nodeRef] = await ports.nodes.refs([nodeId]);
+    if (!nodeRef?.projectId) throw failScope();
+    if (projectId && nodeRef.projectId !== projectId) throw failScope();
+    if (!projectId) {
+      projectId = nodeRef.projectId;
+      const visibleProjects = await ports.projects.refsFor(user, [projectId]);
+      if (visibleProjects.length === 0) throw failScope();
+    }
+    try {
+      await ports.projects.assertNodeAllowed(projectId, nodeId);
+    } catch {
+      throw failScope();
+    }
+  }
 
   if (taskId) {
-    if (!(await ports.tasks.visibleFor(taskId, user))) throw failScope('Task not accessible');
+    if (!(await ports.tasks.visibleFor(taskId, user))) throw failScope();
     const [taskRef] = await ports.tasks.refs([taskId]);
-    if (!taskRef || taskRef.deleted) throw failScope('Task not accessible');
+    if (!taskRef || taskRef.deleted) throw failScope();
     const taskProject = taskRef.projectId ?? null;
     const taskNode = taskRef.nodeId ?? null;
-    if (projectId && taskProject !== projectId) throw failScope('Task context mismatch');
-    if (nodeId && taskNode !== nodeId) throw failScope('Task node mismatch');
-    if (!projectId && taskProject) projectId = taskProject;
-    if (!nodeId && taskNode) nodeId = taskNode;
+    if (projectId && taskProject !== projectId) throw failScope();
+    if (nodeId && taskNode !== nodeId) throw failScope();
+    if (!projectId && taskProject) {
+      const visibleProjects = await ports.projects.refsFor(user, [taskProject]);
+      if (visibleProjects.length === 0) throw failScope();
+      projectId = taskProject;
+    }
+    if (!nodeId && taskNode) {
+      if (projectId) {
+        try {
+          await ports.projects.assertNodeAllowed(projectId, taskNode);
+        } catch {
+          throw failScope();
+        }
+      }
+      nodeId = taskNode;
+    }
   }
 
   if (letterId) {
     if (!ports.letters || !(await ports.letters.visibleFor(letterId, user))) {
-      throw failScope('Letter not accessible');
+      throw failScope();
     }
     const [letterRef] = await ports.letters.refs([letterId]);
-    if (!letterRef || letterRef.deleted) throw failScope('Letter not accessible');
+    if (!letterRef || letterRef.deleted) throw failScope();
     const letterProject = letterRef.projectId ?? null;
-    if (projectId && letterProject && letterProject !== projectId) {
-      throw failScope('Letter context mismatch');
+    if (projectId && letterProject !== projectId) {
+      throw failScope();
     }
-    if (!projectId && letterProject) projectId = letterProject;
-  }
-
-  if (nodeId && !projectId) {
-    if (!ports.nodes || !(await ports.nodes.visibleFor(nodeId, user))) {
-      throw failScope('Node not accessible');
-    }
-    const [nodeRef] = await ports.nodes.refs([nodeId]);
-    if (!nodeRef?.projectId) throw failScope('Node not accessible');
-    projectId = nodeRef.projectId;
-  }
-
-  // Единый 404 без оракула секретности проекта или принадлежности папки (#636, SEC-7/SEC-8).
-  if (projectId) {
-    const visibleProjects = await ports.projects.refsFor(user, [projectId]);
-    if (visibleProjects.length === 0) throw failScope('Project not accessible');
-  }
-  if (projectId && nodeId) {
-    try {
-      await ports.projects.assertNodeAllowed(projectId, nodeId);
-    } catch {
-      throw failScope('Node not accessible');
+    // Если проект не передан явно — подставляем проект письма только когда он видим актору.
+    if (!projectId && letterProject) {
+      const visibleProjects = await ports.projects.refsFor(user, [letterProject]);
+      if (visibleProjects.length > 0) {
+        projectId = letterProject;
+      }
     }
   }
 

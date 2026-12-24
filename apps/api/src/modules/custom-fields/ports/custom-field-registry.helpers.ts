@@ -51,12 +51,14 @@ export function assertNoInput(input: CustomFieldValues): void {
   );
 }
 
-/** Значения без полей, отвергнутых валидатором (умолчания). */
+/** Значения без полей, отвергнутых валидатором (умолчания).
+ *  Общая ошибка батча (`fieldId === ''`) fail-closed отбрасывает весь батч. */
 export function dropIssues(
   values: CustomFieldValues,
   issues: readonly CustomFieldIssue[],
 ): CustomFieldValues {
   if (issues.length === 0) return values;
+  if (issues.some((issue) => issue.fieldId === '')) return {};
   const rejected = new Set(issues.map((issue) => issue.fieldId));
   return Object.fromEntries(Object.entries(values).filter(([fieldId]) => !rejected.has(fieldId)));
 }

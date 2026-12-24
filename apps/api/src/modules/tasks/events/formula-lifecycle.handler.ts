@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   TASK_EVENTS,
@@ -12,6 +12,7 @@ import { AutomationContext } from '../../../core/automation/automation-context.j
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
+import { TaskFormulaRegistryRunner } from './formula-registry-source.handler.js';
 import {
   recalcNodeTaskConsumers,
   recalcSubtaskParents,
@@ -183,10 +184,10 @@ export class TaskAssignedFormulaHandler {
 }
 
 /**
- * Смена типа задачи (`task.type_changed`): у задачи меняется место (привязки
- * атрибутов), формулы могут стать `attribute_unavailable` или снова
- * доступными. Стадия при этом часто не меняется, поэтому `task.updated`
- * может не быть — пересчитываем свои ячейки явно.
+ * Смена типа задачи (`task.type_changed`): меняется место привязок и возможна
+ * смена видимости типа (`restricted`). Пересчитываем свои ячейки, зависимые задачи
+ * (`v:task:*`, `system:task:*`, `parent:task:*`, агрегаты родителя/папки) и
+ * рематериализуем `default_formula` дочерних и ссылающихся задач в BullMQ.
  */
 @Injectable()
 export class TaskTypeFormulaHandler {
@@ -195,16 +196,37 @@ export class TaskTypeFormulaHandler {
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly formulas: TaskFormulaService,
+    @Optional() @Inject(FORMULA_CELLS) private readonly cells?: FormulaCells,
+    @Optional() private readonly registryRunner?: TaskFormulaRegistryRunner,
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = taskEventBaseSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId } = parsed.data;
+    const parentId = typeof event.payload.parentId === 'string' ? event.payload.parentId : null;
+    const nodeId = typeof event.payload.nodeId === 'string' ? event.payload.nodeId : null;
     await AutomationContext.runWithEventVia(event.payload, () =>
-      this.txRunner.run((tx) =>
-        this.formulas.recalcCells(tx, event.actorId ?? null, taskId, [], 1),
-      ),
+      this.txRunner.run(async (tx) => {
+        const actorId = event.actorId ?? null;
+        await this.formulas.recalcCells(tx, actorId, taskId, [], 1);
+        if (!this.cells) return;
+        const refs = [
+          ...(await this.cells.dependentCellsByDepPrefix(`v:task:${taskId}:`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`system:task:${taskId}`, tx)),
+          ...(await this.cells.dependentCellsByDepKey(`parent:task:${taskId}`, tx)),
+        ];
+        await recalcTaskHosts(
+          this.formulas,
+          tx,
+          actorId,
+          taskHosts(refs).filter((hostId) => hostId !== taskId),
+          1,
+        );
+        await recalcSubtaskParents(this.formulas, this.cells, tx, actorId, [parentId]);
+        await recalcNodeTaskConsumers(this.formulas, this.cells, tx, actorId, [nodeId]);
+      }),
     );
+    await this.registryRunner?.enqueueOrRun(event);
   }
 }

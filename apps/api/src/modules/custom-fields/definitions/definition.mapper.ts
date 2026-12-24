@@ -99,18 +99,8 @@ export class DefinitionMapper {
     // у глобальной ссылки видимость — глазами актёра запроса (реестр читают
     // все), у умолчания актёра нет (ссылки-записи в умолчаниях запрещены).
     const [defaultRefs, companyRefs] = await Promise.all([
-      this.refs.hydrate(
-        rows.map((row) => this.base(row)),
-        staticDefaults,
-        undefined,
-        tx,
-      ),
-      this.refs.hydrate(
-        rows.map((row) => this.base(row)),
-        companyValues,
-        actor,
-        tx,
-      ),
+      this.refs.hydrate(definitions, staticDefaults, undefined, tx),
+      this.refs.hydrate(definitions, companyValues, actor, tx),
     ]);
     const refsByKey = new Map(defaultRefs.map((ref) => [`${ref.kind}:${ref.id}`, ref]));
     const companyRefsByKey = new Map(companyRefs.map((ref) => [`${ref.kind}:${ref.id}`, ref]));
@@ -146,6 +136,22 @@ export class DefinitionMapper {
   ): Promise<CustomFieldDefinition> {
     const [dto] = await this.toDtos([row], tx, actor);
     return dto!;
+  }
+
+  /**
+   * Легковесный маппинг строк определений без гидрации справочников, ссылок
+   * и тяжёлых сводок счётчиков (`COUNT(*)` по таблицам-носителям). Используется
+   * в системных и write-путях (`prepareCreate`, `prepareUpdate`, `refsMany`,
+   * формулы, фильтры), где нужны только метаданные определений и привязок.
+   */
+  toCoreDefinitions(rows: readonly FieldDefinitionRow[]): CustomFieldDefinition[] {
+    return rows.map((row) => ({
+      ...this.base(row),
+      numbering: null,
+      dictionary: null,
+      defaultRefs: [],
+      companyRefs: [],
+    }));
   }
 
   /** Поля DTO без справочника и ссылок умолчания (они собираются пачкой). */
