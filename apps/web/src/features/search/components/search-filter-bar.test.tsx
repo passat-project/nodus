@@ -42,10 +42,18 @@ afterEach(cleanup);
 
 const facets = { task: 1, letter: 2, project: 4, kb_page: 3 };
 
-describe('горизонтальная полоса фильтров поиска (#1259)', () => {
-  it('показывает 6 круглых пилюль источников с фасетами и без truncate', () => {
+describe('двухрядная полоса фильтров поиска (#1259, #1829)', () => {
+  it('показывает 7 круглых пилюль источников с фасетами и без truncate', () => {
     render(<SearchFilterBar facets={facets} />);
-    for (const type of ['task', 'letter', 'message', 'project', 'employee', 'kb_page'] as const) {
+    for (const type of [
+      'task',
+      'letter',
+      'message',
+      'project',
+      'project_node',
+      'employee',
+      'kb_page',
+    ] as const) {
       const pill = screen.getByRole('checkbox', { name: new RegExp(ui.search.types[type]) });
       expect(pill).toBeTruthy();
       expect(pill.className).not.toContain('truncate');
@@ -86,10 +94,21 @@ describe('горизонтальная полоса фильтров поиск�
     expect(useSearchStore.getState()).toMatchObject({ projectId: null, period: 'any' });
   });
 
-  it('поповер «Сортировка» переключает порядок и отображает выбранную сортировку на пилюле', () => {
+  it('поповер «Сортировка» переключает порядок, а полоса разделена на два ряда без скрытого скролла', () => {
     render(<SearchFilterBar facets={facets} />);
     const toolbar = screen.getByRole('toolbar', { name: ui.search.filters.panel });
-    expect(toolbar.hasAttribute('data-no-scrollbar')).toBe(true);
+    expect(toolbar.hasAttribute('data-no-scrollbar')).toBe(false);
+    expect(toolbar.className).toContain('flex-col');
+    expect(toolbar.className).not.toContain('overflow-x-auto');
+
+    const sourcesRow = toolbar.children[0] as HTMLElement;
+    const actionsRow = toolbar.children[1] as HTMLElement;
+    expect(sourcesRow.className).toContain('flex-wrap');
+    expect(sourcesRow.querySelectorAll('[role="checkbox"]')).toHaveLength(7);
+    expect(sourcesRow.querySelector('[data-testid="search-filters-trigger"]')).toBeNull();
+    expect(actionsRow.className).toContain('flex');
+    expect(actionsRow.querySelector('[data-testid="search-filters-trigger"]')).not.toBeNull();
+    expect(actionsRow.querySelector('[data-testid="search-sort-trigger"]')).not.toBeNull();
 
     const trigger = screen.getByTestId('search-sort-trigger');
     expect(trigger.textContent).toBe(ui.search.filters.sort);

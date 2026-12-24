@@ -59,11 +59,13 @@ interface SearchHeaderProps {
 }
 
 /**
- * Воздушная шапка окна `Ctrl+K` в токенах `nodus-ui-style` (#1259):
+ * Воздушная шапка окна `Ctrl+K` в токенах `nodus-ui-style` (#1259, #1829):
  * - крупный шрифт запроса (`17px`), статичная лупа (спиннер только > 300 мс);
  * - компактный круглый крестик очистки текста (виден только при непустом вводе);
  * - фирменная всегда фиолетовая (`primary`) кнопка «✨ Умный поиск» с иконкой СЛЕВА,
- *   живым тактильным откликом на нажатие и без `cursor-not-allowed`.
+ *   живым тактильным откликом на нажатие и без `cursor-not-allowed`;
+ * - на десктопе справа после «Умный поиск» — крестик закрытия окна на той же оси `h-8`
+ *   (на телефоне его роль выполняет стрелка «назад» слева).
  */
 export function SearchHeader({
   open,
@@ -207,6 +209,20 @@ export function SearchHeader({
           </Button>
         </span>
       )}
+
+      {!isMobile && onClose ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          aria-label={ui.search.close}
+          title={ui.search.close}
+          className="shrink-0 text-muted-foreground"
+        >
+          <X />
+        </Button>
+      ) : null}
     </div>
   );
 }

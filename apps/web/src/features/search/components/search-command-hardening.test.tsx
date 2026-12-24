@@ -285,4 +285,10 @@ describe('SearchCommand — закалка поведения и доступн�
       HTMLElement.prototype.scrollIntoView = originalScroll;
     }
   });
+
+  it('крестик в шапке на десктопе закрывает окно поиска (#1829)', () => {
+    render(<SearchCommand />);
+    fireEvent.click(screen.getByRole('button', { name: ui.search.close }));
+    expect(useSearchStore.getState().open).toBe(false);
+  });
 });
