@@ -18,7 +18,9 @@ export interface SearchSqlParams {
   types: readonly SearchSourceType[];
   /** Pre-filter видимости (SearchVisibilityService), алиас `doc`. */
   visibility: Prisma.Sql;
-  /** Pre-filter видимости родителя файла (алиас `parent`, defense-in-depth при `excludeConfidential`, #1833). */
+  /** Pre-filter видимости с встроенным `excludeConfidential` в единый EXISTS ветки `file` (#1833). */
+  nonConfidentialVisibility?: Prisma.Sql;
+  /** Pre-filter видимости родителя файла (алиас `parent`, fallback defense-in-depth при `excludeConfidential`, #1833). */
   parentVisibility?: Prisma.Sql;
   projectId?: string;
   /** Мягкий буст ранжирования для сущностей указанного (уже проверенного на видимость) проекта (#1395). */
@@ -72,13 +74,44 @@ export function baseFilter(
 ): Prisma.Sql {
   const dates = p.from !== undefined || p.toExclusive !== undefined;
   const scopeTypes = typesOverride ?? p.enabledTypes;
+  const includesFile = scopeTypes.includes('file');
+  const parentTypes = p.enabledTypes.filter(
+    (type) => type === 'task' || type === 'letter' || type === 'message' || type === 'kb_page',
+  );
+  // При `excludeConfidential` используем единый `nonConfidentialVisibility` (один EXISTS на файл, #1833).
+  const effectiveVisibility =
+    p.excludeConfidential && p.nonConfidentialVisibility
+      ? p.nonConfidentialVisibility
+      : p.visibility;
+  const needStandaloneFileConfidentialCheck =
+    p.excludeConfidential &&
+    !p.nonConfidentialVisibility &&
+    includesFile &&
+    Boolean(p.parentVisibility) &&
+    parentTypes.length > 0;
+  // При фильтре `projectId` используем индексируемый полуджойн через `search_documents_project_id_idx`
+  // + `search_document_files_source_idx`, избегая неиндексируемого `OR doc.acl_kind = 'file'` (#1833).
+  const projectFilter = p.projectId
+    ? includesFile
+      ? Prisma.sql`AND (
+          doc.project_id = ${p.projectId}::uuid
+          OR (
+            doc.source_type = 'file'
+            AND doc.source_id IN (
+              SELECT sdf_p.file_id
+              FROM search_document_files sdf_p
+              JOIN search_documents p_doc
+                ON p_doc.source_type = sdf_p.source_type
+               AND p_doc.source_id = sdf_p.source_id
+              WHERE p_doc.project_id = ${p.projectId}::uuid
+            )
+          )
+        )`
+      : Prisma.sql`AND doc.project_id = ${p.projectId}::uuid`
+    : Prisma.empty;
   return Prisma.sql`
     doc.source_type = ANY(${[...scopeTypes]}::text[])
-    ${
-      p.projectId
-        ? Prisma.sql`AND (doc.project_id = ${p.projectId}::uuid OR doc.acl_kind = 'file')`
-        : Prisma.empty
-    }
+    ${projectFilter}
     ${p.conversationId ? Prisma.sql`AND doc.conversation_id = ${p.conversationId}::uuid` : Prisma.empty}
     ${p.restrictToKbSpaces ? Prisma.sql`AND doc.source_type = 'kb_page'` : Prisma.empty}
     ${
@@ -88,7 +121,7 @@ export function baseFilter(
               ? Prisma.sql`AND (doc.project_id IS NULL OR doc.project_id <> ALL(${[...p.secretProjectIds]}::uuid[]))`
               : Prisma.empty
           } ${
-            p.parentVisibility
+            needStandaloneFileConfidentialCheck && p.parentVisibility
               ? Prisma.sql`AND (
                   doc.acl_kind <> 'file'
                   OR EXISTS (
@@ -98,6 +131,8 @@ export function baseFilter(
                       ON parent.source_type = sdf_nc.source_type
                      AND parent.source_id = sdf_nc.source_id
                     WHERE sdf_nc.file_id = doc.source_id
+                      AND parent.source_type = ANY(${parentTypes}::text[])
+                      ${p.projectId ? Prisma.sql`AND parent.project_id = ${p.projectId}::uuid` : Prisma.empty}
                       AND parent.confidential = false
                       AND parent.ai_excluded = false
                       ${
@@ -115,7 +150,7 @@ export function baseFilter(
     ${p.from ? Prisma.sql`AND doc.source_created_at >= ${p.from}` : Prisma.empty}
     ${p.toExclusive ? Prisma.sql`AND doc.source_created_at < ${p.toExclusive}` : Prisma.empty}
     ${dates ? Prisma.sql`AND doc.source_type <> 'employee'` : Prisma.empty}
-    AND ${p.visibility}
+    AND ${effectiveVisibility}
   `;
 }
 

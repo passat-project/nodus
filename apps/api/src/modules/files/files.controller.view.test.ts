@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, type AuthUser } from '@nodus/contracts';
 
+import { DOCUMENT_URL_TTL_SECONDS } from '../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { FilesController } from './files.controller.js';
 
@@ -52,6 +53,10 @@ describe('FilesController.view (#1833)', () => {
       previewKind: 'pdf',
     });
     expect(reply.header).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(signedUrls.fileContentUrl).toHaveBeenCalledWith(fileId, {
+      version: 1,
+      ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+    });
     expect(derivatives.find).not.toHaveBeenCalled();
   });
 

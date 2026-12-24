@@ -41,6 +41,9 @@ export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
   ...SIMPLE_TASK_INDEX_EVENTS,
   TASK_EVENTS.UPDATED,
   TASK_EVENTS.DELETED,
+  TASK_EVENTS.ATTACHMENT_ADDED,
+  TASK_EVENTS.ATTACHMENT_REMOVED,
+  TASK_EVENTS.ATTACHMENT_UPDATED,
 ]);
 
 /** Подписчик событий сообщений чата для актуализации поисковой проекции. */

@@ -3,13 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { z } from 'zod';
-import {
-  attachmentPreviewKind,
-  ErrorCode,
-  isPdfDerivativeCandidate,
-  type AuthUser,
-  type FileViewResponse,
-} from '@nodus/contracts';
+import { ErrorCode, type AuthUser, type FileViewResponse } from '@nodus/contracts';
 
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
@@ -19,6 +13,7 @@ import { Public } from '../../core/decorators/public.decorator.js';
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { FilesRepository } from './files.repository.js';
+import { buildAuthorizedFileView } from './files-view.helper.js';
 import { DerivativesRepository } from './derivatives/derivatives.repository.js';
 import { OfficeSessionService } from './office/office-session.service.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
@@ -93,31 +88,17 @@ export class FilesController {
     @GetUser() user: AuthUser,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<FileViewResponse> {
-    if (!this.officeSession) {
-      throw DomainException.notFound('File not found');
-    }
-    const { file } = await this.officeSession.resolveAccess(id, user.id);
-    if (file.scanStatus === 'infected') {
-      throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
-    }
-    const previewKind = attachmentPreviewKind(file.name, file.mime);
-    let pdfUrl: string | null = null;
-    if (previewKind === 'office' && isPdfDerivativeCandidate(file.name)) {
-      const pdfDerivative = await this.derivatives.find(file.id, file.version, 'pdf');
-      if (pdfDerivative?.status === 'ready') {
-        pdfUrl = this.signedUrls.fileDerivativeUrl(file.id, 'pdf');
-      }
-    }
+    const response = await buildAuthorizedFileView(
+      {
+        officeSession: this.officeSession,
+        derivatives: this.derivatives,
+        signedUrls: this.signedUrls,
+      },
+      id,
+      user.id,
+    );
     reply.header('Cache-Control', 'no-store');
-    return {
-      id: file.id,
-      name: file.name,
-      mime: file.mime,
-      size: Number(file.size),
-      url: this.signedUrls.fileContentUrl(file.id),
-      previewKind,
-      ...(pdfUrl ? { pdfUrl } : {}),
-    };
+    return response;
   }
 
   @Public()

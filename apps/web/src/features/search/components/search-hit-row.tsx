@@ -159,7 +159,13 @@ export function SearchHitContent({
   const meta = searchHitMeta(hit);
   const date = searchHitDate(hit);
   const canOpenFileSource =
-    hit.type === 'file' && Boolean(onOpenFileSource && hit.meta.contextType && hit.meta.contextId);
+    hit.type === 'file' &&
+    Boolean(
+      onOpenFileSource &&
+      hit.meta.contextType &&
+      hit.meta.contextId &&
+      (hit.meta.contextType !== 'message' || hit.meta.conversationId),
+    );
 
   const fileSourceButton = canOpenFileSource ? (
     <button

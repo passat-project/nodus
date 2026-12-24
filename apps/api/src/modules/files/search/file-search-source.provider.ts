@@ -27,7 +27,6 @@ const fileSelect = {
   createdAt: true,
   deletedAt: true,
   versions: { select: { createdAt: true }, orderBy: { version: 'desc' }, take: 1 },
-  textExtract: { select: { updatedAt: true } },
 } as const;
 
 /** Системные префиксы ключей S3, не являющиеся пользовательскими файлами в поиске (#1833). */
@@ -113,19 +112,13 @@ export class FileSearchSourceProvider implements SearchSourceProvider {
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
+    // Keyset-обход по первичному ключу `id` (линейное O(N) по PK-индексу на 200K+ файлах, #1833).
     const rows = await this.prisma.fileObject.findMany({
       where: {
         derivedFrom: null,
-        ...(after
-          ? {
-              OR: [
-                { createdAt: { gt: after.sourceUpdatedAt } },
-                { createdAt: after.sourceUpdatedAt, id: { gt: after.id } },
-              ],
-            }
-          : {}),
+        ...(after ? { id: { gt: after.id } } : {}),
       },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      orderBy: [{ id: 'asc' }],
       take: limit,
       select: fileSelect,
     });
@@ -151,7 +144,6 @@ export class FileSearchSourceProvider implements SearchSourceProvider {
       createdAt: Date;
       deletedAt: Date | null;
       versions?: readonly { createdAt: Date }[];
-      textExtract?: { updatedAt: Date } | null;
     }[],
   ): Promise<SearchSourceDocument[]> {
     const activeRows = rows.filter(
@@ -179,14 +171,14 @@ export class FileSearchSourceProvider implements SearchSourceProvider {
     const excerpts = new Map(excerptRows.map((entry) => [entry.fileId, entry.excerpt]));
 
     return rows.map((row): SearchSourceDocument => {
+      // Монотонная версия строки `file`: только `max(createdAt, latestVersionAt)`.
+      // Удаляемый `textExtract.updatedAt` намеренно не используется, чтобы после `purgeByFileIds`
+      // метка времени не откатывалась назад и `ON CONFLICT ... WHERE EXCLUDED.source_updated_at >= ...`
+      // гарантированно применял перевод в `confidential = true` и очистку `body` (ADR-0050, #1833).
       const latestVersionAt = row.versions?.[0]?.createdAt ?? null;
-      const extractAt = row.textExtract?.updatedAt ?? null;
       let effectiveUpdatedAt = row.createdAt;
       if (latestVersionAt && latestVersionAt.getTime() > effectiveUpdatedAt.getTime()) {
         effectiveUpdatedAt = latestVersionAt;
-      }
-      if (extractAt && extractAt.getTime() > effectiveUpdatedAt.getTime()) {
-        effectiveUpdatedAt = extractAt;
       }
       if (
         row.deletedAt !== null ||
@@ -198,7 +190,8 @@ export class FileSearchSourceProvider implements SearchSourceProvider {
           type: 'file',
           id: row.id,
           deleted: true,
-          sourceUpdatedAt: row.deletedAt ?? effectiveUpdatedAt,
+          // Для заражённых/системных без `deletedAt` берём текущий момент, чтобы `remove()` гарантированно снёс строку.
+          sourceUpdatedAt: row.deletedAt ?? new Date(),
         };
       }
       const isConfidential = deniedIds.has(row.id);

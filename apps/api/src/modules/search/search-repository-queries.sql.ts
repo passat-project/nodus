@@ -81,6 +81,44 @@ export function filterFileParentTypes(
 }
 
 /**
+ * Строит единую SQL-ветку видимости файла (`acl_kind = 'file'`) через `search_document_files`
+ * с опциональным фильтром проекта и `excludeConfidential`/`secretProjectIds` (#1833).
+ */
+export function buildFileVisibilityBranchSql(opts: {
+  parentTypes: readonly ('task' | 'letter' | 'message' | 'kb_page')[];
+  parentSql: Prisma.Sql;
+  projectId?: string;
+  excludeConfidential: boolean;
+  secretProjectIds?: readonly string[];
+}): Prisma.Sql {
+  const projectFilter = opts.projectId
+    ? Prisma.sql`AND parent.project_id = ${opts.projectId}::uuid`
+    : Prisma.empty;
+  const secretFilter =
+    opts.secretProjectIds && opts.secretProjectIds.length > 0
+      ? Prisma.sql`AND (parent.project_id IS NULL OR parent.project_id <> ALL(${[...opts.secretProjectIds]}::uuid[]))`
+      : Prisma.empty;
+  const confidentialFilter = opts.excludeConfidential
+    ? Prisma.sql`AND parent.confidential = false AND parent.ai_excluded = false ${secretFilter}`
+    : Prisma.empty;
+  return Prisma.sql`(
+    doc.acl_kind = 'file'
+    AND EXISTS (
+      SELECT 1
+      FROM search_document_files sdf
+      JOIN search_documents parent
+        ON parent.source_type = sdf.source_type
+       AND parent.source_id = sdf.source_id
+      WHERE sdf.file_id = doc.source_id
+        AND parent.source_type = ANY(${[...opts.parentTypes]}::text[])
+        ${projectFilter}
+        ${confidentialFilter}
+        AND ${opts.parentSql}
+    )
+  )`;
+}
+
+/**
  * Строит SQL для свежих подсказок (≤ 4 на каждый доступный тип сущности) поповера `++`/`@@`
  * и окна «Ссылка» (#1395).
  */

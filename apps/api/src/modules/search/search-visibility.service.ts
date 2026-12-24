@@ -17,6 +17,10 @@ import {
   type TaskSearchScope,
   type TaskViewerReader,
 } from '../tasks/ports/task-viewer.port.js';
+import {
+  buildFileVisibilityBranchSql,
+  filterFileParentTypes,
+} from './search-repository-queries.sql.js';
 
 /** Опции построения pre-filter видимости (сужение по типам `#1431`, БЗ `#1250`, беседе `#1264`, проекту для файлов `#1833`). */
 export interface SearchVisibilityOptions {
@@ -26,6 +30,10 @@ export interface SearchVisibilityOptions {
   needProjectScope?: boolean;
   /** Фильтр по проекту для ветки `acl_kind = 'file'` (проверяется на родителе внутри EXISTS, #1833). */
   projectId?: string;
+  /** Список секретных проектов для объединения проверки `excludeConfidential` в единый EXISTS файла (#1833). */
+  secretProjectIds?: readonly string[];
+  /** Построить также `nonConfidentialSql` (единый EXISTS для `mode=semantic` и ИИ без двойного прохода, #1833). */
+  includeNonConfidentialSql?: boolean;
   /** Запрошенные пользователем UUID баз знаний (пересекаются с доступными ДО SQL). */
   spaceIds?: readonly string[];
   /** Поиск внутри одной беседы: пересекается с `readableConversations` до 1 UUID (#1264). */
@@ -36,6 +44,8 @@ export interface SearchVisibilityOptions {
 export interface SearchVisibility {
   /** SQL-условие видимости строки проекции (алиас таблицы — `doc`). */
   sql: Prisma.Sql;
+  /** SQL-условие видимости с встроенным `excludeConfidential` в единый EXISTS ветки `file` (#1833). */
+  nonConfidentialSql?: Prisma.Sql;
   /** SQL-условие видимости родительского документа для файлов (алиас таблицы — `parent`, #1833). */
   parentSql: Prisma.Sql;
   enabledTypes: SearchSourceType[];
@@ -126,12 +136,14 @@ export class SearchVisibilityService {
 
     const ctx = {
       enabled,
+      includeFileBranch: needFiles,
       taskScope,
       visibleProjectIds,
       hiddenProjectIds,
       readableConversations: scopedConversations,
       readableKbSpaces,
       projectId: options.projectId,
+      secretProjectIds: options.secretProjectIds,
     };
     const parentSql = this.buildEntityVisibilitySql('parent', actor, ctx);
 
@@ -140,7 +152,10 @@ export class SearchVisibilityService {
       readableKbSpaces,
       visibleProjectIds,
       parentSql,
-      sql: this.buildSql(actor, ctx, parentSql),
+      sql: this.buildSql(actor, ctx, parentSql, false),
+      ...(options.includeNonConfidentialSql
+        ? { nonConfidentialSql: this.buildSql(actor, ctx, parentSql, true) }
+        : {}),
     };
   }
 
@@ -166,39 +181,29 @@ export class SearchVisibilityService {
     actor: AuthUser,
     ctx: {
       enabled: SearchSourceType[];
+      includeFileBranch: boolean;
       taskScope: TaskSearchScope | null;
       visibleProjectIds: readonly string[];
       hiddenProjectIds: readonly string[];
       readableConversations: readonly string[];
       readableKbSpaces: readonly string[];
       projectId?: string;
+      secretProjectIds?: readonly string[];
     },
     parentSql: Prisma.Sql,
+    excludeConfidential: boolean,
   ): Prisma.Sql {
     const docSql = this.buildEntityVisibilitySql('doc', actor, ctx);
-    const parentTypes = ctx.enabled.filter(
-      (type) => type === 'task' || type === 'letter' || type === 'message' || type === 'kb_page',
-    );
+    if (!ctx.includeFileBranch) return docSql;
+    const parentTypes = filterFileParentTypes(ctx.enabled);
     if (parentTypes.length === 0) return docSql;
-    const projectFilter = ctx.projectId
-      ? Prisma.sql`AND parent.project_id = ${ctx.projectId}::uuid`
-      : Prisma.empty;
-    // Видимость файла (`acl_kind = 'file'`) определяется строго существованием хотя бы одного
-    // видимого пользователю родителя в `search_document_files` (нулевое дублирование ACL, #1833).
-    const fileBranch = Prisma.sql`(
-      doc.acl_kind = 'file'
-      AND EXISTS (
-        SELECT 1
-        FROM search_document_files sdf
-        JOIN search_documents parent
-          ON parent.source_type = sdf.source_type
-         AND parent.source_id = sdf.source_id
-        WHERE sdf.file_id = doc.source_id
-          AND parent.source_type = ANY(${parentTypes}::text[])
-          ${projectFilter}
-          AND ${parentSql}
-      )
-    )`;
+    const fileBranch = buildFileVisibilityBranchSql({
+      parentTypes,
+      parentSql,
+      projectId: ctx.projectId,
+      excludeConfidential,
+      secretProjectIds: ctx.secretProjectIds,
+    });
     return Prisma.sql`(${docSql} OR ${fileBranch})`;
   }
 

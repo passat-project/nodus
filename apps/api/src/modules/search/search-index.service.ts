@@ -22,6 +22,8 @@ export type { ChatMessageEventKind };
 
 /** Размер пачки upsert в `search_documents` (30-с транзакция, согласовано с `SYNC_TX_TIMEOUT_MS`). */
 const APPLY_DOCS_BATCH_SIZE = 100;
+/** Размер чанка загрузки ID провайдером (защита от OOM и лимита bind-параметров PG, #1833). */
+const LOAD_IDS_BATCH_SIZE = 200;
 /** Максимум параллельных `repository.remove` при массовых tombstones в `apply()` (не исчерпывает пул PG, #1269). */
 const TOMBSTONE_REMOVE_CONCURRENCY = 4;
 
@@ -48,17 +50,19 @@ export class SearchIndexService {
     this.logger.setContext(SearchIndexService.name);
   }
 
-  /** Точечно переиндексировать источники (события, ручные пересчёты). */
-  /** Точечная индексация по ID; `clearTombstones` снимает старые надгробия при восстановлении (#1709). */
+  /** Точечная индексация по ID чанками по 200; `clearTombstones` снимает надгробия при восстановлении (#1709, #1833). */
   async indexIds(
     type: SearchSourceType,
     ids: readonly string[],
-    opts?: { clearTombstones?: boolean },
+    opts?: { clearTombstones?: boolean; syncLinkedFiles?: boolean },
   ): Promise<void> {
     const provider = this.registry.get(type);
     const unique = [...new Set(ids)];
     if (!provider || unique.length === 0) return;
-    await this.apply(await provider.load(unique), SEARCH_EMBED_PRIORITY.fresh, opts);
+    for (let offset = 0; offset < unique.length; offset += LOAD_IDS_BATCH_SIZE) {
+      const chunk = unique.slice(offset, offset + LOAD_IDS_BATCH_SIZE);
+      await this.apply(await provider.load(chunk), SEARCH_EMBED_PRIORITY.fresh, opts);
+    }
   }
 
   /** Обрабатывает событие сообщения чата с раздельной стратегией FTS, вложений и эпизодов (#1269). */
@@ -163,7 +167,7 @@ export class SearchIndexService {
   async indexByProject(
     type: SearchSourceType,
     projectId: string,
-    opts?: { clearTombstones?: boolean },
+    opts?: { clearTombstones?: boolean; syncLinkedFiles?: boolean },
   ): Promise<void> {
     const provider = this.registry.get(type);
     if (!provider) return;
@@ -192,8 +196,10 @@ export class SearchIndexService {
       'kb_page',
       'message',
     ];
+    // Отключаем попутную синхронизацию `file` внутри батчей, чтобы каждый затронутый файл
+    // переиндексировался ровно один раз чанками по `LOAD_IDS_BATCH_SIZE` после обновления всех родителей.
     for (const type of cascadeTypes) {
-      await this.indexByProject(type, projectId);
+      await this.indexByProject(type, projectId, { syncLinkedFiles: false });
     }
     const linkedAfter =
       typeof this.repository.findLinkedFileIdsByProject === 'function'
@@ -201,7 +207,7 @@ export class SearchIndexService {
         : [];
     const affectedFiles = [...new Set([...linkedBefore, ...linkedAfter])];
     if (affectedFiles.length > 0) {
-      await this.indexIds('file', affectedFiles);
+      await this.indexIds('file', affectedFiles, { syncLinkedFiles: false });
     }
   }
 
@@ -287,7 +293,7 @@ export class SearchIndexService {
   /** Выполняет потоковую переиндексацию с дедупликацией побочных эффектов по беседам (1 операция на беседу, #1709). */
   private async runStreamWithDedupedConversations(
     run: (onBatch: (batch: SearchSourceDocument[]) => Promise<void>) => Promise<void>,
-    opts?: { clearTombstones?: boolean },
+    opts?: { clearTombstones?: boolean; syncLinkedFiles?: boolean },
   ): Promise<void> {
     const deferredConversations = { confidential: new Set<string>(), active: new Set<string>() };
     await run((batch) =>
@@ -334,17 +340,21 @@ export class SearchIndexService {
       opts?.deferredConversations,
     );
 
-    // Автоматически доиндексируем прикреплённые файлы родителя в `source_type = 'file'` (#1833),
+    // Автоматически доиндексируем прикреплённые файлы родителя в `source_type = 'file'` чанками (#1833),
     // чтобы новые вложения задач/писем/чатов/БЗ сразу появлялись во вкладке «Файлы».
     if (opts?.syncLinkedFiles !== false && batch.linkedFileIdsToSync.size > 0) {
       const fileProvider = this.registry.get('file');
       if (fileProvider) {
-        const fileDocs = await fileProvider.load([...batch.linkedFileIdsToSync]);
-        await this.apply(fileDocs, embedPriority, {
-          scheduleChatBackfill: false,
-          syncLinkedFiles: false,
-          clearTombstones: opts?.clearTombstones,
-        });
+        const linkedIds = [...batch.linkedFileIdsToSync];
+        for (let offset = 0; offset < linkedIds.length; offset += LOAD_IDS_BATCH_SIZE) {
+          const chunk = linkedIds.slice(offset, offset + LOAD_IDS_BATCH_SIZE);
+          const fileDocs = await fileProvider.load(chunk);
+          await this.apply(fileDocs, embedPriority, {
+            scheduleChatBackfill: false,
+            syncLinkedFiles: false,
+            clearTombstones: opts?.clearTombstones,
+          });
+        }
       }
     }
   }

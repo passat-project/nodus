@@ -82,6 +82,8 @@ export const searchStrings = {
   retry: 'Повторить',
   messageInTaskChat: 'чат задачи',
   messageInLetterChat: 'чат письма',
+  contextTask: 'Задача',
+  contextLetter: 'Письмо',
   openFileSource: 'Перейти к источнику',
   fileOpenError: 'Не удалось открыть файл',
 } as const;

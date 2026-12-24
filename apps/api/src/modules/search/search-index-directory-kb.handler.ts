@@ -1,5 +1,6 @@
 import { DIRECTORY_EVENTS, KB_EVENTS } from '@nodus/contracts';
 
+import type { SearchIndexRepository } from './search-index.repository.js';
 import type { SearchIndexService } from './search-index.service.js';
 
 /** Извлекает непустую строку из поля payload события. */
@@ -21,6 +22,7 @@ export async function handleDirectoryOrKbSearchEvent(
   index: SearchIndexService,
   eventType: string,
   payload: Record<string, unknown>,
+  repository?: SearchIndexRepository,
 ): Promise<boolean> {
   switch (eventType) {
     case DIRECTORY_EVENTS.USER_CREATED:
@@ -81,11 +83,18 @@ export async function handleDirectoryOrKbSearchEvent(
       const targetIds =
         ids.length > 0 ? ids : ([text(payload['pageId'])].filter(Boolean) as string[]);
       if (targetIds.length > 0) {
+        // При архивации статей сохраняем связанные `file_id` до сноса связей (ADR-0050, #1833).
+        const linkedBefore =
+          eventType === KB_EVENTS.PAGE_ARCHIVED &&
+          typeof repository?.findLinkedFileIdsBySources === 'function'
+            ? await repository.findLinkedFileIdsBySources('kb_page', targetIds)
+            : [];
         await index.indexIds(
           'kb_page',
           targetIds,
           clearTombstones ? { clearTombstones: true } : undefined,
         );
+        if (linkedBefore.length > 0) await index.indexIds('file', linkedBefore);
       }
       return true;
     }
@@ -94,13 +103,27 @@ export async function handleDirectoryOrKbSearchEvent(
       const ids = stringArray(payload['affectedPageIds']);
       const pageId = text(payload['pageId']);
       const toRemove = ids.length > 0 ? ids : pageId ? [pageId] : [];
-      if (toRemove.length > 0) await index.removeIds('kb_page', toRemove);
+      if (toRemove.length > 0) {
+        const linkedBefore =
+          typeof repository?.findLinkedFileIdsBySources === 'function'
+            ? await repository.findLinkedFileIdsBySources('kb_page', toRemove)
+            : [];
+        await index.removeIds('kb_page', toRemove);
+        if (linkedBefore.length > 0) await index.indexIds('file', linkedBefore);
+      }
       return true;
     }
 
     case KB_EVENTS.SPACE_ARCHIVED: {
       const spaceId = text(payload['spaceId']);
-      if (spaceId) await index.removeBySpace(spaceId);
+      if (spaceId) {
+        const linkedBefore =
+          typeof repository?.findLinkedFileIdsBySpace === 'function'
+            ? await repository.findLinkedFileIdsBySpace(spaceId)
+            : [];
+        await index.removeBySpace(spaceId);
+        if (linkedBefore.length > 0) await index.indexIds('file', linkedBefore);
+      }
       return true;
     }
 

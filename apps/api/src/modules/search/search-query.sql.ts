@@ -37,7 +37,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
   const ftsWindowOrder =
     p.sort === 'newest'
       ? Prisma.sql`ORDER BY doc.source_created_at DESC, doc.source_id ASC`
-      : Prisma.sql`ORDER BY ((ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 5) / (ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 5) + 0.18)) * (${recencyMultiplierSql()})) DESC, doc.source_id ASC`;
+      : Prisma.sql`ORDER BY ((fts_r.r / (fts_r.r + 0.18::float8)) * (${recencyMultiplierSql()})) DESC, doc.source_id ASC`;
   const counterpartyLeg =
     p.counterpartyIds.length === 0
       ? Prisma.empty
@@ -69,11 +69,15 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
     ),
     fts_leg AS (
       SELECT ranked.source_type, ranked.source_id,
-             (ranked.r / (ranked.r + 0.18))::float8 AS score_base, 'fts'::text AS leg
+             (ranked.r / (ranked.r + 0.18::float8))::float8 AS score_base, 'fts'::text AS leg
       FROM (
-        SELECT doc.source_type, doc.source_id,
-               ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 5) AS r
-        FROM search_documents doc, tsq
+        SELECT doc.source_type, doc.source_id, fts_r.r
+        FROM search_documents doc
+        CROSS JOIN tsq
+        -- LATERAL вычисляет дорогой ts_rank_cd(search_tsv(...)) строго один раз на строку (#1833).
+        CROSS JOIN LATERAL (
+          SELECT ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 5)::float8 AS r
+        ) fts_r
         WHERE ${base}
           AND search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
         ${ftsWindowOrder}
@@ -179,12 +183,8 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
              doc.source_created_at, doc.author_id, doc.participant_ids,
              doc.confidential, doc.ai_excluded, doc.attachment_file_ids,
              m.exact_leg, m.fts_leg, m.trgm_leg, m.cp_leg,
-             (
-               lower(doc.title) = lower(${p.q})
-               OR lower(doc.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
-               OR to_tsvector('russian', doc.title) @@ tsq.q
-             ) AS title_hit,
-             (to_tsvector('russian', doc.body) @@ tsq.q) AS body_hit,
+             hits.title_hit,
+             hits.body_hit,
              LEAST(100000, GREATEST(0, round(
                35000.0
                * m.base
@@ -200,21 +200,17 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                    ELSE 1.0
                  END
                * CASE
-                   WHEN (
-                     lower(doc.title) = lower(${p.q})
-                     OR lower(doc.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
-                     OR to_tsvector('russian', doc.title) @@ tsq.q
-                   ) THEN 1.25
-                   WHEN to_tsvector('russian', doc.body) @@ tsq.q THEN 1.15
+                   WHEN hits.title_hit THEN 1.25
+                   WHEN hits.body_hit THEN 1.15
                    ELSE 1.0
                  END
                * CASE
-                   WHEN search_tsv(doc.title, doc.body, doc.keywords) @@ exact_tsq.q THEN 1.20
+                   WHEN vec.doc_tsv @@ exact_tsq.q THEN 1.20
                    ELSE 1.0
                  END
                * CASE
                    WHEN phrase_tsq.q IS NOT NULL
-                    AND search_tsv(doc.title, doc.body, doc.keywords) @@ phrase_tsq.q
+                    AND vec.doc_tsv @@ phrase_tsq.q
                    THEN 1.35
                    ELSE 1.0
                  END
@@ -237,6 +233,22 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
       CROSS JOIN tsq
       CROSS JOIN exact_tsq
       CROSS JOIN phrase_tsq
+      -- LATERAL вычисляет tsvector один раз на кандидата merged вместо повторных вызовов (#1833).
+      CROSS JOIN LATERAL (
+        SELECT
+          to_tsvector('russian', doc.title) AS title_tsv,
+          to_tsvector('russian', doc.body) AS body_tsv,
+          search_tsv(doc.title, doc.body, doc.keywords) AS doc_tsv
+      ) vec
+      CROSS JOIN LATERAL (
+        SELECT
+          (
+            lower(doc.title) = lower(${p.q})
+            OR lower(doc.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
+            OR vec.title_tsv @@ tsq.q
+          ) AS title_hit,
+          (vec.body_tsv @@ tsq.q) AS body_hit
+      ) hits
       WHERE ${types}
     )
     SELECT s.source_type, s.source_id, s.title, s.body, s.payload, s.source_created_at,

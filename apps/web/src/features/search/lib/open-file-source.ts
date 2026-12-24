@@ -8,7 +8,32 @@ import {
   stageMessengerThread,
 } from '../../../shared/chat/messenger-nav.js';
 import { useJumpStore } from '../../../shared/chat/jump-store.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
 import { useSearchStore } from '../model/search-store.js';
+
+/** Текущий in-flight запрос метаданных просмотра файла (`/files/:id/view`). */
+let activeFileOpenController: AbortController | null = null;
+
+/** Отменяет незавершённый запрос открытия файла из поиска (#1833). */
+export function cancelPendingFileOpen(): void {
+  activeFileOpenController?.abort();
+  activeFileOpenController = null;
+}
+
+/** Стартует новый `AbortController` для запроса `/files/:id/view`, отменяя предыдущий (#1833). */
+export function beginFileOpenController(): AbortController {
+  cancelPendingFileOpen();
+  const controller = new AbortController();
+  activeFileOpenController = controller;
+  return controller;
+}
+
+/** Сбрасывает ссылку на контроллер после завершения запроса, если он ещё актуален. */
+export function finishFileOpenController(controller: AbortController): void {
+  if (activeFileOpenController === controller) activeFileOpenController = null;
+}
+
+registerSessionReset(cancelPendingFileOpen);
 
 /**
  * Переход к родительской сущности файла (письмо, задача, сообщение чата или статья БЗ, #1833).
@@ -22,6 +47,8 @@ export function useOpenFileSource(closeOnPick = true) {
     (hit: SearchFileHit) => {
       const { contextType, contextId, conversationId, threadRootId } = hit.meta;
       if (!contextType || !contextId) return;
+      if (contextType === 'message' && !conversationId) return;
+      cancelPendingFileOpen();
       if (closeOnPick) close();
       switch (contextType) {
         case 'task':

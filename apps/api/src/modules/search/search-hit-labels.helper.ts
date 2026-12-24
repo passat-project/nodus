@@ -43,13 +43,13 @@ export function fileContextLabel(parent: VisibleFileContextRow, ctx: SearchLabel
   switch (parent.source_type) {
     case 'letter': {
       const reg = str(parent.payload['regNumber']);
-      return reg ? `${ui.search.types.letter}: ${reg}` : parent.title || ui.search.types.letter;
+      return reg ? `${ui.search.contextLetter} ${reg}` : parent.title || ui.search.contextLetter;
     }
     case 'task': {
       const taskNum = num(parent.payload['number']);
       return taskNum
-        ? `${ui.search.types.task}: ПП-${taskNum}`
-        : parent.title || ui.search.types.task;
+        ? `${ui.search.contextTask} ПП-${taskNum}`
+        : parent.title || ui.search.contextTask;
     }
     case 'message': {
       const conv = parent.conversation_id

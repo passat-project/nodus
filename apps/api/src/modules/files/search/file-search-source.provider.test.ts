@@ -56,7 +56,7 @@ describe('FileSearchSourceProvider (#1833, ADR-0050)', () => {
         findMany: vi.fn(async () => [
           makeFileRow({
             id: FILE_PDF,
-            textExtract: { updatedAt: new Date('2026-12-21T12:00:00.000Z') },
+            versions: [{ createdAt: new Date('2026-12-21T12:00:00.000Z') }],
           }),
           makeFileRow({
             id: FILE_CONF,
@@ -116,9 +116,14 @@ describe('FileSearchSourceProvider (#1833, ADR-0050)', () => {
     }
     expect(fileTexts.excerpts).toHaveBeenCalledWith([FILE_PDF], 3_000);
 
-    // Заражённый и системный (avatars/) файлы отдаются как tombstones.
+    // Заражённый и системный (avatars/) файлы отдаются как tombstones с монотонной меткой >= createdAt.
     const infectedDoc = docs.find((d) => d.id === FILE_INFECTED);
     expect(infectedDoc && 'deleted' in infectedDoc && infectedDoc.deleted).toBe(true);
+    if (infectedDoc && 'deleted' in infectedDoc) {
+      expect(infectedDoc.sourceUpdatedAt.getTime()).toBeGreaterThanOrEqual(
+        new Date('2026-12-20T10:00:00.000Z').getTime(),
+      );
+    }
     const avatarDoc = docs.find((d) => d.id === FILE_AVATAR);
     expect(avatarDoc && 'deleted' in avatarDoc && avatarDoc.deleted).toBe(true);
   });

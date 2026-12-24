@@ -6,6 +6,7 @@ import type { AuthUser, SearchResponse } from '@nodus/contracts';
 import { Prisma } from '../../src/generated/prisma/client.js';
 import type { PrismaService } from '../../src/core/database/prisma.service.js';
 import type { SearchIndexService } from '../../src/modules/search/search-index.service.js';
+import { assertFileCascadePurgesSearchDoc } from './search-file-cascade.integration.helper.js';
 
 /** Аргументы интеграционного сценария #1833 (ранжирование instant, проектные чаты и сущность `file`). */
 export interface SearchRankingFilesScenarioCtx {
@@ -22,6 +23,7 @@ export interface SearchRankingFilesScenarioCtx {
   runTag: string;
   run: (actor: AuthUser, patch: Record<string, unknown>) => Promise<SearchResponse>;
   idsOf: (res: SearchResponse, type: SearchResponse['items'][number]['type']) => string[];
+  invalidateProjectScope: () => void;
 }
 
 /**
@@ -409,6 +411,7 @@ export async function runSearchRankingFilesScenario(
 
   // Каскад смены видимости проекта open → secret → open переиндексирует project_chat и project_node.
   await prisma.project.update({ where: { id: openProjectId }, data: { visibility: 'secret' } });
+  ctx.invalidateProjectScope();
   await index.reindexProjectVisibilityCascade(openProjectId);
   const afterSecret = await run(alice, { q: `маркерпроекта${tag}`, excludeConfidential: 'true' });
   expect(idsOf(afterSecret, 'message')).not.toContain(openProjMsgId);
@@ -416,6 +419,7 @@ export async function runSearchRankingFilesScenario(
   expect(idsOf(afterSecretNode, 'message')).not.toContain(openNodeMsgId);
 
   await prisma.project.update({ where: { id: openProjectId }, data: { visibility: 'open' } });
+  ctx.invalidateProjectScope();
   await index.reindexProjectVisibilityCascade(openProjectId);
   const afterReopen = await run(alice, { q: `маркерпроекта${tag}`, excludeConfidential: 'true' });
   expect(idsOf(afterReopen, 'message')).toContain(openProjMsgId);
@@ -520,4 +524,15 @@ export async function runSearchRankingFilesScenario(
   expect(fwdHit && fwdHit.type === 'file' ? fwdHit.meta.contextLabel : '').toContain(
     `Замечания Нодуса ${tag}`,
   );
+
+  // 5. Критический регрессионный тест ADR-0050 (#1833): монотонность source_updated_at при каскаде open → secret.
+  await assertFileCascadePurgesSearchDoc({
+    prisma,
+    index,
+    aliceId: alice.id,
+    openProjId: ctx.openProjectId,
+    openProjChatId,
+    tag,
+    invalidateProjectScope: ctx.invalidateProjectScope,
+  });
 }

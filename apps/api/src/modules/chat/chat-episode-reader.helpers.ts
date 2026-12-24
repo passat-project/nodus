@@ -280,9 +280,14 @@ export async function resolveChatConversationMeta(
     }
   }
 
-  // Defense-in-depth (#1711): для любой беседы с привязанным `projectId` (в т.ч. task/letter)
-  // проверяем видимость проекта fail-closed, чтобы секретные проекты не попадали в эпизоды ИИ.
-  if (conv.projectId && type !== 'project_channel') {
+  // Defense-in-depth (#1711): для любой не-проектной беседы с привязанным `projectId` (в т.ч. task/letter)
+  // проверяем видимость проекта fail-closed (для project_chat/project_node/project_channel уже проверено выше).
+  if (
+    conv.projectId &&
+    type !== 'project_channel' &&
+    type !== 'project_chat' &&
+    type !== 'project_node'
+  ) {
     if (!deps.projects) {
       return { type, label: '', confidential: true, deleted: false };
     }

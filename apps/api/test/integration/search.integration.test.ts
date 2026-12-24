@@ -33,6 +33,8 @@ import {
 } from './search-attachments.integration.helper.js';
 import { runSearchDotTokensScenario } from './search-dot-tokens.integration.helper.js';
 import { runSearchEntityMentionsScenario } from './search-entity-mentions.integration.helper.js';
+import { PROJECT_READER } from '../../src/modules/projects/ports/project-reader.port.js';
+import type { ProjectReaderProvider } from '../../src/modules/projects/ports/project-reader.provider.js';
 import { runSearchRankingFilesScenario } from './search-ranking-files.integration.helper.js';
 
 /**
@@ -626,6 +628,8 @@ describe('Поиск по порталу (#952, P2)', () => {
       runTag: RUN,
       run,
       idsOf,
+      invalidateProjectScope: () =>
+        module.get<ProjectReaderProvider>(PROJECT_READER).invalidateScopeCache(),
     }));
 
   it('SAVEPOINT в интерактивной транзакции Prisma безопасно откатывает statement_timeout (57014, #1774)', async () => {

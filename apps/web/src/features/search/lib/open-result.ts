@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { ui, type FileViewResponse, type SearchHit } from '@nodus/contracts';
@@ -16,6 +16,11 @@ import {
 } from '../../../shared/chat/messenger-nav.js';
 import { useJumpStore } from '../../../shared/chat/jump-store.js';
 import { useSearchStore } from '../model/search-store.js';
+import {
+  beginFileOpenController,
+  cancelPendingFileOpen,
+  finishFileOpenController,
+} from './open-file-source.js';
 
 export { useOpenFileSource } from './open-file-source.js';
 
@@ -32,13 +37,21 @@ export { useOpenFileSource } from './open-file-source.js';
 export function useOpenSearchHit(closeOnPick = true) {
   const close = useSearchStore((state) => state.close);
   const navigate = useNavigate();
+
+  useEffect(() => () => cancelPendingFileOpen(), []);
+
   return useCallback(
     (hit: SearchHit) => {
+      cancelPendingFileOpen();
       if (hit.type === 'file') {
         if (closeOnPick) close();
+        const controller = beginFileOpenController();
+        const { signal } = controller;
         const initialPage = hit.matchMeta?.page;
-        void api<FileViewResponse>(`/files/${hit.id}/view`)
+        void api<FileViewResponse>(`/files/${hit.id}/view`, { signal })
           .then((data) => {
+            if (signal.aborted) return;
+            finishFileOpenController(controller);
             useViewerStore.getState().open({
               fileId: data.id,
               name: data.name,
@@ -51,6 +64,8 @@ export function useOpenSearchHit(closeOnPick = true) {
             });
           })
           .catch(() => {
+            if (signal.aborted) return;
+            finishFileOpenController(controller);
             toast.error(ui.search.fileOpenError);
           });
         return;

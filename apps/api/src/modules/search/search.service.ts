@@ -83,6 +83,9 @@ export class SearchService {
     const restrictToKbSpaces = Boolean(
       request.spaceIds?.length && (!request.types || request.types.every((t) => t === 'kb_page')),
     );
+    const effectiveExcludeConfidential =
+      request.excludeConfidential === true || AiPrivacyContext.shouldExcludeConfidential();
+    const needSecretGuard = effectiveExcludeConfidential || requestedMode === 'semantic';
     // Сужение доменов ACL допустимо только при контекстном сужении (`spaceIds`/`conversationId`),
     // чтобы не обнулять `facets.types` остальных вкладок в `mode=instant` (#1431).
     const visTypes: readonly SearchSourceType[] | undefined = restrictToKbSpaces
@@ -90,6 +93,10 @@ export class SearchService {
       : request.conversationId
         ? ['message']
         : undefined;
+    const secretProjectIds =
+      needSecretGuard && this.projects.allSecretProjectIds
+        ? await this.projects.allSecretProjectIds()
+        : [];
     const [visibility, indexEmpty] = await Promise.all([
       this.visibility.build(actor, {
         types: visTypes,
@@ -97,6 +104,8 @@ export class SearchService {
         projectId: request.projectId,
         spaceIds: request.spaceIds,
         conversationId: request.conversationId,
+        secretProjectIds,
+        includeNonConfidentialSql: needSecretGuard,
       }),
       this.isIndexEmpty(),
     ]);
@@ -129,15 +138,9 @@ export class SearchService {
       !restrictToKbSpaces &&
       !request.conversationId &&
       (enabledTypes.includes('letter') || enabledTypes.includes('project'));
-    const effectiveExcludeConfidential =
-      request.excludeConfidential === true || AiPrivacyContext.shouldExcludeConfidential();
-    const needSecretGuard = effectiveExcludeConfidential || requestedMode === 'semantic';
-    const [counterpartyIds, instantHasTerms, secretProjectIds] = await Promise.all([
+    const [counterpartyIds, instantHasTerms] = await Promise.all([
       needCounterparties ? this.counterparties.searchIds(request.q, 20) : Promise.resolve([]),
       requestedMode === 'instant' ? this.repo.hasSearchTerms(request.q) : Promise.resolve(null),
-      needSecretGuard && this.projects.allSecretProjectIds
-        ? this.projects.allSecretProjectIds()
-        : Promise.resolve<string[]>([]),
     ]);
     const baseSqlParams: SearchSqlParams = {
       q: request.q,
@@ -147,6 +150,9 @@ export class SearchService {
       enabledTypes,
       types,
       visibility: visibilitySql,
+      ...(visibility.nonConfidentialSql
+        ? { nonConfidentialVisibility: visibility.nonConfidentialSql }
+        : {}),
       parentVisibility: visibility.parentSql,
       projectId: request.projectId,
       boostProjectId: effectiveBoostProjectId,

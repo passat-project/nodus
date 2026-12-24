@@ -265,7 +265,12 @@ function PdfPage({
     <div
       data-pdf-page={pageNumber}
       className="mx-auto shrink-0 overflow-hidden rounded-[8px] border bg-card shadow-none"
-      style={{ aspectRatio: `${aspect}`, ...(fit ? { width: `${zoom * 100}%` } : {}) }}
+      style={{
+        aspectRatio: `${aspect}`,
+        // Зарезервированная ширина в обоих режимах исключает скачок геометрии при ленивой подгрузке
+        // и обеспечивает точный переход к `initialPage >= 4` на многостраничных PDF (#1833).
+        width: fit ? `${zoom * 100}%` : `${BASE_WIDTH * zoom}px`,
+      }}
     >
       <canvas ref={canvasRef} className="block size-full" />
     </div>

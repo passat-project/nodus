@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FILE_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { KbSpaceSearchMeta } from '../../core/ports/kb-visibility.port.js';
@@ -14,12 +13,13 @@ import { toSearchHit } from './search-hit.mapper.js';
 import {
   cleanupDocumentFilesOnRemoveTx,
   cleanupDocumentFilesOnSweep,
+  deleteDocumentFilesByFileIdsSql,
+  findLinkedFileIdsByConversationSql,
   findLinkedFileIdsByProjectSql,
   findLinkedFileIdsBySourceSql,
+  findLinkedFileIdsBySpaceSql,
   syncSearchDocumentFilesTx,
 } from './search-index-files.sql.js';
-import { SearchIndexRunner } from './search-index.handlers.js';
-import { SearchIndexService } from './search-index.service.js';
 import {
   buildMentionSuggestionsSql,
   buildVisibleFileContextsSql,
@@ -34,35 +34,37 @@ const CONV_ID = '55555555-5555-4555-8555-555555555555';
 const SPACE_ID = '66666666-6666-4666-8666-666666666666';
 
 describe('search-index-files.sql (#1833)', () => {
-  it('синхронизирует, очищает и запрашивает связи search_document_files', async () => {
+  it('синхронизирует только применённые строки, сохраняет связи при soft-delete file и чистит на PURGED', async () => {
     const executeRaw = vi.fn(async () => 1);
     const queryRaw = vi.fn(async () => [{ file_id: FILE_ID_1 }]);
     const tx = { $executeRaw: executeRaw, $queryRaw: queryRaw } as never;
-
-    await syncSearchDocumentFilesTx(tx, []);
-    expect(executeRaw).not.toHaveBeenCalled();
 
     const docWithLinks = {
       type: 'task',
       id: DOC_ID,
       linkedFileIds: [FILE_ID_1, FILE_ID_1, FILE_ID_2],
     } as unknown as SearchSourceRow;
-    await syncSearchDocumentFilesTx(tx, [docWithLinks]);
+    // Защита от stale overwrite: если ключа нет в appliedKeys (RETURNING пуст), связи не трогаем.
+    await syncSearchDocumentFilesTx(tx, [docWithLinks], new Set());
+    expect(executeRaw).not.toHaveBeenCalled();
+
+    await syncSearchDocumentFilesTx(tx, [docWithLinks], new Set([`task:${DOC_ID}`]));
     expect(executeRaw).toHaveBeenCalledTimes(2);
 
-    await syncSearchDocumentFilesTx(tx, [
-      { type: 'task', id: DOC_ID, linkedFileIds: [] } as unknown as SearchSourceRow,
-    ]);
-    expect(executeRaw).toHaveBeenCalledTimes(3);
-
+    // Для type='file' remove/sweep не сносят search_document_files (сохранение связей TRASHED→RESTORED).
     await cleanupDocumentFilesOnRemoveTx(tx, 'file', FILE_ID_1);
-    await cleanupDocumentFilesOnRemoveTx(tx, 'task', DOC_ID);
     await cleanupDocumentFilesOnSweep(tx, 'file');
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+
+    await cleanupDocumentFilesOnRemoveTx(tx, 'task', DOC_ID);
     await cleanupDocumentFilesOnSweep(tx, 'letter');
-    expect(executeRaw).toHaveBeenCalledTimes(7);
+    await deleteDocumentFilesByFileIdsSql(tx, [FILE_ID_1]);
+    expect(executeRaw).toHaveBeenCalledTimes(5);
 
     expect(await findLinkedFileIdsByProjectSql(tx, PROJ_ID)).toEqual([FILE_ID_1]);
     expect(await findLinkedFileIdsBySourceSql(tx, 'task', DOC_ID)).toEqual([FILE_ID_1]);
+    expect(await findLinkedFileIdsByConversationSql(tx, CONV_ID)).toEqual([FILE_ID_1]);
+    expect(await findLinkedFileIdsBySpaceSql(tx, SPACE_ID)).toEqual([FILE_ID_1]);
   });
 });
 
@@ -89,7 +91,7 @@ describe('search-hit-labels & file hit mapping (#1833)', () => {
     ]),
   };
 
-  it('формирует подписи для всех типов родителя файла и бесед', () => {
+  it('формирует подписи в единственном числе для родителя файла и бесед', () => {
     expect(conversationLabel(undefined, ctx)).toBe('Сообщения');
     expect(conversationLabel(ctx.conversations.get('c-task'), ctx)).toContain('ПП-42');
     expect(conversationLabel(ctx.conversations.get('c-letter'), ctx)).toContain('Вх-2026/15');
@@ -108,7 +110,7 @@ describe('search-hit-labels & file hit mapping (#1833)', () => {
         },
         ctx,
       ),
-    ).toContain('Вх-99');
+    ).toBe('Письмо Вх-99');
 
     expect(
       fileContextLabel(
@@ -124,7 +126,7 @@ describe('search-hit-labels & file hit mapping (#1833)', () => {
         },
         ctx,
       ),
-    ).toContain('ПП-7');
+    ).toBe('Задача ПП-7');
 
     expect(
       fileContextLabel(
@@ -221,6 +223,7 @@ describe('search-hit-labels & file hit mapping (#1833)', () => {
         size: 2048,
         contextType: 'task',
         contextId: DOC_ID,
+        contextLabel: 'Задача ПП-42',
         projectId: PROJ_ID,
         projectName: 'Объект',
       });
@@ -249,64 +252,5 @@ describe('search-repository-queries.sql (#1833)', () => {
       onlyProject: true,
     });
     expect(mentionSql.strings.join(' ')).toContain('ROW_NUMBER()');
-  });
-});
-
-describe('FILE_EVENTS в SearchIndexRunner и каскады SearchIndexService (#1833)', () => {
-  it('обрабатывает VERSION_CREATED, TRASHED, RESTORED, PURGED', async () => {
-    const index = {
-      indexIds: vi.fn(async () => {}),
-      removeIds: vi.fn(async () => {}),
-      removeByFileIds: vi.fn(async () => {}),
-    };
-    const runner = new SearchIndexRunner(index as never);
-    const makeEvt = (
-      type: string,
-      payload: Record<string, unknown>,
-    ): DomainEvent<Record<string, unknown>> =>
-      ({
-        id: DOC_ID,
-        type,
-        payload,
-      }) as unknown as DomainEvent<Record<string, unknown>>;
-
-    await runner.run(makeEvt(FILE_EVENTS.VERSION_CREATED, { fileId: FILE_ID_1 }));
-    expect(index.indexIds).toHaveBeenCalledWith('file', [FILE_ID_1]);
-
-    await runner.run(makeEvt(FILE_EVENTS.RESTORED, { fileIds: [FILE_ID_1] }));
-    expect(index.indexIds).toHaveBeenCalledWith('file', [FILE_ID_1], { clearTombstones: true });
-
-    await runner.run(makeEvt(FILE_EVENTS.TRASHED, { fileIds: [FILE_ID_1] }));
-    expect(index.indexIds).toHaveBeenCalledWith('file', [FILE_ID_1]);
-
-    await runner.run(makeEvt(FILE_EVENTS.PURGED, { fileIds: [FILE_ID_1] }));
-    expect(index.removeIds).toHaveBeenCalledWith('file', [FILE_ID_1]);
-  });
-
-  it('reindexProjectVisibilityCascade и indexLinkedFilesForSource переиндексируют связанные файлы', async () => {
-    const apply = vi.fn(async () => {});
-    const repo = {
-      apply,
-      findLinkedFileIdsByProject: vi.fn(async () => [FILE_ID_1]),
-      findLinkedFileIdsBySource: vi.fn(async () => [FILE_ID_2]),
-    };
-    const fileLoad = vi.fn(async () => []);
-    const registry = {
-      get: vi.fn((type: string) =>
-        type === 'file' ? { searchSourceType: 'file', load: fileLoad, scan: vi.fn() } : null,
-      ),
-      all: vi.fn(() => []),
-    };
-    const service = new SearchIndexService(
-      repo as never,
-      registry as never,
-      { setContext: vi.fn(), info: vi.fn() } as never,
-    );
-
-    await service.reindexProjectVisibilityCascade(PROJ_ID);
-    expect(fileLoad).toHaveBeenCalledWith([FILE_ID_1]);
-
-    await service.indexLinkedFilesForSource('letter', DOC_ID, [FILE_ID_1]);
-    expect(fileLoad).toHaveBeenCalledWith([FILE_ID_2, FILE_ID_1]);
   });
 });

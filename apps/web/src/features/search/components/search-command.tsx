@@ -208,7 +208,6 @@ export function SearchCommand({
     inputRef.current?.focus();
   }
 
-  /** Наведение мышью подсвечивает строку без принудительного `scrollIntoView`. */
   const handleHoverIndex = (index: number) => {
     keyboardNavRef.current = false;
     setActiveIndex(index);
@@ -231,13 +230,11 @@ export function SearchCommand({
       : undefined;
   const setOptionRef = (key: string, el: HTMLDivElement | null) =>
     el ? optionRefs.current.set(key, el) : optionRefs.current.delete(key);
-  const pick = (hit: SearchHit) => {
-    if (isFreshResult) {
-      recent.push(correctedQuery ?? query);
-      openHit(hit);
-    }
+  const runPick = <T extends SearchHit>(hit: T, openFn: (h: T) => void) => {
+    if (!isFreshResult) return;
+    recent.push(correctedQuery ?? query);
+    openFn(hit);
   };
-
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) =>
     handleSearchInputKey(e, {
       smart: runSmartSearch,
@@ -247,16 +244,9 @@ export function SearchCommand({
         setActiveIndex((prev) => (prev + hits.length + step) % hits.length);
       },
       pick: () => {
-        if (activeHit && isFreshResult) pick(activeHit);
+        if (activeHit && isFreshResult) runPick(activeHit, openHit);
       },
     });
-
-  const onMobileAutoFocus = isMobile
-    ? (e: Event) => {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-    : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
@@ -266,7 +256,14 @@ export function SearchCommand({
         aria-describedby={undefined}
         data-smart-active={showScore ? 'true' : undefined}
         data-mobile-route-layer={mobileLayer ? '' : undefined}
-        onOpenAutoFocus={onMobileAutoFocus}
+        onOpenAutoFocus={
+          isMobile
+            ? (e) => {
+                e.preventDefault();
+                inputRef.current?.focus();
+              }
+            : undefined
+        }
         className={cn(
           SEARCH_DIALOG_BASE_CLASS,
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
@@ -322,8 +319,8 @@ export function SearchCommand({
             onResetFilters={resetFilters}
             onRetry={() => void result.refetch()}
             onHoverIndex={handleHoverIndex}
-            onSelectHit={pick}
-            onOpenFileSource={openFileSource}
+            onSelectHit={(hit) => runPick(hit, openHit)}
+            onOpenFileSource={(hit) => runPick(hit, openFileSource)}
             onFetchNextPage={() => void result.fetchNextPage()}
           />
 
