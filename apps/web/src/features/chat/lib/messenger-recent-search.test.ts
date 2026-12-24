@@ -109,6 +109,19 @@ describe('messenger-recent-search (#1827)', () => {
       key('user-a'),
       JSON.stringify([
         { kind: 'unknown', id: 'x' },
+        {
+          kind: 'conversation',
+          id: 'c-bad-type',
+          title: 'Битый тип',
+          subtitle: 'sub',
+          conversationType: 'not_a_type',
+        },
+        {
+          kind: 'user',
+          id: 'u-bad-avatar',
+          title: 'Битый аватар',
+          avatarUrl: 123,
+        },
         null,
         { kind: 'user', id: 'u-1', title: 'Анна' },
       ]),

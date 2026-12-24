@@ -196,7 +196,12 @@ export function MessengerSidebar({
               people={peopleMatches}
               conversations={tabItems}
               onPickUser={onOpenDirectChat}
-              onPickConversation={(entry) => onSelectConversation(entry.id, entry.conversationType)}
+              onPickConversation={(entry) => {
+                // Закрываем фокус пустого поиска симметрично с выбором сотрудника (#1827),
+                // иначе «Недавний поиск» и справочник остаются открытыми вместо списка чатов.
+                onDismissSearch?.();
+                onSelectConversation(entry.id, entry.conversationType);
+              }}
               onClear={onClearRecentSearch}
             />
             <MessengerPeopleMatches

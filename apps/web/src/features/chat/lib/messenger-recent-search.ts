@@ -1,4 +1,9 @@
-import type { ConversationListItem, ConversationType, UserListItem } from '@nodus/contracts';
+import {
+  conversationTypeSchema,
+  type ConversationListItem,
+  type ConversationType,
+  type UserListItem,
+} from '@nodus/contracts';
 
 import {
   conversationAvatarUrl,
@@ -45,22 +50,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function isNullableString(value: unknown): boolean {
+  return typeof value === 'string' || value === null || value === undefined;
+}
+
 function isEntry(value: unknown): value is MessengerRecentSearchEntry {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string') {
     return false;
   }
+  if (!isNullableString(value.avatarUrl)) return false;
   if (value.kind === 'user') {
-    return (
-      (typeof value.positionName === 'string' ||
-        value.positionName === null ||
-        value.positionName === undefined) &&
-      (typeof value.departmentName === 'string' ||
-        value.departmentName === null ||
-        value.departmentName === undefined)
-    );
+    return isNullableString(value.positionName) && isNullableString(value.departmentName);
   }
   if (value.kind === 'conversation') {
-    return typeof value.subtitle === 'string' && typeof value.conversationType === 'string';
+    return (
+      typeof value.subtitle === 'string' &&
+      conversationTypeSchema.safeParse(value.conversationType).success
+    );
   }
   return false;
 }

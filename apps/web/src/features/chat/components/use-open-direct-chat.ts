@@ -61,6 +61,7 @@ export function useOpenDirectChat({
       await invalidateConversationLists(queryClient);
     } finally {
       setQuery('');
+      setSearchFocused(false);
       onSelectConversation(conversation.id, conversation.type);
     }
   }
