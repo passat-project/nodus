@@ -27,4 +27,12 @@ describe('CSS-контракт #948/#1017: признак открытой ка�
   it('на корне нет :has() — иначе ввод пересчитывает стили всего документа', () => {
     expect(css).not.toMatch(/(?:^|[\s,{])(?:html|:root|body)\s*:has\(/m);
   });
+
+  it('scrollbar-width: none на [data-edge-scroll] изолирован в @supports, не пряча горизонтальный скролл в Chromium (#1836)', () => {
+    expect(css).toMatch(
+      /@supports\s+not\s+selector\(::-webkit-scrollbar\)\s*\{\s*\[data-edge-scroll\]\s*\{\s*scrollbar-width:\s*none;/m,
+    );
+    expect(css).toContain('[data-edge-scroll]::-webkit-scrollbar:vertical');
+    expect(css).toContain("[role='table']::-webkit-scrollbar:horizontal");
+  });
 });

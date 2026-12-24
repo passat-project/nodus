@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 /** Технические границы сохраняемой ширины колонки таблицы, экранные px. */
 export const VIEW_FIELD_MIN_WIDTH = 40;
-export const VIEW_FIELD_MAX_WIDTH = 4000;
+export const VIEW_FIELD_MAX_WIDTH = 1600;
 
 export const viewFieldPrefsSchema = z.object({
   visible: z.boolean(),
@@ -20,9 +20,22 @@ export const viewFieldPrefsSchema = z.object({
   /** Порядок колонки слева направо (0..n; поля без order — ПОСЛЕ
    *  упорядоченных, в порядке реестра модуля — слияние без миграций). */
   order: z.number().int().min(0).optional(),
+  /** Закрепление колонки слева при горизонтальной прокрутке (#1836):
+   *  хранится отдельно от `order`, поэтому при откреплении колонка возвращается
+   *  на исходное место. */
+  pinned: z.boolean().optional(),
 });
 
 export type ViewFieldPrefs = z.infer<typeof viewFieldPrefsSchema>;
+
+/** Персональные параметры отображения таблицы вида (#1836): перенос текста
+ *  в ячейках на несколько строк. */
+export const tableViewPrefsSchema = z.object({
+  /** Перенос длинного текста в ячейках на несколько строк вместо обрезки многоточием. */
+  wrapText: z.boolean().optional(),
+});
+
+export type TableViewPrefs = z.infer<typeof tableViewPrefsSchema>;
 
 /** Сортировка списка: одна колонка (классика), двухстадийная ↑/↓. */
 export const viewSortSchema = z.object({
@@ -38,6 +51,8 @@ export const viewPresetSchema = z.object({
   views: z.record(z.string(), z.record(z.string(), viewFieldPrefsSchema)),
   /** Активная сортировка по виду ('tasks.list' → поле+направление). */
   sorts: z.record(z.string(), viewSortSchema).optional(),
+  /** Параметры отображения таблицы по виду (перенос текста; закрепление `pinned` хранится на уровне колонки). */
+  tablePrefs: z.record(z.string(), tableViewPrefsSchema).optional(),
 });
 
 export type ViewPreset = z.infer<typeof viewPresetSchema>;
