@@ -158,4 +158,14 @@ describe('useWindowDraft', () => {
     expect(result.current.draft.carriedAttachments).toEqual([]);
     expect(result.current.draft.files).toEqual([{ messageId: MSG, attachmentId: 'a2' }]);
   });
+
+  it('мемоизирует setRegistration между рендерами (W2-27)', () => {
+    const { result, rerender } = renderHook(() => useWindowDraft(context()));
+    const first = result.current.setRegistration;
+    act(() => {
+      result.current.setComment('правка');
+    });
+    rerender();
+    expect(result.current.setRegistration).toBe(first);
+  });
 });

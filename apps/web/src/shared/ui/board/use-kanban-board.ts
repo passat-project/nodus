@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   KeyboardSensor,
@@ -29,15 +29,12 @@ import { computeInsertIndex, dropAnchorY } from '../../lib/board/kanban-drop-ind
 import { makeKanbanCollision } from '../../lib/board/kanban-collision.js';
 import { BOARD_SCROLLER_SELECTOR } from '../../lib/board/edge-scroll.js';
 import { KANBAN_FEED_LIMIT } from './kanban-feed-limit.js';
+import { useBoardMoveLock } from './use-board-move-lock.js';
 import { useKanbanFeeds } from './use-kanban-feeds.js';
 
 /** Лимит страницы фида колонки (industry: колонки держат тысячи карточек —
  *  целиком не грузим; дальше sentinel-подгрузка в колонке, как в Битриксе). */
 export { KANBAN_FEED_LIMIT };
-
-/** Страховка замка переносов: потребитель, не ответивший ни onError, ни
- *  onSettled (зависший запрос), не должен оставить доску без обновлений. */
-const MOVE_LOCK_SAFETY_MS = 15_000;
 
 /** Автопрокрутка при переносе карточки (#366): листаются ТОЛЬКО доска
  *  (по X) и колонки (по Y) — дефолт dnd-kit цеплял всех прокручиваемых
@@ -79,6 +76,9 @@ interface UseKanbanBoardParams<S extends TaskStage> {
   onMoveRolledBack?: (fromStageId: string, toStageId: string) => void;
   /** Проверка допустимости колонки для сброса текущей перетаскиваемой карточки. */
   canDropToStage?: (stageId: string) => boolean;
+  /** Активен интерактивный оверлей подтверждения переноса (окно перехода / выбор цели):
+   *  страховочный таймер не снимает замок преждевременно, пока пользователь заполняет форму. */
+  hasActiveOverlay?: boolean;
 }
 
 /**
@@ -107,6 +107,7 @@ export function useKanbanBoard<S extends TaskStage>({
   onMoveCommitted,
   onMoveRolledBack,
   canDropToStage,
+  hasActiveOverlay,
 }: UseKanbanBoardParams<S>) {
   const queryClient = useQueryClient();
   const [board, setBoard] = useState<TaskListItem[] | null>(null);
@@ -118,25 +119,8 @@ export function useKanbanBoard<S extends TaskStage>({
   const snapshotRef = useRef<TaskListItem[] | null>(null);
   const lastOverId = useRef<UniqueIdentifier | null>(null);
   const recentlyMoved = useRef(false);
-  const draggingRef = useRef(false);
 
-  /** Замок фидов: drag или перенос в полёте (#1051). */
-  const lockRef = useRef(false);
-  const pendingMoves = useRef(0);
-  const [lockTick, setLockTick] = useState(0);
-  const lockSafety = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const syncLock = () => {
-    const next = draggingRef.current || pendingMoves.current > 0;
-    if (lockRef.current === next) return;
-    lockRef.current = next;
-    setLockTick((tick) => tick + 1);
-  };
-  useEffect(
-    () => () => {
-      if (lockSafety.current) clearTimeout(lockSafety.current);
-    },
-    [],
-  );
+  const { lockRef, lockTick, setDragging, beginMove } = useBoardMoveLock(Boolean(hasActiveOverlay));
 
   const stageList = useMemo(() => [...(stages ?? [])].sort((a, b) => a.order - b.order), [stages]);
   const stageById = useMemo(() => new Map(stageList.map((s) => [s.id, s] as const)), [stageList]);
@@ -193,8 +177,7 @@ export function useKanbanBoard<S extends TaskStage>({
   );
 
   const onDragStart = (event: DragStartEvent) => {
-    draggingRef.current = true;
-    syncLock();
+    setDragging(true);
     snapshotRef.current = items;
     const task = items.find((t) => t.id === event.active.id) ?? null;
     setActiveTask(task);
@@ -262,13 +245,12 @@ export function useKanbanBoard<S extends TaskStage>({
   const onDragEnd = (event: DragEndEvent) => {
     const task = activeTask;
     setActiveTask(null);
-    draggingRef.current = false;
     const snapshot = snapshotRef.current;
     snapshotRef.current = null;
     if (!task || !event.over) {
       // Живая сортировка в `onDragMove` уже сдвинула карточку — при сбросе вне колонки откатываем (W16-27).
       if (snapshot) setBoard(snapshot);
-      syncLock();
+      setDragging(false);
       return;
     }
     // Финал — ровно то, что показал фантом: живой перенос уже поставил
@@ -280,7 +262,7 @@ export function useKanbanBoard<S extends TaskStage>({
     const finalStage = stageById.get(axis.keyOf(placed) ?? '');
     if (!finalStage) {
       if (snapshot) setBoard(snapshot);
-      syncLock();
+      setDragging(false);
       return;
     }
     const index = indexOfInStage(settled, task.id, axis);
@@ -290,7 +272,7 @@ export function useKanbanBoard<S extends TaskStage>({
       axis.keyOf(before) === finalStage.id &&
       indexOfInStage(snapshot ?? [], task.id, axis) === index
     ) {
-      syncLock();
+      setDragging(false);
       return;
     }
     const fromId = axis.keyOf(task) ?? '';
@@ -298,29 +280,11 @@ export function useKanbanBoard<S extends TaskStage>({
     // Перенос в полёте: доска остаётся под замком до ответа мутации —
     // страница колонки, пришедшая раньше ответа, застала бы задачу в прежнем
     // месте и вернула бы карточку назад (#1051).
-    pendingMoves.current += 1;
-    syncLock();
-    if (lockSafety.current) clearTimeout(lockSafety.current);
-    lockSafety.current = setTimeout(() => {
-      pendingMoves.current = 0;
-      syncLock();
-    }, MOVE_LOCK_SAFETY_MS);
-    let settledOnce = false;
-    const settle = () => {
-      if (settledOnce) return;
-      settledOnce = true;
-      // Свежие страницы — только теперь, после ответа сервера: летящий
-      // перезапрос отменяется, новый идёт по состоянию сервера.
+    const settle = beginMove(() => {
       markBoardMoveSettled();
       refetchBoardColumns(queryClient, queryKey);
-      pendingMoves.current = Math.max(0, pendingMoves.current - 1);
-      // Страховочный таймер снимаем только когда все параллельные переносы завершились (W16-27).
-      if (pendingMoves.current === 0 && lockSafety.current) {
-        clearTimeout(lockSafety.current);
-        lockSafety.current = null;
-      }
-      syncLock();
-    };
+    });
+    setDragging(false);
     onMove(
       {
         taskId: task.id,
@@ -341,10 +305,9 @@ export function useKanbanBoard<S extends TaskStage>({
 
   const onDragCancel = () => {
     setActiveTask(null);
-    draggingRef.current = false;
     if (snapshotRef.current) setBoard(snapshotRef.current);
     snapshotRef.current = null;
-    syncLock();
+    setDragging(false);
   };
 
   /** Новая задача — в топ колонки борда сразу (без refetch). */

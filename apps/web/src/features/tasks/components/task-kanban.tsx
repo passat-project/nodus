@@ -177,6 +177,7 @@ export function TaskKanban({
     onMoveCommitted: (fromId, toId) => bump(fromId, toId, 1),
     onMoveRolledBack: (fromId, toId) => bump(fromId, toId, -1),
     canDropToStage: (stageId) => !allowedDropRef.current || allowedDropRef.current.has(stageId),
+    hasActiveOverlay: actions.hasActiveOverlay,
   });
 
   const allowedDropColumns = useKanbanDropTargets(board.activeTask, columns);
@@ -235,7 +236,7 @@ export function TaskKanban({
     return <KanbanSkeleton className="pt-0" columns={4} />;
   }
 
-  const dndDisabled = display.isAllTypes || filtering || transitioning;
+  const dndDisabled = display.isAllTypes || filtering || transitioning || actions.hasActiveOverlay;
   /** Быстрое создание `+` в колонке доступно только для создаваемых вручную типов (#1689). */
   const selectedType = (processTypes ?? []).find((t) => t.id === display.typeId);
   const canQuickCreate = Boolean(selectedType?.creatable && typeViewerOf(selectedType).canCreate);
