@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import { MediaPickerButton } from './media-picker.js';
 import { pushRecentEmoji, recentEmojis } from './emoji-picker.js';
@@ -35,6 +36,8 @@ beforeEach(() => {
                     { e: '🔥', n: 'fire', s: 'огонь пламя', t: 'огонь' },
                     { e: '😀', n: 'grinning face', s: 'улыбка', t: 'широко улыбается' },
                     { e: '🎉', n: 'party popper' },
+                    // Флаг без русских тегов `s` (как 266 из 270 флагов в данных): только `t`.
+                    { e: '🇰🇮', n: 'flag: kiribati', t: 'флаг: Кирибати' },
                   ],
                 },
               ],
@@ -147,6 +150,35 @@ describe('MediaPickerButton: вкладка эмодзи (#130/#143)', () => {
     fireEvent.change(search, { target: { value: 'ашку' } });
     expect(emojiButton('Огонь')).not.toBeNull();
     expect(emojiButton('Широко улыбается')).toBeNull();
+  }, 30000);
+
+  it('ищет по русскому имени t без тегов s: «кири» и «флаг кирибати» находят флаг Кирибати (#1831)', async () => {
+    setup();
+    fireEvent.click(document.body.querySelector('button[aria-label="Эмодзи"]') as Element);
+    await waitFor(
+      () => {
+        expect(emojiButton('Огонь')).not.toBeNull();
+      },
+      { timeout: 8000 },
+    );
+    const search = document.body.querySelector('[role="tablist"] ~ div input') as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'кири' } });
+    expect(emojiButton('Флаг: Кирибати')).not.toBeNull();
+    expect(emojiButton('Огонь')).toBeNull();
+
+    // Пунктуация в t («флаг: Кирибати») не мешает фразовому запросу.
+    fireEvent.change(search, { target: { value: 'флаг кирибати' } });
+    expect(emojiButton('Флаг: Кирибати')).not.toBeNull();
+
+    // Английское имя n по-прежнему ищется.
+    fireEvent.change(search, { target: { value: 'flag kiribati' } });
+    expect(emojiButton('Флаг: Кирибати')).not.toBeNull();
+
+    // Запрос только из пунктуации не должен совпадать со всеми эмодзи.
+    fireEvent.change(search, { target: { value: ':' } });
+    expect(emojiButton('Огонь')).toBeNull();
+    expect(emojiButton('Флаг: Кирибати')).toBeNull();
+    expect(document.body.textContent).toContain(ui.chat.emojiNothingFound);
   }, 30000);
 
   it('вкладки переключаются: «Стикеры» выбирается, эмодзи скрываются', async () => {

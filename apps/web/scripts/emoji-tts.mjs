@@ -5,7 +5,8 @@
 // Запуск: node apps/web/scripts/emoji-tts.mjs
 // Источник — cldr-json 46.1.0 (та же линейка Unicode 16.0, что и данные):
 //   cldr-annotations-full/annotations/ru + annotationsDerived/ru.
-// `t` не участвует в поиске (это `s`/`n`) — только тултипы/подписи (I15).
+// `t` участвует в поиске наравне с `s`/`n` (emoji-picker.tsx, #1831) и даёт
+// русские тултипы/подписи (I15).
 import { readFile, writeFile } from 'node:fs/promises';
 
 const DATA_PATH = new URL('../public/emoji/emoji-data.json', import.meta.url);
