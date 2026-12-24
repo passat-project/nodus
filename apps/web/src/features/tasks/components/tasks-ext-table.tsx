@@ -33,6 +33,7 @@ export function TasksExtTable({
   extParams,
   ext,
   filter,
+  lookupDefs,
 }: {
   scope?: 'mine' | 'all';
   mode?: TaskListMode;
@@ -43,6 +44,9 @@ export function TasksExtTable({
   ext: ListExtState;
   /** Остаток клиентской фильтрации (атрибуты уже применил сервер). */
   filter?: ActiveListFilter<TaskListItem>;
+  /** Полные определения фильтров для подписей групп атрибутных полей (`cf.*`)
+   *  (в `filter.defs` лежат только клиентские ключи без серверных полей). */
+  lookupDefs?: readonly { id: string; options?: { value: string; label: string }[] }[];
 }) {
   const deciderOnly = filter?.state.role === 'decider';
   const effectiveRole = deciderOnly ? 'decider' : mode === 'all_mine' ? role : undefined;
@@ -56,10 +60,12 @@ export function TasksExtTable({
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: projectsAvailable() });
   const { data: definitions } = useCustomFieldDefinitions('task');
-  const labeler = useGroupKeyLabeler('task', definitions, {
-    optionsByField: optionsByDefs(filter?.defs),
-  });
   const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data]);
+  const groupRowNames = useMemo(() => buildTaskGroupNames(items), [items]);
+  const labeler = useGroupKeyLabeler('task', definitions, {
+    rowNames: groupRowNames,
+    optionsByField: optionsByDefs(lookupDefs ?? filter?.defs),
+  });
   const rows = useFilteredList(items, filter);
 
   const serverSort = useMemo<ViewSort | null>(() => {
@@ -111,6 +117,21 @@ export function TasksExtTable({
  *  стрелка не показывается, сортировка всё равно действует). */
 function columnIdOfServer(field: string): string {
   return field;
+}
+
+/** Собирает запасной словарь `id → имя` из загруженных строк задач для заголовков
+ *  групп (закрывает проекты вне общего справочника, например архивные или закрытые
+ *  для внешнего участника, и остальные ссылки пока справочники грузятся). */
+export function buildTaskGroupNames(rows: readonly TaskListItem[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    names.set(row.stage.id, row.stage.name);
+    names.set(row.type.id, row.type.name);
+    if (row.project) names.set(row.project.id, row.project.name);
+    if (row.assignee) names.set(row.assignee.id, row.assignee.displayName);
+    if (row.decidedBy) names.set(row.decidedBy.id, row.decidedBy.displayName);
+  }
+  return names;
 }
 
 /** Варианты атрибутных полей из дефов панели (подписи ключей групп enum). */
