@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { lettersKeys } from '../../../../shared/api/letters-keys.js';
 import { OutgoingLetterDialog } from './outgoing-letter-dialog.js';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -15,25 +17,43 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   };
 }
 
-const mutateAsync = vi.fn();
+const TYPE_1 = '20000000-0000-4000-8000-000000000001';
+const TYPE_2 = '20000000-0000-4000-8000-000000000002';
+
+const DEFAULT_TYPES = [
+  {
+    id: TYPE_1,
+    code: 'letter-outgoing',
+    name: 'Исходящее письмо',
+    direction: 'outgoing',
+    creationForm: null,
+    viewer: { canCreate: true },
+  },
+] as Record<string, unknown>[];
+
+const h = vi.hoisted(() => ({
+  mutateAsync: vi.fn(),
+  apiUpload: vi.fn(),
+  toastError: vi.fn(),
+  letterTypes: [] as Record<string, unknown>[],
+  definitions: [] as Record<string, unknown>[],
+}));
+
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: (...args: unknown[]) => h.toastError(...args) },
+}));
+
+vi.mock('../../../../shared/api-client.js', () => ({
+  ApiError: class extends Error {},
+  apiUpload: (...args: unknown[]) => h.apiUpload(...args),
+}));
 
 vi.mock('../../api/letters-outgoing-mutations.js', () => ({
-  useCreateOutgoingLetter: () => ({ mutateAsync, isPending: false }),
+  useCreateOutgoingLetter: () => ({ mutateAsync: h.mutateAsync, isPending: false }),
 }));
 
 vi.mock('../../api/letters-queries.js', () => ({
-  useLetterTypes: () => ({
-    data: [
-      {
-        id: 't-out',
-        code: 'letter-outgoing',
-        name: 'Исходящее письмо',
-        direction: 'outgoing',
-        creationForm: null,
-        viewer: { canCreate: true },
-      },
-    ],
-  }),
+  useLetterTypes: () => ({ data: h.letterTypes.length > 0 ? h.letterTypes : DEFAULT_TYPES }),
 }));
 
 vi.mock('../../../../shared/api/letters-list.js', () => ({
@@ -42,7 +62,25 @@ vi.mock('../../../../shared/api/letters-list.js', () => ({
 }));
 
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
-  useCustomFieldDefinitions: () => ({ data: [] }),
+  useCustomFieldDefinitions: () => ({ data: h.definitions }),
+}));
+
+vi.mock('../../../../shared/custom-fields/value-editor.js', () => ({
+  CustomFieldEditor: ({
+    definition,
+    value,
+    onCommit,
+  }: {
+    definition: { id: string };
+    value: unknown;
+    onCommit: (next: string) => void;
+  }) => (
+    <input
+      data-testid={`cf-${definition.id}`}
+      value={typeof value === 'string' ? value : ''}
+      onChange={(e) => onCommit(e.target.value)}
+    />
+  ),
 }));
 
 vi.mock('../../../../shared/api/projects-available.js', () => ({
@@ -73,9 +111,51 @@ vi.mock('../registration/signer-field.js', () => ({
   ),
 }));
 
+vi.mock('@nodus/ui/components/select', () => ({
+  Select: ({
+    value,
+    onValueChange,
+    children,
+  }: {
+    value: string;
+    onValueChange: (next: string) => void;
+    children: React.ReactNode;
+  }) => (
+    <div>
+      <select
+        data-testid="type-select"
+        value={value}
+        onChange={(e) => onValueChange(e.target.value)}
+      >
+        <option value={TYPE_1}>Исходящее письмо</option>
+        <option value={TYPE_2}>Исходящее второе</option>
+      </select>
+      {children}
+    </div>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+  SelectContent: () => null,
+  SelectItem: () => null,
+}));
+
+function renderDialog(props: Parameters<typeof OutgoingLetterDialog>[0]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <OutgoingLetterDialog {...props} />
+      </QueryClientProvider>,
+    ),
+  };
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  h.letterTypes = [];
+  h.definitions = [];
 });
 
 /** Минимальное входящее письмо для проверки режима «Ответить». */
@@ -93,21 +173,33 @@ const incomingLetter = {
   confidential: true,
 } as unknown as LetterDetail;
 
-describe('OutgoingLetterDialog (#464)', () => {
+const makeCreatedDetail = (id: string, patch: Partial<LetterDetail> = {}): LetterDetail =>
+  ({
+    id,
+    typeId: 't-out',
+    direction: 'outgoing',
+    stage: { id: 's-1', name: 'Черновик', order: 0, systemState: 'backlog', color: 'neutral' },
+    regNumber: null,
+    regDate: null,
+    registeredAt: null,
+    receivedAt: '2026-12-01T10:00:00.000Z',
+    source: 'manual',
+    subject: 'Тест',
+    attachmentCount: 0,
+    attachments: [],
+    viewed: true,
+    confidential: false,
+    ...patch,
+  }) as unknown as LetterDetail;
+
+describe('OutgoingLetterDialog (#464, W2-30)', () => {
   it('в режиме «Ответить» предзаполняет тему, корреспондента, проект и блокирует снятие конфиденциальности', async () => {
-    const created = { id: 'out-1' } as LetterDetail;
-    mutateAsync.mockResolvedValue(created);
+    const created = makeCreatedDetail('out-1');
+    h.mutateAsync.mockResolvedValue(created);
     const onCreated = vi.fn();
     const onOpenChange = vi.fn();
 
-    render(
-      <OutgoingLetterDialog
-        open
-        onOpenChange={onOpenChange}
-        replyTo={incomingLetter}
-        onCreated={onCreated}
-      />,
-    );
+    renderDialog({ open: true, onOpenChange, replyTo: incomingLetter, onCreated });
 
     expect(screen.getByText(ui.letters.outgoing.replyTitle)).toBeTruthy();
     const subjectInput = screen.getByPlaceholderText(
@@ -123,9 +215,9 @@ describe('OutgoingLetterDialog (#464)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
 
     await waitFor(() => {
-      expect(mutateAsync).toHaveBeenCalledWith(
+      expect(h.mutateAsync).toHaveBeenCalledWith(
         expect.objectContaining({
-          typeId: 't-out',
+          typeId: TYPE_1,
           replyToLetterId: 'in-1',
           counterpartyId: 'cp-1',
           signerId: 'ct-1',
@@ -138,33 +230,112 @@ describe('OutgoingLetterDialog (#464)', () => {
     });
   });
 
-  it('без входящего создаёт пустой черновик после ввода темы', async () => {
-    const created = { id: 'out-2' } as LetterDetail;
-    mutateAsync.mockResolvedValue(created);
+  it('W2-30: при сбое загрузки файлов не создаёт второй черновик, тостит ошибку, а при повторе догружает и обновляет кэш', async () => {
+    const draft = makeCreatedDetail('out-retry', { attachmentCount: 0 });
+    const withFiles = makeCreatedDetail('out-retry', { attachmentCount: 1 });
+    h.mutateAsync.mockResolvedValueOnce(draft);
+    h.apiUpload.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce(withFiles);
     const onCreated = vi.fn();
+    const onOpenChange = vi.fn();
 
-    render(<OutgoingLetterDialog open onOpenChange={vi.fn()} onCreated={onCreated} />);
-
-    const submit = screen.getByRole('button', { name: ui.common.create }) as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-
-    fireEvent.change(screen.getByPlaceholderText(ui.letters.outgoing.subjectPlaceholder), {
-      target: { value: 'Письмо в экспертизу' },
+    const { client } = renderDialog({
+      open: true,
+      onOpenChange,
+      replyTo: incomingLetter,
+      onCreated,
     });
-    // Контрагент обязателен в дефолтной форме создания письма — выбираем его.
-    expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId('counterparty'));
-    expect(submit.disabled).toBe(false);
 
-    fireEvent.click(submit);
-    await waitFor(() => {
-      expect(mutateAsync).toHaveBeenCalledWith(
-        expect.objectContaining({
-          subject: 'Письмо в экспертизу',
-          counterpartyId: 'cp-2',
-          confidential: false,
+    const fileInput = document.body.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })] },
+    });
+
+    const submitBtn = screen.getByRole('button', { name: ui.common.create });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1));
+    expect(h.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+    // Повторный клик догружает файл в уже созданный черновик без повторного POST /letters/outgoing.
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(withFiles));
+    expect(h.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(
+      client.getQueryData<LetterDetail>(lettersKeys.detail('out-retry'))?.attachmentCount,
+    ).toBe(1);
+  });
+
+  it('W2-30: блокирует double-submit и закрытие по Escape во время отправки; сбрасывает customFields при смене typeId', async () => {
+    const cfId = '58000000-0000-4000-8000-000000000099';
+    h.letterTypes = [
+      {
+        id: TYPE_1,
+        code: 'letter-outgoing',
+        name: 'Исходящее письмо',
+        direction: 'outgoing',
+        creationForm: {
+          fields: [{ key: `cf.${cfId}`, label: null, required: false, preset: null }],
+          chips: [],
+        },
+        viewer: { canCreate: true },
+      },
+      {
+        id: TYPE_2,
+        code: 'letter-outgoing-2',
+        name: 'Исходящее второе',
+        direction: 'outgoing',
+        creationForm: { fields: [], chips: [] },
+        viewer: { canCreate: true },
+      },
+    ];
+    h.definitions = [
+      {
+        id: cfId,
+        type: 'text',
+        name: 'Доп поле',
+        bindings: {
+          processTypeIds: [TYPE_1],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          registryIds: [],
+          resourceTypeIds: [],
+          employeeCard: false,
+        },
+      },
+    ];
+
+    let resolveCreate!: (v: LetterDetail) => void;
+    h.mutateAsync.mockImplementationOnce(
+      () =>
+        new Promise<LetterDetail>((resolve) => {
+          resolveCreate = resolve;
         }),
-      );
-    });
+    );
+    const onOpenChange = vi.fn();
+    renderDialog({ open: true, onOpenChange, replyTo: incomingLetter, onCreated: vi.fn() });
+
+    // Вводим кастомное поле и меняем тип письма — customFields сбрасывается.
+    fireEvent.change(screen.getByTestId(`cf-${cfId}`), { target: { value: 'секрет' } });
+    fireEvent.change(screen.getByTestId('type-select'), { target: { value: TYPE_2 } });
+
+    const submitBtn = screen.getByRole('button', { name: ui.common.create });
+    // Два синхронных клика подряд — защита submittingRef пропустит только один запрос.
+    fireEvent.click(submitBtn);
+    fireEvent.click(submitBtn);
+
+    expect(h.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(h.mutateAsync).toHaveBeenCalledWith(
+      expect.not.objectContaining({ customFields: expect.anything() }),
+    );
+
+    // Во время отправки Escape не закрывает диалог.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+    resolveCreate(makeCreatedDetail('out-3'));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

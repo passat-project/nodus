@@ -15,8 +15,10 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskProjectRights } from '../access/task-project-rights.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
+import { TasksRepository } from '../tasks/tasks.repository.js';
 import { ChecklistRepository } from './checklist.repository.js';
 
 /**
@@ -32,11 +34,17 @@ export class ChecklistService {
     private readonly query: TasksQueryService,
     private readonly repo: ChecklistRepository,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() private readonly tasksRepo?: TasksRepository,
   ) {}
 
   private async access(user: AuthUser, taskId: string) {
     const row = await this.query.visibleRow(user, taskId);
-    return { row, access: taskAccess(actorRoles(row, user.id), user.permissions) };
+    const baseRoles = actorRoles(row, user.id);
+    const roles = this.projectRights
+      ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
+      : baseRoles;
+    return { row, access: taskAccess(roles, user.permissions) };
   }
 
   async add(user: AuthUser, taskId: string, body: ChecklistItemCreateBody): Promise<ChecklistItem> {
@@ -111,12 +119,19 @@ export class ChecklistService {
     },
   ): Promise<void> {
     const { total, done } = await this.repo.recount(tx, row.id);
-    const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
+    // Считаем аудиторию события по свежей строке задачи из текущей транзакции под `FOR UPDATE`.
+    let target = row;
+    if (this.tasksRepo && typeof this.tasksRepo.findLiveRoster === 'function') {
+      const fresh = await this.tasksRepo.findLiveRoster(row.id, tx);
+      if (!fresh) throw DomainException.notFound('Task not found');
+      target = fresh;
+    }
+    const audience = await filterActiveTaskAudience(this.projects, target, audienceIds(target), tx);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.CHECKLIST_CHANGED,
-      { taskId: row.id, number: row.number, audience, done, total },
-      { actorId, aggregateType: 'task', aggregateId: row.id },
+      { taskId: target.id, number: target.number, audience, done, total },
+      { actorId, aggregateType: 'task', aggregateId: target.id },
     );
   }
 }

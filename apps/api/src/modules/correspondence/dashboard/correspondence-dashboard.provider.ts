@@ -25,13 +25,21 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import {
+  buildLetterConfidentialityWhere,
+  buildLetterCrossFilterWhere,
   buildLettersRbacSql,
+} from './correspondence-dashboard-rbac.js';
+import {
   computeLettersByDirection,
   computeLettersTrend,
   describeLettersSchemas,
@@ -57,25 +65,11 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {}
 
   async isAvailable(): Promise<boolean> {
     return this.flags.isEnabled('correspondence');
-  }
-
-  /** Условие конфиденциальности (зеркало `LettersQueryService.confidentialityWhere`). */
-  private confidentialityWhere(actor: AuthUser): Prisma.LetterWhereInput {
-    if (actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL)) {
-      return {};
-    }
-    return {
-      OR: [
-        { confidential: false },
-        { addresseeId: actor.id },
-        { registrarId: actor.id },
-        { participants: { some: { userId: actor.id } } },
-      ],
-    };
   }
 
   /** Базовый фильтр видимых зарегистрированных писем с учётом кросс-фильтров полотна (I8). */
@@ -84,24 +78,11 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     filters?: { projectId?: string; letterDirection?: string; userId?: string },
     deptUserIds?: readonly string[],
   ): Prisma.LetterWhereInput {
-    const extra: Prisma.LetterWhereInput[] = [];
-    if (filters?.projectId) extra.push({ projectId: filters.projectId });
-    if (filters?.letterDirection === 'incoming' || filters?.letterDirection === 'outgoing') {
-      extra.push({ direction: filters.letterDirection });
-    }
-    if (filters?.userId) {
-      extra.push({ OR: [{ addresseeId: filters.userId }, { registrarId: filters.userId }] });
-    }
-    if (deptUserIds !== undefined) {
-      extra.push({
-        OR: [{ addresseeId: { in: [...deptUserIds] } }, { registrarId: { in: [...deptUserIds] } }],
-      });
-    }
     return {
       AND: [
         { deletedAt: null, registeredAt: { not: null } },
-        this.confidentialityWhere(actor),
-        ...extra,
+        buildLetterConfidentialityWhere(actor),
+        ...buildLetterCrossFilterWhere(filters, deptUserIds, true),
       ],
     };
   }
@@ -140,9 +121,11 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
 
     // Защита от утечки переписки секретных проектов (I8): неконфиденциальное письмо
     // может быть привязано к секретному проекту, но постороннему связь маскируется,
-    // поэтому кросс-фильтр `projectId` допускается только для видимых актёру проектов.
-    if (query.filters?.projectId && this.projectReader) {
-      const refs = await this.projectReader.refsFor(actor, [query.filters.projectId]);
+    // поэтому кросс-фильтр `projectId` допускается только для видимых актёру проектов (fail-closed).
+    if (query.filters?.projectId) {
+      const refs = this.projectReader
+        ? await this.projectReader.refsFor(actor, [query.filters.projectId])
+        : [];
       if (refs.length === 0) {
         if (query.kind === 'kpi') {
           return {
@@ -159,8 +142,15 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       ? resolveWeekBounds(query.filters.weekStart)
       : resolvePeriodBounds(query.period, new Date(), query.customRange);
 
+    const deptUserIds =
+      query.filters?.departmentId && this.profiles?.findIdsByDepartment
+        ? await this.profiles.findIdsByDepartment(
+            query.filters.departmentId === 'no-department' ? null : query.filters.departmentId,
+          )
+        : undefined;
+
     if (query.kind === 'kpi') {
-      const rbacSql = buildLettersRbacSql(actor, scopeProjectIds);
+      const rbacSql = buildLettersRbacSql(actor, scopeProjectIds, query.filters, deptUserIds);
       const ext = await executeLetterExtendedMetric(
         this.prisma,
         query.metric,
@@ -172,12 +162,6 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       if (ext) return ext;
     }
 
-    const deptUserIds =
-      query.filters?.departmentId && this.profiles?.findIdsByDepartment
-        ? await this.profiles.findIdsByDepartment(
-            query.filters.departmentId === 'no-department' ? null : query.filters.departmentId,
-          )
-        : undefined;
     const rawBase = this.registeredWhere(actor, query.filters, deptUserIds);
     const base: Prisma.LetterWhereInput =
       scopeProjectIds !== null
@@ -220,7 +204,10 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       }
 
       if (query.metric === 'letters_new_queue') {
-        if (!actor.permissions.includes(Permission.CORRESPONDENCE_REGISTER)) {
+        if (
+          !actor.permissions.includes(Permission.CORRESPONDENCE_REGISTER) ||
+          query.filters?.letterDirection === 'outgoing'
+        ) {
           return {
             status: 'ok',
             generatedAt,
@@ -228,7 +215,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
           };
         }
         // Очередь новых писем к регистрации: только видимые актёру открытые входящие без номера
-        // с учётом конфиденциальности и рамки проекта/портфеля (SEC-17, I8).
+        // с учётом конфиденциальности, кросс-фильтров полотна и рамки проекта/портфеля (SEC-17, I8).
         const value = await this.prisma.letter.count({
           where: {
             AND: [
@@ -238,8 +225,9 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
                 registeredAt: null,
                 systemState: { not: 'closed' },
               },
-              this.confidentialityWhere(actor),
+              buildLetterConfidentialityWhere(actor),
               ...(scopeProjectIds !== null ? [{ projectId: { in: scopeProjectIds } }] : []),
+              ...buildLetterCrossFilterWhere(query.filters, deptUserIds, false),
             ],
           },
         });
@@ -312,18 +300,18 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt: new Date().toISOString(), data: null };
     }
-    return executeLettersBuilder(this.prisma, query, actor, this.projectReader);
+    return executeLettersBuilder(this.prisma, query, actor, this.projectReader, this.customFields);
   }
 
   /** Drill-down («Показать записи») по письмам строго поверх RLS. */
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
     if (!(await this.isAvailable())) return { title: 'Корреспонденция', items: [], total: 0 };
-    return executeLettersDrilldown(this.prisma, body, actor, this.projectReader);
+    return executeLettersDrilldown(this.prisma, body, actor, this.projectReader, this.customFields);
   }
 
   /** Схема сущности `letters` для конструктора. */
   async describeSchema(): Promise<BiBuilderEntitySchemaMeta[]> {
     if (!(await this.isAvailable())) return [];
-    return describeLettersSchemas(this.prisma);
+    return describeLettersSchemas(this.prisma, this.customFields);
   }
 }

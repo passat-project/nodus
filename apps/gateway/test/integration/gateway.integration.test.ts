@@ -43,6 +43,8 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.REDIS_URL || !process.
         // Стоп-лист токенов здесь выключен: общий redis занят XREADGROUP BLOCK,
         // а отдельный клиент в интеграционном наборе не нужен (#101).
         isTokenRevoked: null,
+        // Для быстрого сквозного теста отключаем 12-секундное grace-окно (покрыто отдельно в presence-grace.test.ts, #1844).
+        presenceDisconnectGraceMs: 0,
       });
       await new Promise<void>((resolve) => {
         gateway.httpServer.listen(0, '127.0.0.1', () => {

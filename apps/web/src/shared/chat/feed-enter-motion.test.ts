@@ -12,6 +12,7 @@ import {
   markIncomingMessage,
   markOutgoingMessage,
   resetFeedEnterRegistry,
+  subscribeFeedAppendEnd,
 } from './feed-enter-motion.js';
 import { stableMessageKey } from './message-key.js';
 import { isFeedPinSuppressed, isScrollAnimating, releaseScrollOwner } from './scroll-owner.js';
@@ -258,12 +259,18 @@ describe('animateFeedAppend (#1525)', () => {
     expect(viewport.scrollTop).toBeLessThan(556);
     expect(onDone).not.toHaveBeenCalled();
 
-    // Конец анимации: точный снап в дно, флаги сняты, onDone вызван; `feedAppending` снимется на следующем rAF.
+    // Конец анимации: точный снап в дно, флаги и подавление сняты, onDone и subscribeFeedAppendEnd(true) вызваны.
+    const onEnd = vi.fn();
+    const unsubEnd = subscribeFeedAppendEnd(viewport, onEnd);
     flushFrame(100 + FEED_SEND_DURATION_MS);
     expect(viewport.scrollTop).toBe(560);
     expect(isFeedAppendAnimating(viewport)).toBe(false);
     expect(isScrollAnimating(viewport)).toBe(false);
+    expect(isFeedPinSuppressed(viewport)).toBe(false);
     expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith(true);
+    unsubEnd();
     flushFrame(100 + FEED_SEND_DURATION_MS + 16);
     expect(viewport.dataset.feedAppending).toBeUndefined();
     releaseScrollOwner(viewport);
@@ -286,7 +293,9 @@ describe('animateFeedAppend (#1525)', () => {
       scrollTop: 0,
     });
     const onDone = vi.fn();
-    animateFeedAppend({ viewport, group, metrics: shortMetrics(48), onDone });
+    const onEnd = vi.fn();
+    const unsubEnd = subscribeFeedAppendEnd(viewport, onEnd);
+    const cancel = animateFeedAppend({ viewport, group, metrics: shortMetrics(48), onDone });
 
     expect(group.style.transform).toBe('translateY(48.00px)');
     expect(viewport.dataset.feedFlip).toBe('true');
@@ -299,11 +308,17 @@ describe('animateFeedAppend (#1525)', () => {
     expect(midY).toBeLessThan(15);
 
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    // Повторный вызов `cancel` (например, при unmount после жеста) должен быть идемпотентным no-op (#1844).
+    cancel();
     expect(isFeedAppendAnimating(viewport)).toBe(false);
+    expect(isFeedPinSuppressed(viewport)).toBe(false);
     expect(group.style.transform).toBe('');
     expect(viewport.dataset.feedFlip).toBeUndefined();
     expect(viewport.dataset.feedAppending).toBeUndefined();
     expect(onDone).not.toHaveBeenCalled();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd).toHaveBeenCalledWith(false);
+    unsubEnd();
   });
 
   it('при burst-отправке поверх активной анимации подхватывает недоигранный FLIP-остаток', () => {

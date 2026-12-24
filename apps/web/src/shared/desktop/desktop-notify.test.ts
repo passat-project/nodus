@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useAuthStore } from '../auth-store.js';
-import { resetAttentionForTests } from '../attention/attention-store.js';
+import { resetAttentionForTests, USER_ACTIVE_WINDOW_MS } from '../attention/attention-store.js';
 import { resetModalLayersForTests } from '../attention/modal-layers.js';
 import {
   acquireOpenConversation,
@@ -136,9 +136,9 @@ describe('notifyDesktopMessage', () => {
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalled();
   });
 
-  it('бездействие 30+ с (отошёл от ПК) — попап, даже с открытой беседой (#770)', () => {
+  it('бездействие дольше окна активности (отошёл от ПК) — попап, даже с открытой беседой (#770, #1844)', () => {
     acquireOpenConversation(CONV);
-    resetAttentionForTests({ lastInputAt: Date.now() - 31_000 });
+    resetAttentionForTests({ lastInputAt: Date.now() - USER_ACTIVE_WINDOW_MS - 1_000 });
     notifyDesktopMessage(messagePayload(), queryClientWith({}));
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalled();
   });

@@ -9,6 +9,7 @@ import type {
 } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
+import { orderBindingSlots } from './formula-binding-cycle.helper.js';
 import type { FormulaCellsRepository } from './formula-cells.repository.js';
 import { isSlotOverflowed } from './formula-context.helpers.js';
 import {
@@ -30,58 +31,6 @@ export interface BindingMaterializeDeps {
   context: FormulaContextService;
   values: FormulaValuesService;
   engine: FormulaEngine;
-}
-
-/**
- * Топологически упорядочивает слоты формул привязки одного места (BIZ-08):
- * если формула колонки B ссылается на значение колонки A этого же места,
- * колонка A вычисляется первой. При цикле сохраняется исходный порядок.
- */
-function orderBindingSlots(
-  slots: readonly BindingFormulaEntry[],
-  snapshot: FormulaRegistrySnapshot,
-  engine: FormulaEngine,
-): { ordered: BindingFormulaEntry[]; hasInternalDeps: boolean } {
-  if (slots.length <= 1) return { ordered: [...slots], hasInternalDeps: false };
-  const byNumber = new Map<number, BindingFormulaEntry>();
-  for (const slot of slots) {
-    const def = snapshot.byId.get(slot.definitionId);
-    if (def) byNumber.set(def.number, slot);
-  }
-  const depsOf = new Map<string, Set<string>>();
-  let hasInternalDeps = false;
-  for (const slot of slots) {
-    const ownDeps = new Set<string>();
-    for (const dep of engine.extractDeps(slot.ast)) {
-      if (dep.kind === 'value' && dep.number !== undefined) {
-        const provider = byNumber.get(dep.number);
-        if (provider && provider.definitionId !== slot.definitionId) {
-          ownDeps.add(provider.definitionId);
-          hasInternalDeps = true;
-        }
-      }
-    }
-    depsOf.set(slot.definitionId, ownDeps);
-  }
-  if (!hasInternalDeps) return { ordered: [...slots], hasInternalDeps: false };
-
-  const ordered: BindingFormulaEntry[] = [];
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
-  const slotById = new Map(slots.map((slot) => [slot.definitionId, slot]));
-  const visit = (slot: BindingFormulaEntry): void => {
-    if (visited.has(slot.definitionId) || visiting.has(slot.definitionId)) return;
-    visiting.add(slot.definitionId);
-    for (const depId of depsOf.get(slot.definitionId) ?? []) {
-      const target = slotById.get(depId);
-      if (target) visit(target);
-    }
-    visiting.delete(slot.definitionId);
-    visited.add(slot.definitionId);
-    ordered.push(slot);
-  };
-  for (const slot of slots) visit(slot);
-  return { ordered, hasInternalDeps };
 }
 
 /**

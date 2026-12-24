@@ -238,4 +238,73 @@ describe('useTableColumnLayout', () => {
     expect(setWidth).toHaveBeenCalledTimes(1);
     expect(setWidth).toHaveBeenCalledWith('name', VIEW_FIELD_MAX_WIDTH);
   });
+
+  it('Shift + drag перераспределяет ширину с соседней колонкой справа без роста суммы (#1836)', () => {
+    const setWidth = vi.fn();
+    const setWidths = vi.fn();
+    const container = document.createElement('div');
+    Object.defineProperty(container, 'clientWidth', { configurable: true, value: 900 });
+
+    const fields: ViewField<FieldDef>[] = [
+      {
+        id: 'name',
+        label: 'name',
+        defaultVisible: true,
+        visible: true,
+        minWidth: 120,
+        width: 300,
+      },
+      {
+        id: 'owner',
+        label: 'owner',
+        defaultVisible: true,
+        visible: true,
+        minWidth: 100,
+        width: 200,
+      },
+      {
+        id: 'status',
+        label: 'status',
+        defaultVisible: true,
+        visible: true,
+        minWidth: 80,
+        width: 150,
+      },
+    ];
+
+    const { result } = renderHook(() =>
+      useTableColumnLayout({
+        containerRef: { current: container },
+        fields,
+        widthSet: new Set(['name', 'owner', 'status']),
+        setWidth,
+        setWidths,
+        fixedTracksPx: uiPx(48),
+        fixedTracksCount: 1,
+        hasRows: true,
+      }),
+    );
+
+    // +50px у `name` забирает ровно 50px у `owner`; `status` не меняется.
+    act(() => {
+      result.current.onResizeStart('name');
+      result.current.onResize('name', 350, { shiftKey: true });
+    });
+    expect(result.current.layoutFields.find((f) => f.id === 'name')?.width).toBe(350);
+    expect(result.current.layoutFields.find((f) => f.id === 'owner')?.width).toBe(150);
+    expect(result.current.layoutFields.find((f) => f.id === 'status')?.width).toBe(150);
+
+    // Попытка вытянуть дальше зажимается минимумом соседа `owner` (uiPx(100)).
+    const ownerMin = uiPx(100);
+    act(() => {
+      result.current.onResize('name', 500, { shiftKey: true });
+      result.current.onResizeEnd('name', 500, { shiftKey: true });
+    });
+    expect(setWidths).toHaveBeenCalledTimes(1);
+    expect(setWidths).toHaveBeenCalledWith({
+      name: 300 + (200 - ownerMin),
+      owner: ownerMin,
+    });
+    expect(setWidth).not.toHaveBeenCalled();
+  });
 });

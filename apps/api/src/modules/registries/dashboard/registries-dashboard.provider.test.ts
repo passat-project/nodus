@@ -184,6 +184,14 @@ describe('RegistriesDashboardProvider (#1466)', () => {
     await noReader.provider.executeBuilderQuery(scopedQuery, REG_USER);
     expect(noReader.txQueries[0]?.sql).toContain('(false)');
 
+    // scopeContext: personal не режет реестры fail-closed даже без projectReader (#1843).
+    noReader.txQueries.length = 0;
+    await noReader.provider.executeBuilderQuery(
+      { ...scopedQuery, scopeContext: { kind: 'personal' } },
+      REG_USER,
+    );
+    expect(noReader.txQueries[0]?.sql).not.toContain('(false)');
+
     const projectReader = {
       refsFor: vi.fn().mockResolvedValue([{ id: P_SCOPE, name: 'Проект' }]),
     } as unknown as ProjectReader;

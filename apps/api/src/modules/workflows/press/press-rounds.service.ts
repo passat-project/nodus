@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { ErrorCode, pressConfigSchema, type PressRoundView } from '@nodus/contracts';
+import { ErrorCode, type PressRoundView } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -18,6 +18,7 @@ import {
 } from '../ports/workflow-press-reader.port.js';
 import { PressRepository } from './press.repository.js';
 import { PressSourcesService, isBroadcastPress } from './press-sources.service.js';
+import { submittableIdsOfRound } from './press-submittable.js';
 import { pressRoundViewOf } from './press-view.js';
 import type { PressStageState } from './workflow-press.port.js';
 
@@ -249,22 +250,25 @@ export class PressRoundsService {
     await this.repo.cancelOpenRound(tx, category, recordId, new Date());
   }
 
-  /** Есть ли открытый раунд (#434): false — источники пусты или запись
-   *  вышла из стадии; движок разрешает обычный переход как fallback. */
+  /** Есть ли открытый раунд (#434, W3-17): false — источники пусты или запись
+   *  вышла из стадии (включая паузу, если передан `stageId`). */
   async hasOpenRound(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
+    stageId?: string,
   ): Promise<boolean> {
     const round = await this.repo.findOpenRoundId(tx, category, recordId);
-    return round !== null;
+    if (!round) return false;
+    if (stageId !== undefined && 'stageId' in round && round.stageId !== stageId) return false;
+    return true;
   }
 
-  /** Участвует ли актор в открытом раунде текущей записи (#464): состояния
+  /** Участвует ли актор в открытом раунде текущей записи (#464, W3-17): состояния
    *  `waiting | pressed | returned` (исключённый/отозвавший — нет). При
-   *  переданном `stageId` и отсутствии открытого раунда проверяет завершённый
-   *  раунд той же стадии — чтобы после отката SAVEPOINT кворума участники
-   *  могли завершить переход после снятия гейта. */
+   *  переданном `stageId` открытый раунд от другой стадии (пауза) не считается
+   *  активным для текущей стадии; при отсутствии открытого раунда проверяется
+   *  завершённый раунд той же стадии (после отката SAVEPOINT кворума). */
   async isParticipantInOpenRound(
     tx: TransactionClient,
     category: PressCategory,
@@ -273,33 +277,28 @@ export class PressRoundsService {
     stageId?: string,
   ): Promise<boolean> {
     const open = await this.repo.findOpenRound(tx, category, recordId);
+    const openMatchesStage =
+      open && (stageId === undefined || open.stageId === stageId) ? open : null;
     const latest =
-      !open && stageId ? await this.repo.findLatestCompletedRound(tx, category, recordId) : null;
-    const round = open ?? (latest?.stageId === stageId ? latest : null);
+      !openMatchesStage && stageId
+        ? await this.repo.findLatestCompletedRound(tx, category, recordId)
+        : null;
+    const round = openMatchesStage ?? (latest?.stageId === stageId ? latest : null);
     const activeStates = new Set(['waiting', 'pressed', 'returned']);
     return Boolean(round?.entries.some((e) => e.userId === actorId && activeStates.has(e.state)));
   }
 
-  /** Коллективная кнопка, которую актор вправе нажать сейчас (для движка). */
+  /** Коллективная кнопка, которую актор вправе нажать сейчас (для движка, W3-17). */
   async submittableTransitionIds(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
     actorId: string,
+    stageId?: string,
   ): Promise<Set<string>> {
     const round = await this.repo.findOpenRound(tx, category, recordId);
-    if (!round) return new Set();
-    const config = pressConfigSchema.parse(round.config);
-    const isPending = (s: string) => s === 'waiting' || s === 'returned';
-    const entry = round.entries.find((item) => item.userId === actorId);
-    if (!entry || !isPending(entry.state)) return new Set();
-    if (config.order === 'sequential') {
-      const first = round.entries
-        .filter((i) => isPending(i.state))
-        .sort((a, b) => a.order - b.order)[0];
-      if (first?.userId !== actorId) return new Set();
-    }
-    return new Set([round.transitionId]);
+    if (!round || (stageId !== undefined && round.stageId !== stageId)) return new Set();
+    return submittableIdsOfRound(round, actorId);
   }
 
   /** Раунд текущей стадии для карточки; после кворума — последний завершённый. */

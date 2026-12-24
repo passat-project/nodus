@@ -418,6 +418,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       result: applied.result ?? undefined,
       ...(Object.keys(applied.fields).length > 0 ? { fieldChanges: applied.fields } : {}),
       ...(numbering ? { numbering } : {}),
+      ...(opts.lastPressedUserId ? { lastPressedUserId: opts.lastPressedUserId } : {}),
     } satisfies WorkflowStageChangeMeta);
     await this.records.insert(tx, {
       id: recordId,

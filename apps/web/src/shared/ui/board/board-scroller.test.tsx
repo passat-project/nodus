@@ -202,3 +202,92 @@ describe('BoardScroller — drag-to-pan', () => {
     expect(el.scrollLeft).toBe(0);
   });
 });
+
+describe('BoardScroller и EdgeHints — Shift+wheel, клик по стрелкам и тени (#1836)', () => {
+  it('Shift + колесо мыши переводит deltaY в горизонтальный скролл, обычное колесо не трогает', () => {
+    const { el } = mount();
+    const plainWheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+    el.dispatchEvent(plainWheel);
+    expect(el.scrollLeft).toBe(0);
+    expect(plainWheel.defaultPrevented).toBe(false);
+
+    const shiftWheel = new WheelEvent('wheel', {
+      deltaY: 180,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(shiftWheel);
+    expect(shiftWheel.defaultPrevented).toBe(true);
+    expect(el.scrollLeft).toBe(180);
+
+    // Если браузер уже преобразовал жест в deltaX, не дублируем прокрутку.
+    const nativeHorizontal = new WheelEvent('wheel', {
+      deltaX: 90,
+      deltaY: 0,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(nativeHorizontal);
+    expect(nativeHorizontal.defaultPrevented).toBe(false);
+    expect(el.scrollLeft).toBe(180);
+  });
+
+  it('клик по кнопке-стрелке EdgeHints плавно листает на ~75% ширины', () => {
+    const { el, rightHint } = mount();
+    const rightBtn = rightHint.querySelector('button')!;
+    fireEvent.click(rightBtn);
+    expect(el.scrollLeft).toBe(750);
+  });
+
+  it('тени прокрутки учитывают insetLeft и видны по сторонам переполнения', () => {
+    const view = render(
+      <EdgeHints room={{ left: true, right: true }} hot={null} show={false} insetLeft={320} />,
+    );
+    const leftShadow = view.container.querySelector<HTMLElement>('[data-scroll-shadow="left"]')!;
+    const rightShadow = view.container.querySelector<HTMLElement>('[data-scroll-shadow="right"]')!;
+    expect(leftShadow.style.left).toBe('320px');
+    expect(leftShadow.className).toContain('opacity-100');
+    expect(rightShadow.className).toContain('opacity-100');
+  });
+
+  it('ResizeObserver на внутреннем листе мгновенно обновляет флаги room без ручного скролла', () => {
+    let observedCallback: (() => void) | null = null;
+    const observedTargets: Element[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          observedCallback = cb;
+        }
+        observe(target: Element) {
+          observedTargets.push(target);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const view = render(
+      <BoardScroller>
+        <div data-testid="inner-sheet">Контент</div>
+      </BoardScroller>,
+    );
+    const el = view.container.querySelector<HTMLDivElement>('[data-board-scroller]')!;
+    let currentScrollWidth = 1000;
+    Object.defineProperties(el, {
+      clientWidth: { configurable: true, value: 1000 },
+      scrollWidth: { configurable: true, get: () => currentScrollWidth },
+    });
+    // Наблюдаются и контейнер, и его внутренний лист (`firstElementChild`).
+    expect(observedTargets).toContain(el);
+    expect(observedTargets).toContain(el.firstElementChild);
+
+    currentScrollWidth = 1600;
+    act(() => {
+      observedCallback?.();
+    });
+    const rightHint = view.container.querySelector('[data-edge-hint="right"]')!;
+    expect(rightHint.className).toContain('opacity-100');
+  });
+});

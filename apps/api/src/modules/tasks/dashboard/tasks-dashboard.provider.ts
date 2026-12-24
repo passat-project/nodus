@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   Permission,
-  statesOfPhase,
   type AuthUser,
   type BiBuilderEntitySchemaMeta,
   type DashboardSourceKind,
@@ -31,17 +30,24 @@ import {
   executeTasksBuilder,
   executeTasksDrilldown,
 } from './tasks-dashboard-builder.provider.js';
+import { executeTaskKpiMetric } from './tasks-dashboard-kpi.provider.js';
 import {
-  computeLaborHoursKpi,
-  computeTasksCompletedKpi,
   executeTasksExtendedMetric,
   resolveScopeProjectIds,
+  resolveSupervisedProjectIds,
 } from './tasks-dashboard-metrics.provider.js';
 import {
   executeProjectTopMetric,
   executeTaskChartMetric,
 } from './tasks-dashboard-charts.provider.js';
-import { applyTaskCrossFilters, buildClosedTimeWhere } from './tasks-dashboard-filters.js';
+import {
+  TIME_ENTRY_METRICS,
+  applyTaskCrossFilters,
+  buildClosedTimeWhere,
+  needsSupervisedProjectsForBuilder,
+  needsSupervisedProjectsForDrilldown,
+  type TimeEntriesAccessScope,
+} from './tasks-dashboard-filters.js';
 import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
 
 /**
@@ -68,24 +74,39 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     return this.flags.isEnabled('tasks');
   }
 
-  /** Единый фильтр видимости задач с учётом закрытых типов (В2/I8). */
-  private async visibleWhere(actor: AuthUser): Promise<{
+  /** Единый фильтр видимости задач с учётом закрытых/архивных типов (В2/I8, W3-29) и личной рамки `scope`. */
+  private async visibleWhere(
+    actor: AuthUser,
+    scope: 'mine' | 'all' = 'all',
+  ): Promise<{
     where: Prisma.TaskWhereInput;
+    allWhere: Prisma.TaskWhereInput;
     viewer: Viewer;
     visibleTypeIds: string[] | null;
     typeNames: Map<string, string>;
   }> {
-    const [viewer, stages] = await Promise.all([
+    const canManageWorkflows = actor.permissions.includes(Permission.WORKFLOW_MANAGE);
+    const [viewer, stages, archivedTypeIds] = await Promise.all([
       this.viewerResolver.resolve(actor),
       this.catalog.stagesCatalog({ category: 'task', viewerId: actor.id }),
+      !canManageWorkflows && this.catalog.archivedVisibleTaskTypeIds
+        ? this.catalog.archivedVisibleTaskTypeIds(actor.id)
+        : Promise.resolve<string[]>([]),
     ]);
     const typeNames = new Map<string, string>();
     for (const s of stages) typeNames.set(s.typeId, s.typeName);
-    const base = visibleTasksWhere(viewer, 'all');
-    if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-      return { where: base, viewer, visibleTypeIds: null, typeNames };
+    if (archivedTypeIds.length > 0 && typeof this.catalog.typeRefs === 'function') {
+      const archivedRefs = await this.catalog.typeRefs(archivedTypeIds);
+      for (const ref of archivedRefs) {
+        if (!typeNames.has(ref.id)) typeNames.set(ref.id, ref.name);
+      }
     }
-    const visibleTypeIds = [...typeNames.keys()];
+    const base = visibleTasksWhere(viewer, scope);
+    const allBase = scope === 'all' ? base : visibleTasksWhere(viewer, 'all');
+    if (canManageWorkflows) {
+      return { where: base, allWhere: allBase, viewer, visibleTypeIds: null, typeNames };
+    }
+    const visibleTypeIds = [...new Set([...typeNames.keys(), ...archivedTypeIds])];
     const typeGate: Prisma.TaskWhereInput = {
       OR: [
         ...(visibleTypeIds.length > 0 ? [{ typeId: { in: visibleTypeIds } }] : []),
@@ -94,14 +115,14 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         { participants: { some: { userId: actor.id } } },
       ],
     };
-    return { where: { AND: [base, typeGate] }, viewer, visibleTypeIds, typeNames };
+    const gatedAll: Prisma.TaskWhereInput = { AND: [allBase, typeGate] };
+    const gated: Prisma.TaskWhereInput = scope === 'all' ? gatedAll : { AND: [base, typeGate] };
+    return { where: gated, allWhere: gatedAll, viewer, visibleTypeIds, typeNames };
   }
 
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
     const generatedAt = new Date().toISOString();
-    if (!(await this.isAvailable())) {
-      return { status: 'module_disabled', generatedAt, data: null };
-    }
+    if (!(await this.isAvailable())) return { status: 'module_disabled', generatedAt, data: null };
     if (
       query.kind === 'pivot' ||
       query.kind === 'table' ||
@@ -113,16 +134,28 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const { where: baseRbacWhere, typeNames } = await this.visibleWhere(actor);
-    const scopeProjectIds = await resolveScopeProjectIds(
-      query.scopeContext,
-      actor,
-      this.projectReader,
-    );
+    const personalOnly = query.scopeContext?.kind === 'personal';
+    const {
+      where: baseRbacWhere,
+      allWhere: allRbacWhere,
+      viewer,
+      typeNames,
+    } = await this.visibleWhere(actor, personalOnly ? 'mine' : 'all');
+    const needSupervised = !personalOnly && TIME_ENTRY_METRICS.has(query.metric);
+    const [scopeProjectIds, supervisedProjectIds] = await Promise.all([
+      resolveScopeProjectIds(query.scopeContext, actor, this.projectReader),
+      needSupervised
+        ? resolveSupervisedProjectIds(actor, viewer, this.projectReader)
+        : Promise.resolve<string[]>([]),
+    ]);
     const rbacWhere: Prisma.TaskWhereInput =
       scopeProjectIds !== null
         ? { AND: [baseRbacWhere, { projectId: { in: scopeProjectIds } }] }
         : baseRbacWhere;
+    const laborRbacWhere: Prisma.TaskWhereInput =
+      scopeProjectIds !== null
+        ? { AND: [allRbacWhere, { projectId: { in: scopeProjectIds } }] }
+        : allRbacWhere;
     const filters = query.filters;
     const deptUserIds =
       filters?.departmentId && this.profiles.findIdsByDepartment
@@ -133,9 +166,31 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     const where = applyTaskCrossFilters(rbacWhere, filters, deptUserIds);
     // Для трудозатрат фильтры `userId` и `departmentId` применяются к автору списания.
     const laborTaskWhere = applyTaskCrossFilters(
-      rbacWhere,
+      laborRbacWhere,
       filters ? { ...filters, userId: undefined } : undefined,
     );
+    const timeAccess: TimeEntriesAccessScope = {
+      viewer,
+      supervisedProjectIds,
+      personalOnly,
+      scopeProjectIds,
+    };
+    const timeFilterOpts = {
+      taskFiltersActive: Boolean(
+        filters?.taskStatus || filters?.taskPriority || filters?.taskTypeId,
+      ),
+      projectIdFilter: filters?.projectId,
+    };
+    const closedTimeFor = (from: Date | null, to: Date) =>
+      buildClosedTimeWhere(
+        laborTaskWhere,
+        from,
+        to,
+        filters?.userId,
+        deptUserIds,
+        timeAccess,
+        timeFilterOpts,
+      );
     const bounds = filters?.weekStart
       ? resolveWeekBounds(filters.weekStart)
       : resolvePeriodBounds(query.period, new Date(), query.customRange);
@@ -145,28 +200,26 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       profiles: this.profiles,
       metric: query.metric,
       taskWhere: where,
-      timeWhere: buildClosedTimeWhere(
-        laborTaskWhere,
-        bounds.from,
-        bounds.to,
-        filters?.userId,
-        deptUserIds,
-      ),
+      timeWhere: closedTimeFor(bounds.from, bounds.to),
+      timeAccess,
       bounds,
       generatedAt,
     });
     if (extResult) return extResult;
 
     if (query.kind === 'kpi') {
-      return this.executeKpi(
-        query.metric,
+      return executeTaskKpiMetric({
+        prisma: this.prisma,
+        metric: query.metric,
         where,
         laborTaskWhere,
-        filters?.userId,
+        userId: filters?.userId,
         deptUserIds,
+        timeAccess,
+        timeFilterOpts,
         bounds,
         generatedAt,
-      );
+      });
     }
 
     if (
@@ -180,7 +233,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         query.metric,
         query.kind,
         query.kind === 'leaderboard' ? query.limit : 10,
-        (from, to) => buildClosedTimeWhere(laborTaskWhere, from, to, filters?.userId, deptUserIds),
+        closedTimeFor,
         bounds,
         generatedAt,
       );
@@ -197,7 +250,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         query.kind,
         query.kind === 'leaderboard' ? query.limit : 10,
         where,
-        buildClosedTimeWhere(laborTaskWhere, bounds.from, bounds.to, filters?.userId, deptUserIds),
+        closedTimeFor(bounds.from, bounds.to),
         actor,
         generatedAt,
       );
@@ -215,69 +268,6 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     );
   }
 
-  private async executeKpi(
-    metric: string,
-    where: Prisma.TaskWhereInput,
-    laborTaskWhere: Prisma.TaskWhereInput,
-    userId: string | undefined,
-    deptUserIds: readonly string[] | undefined,
-    bounds: ReturnType<typeof resolvePeriodBounds>,
-    generatedAt: string,
-  ): Promise<WidgetQueryResult> {
-    if (metric === 'tasks_total') {
-      const value = await this.prisma.task.count({ where });
-      return {
-        status: 'ok',
-        generatedAt,
-        data: { kind: 'kpi', value, previousValue: null, deltaPercent: null },
-      };
-    }
-    if (metric === 'tasks_active') {
-      const value = await this.prisma.task.count({
-        where: {
-          AND: [
-            where,
-            { systemState: { in: [...statesOfPhase('open'), ...statesOfPhase('review')] } },
-          ],
-        },
-      });
-      return {
-        status: 'ok',
-        generatedAt,
-        data: { kind: 'kpi', value, previousValue: null, deltaPercent: null },
-      };
-    }
-    if (metric === 'tasks_overdue') {
-      const value = await this.prisma.task.count({
-        where: {
-          AND: [
-            where,
-            { systemState: { in: [...statesOfPhase('open')] }, deadline: { lt: bounds.to } },
-          ],
-        },
-      });
-      return {
-        status: 'ok',
-        generatedAt,
-        data: { kind: 'kpi', value, previousValue: null, deltaPercent: null },
-      };
-    }
-    if (metric === 'tasks_completed') {
-      return computeTasksCompletedKpi({ prisma: this.prisma, where, bounds, generatedAt });
-    }
-    if (metric === 'labor_hours_total') {
-      return computeLaborHoursKpi({
-        prisma: this.prisma,
-        laborTaskWhere,
-        bounds,
-        userId,
-        deptUserIds,
-        generatedAt,
-      });
-    }
-    return { status: 'empty', generatedAt, data: null };
-  }
-
   /** Выполнение No-Code BI-конструктора (`tasks` / `time_entries`) строго поверх RLS актёра. */
   async executeBuilderQuery(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
     if (!(await this.isAvailable())) {
@@ -285,17 +275,46 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     }
     const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
     const scopeContext = 'scopeContext' in query ? query.scopeContext : undefined;
-    const scopeProjectIds = await resolveScopeProjectIds(scopeContext, actor, this.projectReader);
-    return executeTasksBuilder(this.prisma, query, viewer, visibleTypeIds, scopeProjectIds);
+    const personalOnly = scopeContext?.kind === 'personal';
+    const needSupervised = !personalOnly && needsSupervisedProjectsForBuilder(query);
+    const [scopeProjectIds, supervisedProjectIds] = await Promise.all([
+      resolveScopeProjectIds(scopeContext, actor, this.projectReader),
+      needSupervised
+        ? resolveSupervisedProjectIds(actor, viewer, this.projectReader)
+        : Promise.resolve<string[]>([]),
+    ]);
+    return executeTasksBuilder(
+      this.prisma,
+      query,
+      viewer,
+      visibleTypeIds,
+      scopeProjectIds,
+      supervisedProjectIds,
+      personalOnly,
+    );
   }
 
-  /** Drill-down («Показать записи») по задачам строго поверх RLS актёра. */
+  /** Drill-down («Показать записи») по задачам и трудозатратам строго поверх RLS актёра. */
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
     if (!(await this.isAvailable())) return { title: 'Задачи', items: [], total: 0 };
     const { viewer, visibleTypeIds } = await this.visibleWhere(actor);
     const scopeContext = 'scopeContext' in body.query ? body.query.scopeContext : undefined;
-    const scopeProjectIds = await resolveScopeProjectIds(scopeContext, actor, this.projectReader);
-    return executeTasksDrilldown(this.prisma, body, viewer, visibleTypeIds, scopeProjectIds);
+    const personalOnly = scopeContext?.kind === 'personal';
+    const [scopeProjectIds, supervisedProjectIds] = await Promise.all([
+      resolveScopeProjectIds(scopeContext, actor, this.projectReader),
+      !personalOnly && needsSupervisedProjectsForDrilldown(body.query)
+        ? resolveSupervisedProjectIds(actor, viewer, this.projectReader)
+        : Promise.resolve<string[]>([]),
+    ]);
+    return executeTasksDrilldown(
+      this.prisma,
+      body,
+      viewer,
+      visibleTypeIds,
+      scopeProjectIds,
+      supervisedProjectIds,
+      personalOnly,
+    );
   }
 
   /** Схема сущностей `tasks` и `time_entries` для BI-конструктора. */

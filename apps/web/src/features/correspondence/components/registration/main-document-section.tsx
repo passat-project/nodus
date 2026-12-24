@@ -14,11 +14,18 @@ import { mainDocumentCandidates, mainDocumentOf } from '../../lib/letter-main-do
  * карточка и вкладка «Письмо» меняются сразу (мутация оптимистична).
  * После регистрации блок только показывает выбор (заморожен).
  */
-export function MainDocumentSection({ letter }: { letter: LetterDetail }) {
+export function MainDocumentSection({
+  letter,
+  error,
+}: {
+  letter: LetterDetail;
+  /** Текст 422-ошибки сервера по основному документу, если передан хостом. */
+  error?: string;
+}) {
   const setMain = useSetMainDocument(letter.id);
   const candidates = mainDocumentCandidates(letter);
   const main = mainDocumentOf(letter);
-  const invalid = main === null;
+  const invalid = main === null || Boolean(error);
   const editable = letter.access.canEdit && letter.registeredAt === null;
   if (candidates.length === 0) return null;
 
@@ -70,7 +77,7 @@ export function MainDocumentSection({ letter }: { letter: LetterDetail }) {
         })}
       </div>
       {invalid ? (
-        <p className="text-xs text-danger">{ui.letters.card.mainDocument.required}</p>
+        <p className="text-xs text-danger">{error ?? ui.letters.card.mainDocument.required}</p>
       ) : null}
     </div>
   );

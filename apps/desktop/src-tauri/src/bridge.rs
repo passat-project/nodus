@@ -65,6 +65,7 @@ pub fn initialization_script(shell_version: &str) -> String {
     downloadsClear: function () {{ return invoke('downloads_clear'); }},
     setTimerWidgetState: function (state) {{ return invoke('set_timer_widget_state', {{ state: state }}); }},
     setPopupAvoidRect: function (rect) {{ return invoke('set_popup_avoid_rect', {{ rect: rect }}); }},
+    setSuppressPopupsOnBusy: function (enabled) {{ return invoke('set_suppress_popups_on_busy', {{ enabled: !!enabled }}); }},
     onEvent: function (type, fn) {{
       (listeners[type] = listeners[type] || []).push(fn);
       return function () {{
@@ -114,6 +115,8 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         .permission("allow-set-timer-widget-state")
         // Зона обхода попапов над видимым ChatComposer (#1502).
         .permission("allow-set-popup-avoid-rect")
+        // Настройка скрытия попапов при демонстрации и записи экрана (#1844).
+        .permission("allow-set-suppress-popups-on-busy")
         // Snap-оверлей (ADR-0055): скрипт плагина инжектится и в портал;
         // пока кнопки максимизации в DOM портала нет, он гасит оверлей
         // командой detach (иначе над шапкой портала остаётся невидимая
@@ -578,6 +581,7 @@ pub fn dismiss_popups(
 #[tauri::command]
 pub fn clear_session_ui(app: AppHandle) {
     popups::popup_close_all(app.clone());
+    crate::system_presence::reset_suppress_popups_on_busy();
     crate::timer_widget::close_for_session_reset(&app);
     badge::apply(&app, None);
     crate::downloads::reset_session();
@@ -721,6 +725,12 @@ fn external_scheme_allowed(scheme: &str) -> bool {
 pub struct ShellInfo {
     pub version: String,
     pub platform: String,
+}
+
+/// Настройка скрытия всплывающих карточек при демонстрации и записи экрана (#1844).
+#[tauri::command]
+pub fn set_suppress_popups_on_busy(app: AppHandle, enabled: bool) {
+    crate::system_presence::set_suppress_popups_on_busy(&app, enabled);
 }
 
 #[tauri::command]

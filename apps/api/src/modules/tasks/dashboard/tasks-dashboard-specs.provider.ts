@@ -1,6 +1,35 @@
+import { Permission } from '@nodus/contracts';
+
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import type { BiCfDef, BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
+import type { Viewer } from '../access/task-visibility.js';
+
+/** Контекст 4-уровневой RLS для маскировки `tasks.spent_minutes` в BI-конструкторе (#1843). */
+export interface TaskSpentRlsContext {
+  readonly viewer: Viewer;
+  readonly supervisedProjectIds: readonly string[];
+  readonly personalOnly: boolean;
+}
+
+/** Строит SQL-выражение `spent_minutes` задачи с 4-уровневой RLS (исключает обход RLS `time_entries` через `tasks.spentHours`, I8). */
+function buildSafeSpentMinutesExpr(timeRls?: TaskSpentRlsContext): Prisma.Sql {
+  if (
+    !timeRls ||
+    (!timeRls.personalOnly && timeRls.viewer.permissions.includes(Permission.TASK_VIEW_ALL))
+  ) {
+    return Prisma.sql`COALESCE(t."spent_minutes", 0)`;
+  }
+  const { viewer, supervisedProjectIds, personalOnly } = timeRls;
+  const userPredicate = personalOnly
+    ? Prisma.sql`te_rls."user_id" = ${viewer.id}::uuid`
+    : Prisma.sql`te_rls."user_id" = ANY(${[viewer.id, ...viewer.subordinateIds]}::uuid[])`;
+  const subQuery = Prisma.sql`COALESCE((SELECT SUM(te_rls."minutes") FROM "time_entries" te_rls WHERE te_rls."task_id" = t."id" AND (te_rls."method" = 'manual' OR te_rls."ended_at" IS NOT NULL) AND ${userPredicate}), 0)`;
+  if (!personalOnly && supervisedProjectIds.length > 0) {
+    return Prisma.sql`CASE WHEN t."project_id" = ANY(${[...supervisedProjectIds]}::uuid[]) THEN COALESCE(t."spent_minutes", 0) ELSE ${subQuery} END`;
+  }
+  return subQuery;
+}
 
 /** Загружает определения кастомных полей области `task` (для `cf.*` в конструкторе). */
 export async function loadTaskCfDefs(prisma: PrismaService): Promise<Map<string, BiCfDef>> {
@@ -18,7 +47,13 @@ export async function loadTaskCfDefs(prisma: PrismaService): Promise<Map<string,
 export function buildTasksSqlSpec(
   cfDefs: ReadonlyMap<string, BiCfDef>,
   hiddenProjectIds: readonly string[],
+  timeRls?: TaskSpentRlsContext,
 ): BiEntitySqlSpec {
+  // Маскируем `project_id` скрытого проекта в `NULL` для точечных внешних участников задач (#1794, I8).
+  const safeProjectIdExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN t."project_id" = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE t."project_id" END`
+      : Prisma.sql`t."project_id"`;
   return {
     entity: 'tasks',
     label: 'Задачи',
@@ -26,7 +61,7 @@ export function buildTasksSqlSpec(
       LEFT JOIN "users" u_ass ON u_ass."id" = t."assignee_id"
       LEFT JOIN "users" u_cr ON u_cr."id" = t."creator_id"
       LEFT JOIN "departments" d_cr ON d_cr."id" = u_cr."department_id"
-      LEFT JOIN "projects" pr ON pr."id" = t."project_id"
+      LEFT JOIN "projects" pr ON pr."id" = ${safeProjectIdExpr}
       LEFT JOIN "process_types" pt ON pt."id" = t."type_id"
       LEFT JOIN "workflow_stages" ws ON ws."id" = t."stage_id"`,
     idExpr: Prisma.sql`t."id"`,
@@ -117,7 +152,7 @@ export function buildTasksSqlSpec(
         key: 'projectId',
         label: 'Проект',
         type: 'project',
-        expr: Prisma.sql`t."project_id"`,
+        expr: safeProjectIdExpr,
         labelExpr: Prisma.sql`COALESCE(pr."name", 'Без проекта')`,
         groupable: true,
         aggregatable: false,
@@ -135,7 +170,7 @@ export function buildTasksSqlSpec(
         key: 'spentHours',
         label: 'Факт (ч)',
         type: 'number',
-        expr: Prisma.sql`COALESCE(t."spent_minutes", 0)`,
+        expr: buildSafeSpentMinutesExpr(timeRls),
         groupable: false,
         aggregatable: true,
         scaleDivisor: 60,
@@ -163,24 +198,59 @@ export function buildTasksSqlSpec(
   };
 }
 
-/** SQL-спецификация сущности `time_entries` для No-Code BI-конструктора и Pivot. */
-export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
+/** SQL-спецификация сущности `time_entries` для No-Code BI-конструктора, Pivot и журнала списаний (#1843). */
+export function buildTimeEntriesSqlSpec(hiddenProjectIds: readonly string[] = []): BiEntitySqlSpec {
+  // Маскируем `project_id` скрытого проекта для внешних участников задачи (#1794, I8).
+  const safeProjectIdExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN COALESCE(te."project_id", t."project_id") = ANY(${[...hiddenProjectIds]}::uuid[]) THEN NULL ELSE COALESCE(te."project_id", t."project_id") END`
+      : Prisma.sql`COALESCE(te."project_id", t."project_id")`;
   return {
     entity: 'time_entries',
     label: 'Трудозатраты',
     fromSql: Prisma.sql`
       "time_entries" te
       LEFT JOIN "tasks" t ON t."id" = te."task_id"
+      LEFT JOIN "process_types" pt ON pt."id" = t."type_id"
       LEFT JOIN "users" u ON u."id" = te."user_id"
       LEFT JOIN "departments" d ON d."id" = u."department_id"
-      LEFT JOIN "projects" pr ON pr."id" = COALESCE(te."project_id", t."project_id")
+      LEFT JOIN "projects" pr ON pr."id" = ${safeProjectIdExpr}
     `,
     idExpr: Prisma.sql`te."id"`,
+    drilldownIdExpr: Prisma.sql`t."id"`,
     titleExpr: Prisma.sql`COALESCE(t."title", 'Списание времени')`,
     subtitleExpr: Prisma.sql`COALESCE(u."display_name", '')`,
     dateExpr: Prisma.sql`te."date"`,
+    dateOnly: true,
     drilldownEntityKind: 'task',
     columns: {
+      taskId: {
+        key: 'taskId',
+        label: 'Задача',
+        type: 'text',
+        expr: Prisma.sql`te."task_id"`,
+        labelExpr: Prisma.sql`COALESCE(t."title", 'Без задачи')`,
+        groupable: true,
+        aggregatable: false,
+      },
+      status: {
+        key: 'status',
+        label: 'Статус задачи',
+        type: 'enum',
+        expr: Prisma.sql`t."system_state"`,
+        labelExpr: Prisma.sql`CASE t."system_state" WHEN 'backlog' THEN 'Бэклог' WHEN 'active' THEN 'В работе' WHEN 'paused' THEN 'На паузе' WHEN 'done' THEN 'На утверждении' WHEN 'closed' THEN 'Завершена' ELSE 'Без задачи' END`,
+        groupable: true,
+        aggregatable: false,
+      },
+      typeId: {
+        key: 'typeId',
+        label: 'Тип задачи',
+        type: 'type',
+        expr: Prisma.sql`t."type_id"`,
+        labelExpr: Prisma.sql`COALESCE(pt."name", 'Без типа')`,
+        groupable: true,
+        aggregatable: false,
+      },
       userId: {
         key: 'userId',
         label: 'Сотрудник',
@@ -203,7 +273,7 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
         key: 'projectId',
         label: 'Проект',
         type: 'project',
-        expr: Prisma.sql`COALESCE(te."project_id", t."project_id")`,
+        expr: safeProjectIdExpr,
         labelExpr: Prisma.sql`COALESCE(pr."name", 'Без проекта')`,
         groupable: true,
         aggregatable: false,
@@ -213,6 +283,7 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
         label: 'Дата',
         type: 'date',
         expr: Prisma.sql`te."date"`,
+        labelExpr: Prisma.sql`to_char(te."date", 'DD.MM.YYYY')`,
         groupable: true,
         aggregatable: false,
       },
@@ -221,10 +292,20 @@ export function buildTimeEntriesSqlSpec(): BiEntitySqlSpec {
         label: 'Часы',
         type: 'number',
         expr: Prisma.sql`te."minutes"`,
+        labelExpr: Prisma.sql`ROUND((te."minutes"::numeric / 60.0), 2) || ' ч'`,
         groupable: false,
         aggregatable: true,
         scaleDivisor: 60,
       },
+      comment: {
+        key: 'comment',
+        label: 'Комментарий',
+        type: 'text',
+        expr: Prisma.sql`COALESCE(te."comment", '')`,
+        groupable: false,
+        aggregatable: false,
+      },
     },
+    hiddenProjectIds,
   };
 }

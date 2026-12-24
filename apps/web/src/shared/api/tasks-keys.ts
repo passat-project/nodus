@@ -50,10 +50,16 @@ export const tasksKeys = {
   relations: (id: string) => [...tasksKeys.all, 'relations', id] as const,
   /** Доступные переходы маршрута задачи (кнопки бара, ADR-0020). */
   transitions: (id: string) => [...tasksKeys.all, 'transitions', id] as const,
+  /** Префикс всех переходов задач — догон открытых карточек после реконнекта WS. */
+  transitionsAll: () => [...tasksKeys.all, 'transitions'] as const,
   /** Доступные действия без смены статуса (#633). */
   actions: (id: string) => [...tasksKeys.all, 'actions', id] as const,
+  /** Префикс всех действий задач — догон открытых карточек после реконнекта WS. */
+  actionsAll: () => [...tasksKeys.all, 'actions'] as const,
   /** Журнал задачи (вкладка «История», I9): события task.* курсором. */
   history: (id: string) => [...tasksKeys.all, 'history', id] as const,
+  /** Префикс всех историй задач — догон открытых карточек после реконнекта WS. */
+  historyAll: () => [...tasksKeys.all, 'history'] as const,
   /** Каталог типов задач (ступень 1 — один системный «Задача»). */
   /** Записи времени задачи (I14). */
   timeEntries: (id: string) => [...tasksKeys.all, 'time-entries', id] as const,

@@ -6,7 +6,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
-import { withSavepoint } from '../../../core/database/savepoint.js';
+import { isTransientPgError, withSavepoint } from '../../../core/database/savepoint.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -45,7 +45,10 @@ export class LetterAssignmentMembersRunner {
     const parsed = taskEventBaseSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const { taskId } = parsed.data;
-    await this.txRunner.run(async (tx) => this.rebuild(tx, event, taskId));
+    const runTx = this.txRunner.runRetryable
+      ? this.txRunner.runRetryable.bind(this.txRunner)
+      : this.txRunner.run.bind(this.txRunner);
+    await runTx(async (tx) => this.rebuild(tx, event, taskId));
   }
 
   /** Источник задачи — письмо: пересобрать роль `task` его кругом поручений. */
@@ -59,6 +62,13 @@ export class LetterAssignmentMembersRunner {
     // Блокируем строку письма на время пересборки участников (DATA-08):
     // параллельные события создания/передачи поручений не ломают набор `task`.
     await this.letters.lock(tx, origin.id);
+    // Проверяем существование и отсутствие мягкого удаления под FOR UPDATE,
+    // чтобы не падать с FK-ошибкой P2003 на удалённом письме.
+    const letter =
+      typeof this.letters.findDetailById === 'function'
+        ? await this.letters.findDetailById(origin.id, tx)
+        : undefined;
+    if (letter === null || (letter !== undefined && letter.deletedAt !== null)) return;
     const people = await this.origins.participantsOfCreated({ kind: 'letter', id: origin.id }, tx);
     const { added, removed } = await this.letters.replaceParticipants(
       tx,
@@ -69,25 +79,27 @@ export class LetterAssignmentMembersRunner {
     if (added.length === 0 && removed.length === 0) return;
     // Открытый раунд сбора (#434, #463, BIZ-05): сначала добавляем новых людей круга,
     // затем снимаем вышедших через `syncRemoved` (в SAVEPOINT, чтобы бизнес-отказ сбора
-    // не блокировал обновление состава письма).
+    // не блокировал обновление состава письма). Транзиентные PG-ошибки пробрасываются.
     for (const userId of added) {
       await this.press.syncAdded(tx, 'letter', origin.id, userId);
     }
     if (removed.length > 0 && typeof this.press.syncRemoved === 'function') {
-      await withSavepoint(tx, `lpr_${origin.id.slice(0, 8)}`, () =>
-        this.press.syncRemoved(tx, 'letter', origin.id, removed, {
-          id: event.actorId ?? origin.id,
-          permissions: [],
-        }),
-      ).catch(() => undefined);
+      const syncActorId = event.actorId ?? letter?.createdBy ?? null;
+      if (syncActorId) {
+        await withSavepoint(tx, `lpr_${origin.id.slice(0, 8)}`, () =>
+          this.press.syncRemoved(tx, 'letter', origin.id, removed, {
+            id: syncActorId,
+            permissions: [],
+          }),
+        ).catch((error: unknown) => {
+          if (isTransientPgError(error)) throw error;
+          return undefined;
+        });
+      }
     }
-    const freshLetter =
-      this.audience && typeof this.letters.findDetailById === 'function'
-        ? await this.letters.findDetailById(origin.id, tx)
-        : null;
     const routing =
-      this.audience && freshLetter
-        ? await this.audience.routingFor(freshLetter, tx, [...added, ...removed])
+      this.audience && letter
+        ? await this.audience.routingFor(letter, tx, [...added, ...removed])
         : {};
     await this.events.emit(
       tx,

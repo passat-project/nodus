@@ -68,10 +68,11 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
         ACTOR,
         readerNoPortfolio,
       ),
-    ).toBeNull();
-    expect(
-      await resolveScopeProjectIds({ kind: 'portfolio' }, ACTOR, readerNoPortfolio),
-    ).toBeNull();
+    ).toEqual([]);
+    expect(await resolveScopeProjectIds({ kind: 'portfolio' }, ACTOR, readerNoPortfolio)).toEqual(
+      [],
+    );
+    expect(await resolveScopeProjectIds({ kind: 'portfolio' }, ACTOR, reader)).toEqual([]);
   });
 
   it('computeLaborHoursKpi считает часы, дельту, фильтр userId/deptUserIds и all-период', async () => {
@@ -183,8 +184,12 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
   });
 
   it('executeTasksExtendedMetric: labor_plan_vs_fact (empty, суммирование, топ-8, фолбэк имени)', async () => {
-    const groupBy = vi.fn().mockResolvedValueOnce([]);
-    const prisma = { task: { groupBy } } as unknown as PrismaService;
+    const taskGroupBy = vi.fn().mockResolvedValueOnce([]);
+    const timeGroupBy = vi.fn().mockResolvedValueOnce([]);
+    const prisma = {
+      task: { groupBy: taskGroupBy },
+      timeEntry: { groupBy: timeGroupBy },
+    } as unknown as PrismaService;
     const profiles = {
       findRefs: vi.fn().mockResolvedValue([{ id: 'u-9', displayName: 'Лидер' }]),
     } as unknown as UserProfileReader;
@@ -204,14 +209,16 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
       data: null,
     });
 
-    const rows = Array.from({ length: 10 }, (_, idx) => ({
+    const planRows = Array.from({ length: 10 }, (_, idx) => ({
       assigneeId: `u-${idx}`,
-      _sum: {
-        plannedMinutes: idx === 9 ? 660 : (idx + 1) * 60,
-        spentMinutes: idx === 9 ? 360 : (idx + 1) * 30,
-      },
+      _sum: { plannedMinutes: idx === 9 ? 660 : (idx + 1) * 60 },
     }));
-    groupBy.mockResolvedValueOnce(rows);
+    const factRows = Array.from({ length: 10 }, (_, idx) => ({
+      userId: `u-${idx}`,
+      _sum: { minutes: idx === 9 ? 360 : (idx + 1) * 30 },
+    }));
+    taskGroupBy.mockResolvedValueOnce(planRows);
+    timeGroupBy.mockResolvedValueOnce(factRows);
 
     const chartRes = await executeTasksExtendedMetric(base);
     expect(chartRes?.status).toBe('ok');

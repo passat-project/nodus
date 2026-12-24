@@ -43,19 +43,21 @@ export const DEMO_REPORT_IDS = {
   sharedWithMe: '00000000-0000-4000-8000-00000000a005',
   tplContract: '00000000-0000-4000-8000-00000000b001',
   tplPortfolio: '00000000-0000-4000-8000-00000000b002',
+  tplPersonalLabor: '00000000-0000-4000-8000-00000000b003',
 };
 
-/** Создаёт начальное состояние демо-папок, 4 системных шаблонов и отчётов для MSW (#1466). */
+/** Создаёт начальное состояние демо-папок, 5 системных шаблонов и отчётов для MSW (#1466, #1843). */
 export function buildInitialMockReportsState(): {
   folders: MockFolderRecord[];
   reports: MockReportRecord[];
   favorites: Set<string>;
 } {
   const now = new Date().toISOString();
-  const tplContract = SYSTEM_REPORT_TEMPLATES[0]!;
-  const tplPortfolio = SYSTEM_REPORT_TEMPLATES[1]!;
-  const tplLabor = SYSTEM_REPORT_TEMPLATES[2]!;
-  const tplCorr = SYSTEM_REPORT_TEMPLATES[3]!;
+  const tplPersonalLabor = SYSTEM_REPORT_TEMPLATES[0]!;
+  const tplContract = SYSTEM_REPORT_TEMPLATES[1]!;
+  const tplPortfolio = SYSTEM_REPORT_TEMPLATES[2]!;
+  const tplLabor = SYSTEM_REPORT_TEMPLATES[3]!;
+  const tplCorr = SYSTEM_REPORT_TEMPLATES[4]!;
 
   const folders: MockFolderRecord[] = [
     {
@@ -164,19 +166,19 @@ export function buildInitialMockReportsState(): {
       base: {
         id: DEMO_REPORT_IDS.myFocus,
         section: 'personal',
-        scopeKind: 'company',
+        scopeKind: 'personal',
         projectId: null,
         portfolioId: null,
-        folderId: FOLDER_IDS.myDrafts,
+        folderId: null,
         ownerId: userIds.klimovich,
-        title: 'Мой контроль сроков и нагрузки',
-        description: 'Личная сводка по задачам и трудозатратам',
-        icon: 'chart',
+        title: tplPersonalLabor.title,
+        description: tplPersonalLabor.description,
+        icon: tplPersonalLabor.icon,
         isSystem: false,
         updatedAt: now,
       },
       revision: 1,
-      document: tplPortfolio.document(),
+      document: tplPersonalLabor.document(),
       shares: [],
     },
     {
@@ -204,6 +206,25 @@ export function buildInitialMockReportsState(): {
           level: 'view',
         },
       ],
+    },
+    {
+      base: {
+        id: DEMO_REPORT_IDS.tplPersonalLabor,
+        section: 'templates',
+        scopeKind: 'personal',
+        projectId: null,
+        portfolioId: null,
+        folderId: null,
+        ownerId: null,
+        title: tplPersonalLabor.title,
+        description: tplPersonalLabor.description,
+        icon: tplPersonalLabor.icon,
+        isSystem: true,
+        updatedAt: now,
+      },
+      revision: 1,
+      document: tplPersonalLabor.document(),
+      shares: [],
     },
     {
       base: {

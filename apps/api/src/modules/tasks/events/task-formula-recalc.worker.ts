@@ -1,13 +1,31 @@
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { CUSTOM_FIELD_EVENTS } from '@nodus/contracts';
+import {
+  CUSTOM_FIELD_EVENTS,
+  PROJECT_EVENTS,
+  TASK_EVENTS,
+  type DomainEvent,
+} from '@nodus/contracts';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
+import {
+  TaskCreatedFormulaSourceHandler,
+  TaskDeletedFormulaSourceHandler,
+  TaskRelationFormulaHandler,
+  TaskSystemFieldRunner,
+  TaskTypeFormulaHandler,
+} from './formula-lifecycle.handler.js';
 import { TaskFormulaDefinitionHandler } from './formula-recalc.handler.js';
 import { TaskFormulaRegistryRunner } from './formula-registry-source.handler.js';
+import {
+  TaskFormulaNodeDeletedSourceHandler,
+  TaskFormulaNodeSourceHandler,
+  TaskFormulaProjectSourceHandler,
+  TaskFormulaTreeRunner,
+} from './formula-source-recalc.handler.js';
 import {
   TASK_FORMULA_RECALC_PREFIX,
   TASK_FORMULA_RECALC_QUEUE,
@@ -15,7 +33,7 @@ import {
 } from './task-formula-recalc.queue.js';
 
 /**
- * Фоновый воркер массового пересчёта формул задач (#1431):
+ * Фоновый воркер массового пересчёта формул задач (#1431, W3-27):
  * вынесен в отдельный файл от `TaskFormulaRecalcQueue`, чтобы граф ESM-импортов
  * оставался ацикличным (`worker → handler → queue`).
  * `concurrency: 1` защищает пул БД от параллельных тяжёлых волн пересчёта.
@@ -29,6 +47,15 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
     private readonly handler: TaskFormulaDefinitionHandler,
     private readonly logger: PinoLogger,
     @Optional() private readonly registryRunner?: TaskFormulaRegistryRunner,
+    @Optional() private readonly projectSource?: TaskFormulaProjectSourceHandler,
+    @Optional() private readonly nodeSource?: TaskFormulaNodeSourceHandler,
+    @Optional() private readonly treeRunner?: TaskFormulaTreeRunner,
+    @Optional() private readonly nodeDeletedSource?: TaskFormulaNodeDeletedSourceHandler,
+    @Optional() private readonly relationHandler?: TaskRelationFormulaHandler,
+    @Optional() private readonly createdSource?: TaskCreatedFormulaSourceHandler,
+    @Optional() private readonly deletedSource?: TaskDeletedFormulaSourceHandler,
+    @Optional() private readonly systemFieldRunner?: TaskSystemFieldRunner,
+    @Optional() private readonly typeHandler?: TaskTypeFormulaHandler,
   ) {
     this.logger.setContext(TaskFormulaRecalcWorker.name);
   }
@@ -46,11 +73,7 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
     this.worker = new Worker<TaskFormulaRecalcJobData>(
       TASK_FORMULA_RECALC_QUEUE,
       async (job) => {
-        if (job.data.event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
-          await this.handler.processEvent(job.data.event);
-          return;
-        }
-        await this.registryRunner?.processQueuedEvent(job.data.event);
+        await this.dispatchJob(job.data.event);
       },
       { connection: this.connection, prefix: TASK_FORMULA_RECALC_PREFIX, concurrency: 1 },
     );
@@ -63,6 +86,56 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
     this.worker.on('error', (error) => {
       this.logger.warn({ err: error }, 'Ошибка воркера массового пересчёта формул задач');
     });
+  }
+
+  /** Маршрутизирует событие очереди в профильный обработчик пересчёта формул задач. */
+  async dispatchJob(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    switch (event.type) {
+      case CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED:
+        await this.handler.processEvent(event);
+        return;
+      case PROJECT_EVENTS.UPDATED:
+        if (this.projectSource) {
+          await this.projectSource.processEvent(event);
+        } else {
+          await this.registryRunner?.processQueuedEvent(event);
+        }
+        return;
+      case PROJECT_EVENTS.NODE_UPDATED:
+        await this.nodeSource?.processEvent(event);
+        return;
+      case PROJECT_EVENTS.NODE_CREATED:
+      case PROJECT_EVENTS.NODE_MOVED:
+        await this.treeRunner?.processEvent(event);
+        return;
+      case PROJECT_EVENTS.NODE_DELETED:
+        // Одно событие `project.node_deleted` обслуживает и дерево проекта, и ссылки на папку.
+        await this.treeRunner?.processEvent(event);
+        await this.nodeDeletedSource?.processEvent(event);
+        return;
+      case TASK_EVENTS.RELATION_CHANGED:
+        await this.relationHandler?.processEvent(event);
+        return;
+      case TASK_EVENTS.CREATED:
+        await this.createdSource?.processEvent(event);
+        return;
+      case TASK_EVENTS.DELETED:
+        await this.deletedSource?.processEvent(event);
+        return;
+      case TASK_EVENTS.STAGE_CHANGED:
+      case TASK_EVENTS.ASSIGNED:
+        await this.systemFieldRunner?.processEvent(event);
+        return;
+      case TASK_EVENTS.TYPE_CHANGED:
+        if (this.typeHandler) {
+          await this.typeHandler.processEvent(event);
+        } else {
+          await this.registryRunner?.processQueuedEvent(event);
+        }
+        return;
+      default:
+        await this.registryRunner?.processQueuedEvent(event);
+    }
   }
 
   async onModuleDestroy(): Promise<void> {

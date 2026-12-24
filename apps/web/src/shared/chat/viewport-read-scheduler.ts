@@ -6,9 +6,9 @@
  * ПОДТВЕРЖДЁННОГО сервером.
  *
  * Право запоминать даёт `canRead()` (окно на виду + не «Отошёл» + осмысленный
- * ввод за 30 с + видимая поверхность + нет модального слоя): `observe()` в фоне
+ * ввод за 60 с + видимая поверхность + нет модального слоя): `observe()` в фоне
  * НЕ копит. При потере внимания (`blur`, сворачивание, крестик в трей, `Alt+Tab`,
- * `Win+L`, простой 30 с, модалка) вызывается `cancelPending()` — невыдержанный
+ * `Win+L`, простой 60 с, модалка) вызывается `cancelPending()` — невыдержанный
  * `pending` сбрасывается БЕЗ отправки (то, на что человек реально смотрел
  * ≥ 500 мс, уже ушло по таймеру). При штатной смене беседы (`flush`) квитанция
  * уходит только если внимание ещё активно и сообщение пробыло в вьюпорте не
@@ -38,9 +38,9 @@ export interface ReadReceiptScheduler {
   observe(maxVisibleSeq: number | null, options?: { immediate?: boolean }): void;
   /** Сбросить невыдержанное накопление без отправки (потеря внимания/фокуса/поверхности). */
   cancelPending(): void;
-  /** Отправить накопленное при штатной смене беседы, только если внимание активно
-   *  и сообщение пробыло в вьюпорте не меньше `minFlushDwellMs`. */
-  flush(): void;
+  /** Отправить накопленное при штатной смене беседы (`forceDwell: true` — при закрытии
+   *  сразу после осознанного перехода по пуш-уведомлению, #1844). */
+  flush(options?: { forceDwell?: boolean }): void;
   /** Сбросить без отправки и завершить работу. */
   dispose(): void;
 }
@@ -254,7 +254,7 @@ export function createReadReceiptScheduler(options: {
       // Повтор уже ушедшей квитанции (`retryPending`/`retryTimer`) не трогаем — её человек видел.
       clearPending();
     },
-    flush() {
+    flush(flushOptions) {
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
@@ -263,12 +263,12 @@ export function createReadReceiptScheduler(options: {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      const forceDwell = flushOptions?.forceDwell === true;
       const dwelled =
         pending !== null &&
-        pendingSince !== null &&
-        canRead() &&
-        Date.now() - pendingSince >= minFlushDwellMs &&
-        worthSending(pending);
+        worthSending(pending) &&
+        (forceDwell ||
+          (pendingSince !== null && canRead() && Date.now() - pendingSince >= minFlushDwellMs));
       const retryCandidate =
         retryPending !== null && worthSending(retryPending) ? retryPending : null;
       const seq =

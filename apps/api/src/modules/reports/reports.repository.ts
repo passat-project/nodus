@@ -8,6 +8,9 @@ export type ReportRecord = Prisma.ReportGetPayload<{ include: { shares: true } }
 export type ReportFolderRecord = Prisma.ReportFolderGetPayload<object>;
 export type ReportShareRecord = Prisma.ReportShareGetPayload<object>;
 
+/** Максимум личных отчётов на одного сотрудника (общий лимит создания и автопосева, #1466, #1843). */
+export const MAX_PERSONAL_REPORTS_PER_USER = 200;
+
 /**
  * Единственная точка доступа к таблицам модуля «Отчёты» (`report_folders`, `reports`,
  * `report_shares`, `report_favorites`, `report_files` и `dashboards` со `scope = 'report'`, #1466).
@@ -259,5 +262,29 @@ export class ReportsRepository {
       where: { ownerScope: 'report', fileId },
       select: { ownerId: true },
     });
+  }
+
+  /** Быстрая проверка наличия метки автопосева личного отчёта на сотрудника («засев один раз», #1843). */
+  async hasPersonalSeed(userId: string, templateCode: string): Promise<boolean> {
+    const row = await this.prisma.reportPersonalSeed.findUnique({
+      where: { userId_templateCode: { userId, templateCode } },
+      select: { userId: true },
+    });
+    return row !== null;
+  }
+
+  /** Атомарно резервирует право первичного автопосева в транзакции (`ON CONFLICT DO NOTHING`, #1843). */
+  async claimPersonalSeed(
+    tx: TransactionClient,
+    userId: string,
+    templateCode: string,
+  ): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ user_id: string }[]>`
+      INSERT INTO "report_personal_seeds" ("user_id", "template_code")
+      VALUES (${userId}::uuid, ${templateCode})
+      ON CONFLICT ("user_id", "template_code") DO NOTHING
+      RETURNING "user_id"
+    `;
+    return rows.length > 0;
   }
 }

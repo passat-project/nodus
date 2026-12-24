@@ -72,28 +72,35 @@ export const ALL_PROJECT_ROLES = ['manager', 'assistant', 'participant', 'observ
  * уже проверен на доступ к секретному проекту и сохраняется в аудитории.
  */
 export async function filterSecretProjectAudience(
-  projects: ProjectReader,
+  projects: ProjectReader | undefined,
   projectId: string | null | undefined,
   audience: readonly string[],
   tx?: TransactionClient,
   extraAllowedIds: readonly string[] = [],
 ): Promise<string[]> {
   if (!projectId || audience.length === 0) return [...audience];
+  const extraAllowed = new Set(extraAllowedIds);
+  // Fail-closed (W3-04): при отсутствии порта проектов или недоступной видимости
+  // не пропускаем посторонних в события задачи с привязкой к проекту.
   if (
+    !projects ||
     typeof projects.visibilityOf !== 'function' ||
     typeof projects.usersWithRoles !== 'function'
   ) {
-    return [...audience];
+    return audience.filter((id) => extraAllowed.has(id));
   }
   const visibility = await projects.visibilityOf(projectId, tx);
-  if (visibility !== 'secret') return [...audience];
+  if (visibility === 'open') return [...audience];
+  if (visibility !== 'secret') {
+    return audience.filter((id) => extraAllowed.has(id));
+  }
   const members = await projects.usersWithRoles(projectId, ALL_PROJECT_ROLES, tx);
   const allowed = new Set([...members, ...extraAllowedIds]);
   return audience.filter((id) => allowed.has(id));
 }
 
 /** Фильтрует аудиторию задачи закрытого проекта с сохранением прямых участников,
- *  пока задача активна (`systemState !== 'closed'`, #1794). */
+ *  пока задача активна (`systemState !== 'closed'`, #1794; fail-closed W3-04). */
 export function filterActiveTaskAudience(
   projects: ProjectReader | undefined,
   task: {
@@ -107,7 +114,7 @@ export function filterActiveTaskAudience(
   tx?: TransactionClient,
   extraAllowedIds: readonly string[] = [],
 ): Promise<string[]> {
-  if (!projects) return Promise.resolve([...audience]);
+  if (!task.projectId || audience.length === 0) return Promise.resolve([...audience]);
   const direct =
     Boolean(task.systemState) && task.systemState !== 'closed'
       ? [task.creatorId, task.assigneeId, ...task.participants.map((p) => p.userId)]

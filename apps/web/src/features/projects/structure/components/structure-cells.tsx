@@ -21,6 +21,7 @@ import {
   isAttributeFieldId,
 } from '../../../../shared/views/attribute-fields.js';
 import { RowMenu, type RowMenuItem } from '../../../../shared/views/row-menu.js';
+import { STICKY_LEADING_STYLE, stickyLeadingClass } from '../../../../shared/views/table-sticky.js';
 import type { FieldDef, ViewField } from '../../../../shared/views/use-view-fields.js';
 import { ProcessTypeGlyph } from '../../../../shared/workflow/process-type-icon.js';
 import { NodeKindGlyph } from '../../../../shared/ui/node-kind-icon.js';
@@ -41,7 +42,11 @@ export type StructureField = ViewField<FieldDef>;
 export type StructureAttributeDefs = ReadonlyMap<string, CustomFieldDefinition>;
 
 export const rowBase =
-  'group/row relative grid h-12 w-max min-w-full items-stretch gap-3 border-b border-border/60 px-4 select-none transition-colors [contain-intrinsic-size:auto_3rem] [content-visibility:auto] focus-visible:outline-2 focus-visible:outline-ring';
+  'group/row relative grid w-full items-stretch gap-3 border-b border-border/60 px-4 select-none transition-colors focus-visible:outline-2 focus-visible:outline-ring';
+
+/** Классы высоты строки структуры: фиксированные при однострочном режиме, растяжимые при переносе текста (#1836). */
+export const structureRowHeightClass = (wrapText: boolean): string =>
+  wrapText ? 'min-h-12' : 'h-12 [contain-intrinsic-size:auto_3rem] [content-visibility:auto]';
 
 export function InsertLine({ zone }: { zone: 'before' | 'after' | null }) {
   if (!zone) return null;
@@ -213,16 +218,26 @@ export function LeadingCell({
   onToggleSelected,
   items,
   showSelection,
+  sticky = false,
+  surface = 'row',
 }: {
   selected: boolean;
   onToggleSelected: () => void;
   items: RowMenuItem[];
   showSelection: boolean;
+  /** Закрепление ведущей ячейки слева при горизонтальной прокрутке (#1836). */
+  sticky?: boolean;
+  surface?: 'row' | 'muted-row';
 }) {
   return (
     <span
       role="cell"
-      className="flex items-center gap-1"
+      data-sticky-cell={sticky ? '' : undefined}
+      style={sticky ? STICKY_LEADING_STYLE : undefined}
+      className={cn(
+        'flex items-center gap-1',
+        sticky && stickyLeadingClass({ surface, isSelected: selected }),
+      )}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}

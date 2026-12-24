@@ -84,6 +84,11 @@ export class LetterTransitionsService {
   ): Promise<ExecuteLetterTransitionResult> {
     const row = await this.query.visibleRow(user, letterId);
     await this.txRunner.runRetryable(async (tx) => {
+      // Перепроверяем видимость и отсутствие удаления под FOR UPDATE в той же транзакции.
+      const locked =
+        typeof this.query.lockVisibleRow === 'function'
+          ? await this.query.lockVisibleRow(tx, user, letterId)
+          : row;
       const pressed = await this.engine.pressAction(
         tx,
         letterId,
@@ -99,13 +104,19 @@ export class LetterTransitionsService {
             : {}),
         },
       );
-      const routing = this.audience ? await this.audience.routingFor(row, tx) : {};
+      // Читаем свежую строку после выполнения действия, чтобы маршрутизация
+      // и regNumber учитывали все изменения окна и шагов.
+      const fresh =
+        (typeof this.query.findDetailInTx === 'function'
+          ? await this.query.findDetailInTx(letterId, tx)
+          : null) ?? locked;
+      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_ACTION_PRESSED,
         {
           letterId,
-          regNumber: row.regNumber,
+          regNumber: fresh.regNumber,
           actionId,
           actionName: pressed.actionName,
           stageName: pressed.stageName,
@@ -133,6 +144,10 @@ export class LetterTransitionsService {
     let transitionRecordId: string | undefined;
     try {
       await this.txRunner.runRetryable(async (tx) => {
+        // Перепроверяем видимость и отсутствие мягкого удаления под FOR UPDATE.
+        if (typeof this.query.lockVisibleRow === 'function') {
+          await this.query.lockVisibleRow(tx, user, letterId);
+        }
         const execution = await this.engine.execute(
           tx,
           letterId,

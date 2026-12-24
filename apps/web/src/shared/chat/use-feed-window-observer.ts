@@ -1,8 +1,42 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type RefCallback,
+  type RefObject,
+} from 'react';
 
+import { subscribeFeedAppendEnd } from './feed-enter-motion.js';
 import type { BlockEls } from './feed-window-geometry.js';
-import type { FeedWindowRange } from './feed-window-core.js';
+import { pruneToKeys, type FeedWindowRange } from './feed-window-core.js';
 import { isScrollAnimating } from './scroll-owner.js';
+
+/** Стабильные ref-колбэки блоков окна с очисткой при сдвиге ключей. */
+export function useFeedBlockRefs(
+  blockEls: RefObject<Map<string, HTMLElement>>,
+  keyIndex: ReadonlyMap<string, number>,
+): (key: string) => RefCallback<HTMLDivElement> {
+  const refCallbacks = useRef(new Map<string, RefCallback<HTMLDivElement>>());
+  const blockRef = useCallback(
+    (key: string): RefCallback<HTMLDivElement> => {
+      let callback = refCallbacks.current.get(key);
+      if (!callback) {
+        callback = (element) => {
+          if (element) blockEls.current.set(key, element);
+          else blockEls.current.delete(key);
+        };
+        refCallbacks.current.set(key, callback);
+      }
+      return callback;
+    },
+    [blockEls],
+  );
+  useEffect(() => {
+    pruneToKeys(refCallbacks.current, keyIndex);
+  }, [keyIndex]);
+  return blockRef;
+}
 
 /**
  * Рост строк окна ленты (картинки, превью, шрифт, ширина колонки): блоки окна
@@ -101,4 +135,21 @@ export function useFeedScrollObserver({
       if (frame !== 0) cancelAnimationFrame(frame);
     };
   }, [afterScroll, settle, viewportRef]);
+}
+
+/**
+ * Дожимает прилипание к низу после штатного окончания анимации подъёма нового сообщения
+ * и уступает позицию при прерывании жестом читателя (`completed: false`, #1844).
+ */
+export function useFeedAppendEndObserver(
+  viewportRef: RefObject<HTMLElement | null>,
+  onAppendEnd: (completed: boolean) => void,
+): void {
+  const cbRef = useRef(onAppendEnd);
+  cbRef.current = onAppendEnd;
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    return subscribeFeedAppendEnd(viewport, (completed) => cbRef.current(completed));
+  }, [viewportRef]);
 }

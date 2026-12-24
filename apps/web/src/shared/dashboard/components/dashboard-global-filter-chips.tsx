@@ -85,7 +85,11 @@ export function GlobalFilterViewChips({
       globalFilters.filter(
         (gf) =>
           !(gf.dimension === 'portfolioId' && scopeContext?.kind === 'portfolio') &&
-          !(gf.dimension === 'projectId' && scopeContext?.kind === 'project'),
+          !(gf.dimension === 'projectId' && scopeContext?.kind === 'project') &&
+          !(
+            (gf.dimension === 'userId' || gf.dimension === 'departmentId') &&
+            scopeContext?.kind === 'personal'
+          ),
       ),
     [globalFilters, scopeContext?.kind],
   );

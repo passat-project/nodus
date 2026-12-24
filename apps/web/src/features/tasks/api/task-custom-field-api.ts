@@ -56,7 +56,7 @@ export function useUpdateTaskCustomField(taskId: string) {
       });
       // Доски — оверлеем (#1051): атрибут на карточке меняется в тот же кадр.
       // База патча — карточка детали (тот же состав атрибутов, что у строки).
-      const previousItem = previous
+      const overlayToken = previous
         ? publishTaskFace(taskId, {
             customFields: patchedValues(previous.customFields, vars.fieldId, vars.value),
             customFieldRefs: mergedRefs(previous.customFieldRefs, vars.refs),
@@ -77,15 +77,16 @@ export function useUpdateTaskCustomField(taskId: string) {
             customFields: patchedValues(row.customFields, vars.fieldId, vars.value),
           })),
       );
-      return { previous, previousPages, previousItem };
+      return { previous, previousPages, overlayToken };
     },
     onError: (error, _vars, context) => {
       if (context?.previous) queryClient.setQueryData(tasksKeys.detail(taskId), context.previous);
       for (const [key, data] of context?.previousPages ?? []) queryClient.setQueryData(key, data);
-      restoreTaskOverlay(context?.previousItem);
+      restoreTaskOverlay(context?.overlayToken);
       toast.error(fieldLockedText(error) ?? fieldErrorText(error));
     },
-    onSuccess: (server) => applyServerTask(queryClient, server),
+    onSuccess: (server, _vars, context) =>
+      applyServerTask(queryClient, server, context?.overlayToken),
     // Атрибуты кормят агрегаты узлов структуры; доски и журнал догоняет эхо (#1051).
     onSettled: () => invalidateAfterTaskMutation(queryClient, taskId, { structure: true }),
   });

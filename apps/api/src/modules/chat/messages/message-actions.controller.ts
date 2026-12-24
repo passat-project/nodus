@@ -85,7 +85,7 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 404)
   @ApiIdempotencyKey()
   read(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Body({
       schema: readConversationBodySchema,
@@ -93,7 +93,7 @@ export class MessageActionsController {
     })
     dto: ReadConversationBody,
   ): Promise<ReadConversationResult> {
-    return this.messages.readConversation(user.id, conversationId, dto.upToSeq, dto.threadRootId);
+    return this.messages.readConversation(user, conversationId, dto.upToSeq, dto.threadRootId);
   }
 
   // ===== Треды: наблюдение и состояния (раунд 3) =====
@@ -105,10 +105,10 @@ export class MessageActionsController {
   @ApiOkResponse({ standardSchema: threadStateListSchema })
   @ApiErrors(400, 401, 404)
   threadStates(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
   ): Promise<ThreadStateList> {
-    return this.threads.threadStates(user.id, conversationId).then((items) => ({ items }));
+    return this.threads.threadStates(user, conversationId).then((items) => ({ items }));
   }
 
   @Post('threads/:rootId/watch')
@@ -119,11 +119,11 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 404)
   @ApiIdempotencyKey()
   watchThread(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('rootId', new ZodValidationPipe(uuidSchema)) rootId: string,
   ): Promise<ThreadWatchResult> {
-    return this.threads.watchThread(user.id, conversationId, rootId);
+    return this.threads.watchThread(user, conversationId, rootId);
   }
 
   // ===== Закрепы =====
@@ -133,10 +133,10 @@ export class MessageActionsController {
   @ApiOkResponse({ standardSchema: paginatedSchema(messagePinSchema) })
   @ApiErrors(400, 401, 404)
   async pins(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
   ): Promise<{ items: MessagePin[]; nextCursor: null }> {
-    return { items: await this.pinning.listPins(user.id, conversationId), nextCursor: null };
+    return { items: await this.pinning.listPins(user, conversationId), nextCursor: null };
   }
 
   @Post('messages/:messageId/pin')
@@ -188,7 +188,7 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
   async toggleReaction(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Body({
@@ -197,7 +197,7 @@ export class MessageActionsController {
     })
     dto: MessageReactionToggleBody,
   ): Promise<ChatMessage> {
-    const result = await this.reactions.toggleReaction(user.id, conversationId, messageId, dto);
+    const result = await this.reactions.toggleReaction(user, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 
@@ -213,11 +213,11 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 404)
   @ApiIdempotencyKey()
   markVoiceListened(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
   ): Promise<VoiceListenedResult> {
-    return this.voiceListens.markListened(user.id, conversationId, messageId);
+    return this.voiceListens.markListened(user, conversationId, messageId);
   }
 
   @Post('messages/:messageId/attachments/:attachmentId/transcribe')
@@ -230,12 +230,12 @@ export class MessageActionsController {
   @ApiErrors(400, 401, 404, 409, 429)
   @ApiIdempotencyKey()
   retryVoiceTranscribe(
-    @GetUser() user: { id: string },
+    @GetUser() user: { id: string; permissions: readonly string[] },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
     @Param('attachmentId', new ZodValidationPipe(uuidSchema)) attachmentId: string,
   ): Promise<VoiceTranscribeRetryResult> {
-    return this.voiceTranscribe.retry(user.id, conversationId, messageId, attachmentId);
+    return this.voiceTranscribe.retry(user, conversationId, messageId, attachmentId);
   }
 
   // ===== Пересылка =====

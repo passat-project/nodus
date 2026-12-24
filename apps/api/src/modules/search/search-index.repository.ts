@@ -5,6 +5,18 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { buildDeleteByConversationDirectSql } from './chunks/search-chunks-chat.sql.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
+import {
+  cleanupDocumentFilesOnRemoveTx,
+  cleanupDocumentFilesOnSweep,
+  deleteDocumentFilesByFileIdsSql,
+  findLinkedFileIdsByConversationSql,
+  findLinkedFileIdsByProjectSql,
+  findLinkedFileIdsBySourceSql,
+  findLinkedFileIdsBySourcesSql,
+  findLinkedFileIdsBySpaceSql,
+  syncSearchDocumentFilesTx,
+  upsertSearchDocumentsBatchTx,
+} from './search-index-files.sql.js';
 
 /**
  * Запись/удаление строк проекции (#952, Р6). Prisma — только здесь
@@ -66,61 +78,8 @@ export class SearchIndexRepository {
             WHERE t.source_type = v.source_type AND t.source_id = v.source_id
           `);
         }
-        // Единый многострочный INSERT с сохранением детерминированного порядка (type ASC, id ASC) (#1431)
-        // и проверкой `search_tombstones` (#1709): устаревший снимок reindex не воскрешает удалённую строку.
-        const values = sorted.map(
-          (doc) => Prisma.sql`(
-            ${doc.type}::text, ${doc.id}::uuid, ${doc.title}::text, ${doc.body}::text, ${doc.keywords}::text,
-            ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
-            ${doc.counterpartyId}::uuid,
-            ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
-            ${this.uuidArray(doc.attachmentFileIds ?? [])},
-            ${doc.confidential}::boolean, ${Boolean(doc.aiExcluded || doc.confidential)}::boolean,
-            ${doc.registered}::boolean, ${doc.aclKind}::text,
-            ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}::timestamptz, ${doc.sourceUpdatedAt}::timestamptz
-          )`,
-        );
-        await tx.$executeRaw(Prisma.sql`
-          INSERT INTO search_documents (
-            source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
-            counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, ai_excluded, registered, acl_kind,
-            payload, source_created_at, source_updated_at, indexed_at
-          )
-          SELECT v.source_type, v.source_id, v.title, v.body, v.keywords, v.project_id, v.space_id, v.conversation_id,
-                 v.counterparty_id, v.author_id, v.participant_ids, v.attachment_file_ids, v.confidential, v.ai_excluded,
-                 v.registered, v.acl_kind, v.payload, v.source_created_at, v.source_updated_at, CURRENT_TIMESTAMP
-          FROM (VALUES ${Prisma.join(values, ', ')}) AS v (
-            source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
-            counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, ai_excluded, registered, acl_kind,
-            payload, source_created_at, source_updated_at
-          )
-          WHERE NOT EXISTS (
-            SELECT 1 FROM search_tombstones t
-            WHERE t.source_type = v.source_type
-              AND t.source_id = v.source_id
-              AND t.deleted_at >= v.source_updated_at
-          )
-          ON CONFLICT (source_type, source_id) DO UPDATE SET
-            title = EXCLUDED.title,
-            body = EXCLUDED.body,
-            keywords = EXCLUDED.keywords,
-            project_id = EXCLUDED.project_id,
-            space_id = EXCLUDED.space_id,
-            conversation_id = EXCLUDED.conversation_id,
-            counterparty_id = EXCLUDED.counterparty_id,
-            author_id = EXCLUDED.author_id,
-            participant_ids = EXCLUDED.participant_ids,
-            attachment_file_ids = EXCLUDED.attachment_file_ids,
-            confidential = EXCLUDED.confidential,
-            ai_excluded = EXCLUDED.ai_excluded,
-            registered = EXCLUDED.registered,
-            acl_kind = EXCLUDED.acl_kind,
-            payload = EXCLUDED.payload,
-            source_created_at = EXCLUDED.source_created_at,
-            source_updated_at = EXCLUDED.source_updated_at,
-            indexed_at = CURRENT_TIMESTAMP
-          WHERE EXCLUDED.source_updated_at >= search_documents.source_updated_at
-        `);
+        const appliedKeys = await upsertSearchDocumentsBatchTx(tx, sorted);
+        await syncSearchDocumentFilesTx(tx, sorted, appliedKeys);
       },
       // Таймаут согласован с `SYNC_TX_TIMEOUT_MS` (30 с) при ожидании снятия `FOR SHARE OF d` (#1269).
       { timeout: 30_000 },
@@ -143,6 +102,7 @@ export class SearchIndexRepository {
         WHERE source_type = ${type} AND source_id = ${id}::uuid
           AND source_updated_at <= ${sourceUpdatedAt}
       `);
+      await cleanupDocumentFilesOnRemoveTx(tx, type, id);
     });
     this.maybePruneExpiredTombstones();
   }
@@ -187,6 +147,10 @@ export class SearchIndexRepository {
             `);
             await tx.$executeRaw(Prisma.sql`
               DELETE FROM search_chunks
+              WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
+            `);
+            await tx.$executeRaw(Prisma.sql`
+              DELETE FROM search_document_files
               WHERE source_type = 'kb_page' AND source_id = ANY(${ids}::uuid[])
             `);
           }
@@ -252,6 +216,10 @@ export class SearchIndexRepository {
               DELETE FROM search_chunks
               WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
             `);
+            await tx.$executeRaw(Prisma.sql`
+              DELETE FROM search_document_files
+              WHERE source_type = 'message' AND source_id = ANY(${messageIds}::uuid[])
+            `);
           }
           return { previewCount: preview.length, count: rows.length };
         },
@@ -288,12 +256,27 @@ export class SearchIndexRepository {
 
   /** Mark-and-sweep очистка устаревших строк типа после полного скана (`--rebuild` без окна пустоты, #1709). */
   async sweepStaleBefore(type: SearchSourceType, startedAt: Date): Promise<number> {
-    return this.prisma.$executeRaw(Prisma.sql`
+    const removed = await this.prisma.$executeRaw(Prisma.sql`
       DELETE FROM search_documents
       WHERE source_type = ${type}
         AND indexed_at < ${startedAt}
     `);
+    await cleanupDocumentFilesOnSweep(this.prisma, type);
+    return removed;
   }
+
+  /** Возвращает уникальные `file_id`, связанные с проектом, документом, беседой или пространством БЗ (#1833). */
+  findLinkedFileIdsByProject = (projectId: string) =>
+    findLinkedFileIdsByProjectSql(this.prisma, projectId);
+  findLinkedFileIdsBySource = (sourceType: SearchSourceType, sourceId: string) =>
+    findLinkedFileIdsBySourceSql(this.prisma, sourceType, sourceId);
+  findLinkedFileIdsBySources = (sourceType: SearchSourceType, sourceIds: readonly string[]) =>
+    findLinkedFileIdsBySourcesSql(this.prisma, sourceType, sourceIds);
+  findLinkedFileIdsByConversation = (conversationId: string) =>
+    findLinkedFileIdsByConversationSql(this.prisma, conversationId);
+  findLinkedFileIdsBySpace = (spaceId: string) => findLinkedFileIdsBySpaceSql(this.prisma, spaceId);
+  deleteDocumentFilesByFileIds = (fileIds: readonly string[]) =>
+    deleteDocumentFilesByFileIdsSql(this.prisma, fileIds);
 
   /** Удаляет просроченные tombstones старше `ttlHours` часов (по умолчанию 24 ч, #1709). */
   async pruneExpiredTombstones(ttlHours = 24): Promise<number> {
@@ -320,11 +303,5 @@ export class SearchIndexRepository {
     if (now - this.lastTombstonePruneAt < TOMBSTONE_PRUNE_INTERVAL_MS) return;
     this.lastTombstonePruneAt = now;
     void this.pruneExpiredTombstones().catch(() => undefined);
-  }
-
-  /** Единый array-параметр `$1::uuid[]` (#1264). */
-  private uuidArray(ids: readonly string[]): Prisma.Sql {
-    if (ids.length === 0) return Prisma.sql`ARRAY[]::uuid[]`;
-    return Prisma.sql`${[...ids]}::uuid[]`;
   }
 }

@@ -17,23 +17,37 @@ import {
   type TaskSearchScope,
   type TaskViewerReader,
 } from '../tasks/ports/task-viewer.port.js';
+import {
+  buildFileVisibilityBranchSql,
+  filterFileParentTypes,
+} from './search-repository-queries.sql.js';
 
-/** Опции построения pre-filter видимости (сужение по типам `#1431`, БЗ `#1250` и беседе `#1264`). */
+/** Опции построения pre-filter видимости (сужение по типам `#1431`, БЗ `#1250`, беседе `#1264`, проекту для файлов `#1833`). */
 export interface SearchVisibilityOptions {
   /** Запрошенные типы поиска (#1431): считаем ACL только для реально нужных доменов. */
   types?: readonly SearchSourceType[];
   /** Фильтр по проекту/бусту требует `projectScope`, даже если ищутся только сообщения/письма. */
   needProjectScope?: boolean;
+  /** Фильтр по проекту для ветки `acl_kind = 'file'` (проверяется на родителе внутри EXISTS, #1833). */
+  projectId?: string;
+  /** Список секретных проектов для объединения проверки `excludeConfidential` в единый EXISTS файла (#1833). */
+  secretProjectIds?: readonly string[];
+  /** Построить также `nonConfidentialSql` (единый EXISTS для `mode=semantic` и ИИ без двойного прохода, #1833). */
+  includeNonConfidentialSql?: boolean;
   /** Запрошенные пользователем UUID баз знаний (пересекаются с доступными ДО SQL). */
   spaceIds?: readonly string[];
   /** Поиск внутри одной беседы: пересекается с `readableConversations` до 1 UUID (#1264). */
   conversationId?: string;
 }
 
-/** Контекст pre-filter: SQL по алиасу `doc` + включённые типы. */
+/** Контекст pre-filter: SQL по алиасу `doc` + SQL родителя для `file` + включённые типы. */
 export interface SearchVisibility {
   /** SQL-условие видимости строки проекции (алиас таблицы — `doc`). */
   sql: Prisma.Sql;
+  /** SQL-условие видимости с встроенным `excludeConfidential` в единый EXISTS ветки `file` (#1833). */
+  nonConfidentialSql?: Prisma.Sql;
+  /** SQL-условие видимости родительского документа для файлов (алиас таблицы — `parent`, #1833). */
+  parentSql: Prisma.Sql;
   enabledTypes: SearchSourceType[];
   /** Эффективные доступные базы знаний после пересечения с запрошенными `spaceIds`. */
   readableKbSpaces: string[];
@@ -82,15 +96,16 @@ export class SearchVisibilityService {
       options.types && options.types.length > 0
         ? options.types.filter((t) => enabled.includes(t))
         : enabled;
-    const needTasks = active.includes('task');
-    const needMessages = active.includes('message');
+    const needFiles = active.includes('file');
+    const needTasks = active.includes('task') || (needFiles && enabled.includes('task'));
+    const needMessages = active.includes('message') || (needFiles && enabled.includes('message'));
     const needProjects =
       options.needProjectScope === true ||
       needMessages ||
-      active.includes('task') ||
+      needTasks ||
       active.includes('project') ||
       active.includes('project_node');
-    const needKb = active.includes('kb_page');
+    const needKb = active.includes('kb_page') || (needFiles && enabled.includes('kb_page'));
     const [taskScope, projectScope, allReadableKbSpaces] = await Promise.all([
       needTasks ? this.tasks.resolve(actor) : Promise.resolve(null),
       needProjects ? this.projects.viewScopeFor(actor) : Promise.resolve(null),
@@ -119,18 +134,28 @@ export class SearchVisibilityService {
       : readableConversations;
     const visibleProjectIds = projectScope?.visibleProjectIds ?? [];
 
+    const ctx = {
+      enabled,
+      includeFileBranch: needFiles,
+      taskScope,
+      visibleProjectIds,
+      hiddenProjectIds,
+      readableConversations: scopedConversations,
+      readableKbSpaces,
+      projectId: options.projectId,
+      secretProjectIds: options.secretProjectIds,
+    };
+    const parentSql = this.buildEntityVisibilitySql('parent', actor, ctx);
+
     return {
       enabledTypes: enabled,
       readableKbSpaces,
       visibleProjectIds,
-      sql: this.buildSql(actor, {
-        enabled,
-        taskScope,
-        visibleProjectIds,
-        hiddenProjectIds,
-        readableConversations: scopedConversations,
-        readableKbSpaces,
-      }),
+      parentSql,
+      sql: this.buildSql(actor, ctx, parentSql, false),
+      ...(options.includeNonConfidentialSql
+        ? { nonConfidentialSql: this.buildSql(actor, ctx, parentSql, true) }
+        : {}),
     };
   }
 
@@ -148,10 +173,43 @@ export class SearchVisibilityService {
     if (chat) enabled.push('message');
     if (projects) enabled.push('project', 'project_node');
     if (kb) enabled.push('kb_page');
+    if (tasks || correspondence || chat || kb) enabled.push('file');
     return enabled;
   }
 
   private buildSql(
+    actor: AuthUser,
+    ctx: {
+      enabled: SearchSourceType[];
+      includeFileBranch: boolean;
+      taskScope: TaskSearchScope | null;
+      visibleProjectIds: readonly string[];
+      hiddenProjectIds: readonly string[];
+      readableConversations: readonly string[];
+      readableKbSpaces: readonly string[];
+      projectId?: string;
+      secretProjectIds?: readonly string[];
+    },
+    parentSql: Prisma.Sql,
+    excludeConfidential: boolean,
+  ): Prisma.Sql {
+    const docSql = this.buildEntityVisibilitySql('doc', actor, ctx);
+    if (!ctx.includeFileBranch) return docSql;
+    const parentTypes = filterFileParentTypes(ctx.enabled);
+    if (parentTypes.length === 0) return docSql;
+    const fileBranch = buildFileVisibilityBranchSql({
+      parentTypes,
+      parentSql,
+      projectId: ctx.projectId,
+      excludeConfidential,
+      secretProjectIds: ctx.secretProjectIds,
+    });
+    return Prisma.sql`(${docSql} OR ${fileBranch})`;
+  }
+
+  /** Строит SQL-формулу видимости не-файловых сущностей для указанного алиаса таблицы (`doc` | `parent`). */
+  private buildEntityVisibilitySql(
+    alias: 'doc' | 'parent',
     actor: AuthUser,
     ctx: {
       enabled: SearchSourceType[];
@@ -162,21 +220,22 @@ export class SearchVisibilityService {
       readableKbSpaces: readonly string[];
     },
   ): Prisma.Sql {
+    const a = Prisma.raw(alias);
     const hasDirectoryRead = actor.permissions.includes(Permission.DIRECTORY_READ);
     const canRegister = actor.permissions.includes(Permission.CORRESPONDENCE_REGISTER);
     const canViewConfidential = actor.permissions.includes(
       Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
     );
-    const projectVisible = this.uuidIn('doc.project_id', ctx.visibleProjectIds);
-    const conversationReadable = this.uuidIn('doc.conversation_id', ctx.readableConversations);
-    const kbSpaceReadable = this.uuidIn('doc.space_id', ctx.readableKbSpaces);
+    const projectVisible = this.uuidIn(`${alias}.project_id`, ctx.visibleProjectIds);
+    const conversationReadable = this.uuidIn(`${alias}.conversation_id`, ctx.readableConversations);
+    const kbSpaceReadable = this.uuidIn(`${alias}.space_id`, ctx.readableKbSpaces);
 
     // Скрытые секретные проекты гейтят ветви вне «моего участия» — буквально
     // как `notHiddenProjectIds` в visibleTasksWhere (NULL NOT IN — ловушка).
     const hiddenGate =
       ctx.hiddenProjectIds.length === 0
         ? Prisma.sql`TRUE`
-        : Prisma.sql`(doc.project_id IS NULL OR doc.project_id <> ALL(${[...ctx.hiddenProjectIds]}::uuid[]))`;
+        : Prisma.sql`(${a}.project_id IS NULL OR ${a}.project_id <> ALL(${[...ctx.hiddenProjectIds]}::uuid[]))`;
     const me = Prisma.sql`ARRAY[${actor.id}]::uuid[]`;
     const task = ctx.taskScope;
     const restrictedTypes = task?.restrictedTypeIds ?? [];
@@ -186,76 +245,76 @@ export class SearchVisibilityService {
     const taskTypeNotRestricted =
       restrictedTypes.length === 0
         ? Prisma.sql`TRUE`
-        : Prisma.sql`((doc.payload->>'typeId') IS NOT NULL AND (doc.payload->>'typeId') <> ALL(${[...restrictedTypes]}::text[]))`;
+        : Prisma.sql`((${a}.payload->>'typeId') IS NOT NULL AND (${a}.payload->>'typeId') <> ALL(${[...restrictedTypes]}::text[]))`;
     const taskTypeRoleAllowed =
       allowedRestrictedTypes.length === 0
         ? Prisma.sql`FALSE`
-        : Prisma.sql`((doc.payload->>'typeId') = ANY(${[...allowedRestrictedTypes]}::text[]))`;
+        : Prisma.sql`((${a}.payload->>'typeId') = ANY(${[...allowedRestrictedTypes]}::text[]))`;
     // Прямое участие в активной задаче закрытого проекта (#1794):
     // старые документы без `systemState` в payload не пропускаются (fail-closed).
     const directProjectGate =
       ctx.hiddenProjectIds.length === 0
         ? Prisma.sql`TRUE`
-        : Prisma.sql`(${hiddenGate} OR ((doc.payload->>'systemState') IS NOT NULL AND (doc.payload->>'systemState') <> 'closed'))`;
+        : Prisma.sql`(${hiddenGate} OR ((${a}.payload->>'systemState') IS NOT NULL AND (${a}.payload->>'systemState') <> 'closed'))`;
     const taskBranches = task
       ? Prisma.sql`(
-          (doc.participant_ids @> ${me} AND ${directProjectGate})
+          (${a}.participant_ids @> ${me} AND ${directProjectGate})
           OR (
-            doc.confidential = false
+            ${a}.confidential = false
             AND ${hiddenGate}
             AND (
-              ${this.uuidIn('doc.source_id', task.deciderTaskIds)}
-              OR ${this.uuidIn('doc.source_id', task.pressTaskIds)}
-              OR ${this.uuidIn('doc.participant_ids', task.subordinateIds, '&&')}
+              ${this.uuidIn(`${alias}.source_id`, task.deciderTaskIds)}
+              OR ${this.uuidIn(`${alias}.source_id`, task.pressTaskIds)}
+              OR ${this.uuidIn(`${alias}.participant_ids`, task.subordinateIds, '&&')}
               OR ${taskTypeRoleAllowed}
               ${task.viewAll ? Prisma.sql`OR ${taskTypeNotRestricted}` : Prisma.empty}
             )
           )
-          OR (doc.confidential = false AND ${projectVisible} AND ${taskTypeNotRestricted})
+          OR (${a}.confidential = false AND ${projectVisible} AND ${taskTypeNotRestricted})
         )`
       : Prisma.sql`FALSE`;
 
     return Prisma.sql`(
-      (doc.acl_kind = 'portal' AND ${hasDirectoryRead ? Prisma.sql`TRUE` : Prisma.sql`FALSE`})
-      OR (doc.acl_kind = 'project' AND ${projectVisible})
-      OR (doc.acl_kind = 'conversation' AND ${conversationReadable})
+      (${a}.acl_kind = 'portal' AND ${hasDirectoryRead ? Prisma.sql`TRUE` : Prisma.sql`FALSE`})
+      OR (${a}.acl_kind = 'project' AND ${projectVisible})
+      OR (${a}.acl_kind = 'conversation' AND ${conversationReadable})
       OR (
-        doc.acl_kind = 'letter'
+        ${a}.acl_kind = 'letter'
         AND (
           (
-            doc.registered
+            ${a}.registered
             AND (
-              doc.confidential = false
+              ${a}.confidential = false
               OR ${canViewConfidential ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
-              OR doc.author_id = ${actor.id}::uuid
-              OR doc.participant_ids @> ${me}
+              OR ${a}.author_id = ${actor.id}::uuid
+              OR ${a}.participant_ids @> ${me}
             )
           )
           OR (
-            NOT doc.registered
+            NOT ${a}.registered
             AND (
               (
-                (doc.payload->>'direction') IS DISTINCT FROM 'outgoing'
+                (${a}.payload->>'direction') IS DISTINCT FROM 'outgoing'
                 AND ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
               )
               OR (
-                (doc.payload->>'direction') = 'outgoing'
+                (${a}.payload->>'direction') = 'outgoing'
                 AND (
-                  doc.author_id = ${actor.id}::uuid
-                  OR doc.participant_ids @> ${me}
+                  ${a}.author_id = ${actor.id}::uuid
+                  OR ${a}.participant_ids @> ${me}
                   -- DATA-21: fail-closed проверка флага draft (записи без явного false считаются черновиками)
                   OR (
-                    (doc.payload->>'draft') = 'false'
+                    (${a}.payload->>'draft') = 'false'
                     AND (
                       (
                         ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
                         AND (
-                          doc.confidential = false
-                          OR (doc.payload->>'awaitingRegistration') = 'true'
+                          ${a}.confidential = false
+                          OR (${a}.payload->>'awaitingRegistration') = 'true'
                         )
                       )
                       OR (
-                        doc.confidential = true
+                        ${a}.confidential = true
                         AND ${canViewConfidential ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
                       )
                     )
@@ -266,8 +325,8 @@ export class SearchVisibilityService {
           )
         )
       )
-      OR (doc.acl_kind = 'task' AND ${taskBranches})
-      OR (doc.acl_kind = 'kb' AND ${kbSpaceReadable})
+      OR (${a}.acl_kind = 'task' AND ${taskBranches})
+      OR (${a}.acl_kind = 'kb' AND ${kbSpaceReadable})
     )`;
   }
 

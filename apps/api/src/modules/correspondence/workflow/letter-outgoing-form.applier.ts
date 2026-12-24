@@ -31,7 +31,10 @@ import {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
-import { roundParticipantIdsFromCustomFields } from '../letters/letters-outgoing.service.js';
+import {
+  assertProjectMembersMasked,
+  roundParticipantIdsFromCustomFields,
+} from '../letters/letter-outgoing.helpers.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
@@ -85,7 +88,7 @@ export class LetterOutgoingFormApplier {
       );
       // BIZ-06.1: новые согласующие/подписанты обязаны состоять в секретном проекте письма.
       if (fresh.projectId && nextRoundIds.length > 0) {
-        await this.projects?.assertMembersAllowed(fresh.projectId, nextRoundIds, tx);
+        await assertProjectMembersMasked(this.projects, fresh.projectId, nextRoundIds, tx, actor);
       }
       const diff = await this.letters.replaceParticipants(tx, letter.id, 'round', nextRoundIds);
       if (diff.added.length > 0 || diff.removed.length > 0) {
@@ -180,6 +183,16 @@ export class LetterOutgoingFormApplier {
       }
       signerUserId = confirm.actorUserId;
     }
+    // Проверяем членство подписанта в секретном проекте письма.
+    if (letter.projectId) {
+      await assertProjectMembersMasked(
+        this.projects,
+        letter.projectId,
+        [signerUserId],
+        tx,
+        effectiveActorId ? { id: effectiveActorId, permissions: [] } : undefined,
+      );
+    }
     const now = new Date();
     await this.letters.update(tx, letter.id, {
       signedById: signerUserId,
@@ -230,7 +243,7 @@ export class LetterOutgoingFormApplier {
       selectedFileIds.push(found.fileId);
     }
     if (selectedFileIds.length > 0) {
-      const refs = await this.files.refs(selectedFileIds);
+      const refs = await this.files.refs(selectedFileIds, tx);
       const totalBytes = refs.reduce((acc, file) => acc + file.size, 0);
       if (totalBytes > MAX_EMAIL_ATTACHMENTS_BYTES) {
         throw new DomainException(

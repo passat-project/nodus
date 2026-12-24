@@ -105,6 +105,17 @@ describe('TaskAttachmentsRepository (#495)', () => {
     ] as never);
     await expect(repo.findFileIdsByProject('p1')).resolves.toEqual(['f1']);
 
+    prisma.taskAttachment.findMany.mockResolvedValueOnce([
+      { fileId: 'f2' },
+      { fileId: 'f2' },
+      { fileId: 'f3' },
+    ] as never);
+    await expect(repo.findFileIdsByTaskType('type-1')).resolves.toEqual(['f2', 'f3']);
+    expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith({
+      where: { task: { typeId: 'type-1' } },
+      select: { fileId: true },
+    });
+
     await repo.findByFile('f1');
     expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({ where: { fileId: 'f1' } }),
@@ -143,12 +154,25 @@ describe('TaskAttachmentsRepository (#495)', () => {
 
     await repo.findAllByFileIdsForStorage(['f1']);
     expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { fileId: { in: ['f1'] } } }),
+      expect.objectContaining({
+        where: { fileId: { in: ['f1'] } },
+        select: expect.objectContaining({
+          task: {
+            select: expect.objectContaining({ typeId: true }),
+          },
+        }),
+      }),
     );
 
     await repo.collectAllForStorage();
     expect(prisma.taskAttachment.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ select: expect.any(Object) }),
+      expect.objectContaining({
+        select: expect.objectContaining({
+          task: {
+            select: expect.objectContaining({ typeId: true }),
+          },
+        }),
+      }),
     );
   });
 });

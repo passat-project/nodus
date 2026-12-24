@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
 import {
+  confirmTaskOverlay,
   publishTaskFace,
   restoreTaskOverlay,
   type OverlayToken,
@@ -34,23 +35,26 @@ function patchChecklist(
   return previous;
 }
 
+/** Вычисляет патч счётчиков чек-листа «n/m» из актуальной детали задачи. */
+function checklistCountsPatch(queryClient: QueryClient, taskId: string) {
+  const detail = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId));
+  if (!detail) return undefined;
+  return {
+    checklistTotal: detail.checklist.length,
+    checklistDone: detail.checklist.filter((i) => i.done).length,
+  };
+}
+
 /** Бейдж «n/m» на карточке доски — оверлеем (#1051): сервер отвечает пунктом,
- *  а не строкой задачи, поэтому после ответа публикуется итоговое значение. */
+ *  а не строкой задачи, поэтому после ответа слой переводится в подтверждённый. */
 function publishChecklistCounts(
   queryClient: QueryClient,
   taskId: string,
   optimistic: boolean,
 ): OverlayToken | undefined {
-  const detail = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId));
-  if (!detail) return undefined;
-  return publishTaskFace(
-    taskId,
-    {
-      checklistTotal: detail.checklist.length,
-      checklistDone: detail.checklist.filter((i) => i.done).length,
-    },
-    optimistic,
-  );
+  const patch = checklistCountsPatch(queryClient, taskId);
+  if (!patch) return undefined;
+  return publishTaskFace(taskId, patch, optimistic);
 }
 
 function useChecklistMutation<V>(
@@ -65,18 +69,22 @@ function useChecklistMutation<V>(
     onMutate: async (vars: V) => {
       await queryClient.cancelQueries({ queryKey: tasksKeys.detail(taskId) });
       const previous = patchChecklist(queryClient, taskId, (items) => optimistic(vars, items));
-      const previousItem = publishChecklistCounts(queryClient, taskId, true);
-      return { previous, previousItem };
+      const overlayToken = publishChecklistCounts(queryClient, taskId, true);
+      return { previous, overlayToken };
     },
     onError: (_error, _vars, context) => {
       if (context?.previous) queryClient.setQueryData(tasksKeys.detail(taskId), context.previous);
-      restoreTaskOverlay(context?.previousItem);
+      restoreTaskOverlay(context?.overlayToken);
       toast.error(ui.common.saveError);
     },
-    onSuccess: (server, vars) => {
+    onSuccess: (server, vars, context) => {
       if (server && reconcile)
         patchChecklist(queryClient, taskId, (items) => reconcile(vars, server, items));
-      publishChecklistCounts(queryClient, taskId, false);
+      if (context?.overlayToken) {
+        confirmTaskOverlay(context.overlayToken, checklistCountsPatch(queryClient, taskId));
+      } else {
+        publishChecklistCounts(queryClient, taskId, false);
+      }
     },
     // Гейт checklist_complete — в переходах; доски и журнал догоняет эхо (#1051):
     // прежде каждый клик по пункту инвалидировал десять ключей.

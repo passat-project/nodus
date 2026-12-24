@@ -140,6 +140,11 @@ describe('MessageReactions — карточка сотрудника из спи
       height: expect.any(Number),
     });
     expect(takeEmployeeCardTab(U1)).toBe('chat');
+    // Тултип закрывается сразу после выбора сотрудника и не висит поверх карточки (#1822).
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: `Иван Петров, ${ui.chat.openEmployeeCard}` }),
+    ).toBeNull();
     close();
   });
 

@@ -165,7 +165,8 @@ export function journalFiltersSql(
 ): Prisma.Sql[] {
   const and: Prisma.Sql[] = [];
   if (q.projectId) {
-    if (hiddenProjectIds?.includes(q.projectId)) {
+    const targetProject = q.projectId.toLowerCase();
+    if (hiddenProjectIds?.some((id) => id.toLowerCase() === targetProject)) {
       and.push(Prisma.sql`FALSE`);
     } else {
       and.push(Prisma.sql`l.project_id = ${q.projectId}::uuid`);

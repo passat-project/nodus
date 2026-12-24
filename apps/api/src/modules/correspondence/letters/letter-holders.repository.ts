@@ -78,10 +78,12 @@ export class LetterHoldersRepository {
     return new Set(rows.map((row) => row.letterId));
   }
 
-  /** Письма, где сотрудник сейчас числится держателем действия (#465: пересчёт при увольнении). */
+  /** Письма, где сотрудник сейчас числится держателем действия (#465: пересчёт при увольнении).
+   *  Сортировка по `letterId ASC` задаёт детерминированный порядок FOR UPDATE в пачках. */
   async letterIdsByUser(userId: string): Promise<string[]> {
     const rows = await this.prisma.letterActionHolder.findMany({
       where: { userId },
+      orderBy: { letterId: 'asc' },
       select: { letterId: true },
     });
     return rows.map((row) => row.letterId);

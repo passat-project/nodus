@@ -6,6 +6,7 @@ import type {
 } from '@nodus/contracts';
 
 import type { RowMenuItem } from '../../../../shared/views/row-menu.js';
+import type { StickyColumnsLayout } from '../../../../shared/views/table-sticky.js';
 import type { StructureNodeRow, StructureTaskRow } from '../lib/structure-tree.js';
 import type { DragPayload } from '../lib/use-structure-dnd.js';
 import type { StructureAttributeDefs, StructureField } from './structure-cells.js';
@@ -49,6 +50,8 @@ export interface StructureNodeRowProps {
   grid: { templateColumns: string };
   showSelection: boolean;
   readOnly: boolean;
+  wrapText?: boolean;
+  stickyLayout?: StickyColumnsLayout;
   projectId?: string;
   onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
 }
@@ -70,6 +73,8 @@ export interface StructureTaskRowProps {
   grid: { templateColumns: string };
   showSelection: boolean;
   readOnly: boolean;
+  wrapText?: boolean;
+  stickyLayout?: StickyColumnsLayout;
 }
 
 /** Подпись набора пунктов меню: id + текст (стрелки внутри не считаем). */
@@ -90,6 +95,11 @@ const sameDragData = (prev: DragPayload, next: DragPayload): boolean => {
   return prev.kind === 'node' && next.kind === 'node' && prev.nodeId === next.nodeId;
 };
 
+const sameSticky = (
+  prev: StickyColumnsLayout | undefined,
+  next: StickyColumnsLayout | undefined,
+): boolean => prev === next;
+
 /** Сравнение пропсов строки папки. */
 export const sameNodeRowProps = (
   prev: StructureNodeRowProps,
@@ -108,6 +118,8 @@ export const sameNodeRowProps = (
   prev.refs === next.refs &&
   prev.showSelection === next.showSelection &&
   prev.readOnly === next.readOnly &&
+  (prev.wrapText ?? false) === (next.wrapText ?? false) &&
+  sameSticky(prev.stickyLayout, next.stickyLayout) &&
   sameGrid(prev.grid, next.grid) &&
   menuSignature(prev.items) === menuSignature(next.items);
 
@@ -124,6 +136,8 @@ export const sameTaskRowProps = (
   prev.attributes === next.attributes &&
   prev.showSelection === next.showSelection &&
   prev.readOnly === next.readOnly &&
+  (prev.wrapText ?? false) === (next.wrapText ?? false) &&
+  sameSticky(prev.stickyLayout, next.stickyLayout) &&
   sameGrid(prev.grid, next.grid) &&
   sameDragData(prev.dragData, next.dragData) &&
   menuSignature(prev.items) === menuSignature(next.items);

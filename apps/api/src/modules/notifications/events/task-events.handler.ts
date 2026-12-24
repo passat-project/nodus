@@ -34,9 +34,8 @@ class TaskNotificationWriter {
     const taskId = event.payload.taskId;
     if (typeof taskId !== 'string') return;
     let notices = taskNotices(event.type, event.payload, event.actorId);
-    // При закрытии, удалении, правке, создании в закрытой стадии или сборе отметок
-    // отфильтрованная `payload.audience` не включает внешних участников закрытого
-    // проекта — не доставляем им уведомления в журнал и Web Push (#1794).
+    // Отфильтрованная `payload.audience` не включает выбывших участников закрытого
+    // проекта — пересекаем уведомления с `audience` для всех событий задач (W3-04).
     const filterByAudience =
       event.type === TASK_EVENTS.DELETED ||
       event.type === TASK_EVENTS.UPDATED ||
@@ -46,12 +45,12 @@ class TaskNotificationWriter {
       event.type === TASK_EVENTS.PRESS_REQUESTED ||
       event.type === TASK_EVENTS.PRESS_RETURNED ||
       event.type === TASK_EVENTS.PRESS_BLOCKED ||
-      (event.type === TASK_EVENTS.STAGE_CHANGED && event.payload.toState === 'closed');
+      event.type === TASK_EVENTS.STAGE_CHANGED;
     if (Array.isArray(event.payload.audience) && filterByAudience) {
       const toIds = (v: unknown): string[] =>
         Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : [];
       const extra =
-        event.type === TASK_EVENTS.CREATED
+        event.type === TASK_EVENTS.CREATED || event.type === TASK_EVENTS.STAGE_CHANGED
           ? [...toIds(event.payload.deciderIds), ...toIds(event.payload.roleActionUserIds)]
           : [];
       const allowed = new Set([...toIds(event.payload.audience), ...extra]);

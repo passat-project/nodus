@@ -88,6 +88,7 @@ export class LettersManualCreateService {
     if (!initial) throw new DomainException(ErrorCode.CONFLICT, 'Workflow has no initial stage');
 
     const saved: string[] = [];
+    const letterId = randomUUID();
     try {
       const attachments: { fileId: string; role: string; sortOrder: number }[] = [];
       for (const [index, part] of parts.entries()) {
@@ -102,7 +103,6 @@ export class LettersManualCreateService {
           sortOrder: index,
         });
       }
-      const letterId = randomUUID();
       await this.txRunner.run(async (tx) => {
         await this.repo.create(tx, {
           id: letterId,
@@ -132,11 +132,13 @@ export class LettersManualCreateService {
           { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
         );
       });
-      return await this.query.detail(user, letterId);
     } catch (error) {
       // Письмо не создалось — объекты хранилища не должны остаться сиротами.
       await this.storage.remove(saved).catch(() => undefined);
       throw error;
     }
+    // Чтение карточки вынесено за try/catch, чтобы сбой чтения после коммита
+    // не запускал компенсационное удаление уже сохранённых файлов письма.
+    return this.query.detail(user, letterId);
   }
 }

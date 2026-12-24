@@ -109,6 +109,23 @@ export class LetterFormApplier {
       // перекрывает, умолчания заполняют только пустое (#646).
       currentCustomFields,
     );
+    // При привязке письма к секретному проекту проверяем полный круг существующих участников и ролей.
+    if (values.projectId && this.validator.assertSecretProjectMembers) {
+      const existingParticipants = await this.letters.participants(letter.id, tx);
+      await this.validator.assertSecretProjectMembers(
+        values.projectId,
+        [
+          values.addresseeId,
+          letter.executorId,
+          letter.resolverId,
+          letter.signedById,
+          letter.direction === 'outgoing' ? letter.createdBy : null,
+          ...existingParticipants.map((participant) => participant.userId),
+        ],
+        tx,
+        actor,
+      );
+    }
     // Формульно-заблокированные атрибуты окно не пишет (решение владельца
     // по #660): значение в формульной ячейке даёт только формула — своя или
     // привязки места. Регистрация не блокируется, поле просто пропускается;
@@ -235,14 +252,15 @@ export class LetterFormApplier {
   private async visibleToActor(
     actor: { id: string; permissions: readonly string[] },
     letterId: string,
+    tx?: TransactionClient,
   ): Promise<boolean> {
-    const row = await this.letters.findDetailById(letterId);
+    const row = await this.letters.findDetailById(letterId, tx);
     if (!row || row.deletedAt !== null) return false;
     const needMembers =
       row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
     const members = needMembers
       ? new Set(
-          (await this.letters.participants(letterId)).map((participant) => participant.userId),
+          (await this.letters.participants(letterId, tx)).map((participant) => participant.userId),
         )
       : undefined;
     return canViewLetter(actor, row, members);
@@ -280,7 +298,7 @@ export class LetterFormApplier {
     // участия) считается ОТСУТСТВУЮЩЕЙ: ответы «подсказки нет» и «подсказка
     // невидима» обязаны совпадать — иначе 1-битный оракул существования
     // конфиденциального исходящего (#461, Р4).
-    const suggestion = raw && (await this.visibleToActor(actor, raw.id)) ? raw : null;
+    const suggestion = raw && (await this.visibleToActor(actor, raw.id, tx)) ? raw : null;
     if (existing || suggestion?.id !== replyToLetterId) {
       throw relationFail('suggestion_mismatch');
     }

@@ -127,10 +127,11 @@ export async function cascadeSubtasksNodeMove(
   ];
   const stages =
     ctx && stageIds.length > 0
-      ? new Map((await ctx.catalog.stagesByIds(stageIds)).map((s) => [s.id, s]))
+      ? new Map((await ctx.catalog.stagesByIds(stageIds, tx)).map((s) => [s.id, s]))
       : new Map<string, { readOnlyFields?: readonly string[] }>();
 
   const visibleSet = ctx?.visibleIds ? new Set(await ctx.visibleIds(ids)) : null;
+  const checkedScopes = new Set<string>();
 
   for (const child of descendants) {
     if (ctx) {
@@ -173,10 +174,15 @@ export async function cascadeSubtasksNodeMove(
         }
       }
     }
-    await scope.assertChange(
-      { typeId: child.typeId, projectId: child.projectId, nodeId: child.nodeId },
-      { nodeId: nextNodeId },
-    );
+    const scopeKey = `${child.typeId}:${child.projectId ?? ''}:${child.nodeId ?? ''}`;
+    if (!checkedScopes.has(scopeKey)) {
+      await scope.assertChange(
+        { typeId: child.typeId, projectId: child.projectId, nodeId: child.nodeId },
+        { nodeId: nextNodeId },
+        tx,
+      );
+      checkedScopes.add(scopeKey);
+    }
   }
   await repo.updateNodesBulk(tx, ids, nextNodeId);
   if (ctx?.emitMoved) {
@@ -203,10 +209,8 @@ export async function emitCascadeTaskNodeMove(
   const after = await repo.findWithParticipants(taskId, tx);
   const rawAudience = audienceIds(after, [after.assigneeId]);
   // Внешние участники задач закрытого проекта не видят структуру папок (`nodeId`)
-  // и не должны получать события переноса папок ни по активным, ни по закрытым подзадачам (#1794).
-  const audience = projects
-    ? await filterSecretProjectAudience(projects, after.projectId, rawAudience, tx)
-    : rawAudience;
+  // и не должны получать события переноса папок ни по активным, ни по закрытым подзадачам (#1794; fail-closed W3-04).
+  const audience = await filterSecretProjectAudience(projects, after.projectId, rawAudience, tx);
   await eventBus.emit(
     tx,
     TASK_EVENTS.UPDATED,

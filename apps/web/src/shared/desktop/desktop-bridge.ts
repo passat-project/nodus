@@ -27,6 +27,7 @@ import {
   type ShellUpdateState,
 } from '@nodus/contracts';
 import {
+  markPushOpenInteraction,
   markUserInteraction,
   setShellFocused,
   setShellVisible,
@@ -171,6 +172,17 @@ export async function desktopDismissPopups(
 }
 
 /**
+ * Передаёт оболочке настройку скрытия всплывающих карточек при демонстрации,
+ * записи экрана и полноэкранных окнах (#1844). На старых версиях оболочки без
+ * этой команды молча завершается без ошибки.
+ */
+export async function desktopSetSuppressPopupsOnBusy(enabled: boolean): Promise<void> {
+  const bridge = getDesktopBridge();
+  if (!bridge || typeof bridge.setSuppressPopupsOnBusy !== 'function') return;
+  await bridge.setSuppressPopupsOnBusy(enabled);
+}
+
+/**
  * Тема приложения для попапов оболочки: попап-мини-UI не знает выбора
  * пользователя — шлём при старте и каждой смене (фидбек владельца 08.10:
  * «тема попапов зависит от темы приложения, не Windows»).
@@ -271,20 +283,23 @@ export function bindDesktopShellEvents(handlers: {
       DESKTOP_BRIDGE_EVENTS.openConversation,
       openConversationEventSchema,
       (payload) => {
-        markUserInteraction();
+        markPushOpenInteraction({
+          conversationId: payload.conversationId,
+          threadRootId: payload.threadRootId ?? null,
+        });
         handlers.onOpenConversation(payload);
       },
     ),
     // Клик по попапу «Поступило письмо» (#618) — карточка письма.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openLetter, openLetterEventSchema, (payload) => {
-      markUserInteraction();
+      markUserInteraction({ wakeShell: true });
       handlers.onOpenLetter(payload);
     }),
     // Клик по попапу задачи или проекта (#1416) — карточка сущности.
     ...(handlers.onOpenTask
       ? [
           onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openTask, openTaskEventSchema, (payload) => {
-            markUserInteraction();
+            markUserInteraction({ wakeShell: true });
             handlers.onOpenTask?.(payload);
           }),
         ]
@@ -292,7 +307,7 @@ export function bindDesktopShellEvents(handlers: {
     ...(handlers.onOpenProject
       ? [
           onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openProject, openProjectEventSchema, (payload) => {
-            markUserInteraction();
+            markUserInteraction({ wakeShell: true });
             handlers.onOpenProject?.(payload);
           }),
         ]

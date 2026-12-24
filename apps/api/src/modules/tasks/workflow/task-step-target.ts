@@ -37,6 +37,7 @@ import {
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
+import { lockProjectThenTask } from '../tasks/task-lock.helper.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
@@ -100,8 +101,8 @@ export class TaskStepTarget implements WorkflowStepTarget {
       patch.customFields = customFields as Record<string, CustomFieldValue | null>;
     }
     if (fields.length === 0 && !patch.customFields) return;
-    // Замок строки цели до чтения JSONB: защита от lost update при параллельных шагах.
-    await this.tasks.lock(tx, recordId);
+    // Канонический порядок блокировок `project → task` до чтения JSONB (W3-09).
+    await lockProjectThenTask(tx, { tasks: this.tasks, projects: this.projects }, recordId);
     const task = await this.tasks.findWithParticipants(recordId, tx);
     const trustedFieldIds =
       values.trustedFieldIds && values.trustedFieldIds.length > 0
@@ -131,24 +132,11 @@ export class TaskStepTarget implements WorkflowStepTarget {
     change: StepParticipantsChange,
     by: StepExecutor,
   ): Promise<void> {
-    await this.tasks.lock(tx, recordId);
+    await lockProjectThenTask(tx, { tasks: this.tasks, projects: this.projects }, recordId);
     let task = await this.tasks.findWithParticipants(recordId, tx);
     if (change.assigneeId && change.assigneeId !== task.assigneeId) {
-      // Правила данных обычной правки (#1794): сотрудник жив; в закрытом
-      // проекте привлекать нового внешнего может только рабочий участник проекта.
       await this.assertActiveUsers([change.assigneeId], tx);
-      if (task.projectId) {
-        if (this.projects.assertTaskMembersAllowed) {
-          await this.projects.assertTaskMembersAllowed(
-            systemActor(by),
-            task.projectId,
-            [change.assigneeId],
-            tx,
-          );
-        } else {
-          await this.projects.assertMembersAllowed(task.projectId, [change.assigneeId], tx);
-        }
-      }
+      if (task.projectId) await this.assertMembers(task.projectId, [change.assigneeId], by, tx);
       const previousAssigneeId = task.assigneeId;
       await this.writer.apply(
         tx,
@@ -158,10 +146,16 @@ export class TaskStepTarget implements WorkflowStepTarget {
         ['assigneeId'],
         {},
       );
-      // Живой состав раунда (#965): сначала добавляем нового ответственного, затем
-      // снимаем прежнего — иначе при единственном участнике `syncRemoved` отменит раунд.
+      // Живой состав раунда (#965, W3-10): сначала добавляем нового ответственного, затем
+      // снимаем прежнего и нового (если он был соисполнителем в `coexecutors`).
       await this.press.syncAdded(tx, 'task', recordId, change.assigneeId);
-      await this.press.syncRemoved(tx, 'task', recordId, [previousAssigneeId], systemActor(by));
+      await this.press.syncRemoved(
+        tx,
+        'task',
+        recordId,
+        [previousAssigneeId, change.assigneeId],
+        systemActor(by),
+      );
       task = await this.tasks.findWithParticipants(recordId, tx);
     }
     const wanted: { userId: string; role: ParticipantRole }[] = [
@@ -171,13 +165,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
     if (wanted.length === 0) return;
     const userIds = [...new Set(wanted.map((person) => person.userId))];
     await this.assertActiveUsers(userIds, tx);
-    if (task.projectId) {
-      if (this.projects.assertTaskMembersAllowed) {
-        await this.projects.assertTaskMembersAllowed(systemActor(by), task.projectId, userIds, tx);
-      } else {
-        await this.projects.assertMembersAllowed(task.projectId, userIds, tx);
-      }
-    }
+    if (task.projectId) await this.assertMembers(task.projectId, userIds, by, tx);
     const added: { userId: string; role: ParticipantRole }[] = [];
     for (const { userId, role } of wanted) {
       // Ответственный участником не бывает; уже стоящий в этой роли — без
@@ -189,9 +177,9 @@ export class TaskStepTarget implements WorkflowStepTarget {
       // закреплённые соисполнители/наблюдатели шагом не меняются — при переводе
       // роли проверяем и новую, и снимаемую `current.role`.
       if (typeof this.participants.assertStageParticipantMutable === 'function') {
-        await this.participants.assertStageParticipantMutable(task.stageId, role);
+        await this.participants.assertStageParticipantMutable(task.stageId, role, tx);
         if (current) {
-          await this.participants.assertStageParticipantMutable(task.stageId, current.role);
+          await this.participants.assertStageParticipantMutable(task.stageId, current.role, tx);
         }
       }
       await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
@@ -330,6 +318,18 @@ export class TaskStepTarget implements WorkflowStepTarget {
     if (role === 'assignee') return [task.assigneeId];
     const wanted = role === 'coexecutors' ? 'coexecutor' : 'observer';
     return task.participants.filter((p) => p.role === wanted).map((p) => p.userId);
+  }
+
+  /** Проверяет допустимость участников задачи в проекте (с учётом закрытых проектов, #1794). */
+  private assertMembers(
+    projectId: string,
+    userIds: readonly string[],
+    by: StepExecutor,
+    tx: TransactionClient,
+  ): Promise<void> {
+    return this.projects.assertTaskMembersAllowed
+      ? this.projects.assertTaskMembersAllowed(systemActor(by), projectId, userIds, tx)
+      : this.projects.assertMembersAllowed(projectId, userIds, tx);
   }
 
   /** Неактивный/неизвестный сотрудник — 422, чтение в текущей транзакции. */

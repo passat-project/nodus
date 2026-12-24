@@ -28,6 +28,7 @@ import { TypeSettingsHost } from '../type-settings-host.js';
 import { ProjectCreateHost } from '../../features/projects/components/project-create-host.js';
 import { NumberConfirmHost } from '../../shared/custom-fields/number-confirm.js';
 import { AttachmentViewer } from '../../shared/files/attachment-viewer.js';
+import { useViewerStore } from '../../shared/files/viewer-store.js';
 import { NotificationsCenterDialog } from '../../features/notifications/components/notifications-center-dialog.js';
 import { NotificationToasts } from '../../features/notifications/components/notification-toasts.js';
 import { useNotificationSink } from '../../features/notifications/model/use-notification-sink.js';
@@ -102,7 +103,9 @@ export function AppShell() {
   const openCard = useOpenCard();
   const openCards = useOpenCards();
   const cardStack = useCardStack();
-  const mobileSearch = useMobileSearchNavigation(isMobile, cardStack.length > 0);
+  const hasViewer = useViewerStore((s) => s.target !== null);
+  // Открытый просмотрщик файла (вкладка «Файлы» поиска) также перекрывает мобильный слой поиска (#1833).
+  const mobileSearch = useMobileSearchNavigation(isMobile, cardStack.length > 0 || hasViewer);
   const replaceTopCard = useReplaceTopCard();
 
   // Отслеживание экранной клавиатуры на мобильных (iOS Safari + Android Chrome).
