@@ -128,8 +128,15 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       void typing.handle(socket, payload);
     });
     socket.on('disconnect', () => {
-      presence.disconnect(socket);
-      typing.forget(socket.data.userId as string);
+      const userId = socket.data.userId as string;
+      const sid =
+        typeof socket.data.sid === 'string' && socket.data.sid.length > 0 ? socket.data.sid : null;
+      const issuedAtSeconds = socket.data.issuedAtSeconds as number | undefined;
+      // Принудительный отзыв сессии/деактивация — уводим в offline сразу; штатный разрыв и
+      // 15-минутный `auth:reauth` проходят через grace-окно без мигания статуса (#1844).
+      const immediate = localRevocations.isRevoked(userId, issuedAtSeconds, sid);
+      presence.disconnect(socket, { immediate });
+      typing.forget(userId);
     });
     void (async () => {
       const userId = socket.data.userId as string;
@@ -155,6 +162,7 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
   const consumerInstance = new ChatEventsConsumer(deps.redis, io, deps.store, {
     group: deps.consumerGroup,
     localRevocations,
+    onUserRevoked: (userId) => presence.forceOffline(userId),
   });
   consumer = consumerInstance;
 
@@ -170,6 +178,8 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       presence.stop();
       await consumer.stop();
       await io.close();
+      // Повторный идемпотентный stop() после закрытия сокетов гарантирует отсутствие висячих таймеров (#1844).
+      presence.stop();
       await new Promise<void>((resolve) => {
         httpServer.close(() => {
           resolve();

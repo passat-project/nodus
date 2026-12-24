@@ -123,3 +123,8 @@ commands.allow = ["set_timer_widget_state"]
 identifier = "allow-set-popup-avoid-rect"
 description = "Прямоугольник видимого поля ввода (ChatComposer), над которым плавно поднимаются попапы (#1502)."
 commands.allow = ["set_popup_avoid_rect"]
+
+[[permission]]
+identifier = "allow-set-suppress-popups-on-busy"
+description = "Управляет скрытием всплывающих карточек при демонстрации, записи экрана и в полноэкранном режиме (#1844)."
+commands.allow = ["set_suppress_popups_on_busy"]

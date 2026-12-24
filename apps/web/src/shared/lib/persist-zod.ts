@@ -68,7 +68,7 @@ export const reactionUsageEnvelopeSchema = z.object({
     .catch({}),
 });
 
-/** Настройки ленты чата (выравнивание сообщений и персональный фон). */
+/** Настройки ленты чата (выравнивание, персональный фон и подавление карточек при записи экрана). */
 export const chatPrefsEnvelopeSchema = z.object({
   align: z.enum(['one', 'both']).catch('one'),
   wallpaperId: z.enum(CHAT_WALLPAPER_IDS).catch('default'),
@@ -77,6 +77,8 @@ export const chatPrefsEnvelopeSchema = z.object({
     .refine(isSafeCustomWallpaperUrl, 'Ожидается безопасный растровый data:image/ URL')
     .nullable()
     .catch(null),
+  /** Скрывать десктопные всплывающие карточки при демонстрации/записи экрана (по умолчанию true, #1844). */
+  suppressPopupsOnScreenBusy: z.boolean().catch(true),
 });
 
 /** Настройки просмотрщика документов: цвет листа PDF в тёмной теме ('dark' по умолчанию). */

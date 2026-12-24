@@ -47,6 +47,9 @@ interface NodusDesktopGlobal {
   /** Зона обхода попапов над видимым ChatComposer (#1502): прямоугольник в
    *  CSS-px окна + dpr, либо null. На старых оболочках отсутствует — no-op. */
   setPopupAvoidRect?(rect: unknown): Promise<void>;
+  /** Управляет подавлением попапов при демонстрации/записи экрана и в полноэкранном
+   *  режиме (`SHQueryUserNotificationState`, #1844). На старых оболочках отсутствует — no-op. */
+  setSuppressPopupsOnBusy?(enabled: boolean): Promise<void>;
   setUiTheme(theme: 'light' | 'dark'): Promise<void>;
   /** Тема, выбранная в экране подключения оболочки (#1505); на старых оболочках отсутствует. */
   getUiTheme?(): Promise<unknown>;

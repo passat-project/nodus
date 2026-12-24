@@ -302,9 +302,9 @@ describe('ThreadFeed — лента канала на окне, открытие
     );
     await waitFor(() => {
       expect(document.querySelector('[data-message-id="m180"]')).not.toBeNull();
+      // Сохранённое место `m5` подавлено — ждём в том же waitFor на случай отложенного rAF под нагрузкой.
+      expect(document.querySelector('[data-message-id="m5"]')).toBeNull();
     });
-    // Сохранённое место `m5` подавлено — канал не открылся на начале ленты (`scrollTop = 92`).
-    expect(document.querySelector('[data-message-id="m5"]')).toBeNull();
     expect(feed().scrollTop).not.toBe(92);
   });
 });

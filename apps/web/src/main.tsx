@@ -1,4 +1,5 @@
 import '@nodus/ui/globals.css';
+import './shared/attention/consume-push-open.js';
 
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

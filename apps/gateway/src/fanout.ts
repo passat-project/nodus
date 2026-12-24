@@ -40,6 +40,8 @@ export interface ChatEventsConsumerOptions {
   group?: string;
   /** Локальный watermark-кэш ревокаций на узле gateway (W1-04, W1-07). */
   localRevocations?: LocalRevocationCache;
+  /** Колбэк немедленного сброса присутствия при жёстком отзыве пользователя (#1844). */
+  onUserRevoked?: (userId: string) => void;
 }
 
 function logError(scope: string, error: unknown): void {
@@ -72,6 +74,7 @@ export class ChatEventsConsumer {
   private readonly group: string;
   private readonly consumerName: string;
   private readonly localRevocations?: LocalRevocationCache;
+  private readonly onUserRevoked?: (userId: string) => void;
   private running = false;
   /** Создана ли consumer group в Redis (при LOADING на старте восстанавливается в loop, W1-14). */
   private groupReady = false;
@@ -92,6 +95,7 @@ export class ChatEventsConsumer {
     this.store = store;
     this.group = options.group ?? CONSUMER_GROUP;
     this.localRevocations = options.localRevocations;
+    this.onUserRevoked = options.onUserRevoked;
     this.consumerName = `gateway-${process.pid}`;
   }
 
@@ -278,7 +282,13 @@ export class ChatEventsConsumer {
       return true;
     }
     try {
-      await routeEnvelope(this.io, this.store, entry.envelope, this.localRevocations);
+      await routeEnvelope(
+        this.io,
+        this.store,
+        entry.envelope,
+        this.localRevocations,
+        this.onUserRevoked,
+      );
     } catch (error) {
       const attempts = (this.deferredAttempts.get(id) ?? 0) + 1;
       if (attempts >= MAX_DEFERRED_ATTEMPTS) {
