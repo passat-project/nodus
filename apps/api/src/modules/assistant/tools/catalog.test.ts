@@ -41,8 +41,13 @@ const joinPath = (...parts: string[]): string =>
 /** Маршруты приложения в виде `GET /tasks/:id` (без глобального префикса). */
 async function apiRoutes(): Promise<Set<string>> {
   const routes = new Set<string>();
-  for (const file of sourceFiles(SRC)) {
-    const exported = (await import(file)) as Record<string, unknown>;
+  const files = sourceFiles(SRC);
+  // Параллельная загрузка контроллеров: последовательный `await import` в цикле
+  // на холодном transform-кэше и под coverage упирался в таймаут 60 с.
+  const modules = await Promise.all(
+    files.map((file) => import(file) as Promise<Record<string, unknown>>),
+  );
+  for (const exported of modules) {
     for (const controller of Object.values(exported)) {
       if (typeof controller !== 'function') continue;
       const base: unknown = Reflect.getMetadata(PATH_METADATA, controller);
@@ -72,7 +77,7 @@ describe('каталог инструментов против маршруто�
       missing.map((tool) => `${tool.id} → ${tool.api?.method} ${tool.api?.path}`),
       'маршрут удалён/переименован: обнови инструмент или убери его из каталога',
     ).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 
   it('чтение — только GET, запись — только мутации', () => {
     const broken = ALL_TOOLS.filter(
