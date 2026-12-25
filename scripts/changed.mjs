@@ -20,6 +20,7 @@ import {
   findAffectedTests,
 } from './lib/import-graph.mjs';
 import { resolveLintHeapLimitMb } from './lint-monorepo.mjs';
+import { COVERAGE_PACKAGES, selectPackageGuardTests } from './scoped-coverage.mjs';
 
 /**
  * Быстрые команды проверки только изменённых файлов/пакетов (#1401):
@@ -172,11 +173,18 @@ function runTest(base) {
       .filter((f) => f.startsWith(prefix))
       .map((f) => f.slice(prefix.length))
       .filter((rel) => fs.existsSync(path.join(packageDir, rel)));
-    const allFiles = collectPackageFiles(packageDir);
+    const pkgSpec = COVERAGE_PACKAGES[item.name];
+    const allFiles = collectPackageFiles(packageDir, {
+      roots: pkgSpec?.roots ?? ['src'],
+      extraFiles: pkgSpec?.extraFiles ?? [],
+    });
     const reverseGraph = buildReverseImportGraph(allFiles, (rel) =>
       fs.readFileSync(path.join(packageDir, rel), 'utf8'),
     );
-    const { tests, truncated, totalReachable } = findAffectedTests(pkgChanged, reverseGraph);
+    const extraTests = selectPackageGuardTests(item.name, pkgChanged, packageDir);
+    const { tests, truncated, totalReachable } = findAffectedTests(pkgChanged, reverseGraph, {
+      extraTests,
+    });
     if (tests.length === 0) {
       console.log(`test:changed — ${item.name} (затронутых тестов не найдено)`);
       continue;

@@ -54,6 +54,30 @@ test('правка только unit-теста гоняет scoped-тесты �
   assert.equal(ids.includes('diff-coverage'), false);
 });
 
+test('правки глобальных конфигов, пакетных конфигов и общих библиотек эскалируют в полный turbo test:coverage (#1884)', () => {
+  const cases = [
+    'pnpm-lock.yaml',
+    'tsconfig.base.json',
+    'packages/contracts/src/tasks/task.schema.ts',
+    'packages/formula-engine/src/evaluate.ts',
+    'packages/ui/src/components/button.tsx',
+    'apps/web/vite.config.ts',
+    'apps/api/vitest.config.ts',
+    'apps/api/package.json',
+  ];
+  for (const file of cases) {
+    const plan = buildGatePlan([file]);
+    const cov = plan.steps.find((s) => s.id === 'test:coverage');
+    assert.ok(cov, `ожидался шаг test:coverage для ${file}`);
+    assert.equal(cov.cmd, 'pnpm', `${file} должен эскалировать в полный turbo test:coverage`);
+    assert.ok(cov.args.includes('test:coverage'), `${file}: turbo test:coverage`);
+  }
+  const diffCov = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx']).steps.find(
+    (s) => s.id === 'diff-coverage',
+  );
+  assert.ok(diffCov.args.includes('--unit-only'));
+});
+
 test('isOnlyLegacyMaxLinesWarnings пропускает только легаси max-lines-warn из base без полного pnpm lint', () => {
   const legacyOnly = [
     {

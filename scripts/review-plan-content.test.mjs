@@ -233,3 +233,39 @@ test('бюджет размера PR (> 20 прод-файлов или > 1 200 
   assert.equal(plan.summary.exceedsPrBudget, true);
   assert.match(formatReviewPlanText(plan, { rangeLabel: 'main...HEAD' }), /ПРЕВЫШЕН БЮДЖЕТ/);
 });
+
+test('AppSec-регрессии веба и packages/ui: chart-options, markdown, rich-text-view, rehypeRaw и iframe (#1884)', () => {
+  const cases = [
+    {
+      path: 'apps/web/src/shared/dashboard/widgets/chart-options.ts',
+      lines: ['return `<b>${params.name}</b>`;'],
+    },
+    {
+      path: 'apps/web/src/shared/dashboard/widgets/markdown-widget.tsx',
+      lines: ['rehypePlugins={[rehypeRaw]}'],
+    },
+    {
+      path: 'apps/web/src/features/assistant/components/assistant-markdown.tsx',
+      lines: ['urlTransform={(u) => u}'],
+    },
+    {
+      path: 'apps/web/src/shared/rich-text/rich-text-view.tsx',
+      lines: ['const SAFE_URL_RE = /^(?:https?|mailto|data):/i;'],
+    },
+    {
+      path: 'packages/ui/src/components/embed-frame.tsx',
+      lines: ['<iframe src={url} srcDoc={html} />'],
+    },
+  ];
+
+  for (const item of cases) {
+    const plan = buildReviewPlan(
+      [{ path: item.path, additions: 4, deletions: 2, isBinary: false }],
+      new Map([[item.path, item.lines]]),
+    );
+    assert.ok(
+      plan.reviewers.some((r) => r.name === 'security-appsec-reviewer'),
+      `Ожидался security-appsec-reviewer для ${item.path}`,
+    );
+  }
+});

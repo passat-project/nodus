@@ -43,7 +43,12 @@ export const COVERAGE_PACKAGES = {
     dir: 'apps/web',
     heapMb: 6144,
     roots: ['src'],
-    extraFiles: ['vite-pdfjs-wasm.ts', 'vite-portal-version.ts'],
+    extraFiles: [
+      'vite-pdfjs-wasm.ts',
+      'vite-pdfjs-wasm.test.ts',
+      'vite-portal-version.ts',
+      'vite-portal-version.test.ts',
+    ],
   },
   '@nodus/gateway': {
     dir: 'apps/gateway',
@@ -65,28 +70,47 @@ export const COVERAGE_PACKAGES = {
   },
 };
 
-/** Проверяет, какие охранные тесты API обязательно включить при правках контроллеров/гвардов/модулей. */
-export function selectApiGuardTests(pkgRelChangedFiles, pkgDir) {
+/** Подбирает обязательные охранные тесты для пакета по специфичным файлам (RBAC, фичефлаги, релизные JSON). */
+export function selectPackageGuardTests(pkgName, pkgRelChangedFiles, pkgDir) {
   const guards = [];
-  const needsRbac = pkgRelChangedFiles.some(
-    (f) =>
-      f.endsWith('.controller.ts') ||
-      f.startsWith('src/core/guards/') ||
-      f === 'src/rbac-inventory.test.ts',
-  );
-  const needsFeatureFlag = pkgRelChangedFiles.some(
-    (f) =>
-      f.endsWith('.module.ts') ||
-      f.includes('feature-flag') ||
-      f === 'src/feature-flag-inventory.test.ts',
-  );
-  if (needsRbac && fs.existsSync(path.join(pkgDir, 'src/rbac-inventory.test.ts'))) {
-    guards.push('src/rbac-inventory.test.ts');
+  if (pkgName === '@nodus/api') {
+    const needsRbac = pkgRelChangedFiles.some(
+      (f) =>
+        f.endsWith('.controller.ts') ||
+        f.startsWith('src/core/guards/') ||
+        f === 'src/rbac-inventory.test.ts',
+    );
+    const needsFeatureFlag = pkgRelChangedFiles.some(
+      (f) =>
+        f.endsWith('.module.ts') ||
+        f.includes('feature-flag') ||
+        f === 'src/feature-flag-inventory.test.ts',
+    );
+    if (needsRbac && fs.existsSync(path.join(pkgDir, 'src/rbac-inventory.test.ts'))) {
+      guards.push('src/rbac-inventory.test.ts');
+    }
+    if (
+      needsFeatureFlag &&
+      fs.existsSync(path.join(pkgDir, 'src/feature-flag-inventory.test.ts'))
+    ) {
+      guards.push('src/feature-flag-inventory.test.ts');
+    }
   }
-  if (needsFeatureFlag && fs.existsSync(path.join(pkgDir, 'src/feature-flag-inventory.test.ts'))) {
-    guards.push('src/feature-flag-inventory.test.ts');
+  if (pkgName === '@nodus/web') {
+    const needsWhatsNewGuard = pkgRelChangedFiles.some((f) =>
+      /^src\/features\/whats-new\/releases\/[^/]+\.json$/.test(f),
+    );
+    const releasesTest = 'src/features/whats-new/model/releases.test.ts';
+    if (needsWhatsNewGuard && fs.existsSync(path.join(pkgDir, releasesTest))) {
+      guards.push(releasesTest);
+    }
   }
   return guards;
+}
+
+/** Псевдоним для обратной совместимости в тестах API-стражей. */
+export function selectApiGuardTests(pkgRelChangedFiles, pkgDir) {
+  return selectPackageGuardTests('@nodus/api', pkgRelChangedFiles, pkgDir);
 }
 
 /** Собирает список изменённых файлов репозитория относительно `base` (с опциональным рабочим деревом). */
@@ -174,7 +198,7 @@ function runPackageScopedCoverage(pkgName, repoChangedFiles) {
   const reverseGraph = buildReverseImportGraph(allFiles, (rel) =>
     fs.readFileSync(path.join(pkgDir, rel), 'utf8'),
   );
-  const extraTests = pkgName === '@nodus/api' ? selectApiGuardTests(pkgRelChanged, pkgDir) : [];
+  const extraTests = selectPackageGuardTests(pkgName, pkgRelChanged, pkgDir);
   const { tests, truncated, totalReachable } = findAffectedTests(pkgRelChanged, reverseGraph, {
     maxTests: MAX_SCOPED_TESTS,
     extraTests,

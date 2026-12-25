@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
+import { collectCoverage } from './lib/diff-coverage.mjs';
 import {
   buildReverseImportGraph,
   collectPackageFiles,
@@ -11,7 +12,12 @@ import {
   findAffectedTests,
   resolveRelativeImport,
 } from './lib/import-graph.mjs';
-import { buildVitestScopedArgs, selectApiGuardTests } from './scoped-coverage.mjs';
+import {
+  COVERAGE_PACKAGES,
+  buildVitestScopedArgs,
+  selectApiGuardTests,
+  selectPackageGuardTests,
+} from './scoped-coverage.mjs';
 
 /**
  * Юнит-тесты быстрого обратного графа импортов (`scripts/lib/import-graph.mjs`)
@@ -63,6 +69,31 @@ describe('import-graph.mjs — извлечение и разрешение ло
       resolveRelativeImport('src/features/tasks/task-list.tsx', '@nodus/contracts', fileSet),
       null,
     );
+    // Импорты каталога с хвостовым слэшем (`./`, `../`, `./utils/`) не дают двойной слэш.
+    assert.equal(
+      resolveRelativeImport('src/shared/lib/utils/helper.ts', './', fileSet),
+      'src/shared/lib/utils/index.ts',
+    );
+    assert.equal(
+      resolveRelativeImport('src/shared/lib/utils/sub/child.ts', '../', fileSet),
+      'src/shared/lib/utils/index.ts',
+    );
+    assert.equal(
+      resolveRelativeImport('src/shared/lib/foo.ts', './utils/', fileSet),
+      'src/shared/lib/utils/index.ts',
+    );
+  });
+
+  it('для тестовых файлов включает динамический await import(), а для обычных модулей — нет', () => {
+    const files = {
+      'src/editor.tsx': 'export const Editor = 1;',
+      'src/editor.test.tsx': "const mod = await import('./editor.js');",
+      'src/router.tsx': "export const load = () => import('./editor.js');",
+      'src/router.test.tsx': "import { load } from './router.js';",
+    };
+    const reverse = buildReverseImportGraph(Object.keys(files), (f) => files[f]);
+    const result = findAffectedTests(['src/editor.tsx'], reverse);
+    assert.deepEqual(result.tests, ['src/editor.test.tsx']);
   });
 
   it('находит затронутые тесты вверх по графу, всегда сохраняет глубины 0..1 и ограничивает глубокие транзитивные', () => {
@@ -92,6 +123,14 @@ describe('import-graph.mjs — извлечение и разрешение ло
     assert.ok(capped.tests.includes('src/core.test.ts'));
     assert.equal(capped.truncated, true);
     assert.equal(capped.totalReachable, 4);
+
+    // Повторное попадание уже выбранного extraTests на глубине ≥ 2 не выставляет ложный truncated.
+    const noFalseTrunc = findAffectedTests(['src/core.ts'], reverse, {
+      maxTests: 4,
+      extraTests: ['src/mid-a.test.ts'],
+    });
+    assert.equal(noFalseTrunc.truncated, false);
+    assert.equal(noFalseTrunc.tests.length, 4);
   });
 });
 
@@ -122,7 +161,7 @@ describe('scoped-coverage.mjs — сборка аргументов и охра�
     assert.equal(found.includes('src/types.d.ts'), false);
   });
 
-  it('selectApiGuardTests добавляет rbac-inventory при правке контроллера и feature-flag при правке модуля', () => {
+  it('selectPackageGuardTests добавляет rbac/feature-flag в api и releases.test.ts для whats-new JSON в web', () => {
     assert.deepEqual(selectApiGuardTests(['src/modules/tasks/tasks.controller.ts'], tmpPkg), [
       'src/rbac-inventory.test.ts',
     ]);
@@ -130,6 +169,23 @@ describe('scoped-coverage.mjs — сборка аргументов и охра�
       'src/feature-flag-inventory.test.ts',
     ]);
     assert.deepEqual(selectApiGuardTests(['src/modules/tasks/tasks.helper.ts'], tmpPkg), []);
+
+    fs.mkdirSync(path.join(tmpPkg, 'src/features/whats-new/model'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpPkg, 'src/features/whats-new/model/releases.test.ts'),
+      'export {};\n',
+    );
+    assert.deepEqual(
+      selectPackageGuardTests(
+        '@nodus/web',
+        ['src/features/whats-new/releases/0.38.0.json'],
+        tmpPkg,
+      ),
+      ['src/features/whats-new/model/releases.test.ts'],
+    );
+    // Корневые тесты vite-плагинов присутствуют в extraFiles @nodus/web.
+    assert.ok(COVERAGE_PACKAGES['@nodus/web'].extraFiles.includes('vite-pdfjs-wasm.test.ts'));
+    assert.ok(COVERAGE_PACKAGES['@nodus/web'].extraFiles.includes('vite-portal-version.test.ts'));
   });
 
   it('buildVitestScopedArgs включает coverage с обнулением глобальных порогов только при наличии source-файлов', () => {
@@ -141,5 +197,26 @@ describe('scoped-coverage.mjs — сборка аргументов и охра�
 
     const testOnly = buildVitestScopedArgs(['src/a.test.ts'], []);
     assert.deepEqual(testOnly, ['run', 'src/a.test.ts']);
+  });
+
+  it('collectCoverage с includeIntegration: false игнорирует устаревший coverage-integration/lcov.info', () => {
+    const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nodus-cov-unit-only-'));
+    try {
+      fs.mkdirSync(path.join(fakeRoot, 'apps/api/coverage'), { recursive: true });
+      fs.mkdirSync(path.join(fakeRoot, 'apps/api/coverage-integration'), { recursive: true });
+      fs.writeFileSync(path.join(fakeRoot, 'apps/api/coverage/lcov.info'), '', 'utf8');
+      fs.writeFileSync(
+        path.join(fakeRoot, 'apps/api/coverage-integration/lcov.info'),
+        'SF:src/a.ts\nDA:1,5\nend_of_record\n',
+        'utf8',
+      );
+      const both = collectCoverage(fakeRoot, { includeIntegration: true });
+      assert.equal(both.coverage.get('apps/api/src/a.ts')?.get(1), 5);
+
+      const unitOnly = collectCoverage(fakeRoot, { includeIntegration: false });
+      assert.equal(unitOnly.coverage.has('apps/api/src/a.ts'), false);
+    } finally {
+      fs.rmSync(fakeRoot, { recursive: true, force: true });
+    }
   });
 });

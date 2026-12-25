@@ -30,7 +30,7 @@ export const SHARED_UI_PRIMITIVE_RE = /^(?:apps\/web\/src\/shared\/|packages\/ui
 export const I18N_ONLY_RE = /^packages\/contracts\/src\/i18n\//;
 export const RUNTIME_CODE_RE = /^apps\/(?:api|web|gateway|desktop)\/src\//;
 export const SERVER_CODE_RE = /^apps\/(?:api|gateway)\/src\//;
-export const WEB_CODE_RE = /^apps\/(?:web|desktop)\/src\/.*\.[cm]?[jt]sx?$/;
+export const WEB_CODE_RE = /^(?:apps\/(?:web|desktop)|packages\/ui)\/src\/.*\.[cm]?[jt]sx?$/;
 export const API_MODULE_CODE_RE = /^apps\/api\/src\/modules\/[^/]+\/.*\.ts$/;
 export const API_CODE_RE = /^apps\/api\/src\/.*\.ts$/;
 export const FRONTEND_LOGIC_RE = /^apps\/(?:web|desktop)\/src\/.*\.[cm]?[jt]sx?$/;
@@ -48,7 +48,7 @@ export const ACCESS_FALLBACK_RE =
  * проверяются по контент-маркерам `APPSEC_WEB_CONTENT_RE`, а PII на скриншотах проверяет `code-reviewer`.
  */
 export const APPSEC_DIRECT_RE =
-  /^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^infra\/|(?:^|\/)Dockerfile(?:\.|$)|^docker-compose|^compose.*\.ya?ml$|^\.env\.example$|^\.github\/workflows\/|^packages\/formula-engine\/src\/|^apps\/api\/src\/core\/(?:auth|crypto|http|media|storage)\/|^apps\/api\/src\/modules\/(?:auth|files)\/|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|csv|xlsx|excel|link-preview|signed-url|export|upload|mail|imap|smtp|webhook|onlyoffice|gotenberg|ocr|stt|mcp).*\.ts$|^apps\/web\/src\/.*(?:sanitiz|echarts|excel|xlsx|csv-export|link-preview).*\.[jt]sx?$/;
+  /^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^infra\/|(?:^|\/)Dockerfile(?:\.|$)|^docker-compose|^compose.*\.ya?ml$|^\.env\.example$|^\.github\/workflows\/|^packages\/formula-engine\/src\/|^apps\/api\/src\/core\/(?:auth|crypto|http|media|storage)\/|^apps\/api\/src\/modules\/(?:auth|files)\/|^apps\/api\/src\/.*(?:middleware|(?:\.|-)sql|csv|xlsx|excel|link-preview|signed-url|export|upload|mail|imap|smtp|webhook|onlyoffice|gotenberg|ocr|stt|mcp).*\.ts$|^apps\/web\/src\/.*(?:sanitiz|echarts|chart-options|markdown|rich-text-(?:view|extensions|marks|link-popover)|safe-image-extension|excel|xlsx|csv-export|link-preview).*\.[jt]sx?$/;
 
 export const DATA_DB_DIRECT_RE =
   /^apps\/api\/prisma\/|^apps\/api\/src\/core\/(?:database|events|redis)\/|^apps\/api\/src\/.*(?:repository|processor|worker|cache|outbox|idempotency|audit|(?:\.|-)sql|(?:\.|-)queue|(?:\.|-)job).*\.ts$/;
@@ -73,7 +73,7 @@ export const APPSEC_CONTENT_RE =
   /\$queryRaw|\$executeRaw|Prisma\.raw|Prisma\.sql|dangerouslySetInnerHTML|\binnerHTML\b|\bouterHTML\b|document\.write|child_process|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\beval\s*\(|new\s+Function\b|\baxios\b|\bundici\b|https?\.request\b|createPresigned|getSignedUrl|Content-Disposition|@Public\s*\(|\bargon2\b|\bjwt\b|rejectUnauthorized|\bcors\b|\bhelmet\b|\bsharp\s*\(/;
 export const APPSEC_SERVER_FETCH_RE = /\bfetch\s*\(/;
 export const APPSEC_WEB_CONTENT_RE =
-  /dangerouslySetInnerHTML|\binnerHTML\b|\bouterHTML\b|\bsrcDoc\b|<iframe\b|window\.open\s*\(|postMessage\s*\(|javascript:|sanitiz|tooltip\s*:|\bformatter\s*:/;
+  /dangerouslySetInnerHTML|\binnerHTML\b|\bouterHTML\b|\bsrcDoc\b|<iframe\b|window\.open\s*\(|postMessage\s*\(|javascript:|data:text\/html|sanitiz|rehype(?:Raw|-raw|Sanitize|-sanitize)|urlTransform|escape(?:Chart)?Html|parseHTML|DOMPurify|tooltip\s*:|\bformatter\s*:/i;
 export const DATA_DB_CONTENT_RE =
   /\$transaction|\btx\.run\b|TransactionService|\bprisma\.|\$queryRaw|\$executeRaw|Prisma\.sql|pg_advisory|FOR\s+UPDATE|lockTree|\boutbox\b|\bredis\b|Idempotency|@ApiIdempotencyKey|\.(?:findMany|findFirst|findUnique|create|createMany|update|updateMany|delete|deleteMany|upsert)\s*\(/;
 export const PERF_CONTENT_RE =

@@ -92,8 +92,10 @@ export function resolveRelativeImport(fromFile, specifier, fileSet) {
     const candidate = `${stripped}${ext}`;
     if (fileSet.has(candidate)) return candidate;
   }
+  const dirBase = stripped.replace(/\/+$/, '');
+  const indexPrefix = dirBase && dirBase !== '.' ? `${dirBase}/` : '';
   for (const ext of RESOLVE_EXTENSIONS) {
-    const indexCandidate = `${stripped}/index${ext}`;
+    const indexCandidate = `${indexPrefix}index${ext}`;
     if (fileSet.has(indexCandidate)) return indexCandidate;
   }
   return null;
@@ -101,8 +103,9 @@ export function resolveRelativeImport(fromFile, specifier, fileSet) {
 
 /**
  * Строит обратный граф импортов: `targetFile -> Set<importerFile>`.
- * Не включает ленивые `import(...)` по умолчанию, чтобы правка экрана
- * не тянула через роутер десятки несвязанных тестов других разделов.
+ * Для обычных модулей не включает ленивые `import(...)` по умолчанию, чтобы правка экрана
+ * не тянула через роутер десятки несвязанных тестов; для тестовых файлов (`*.test.*`)
+ * динамические `await import(...)` включаются всегда, т.к. тесты — листья графа (#1884).
  */
 export function buildReverseImportGraph(files, readFile, { includeDynamic = false } = {}) {
   const fileSet = new Set(files);
@@ -115,7 +118,10 @@ export function buildReverseImportGraph(files, readFile, { includeDynamic = fals
     } catch {
       continue;
     }
-    for (const spec of extractLocalSpecifiers(text, { includeDynamic })) {
+    const specs = extractLocalSpecifiers(text, {
+      includeDynamic: includeDynamic || PACKAGE_TEST_RE.test(file),
+    });
+    for (const spec of specs) {
       const target = resolveRelativeImport(file, spec, fileSet);
       if (!target || target === file) continue;
       let parents = reverse.get(target);
@@ -187,6 +193,7 @@ export function findAffectedTests(
     layerTests.sort();
     for (const testFile of layerTests) {
       reachable.add(testFile);
+      if (selected.has(testFile)) continue;
       if (depth <= 1 || selected.size < maxTests) {
         selected.add(testFile);
       } else {
