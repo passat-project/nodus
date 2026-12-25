@@ -988,38 +988,11 @@
   }
 }
 
-/* Ещё более широкая и рассеянная движущаяся тень-облако. */
-@utility card-parent-shadow-wide {
-  &::before {
-    inset: -7px;
-    filter: blur(13px);
-    opacity: 0.68;
-  }
-  &::after {
-    inset: -16px;
-    filter: blur(26px);
-    opacity: 0.54;
-  }
-  [data-theme='dark'] & {
-    &::before {
-      inset: -8px;
-      filter: blur(15px);
-      opacity: 0.78;
-    }
-    &::after {
-      inset: -18px;
-      filter: blur(28px);
-      opacity: 0.6;
-    }
-  }
-}
-
-/* Спокойная мягкая градиентная тень без движения. */
-@utility card-parent-shadow-static {
-  &::before,
-  &::after {
-    animation: none;
-  }
+/* При активной подсветке связи «Подзадача → Родитель» мягко приглушаем несвязанные карточки
+   чистым CSS без перерендера всей доски (#1901). */
+[data-board-parent-highlight='active']
+  [data-board-card]:not([data-parent-highlighted='true']):not([data-subtask-source='true']) {
+  opacity: 0.4;
 }
 
 /* Отрисовка ребра при появлении (pathLength=1 → dash в долях длины). */

@@ -169,4 +169,25 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
     expect(wasInvalidatedRecently(overdueWork)).toBe(true);
     expect(wasInvalidatedRecently(overdueTypeWork)).toBe(true);
   });
+
+  it('invalidateKanbanColumnsHolding обновляет колонку с подзадачей при изменении её offscreen-родителя (#1901)', () => {
+    const client = new QueryClient();
+    const colSubtask = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:active'] as const;
+    const colUnrelated = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:done'] as const;
+    client.setQueryData(colSubtask, {
+      items: [{ id: 'child-1', parentId: 'parent-offscreen' }],
+      nextCursor: null,
+    });
+    client.setQueryData(colUnrelated, {
+      items: [{ id: 'other-1', parentId: null }],
+      nextCursor: null,
+    });
+    const spy = vi.spyOn(client, 'invalidateQueries');
+
+    invalidateKanbanColumnsHolding(client, ['parent-offscreen']);
+
+    const keys = collected(spy).map((f) => JSON.stringify(f.queryKey));
+    expect(keys).toContain(JSON.stringify(colSubtask));
+    expect(keys).not.toContain(JSON.stringify(colUnrelated));
+  });
 });

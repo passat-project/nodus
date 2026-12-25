@@ -18,7 +18,7 @@ import { TaskTypeIcon } from '../task-type-icon.js';
 import { BoardCardAction } from './board-card-action.js';
 import { BoardCardPeopleCluster } from './board-card-people.js';
 import { BoardCardChecklistBar, BoardCardCounters, BoardCardTopRow } from './board-card-top.js';
-import { SubtaskParentTrigger, useBoardParentHighlight } from './board-parent-highlight.js';
+import { SubtaskParentTrigger, useBoardCardHighlightRole } from './board-parent-highlight.js';
 import { stageTone } from './stage-tone.js';
 
 /**
@@ -66,12 +66,10 @@ function BoardTaskCardInner({
   primaryActionPending?: boolean;
 }) {
   const viewerId = useAuthStore((s) => s.user?.id);
-  const highlightCtx = useBoardParentHighlight();
+  const highlightRole = useBoardCardHighlightRole(overlay ? null : task.id);
 
-  const activeHighlight = !overlay ? (highlightCtx?.active ?? null) : null;
-  const isTargetParent = activeHighlight !== null && activeHighlight.parentId === task.id;
-  const isSourceChild = activeHighlight !== null && activeHighlight.childId === task.id;
-  const isDimmed = activeHighlight !== null && !isTargetParent && !isSourceChild;
+  const isTargetParent = highlightRole === 'parent';
+  const isSourceChild = highlightRole === 'child';
 
   const resolvedParentNumber = parentNumber ?? task.parentNumber ?? undefined;
   const priority = task.priority === 'high' || task.priority === 'urgent' ? task.priority : null;
@@ -123,9 +121,9 @@ function BoardTaskCardInner({
       data-board-card=""
       data-board-card-id={!overlay ? task.id : undefined}
       data-parent-highlighted={isTargetParent ? 'true' : undefined}
+      data-subtask-source={isSourceChild ? 'true' : undefined}
       className={cn(
         'relative isolate w-full transition-opacity duration-300 ease-out',
-        isDimmed && 'opacity-40',
         isTargetParent && 'z-10',
       )}
     >
@@ -176,6 +174,7 @@ function BoardTaskCardInner({
             parentNumber={resolvedParentNumber}
             parentTitle={task.parentTitle}
             parentStageName={task.parentStageName}
+            isSourceChild={isSourceChild}
             overlay={overlay}
           />
         ) : null}

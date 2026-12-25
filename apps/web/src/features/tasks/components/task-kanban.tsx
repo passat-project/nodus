@@ -261,12 +261,7 @@ export function TaskKanban({
         </div>
       ) : null}
 
-      <BoardParentHighlightProvider
-        items={visibleItems}
-        columns={display.columns}
-        axisKeyOf={display.axis.keyOf}
-        onOpenTask={handleOpenParent}
-      >
+      <BoardParentHighlightProvider items={visibleItems} onOpenTask={handleOpenParent}>
         <BoardScroller
           className={cn(
             'pt-0 transition-opacity duration-150',

@@ -142,12 +142,7 @@ export function ProjectKanban({
       autoScroll={board.autoScroll}
       {...board.dndHandlers}
     >
-      <BoardParentHighlightProvider
-        items={visibleItems}
-        columns={columns}
-        axisKeyOf={axis.keyOf}
-        onOpenTask={handleOpenParent}
-      >
+      <BoardParentHighlightProvider items={visibleItems} onOpenTask={handleOpenParent}>
         <BoardScroller className="pt-3">
           {stageGroups.map((group) => (
             <div key={group.state} className="flex h-full shrink-0 flex-col">

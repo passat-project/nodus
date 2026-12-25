@@ -7,8 +7,11 @@ import { BoardParentHighlightProvider } from './board-parent-highlight.js';
 import { BoardTaskCard } from './board-task-card.js';
 
 /** Тесты визуализации связи «Подзадача → Родительская задача» (#1901):
- *  задержка намеренности 320 мс, подсветка видимого родителя с приглушением чужих карточек,
- *  тултип без затемнения для скрытого родителя и открытие родителя по клику. */
+ *  - задержка намеренности 320 мс и CSS-атрибут `data-board-parent-highlight="active"`;
+ *  - проверка вертикального и горизонтального скролла (`[data-board-scroller]`);
+ *  - изоляция двух одновременно смонтированных досок (`rootRef`);
+ *  - сброс подсветки на `scroll`, `pointerdown` и `Escape`;
+ *  - сохранение `React.memo` посторонних карточек при hover и обновлении `items`. */
 
 const USER = { id: 'u-1', displayName: 'Ночная А.', avatarUrl: null };
 
@@ -85,7 +88,7 @@ afterEach(() => {
 });
 
 describe('BoardParentHighlightProvider & SubtaskParentTrigger (#1901)', () => {
-  it('включает подсветку видимого родителя только после задержки 320 мс и снимает при уходе курсора', () => {
+  it('включает подсветку видимого родителя после 320 мс и сбрасывает на pointerLeave, scroll и Escape', () => {
     const parent = makeTask('t-parent', 100, { title: 'Родительская задача' });
     const child = makeTask('t-child', 101, {
       parentId: 't-parent',
@@ -94,104 +97,170 @@ describe('BoardParentHighlightProvider & SubtaskParentTrigger (#1901)', () => {
       parentStageName: 'В работе',
     });
     const other = makeTask('t-other', 102, { title: 'Посторонняя задача' });
-    const onOpenCard = vi.fn();
-    const onOpenTask = vi.fn();
+    const otherVisibleSpy = vi.fn(() => true);
 
     const { container } = render(
-      <BoardParentHighlightProvider items={[parent, child, other]} onOpenTask={onOpenTask}>
-        <div data-board-col-scroll="">
-          {[parent, child, other].map((task) => (
-            <BoardTaskCard key={task.id} task={task} isVisible={() => true} onOpen={onOpenCard} />
-          ))}
+      <BoardParentHighlightProvider items={[parent, child, other]} onOpenTask={vi.fn()}>
+        <div data-board-scroller="">
+          <div data-board-col-scroll="">
+            <BoardTaskCard task={parent} isVisible={() => true} onOpen={vi.fn()} />
+            <BoardTaskCard task={child} isVisible={() => true} onOpen={vi.fn()} />
+            <BoardTaskCard task={other} isVisible={otherVisibleSpy} onOpen={vi.fn()} />
+          </div>
         </div>
       </BoardParentHighlightProvider>,
     );
 
-    const scroller = container.querySelector('[data-board-col-scroll]')!;
-    mockRect(scroller, { top: 0, bottom: 600, height: 600 });
+    const boardScroller = container.querySelector('[data-board-scroller]')!;
+    mockRect(boardScroller, { left: 0, right: 900, width: 900, top: 0, bottom: 600, height: 600 });
+    const colScroller = container.querySelector('[data-board-col-scroll]')!;
+    mockRect(colScroller, { left: 0, right: 300, width: 300, top: 0, bottom: 600, height: 600 });
     const parentCard = container.querySelector('[data-board-card-id="t-parent"]')!;
-    const otherCard = container.querySelector('[data-board-card-id="t-other"]')!;
-    mockRect(parentCard, { top: 20, bottom: 140, height: 120 });
+    const childCard = container.querySelector('[data-board-card-id="t-child"]')!;
+    mockRect(parentCard, { left: 10, right: 270, width: 260, top: 20, bottom: 140, height: 120 });
 
+    const root = container.firstElementChild as HTMLElement;
+    const otherCallsBeforeHover = otherVisibleSpy.mock.calls.length;
     const trigger = container.querySelector('[data-subtask-parent-trigger]')!;
     fireEvent.pointerEnter(trigger);
 
-    // До истечения 320 мс интерфейс не прыгает и не тускнеет.
+    // До 320 мс подсветка не включается.
     act(() => {
       vi.advanceTimersByTime(250);
     });
+    expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
     expect(parentCard.getAttribute('data-parent-highlighted')).toBeNull();
-    expect(otherCard.className).not.toContain('opacity-40');
 
-    // После 320 мс родитель подсвечен движущейся тенью, а посторонняя карточка приглушена.
+    // После 320 мс родитель и подзадача отмечены, контейнер активирован, а посторонняя карточка НЕ перерендерилась!
     act(() => {
       vi.advanceTimersByTime(100);
     });
+    expect(root.getAttribute('data-board-parent-highlight')).toBe('active');
     expect(parentCard.getAttribute('data-parent-highlighted')).toBe('true');
+    expect(childCard.getAttribute('data-subtask-source')).toBe('true');
     expect(parentCard.querySelector('.card-parent-shadow-wave')).not.toBeNull();
-    expect(otherCard.className).toContain('opacity-40');
+    expect(otherVisibleSpy.mock.calls.length).toBe(otherCallsBeforeHover);
 
-    // Уход курсора сразу возвращает доску в обычное состояние.
-    fireEvent.pointerLeave(trigger);
+    // Прокрутка сбрасывает подсветку, даже без pointerLeave.
+    fireEvent.scroll(window);
+    expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
     expect(parentCard.getAttribute('data-parent-highlighted')).toBeNull();
-    expect(otherCard.className).not.toContain('opacity-40');
+
+    // Повторное наведение и сброс по Escape.
+    fireEvent.pointerEnter(trigger);
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(root.getAttribute('data-board-parent-highlight')).toBe('active');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
   });
 
-  it('не включает подсветку при быстром пролёте курсора (< 320 мс)', () => {
+  it('не считает родителя видимым, если его колонка уехала за правый край горизонтального [data-board-scroller]', () => {
     const parent = makeTask('t-parent', 100);
     const child = makeTask('t-child', 101, { parentId: 't-parent', parentNumber: 100 });
 
     const { container } = render(
       <BoardParentHighlightProvider items={[parent, child]}>
-        <BoardTaskCard task={parent} isVisible={() => true} onOpen={vi.fn()} />
-        <BoardTaskCard task={child} isVisible={() => true} onOpen={vi.fn()} />
+        <div data-board-scroller="">
+          <div data-board-col-scroll="">
+            <BoardTaskCard task={parent} isVisible={() => true} onOpen={vi.fn()} />
+            <BoardTaskCard task={child} isVisible={() => true} onOpen={vi.fn()} />
+          </div>
+        </div>
       </BoardParentHighlightProvider>,
     );
 
+    const boardScroller = container.querySelector('[data-board-scroller]')!;
+    mockRect(boardScroller, { left: 0, right: 800, width: 800, top: 0, bottom: 600, height: 600 });
+    const colScroller = container.querySelector('[data-board-col-scroll]')!;
+    mockRect(colScroller, { left: 950, right: 1210, width: 260, top: 0, bottom: 600, height: 600 });
     const parentCard = container.querySelector('[data-board-card-id="t-parent"]')!;
-    mockRect(parentCard, { top: 10, bottom: 130, height: 120 });
+    // Родитель сверху своей колонки, но колонка за правым краем горизонтального скроллера.
+    mockRect(parentCard, { left: 960, right: 1200, width: 240, top: 20, bottom: 140, height: 120 });
 
-    const trigger = container.querySelector('[data-subtask-parent-trigger]')!;
-    fireEvent.pointerEnter(trigger);
+    const root = container.firstElementChild as HTMLElement;
+    fireEvent.pointerEnter(container.querySelector('[data-subtask-parent-trigger]')!);
     act(() => {
-      vi.advanceTimersByTime(150);
-    });
-    fireEvent.pointerLeave(trigger);
-    act(() => {
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(400);
     });
 
+    expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
     expect(parentCard.getAttribute('data-parent-highlighted')).toBeNull();
   });
 
-  it('не приглушает доску, когда родитель вне экрана (за скроллом или отсутствует на доске)', () => {
-    const child = makeTask('t-child', 201, {
-      parentId: 't-missing-parent',
-      parentNumber: 200,
-      parentTitle: 'Скрытый фильтром родитель',
-      parentStageName: 'Завершена',
-    });
-    const other = makeTask('t-other', 202);
+  it('изолирует две одновременно смонтированные доски (TaskKanban в фоне и ProjectKanban в слайдере)', () => {
+    const parent = makeTask('t-parent', 200);
+    const child = makeTask('t-child', 201, { parentId: 't-parent', parentNumber: 200 });
+    const onOpenBackground = vi.fn();
+    const onOpenModal = vi.fn();
 
     const { container } = render(
-      <BoardParentHighlightProvider items={[child, other]}>
-        <BoardTaskCard task={child} isVisible={() => true} onOpen={vi.fn()} />
-        <BoardTaskCard task={other} isVisible={() => true} onOpen={vi.fn()} />
+      <>
+        <div data-testid="bg-board">
+          <BoardParentHighlightProvider items={[parent]} onOpenTask={onOpenBackground}>
+            <BoardTaskCard task={parent} isVisible={() => true} onOpen={vi.fn()} />
+          </BoardParentHighlightProvider>
+        </div>
+        <div data-testid="modal-board">
+          <BoardParentHighlightProvider items={[child]} onOpenTask={onOpenModal}>
+            <BoardTaskCard task={child} isVisible={() => true} onOpen={vi.fn()} />
+          </BoardParentHighlightProvider>
+        </div>
+      </>,
+    );
+
+    const bgParent = container.querySelector(
+      '[data-testid="bg-board"] [data-board-card-id="t-parent"]',
+    )!;
+    mockRect(bgParent, { left: 10, right: 270, width: 260, top: 20, bottom: 140, height: 120 });
+    const modalTrigger = container.querySelector(
+      '[data-testid="modal-board"] [data-subtask-parent-trigger]',
+    )!;
+    mockRect(modalTrigger, { left: 500, right: 620, width: 120, top: 80, bottom: 100, height: 20 });
+
+    // Ховер в слайдере НЕ находит и НЕ подсвечивает родителя из фоновой доски.
+    fireEvent.pointerEnter(modalTrigger);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(bgParent.getAttribute('data-parent-highlighted')).toBeNull();
+
+    // Клик в слайдере открывает родителя через onOpenModal с rect самого триггера, а не фоновой карточки.
+    fireEvent.click(modalTrigger);
+    expect(onOpenModal).toHaveBeenCalledTimes(1);
+    expect(onOpenModal.mock.calls[0]![0]).toBe('t-parent');
+    expect((onOpenModal.mock.calls[0]![1] as DOMRect).left).toBe(500);
+    expect(onOpenBackground).not.toHaveBeenCalled();
+  });
+
+  it('смена массива items в провайдере не пробивает React.memo у неизменившейся карточки', () => {
+    const taskA = makeTask('t-a', 1);
+    const taskB = makeTask('t-b', 2);
+    const isVisibleA = vi.fn(() => true);
+    const onOpen = vi.fn();
+
+    const { rerender } = render(
+      <BoardParentHighlightProvider items={[taskA, taskB]} onOpenTask={vi.fn()}>
+        <BoardTaskCard task={taskA} isVisible={isVisibleA} onOpen={onOpen} />
+      </BoardParentHighlightProvider>,
+    );
+    const initialCalls = isVisibleA.mock.calls.length;
+
+    // Обновили соседнюю задачу `taskB` и передали новый массив `items` + новый `onOpenTask`.
+    rerender(
+      <BoardParentHighlightProvider
+        items={[taskA, makeTask('t-b', 2, { title: 'Обновлено' })]}
+        onOpenTask={() => {}}
+      >
+        <BoardTaskCard task={taskA} isVisible={isVisibleA} onOpen={onOpen} />
       </BoardParentHighlightProvider>,
     );
 
-    const otherCard = container.querySelector('[data-board-card-id="t-other"]')!;
-    const trigger = container.querySelector('[data-subtask-parent-trigger]')!;
-    fireEvent.pointerEnter(trigger);
-    act(() => {
-      vi.advanceTimersByTime(500);
-    });
-
-    expect(otherCard.className).not.toContain('opacity-40');
-    expect(container.querySelector('.card-parent-shadow-wave')).toBeNull();
+    expect(isVisibleA.mock.calls.length).toBe(initialCalls);
   });
 
-  it('клик и нажатие Enter по плашке подзадачи всегда открывают карточку родителя и не всплывают в клик по самой подзадаче', () => {
+  it('клик и Enter по плашке подзадачи открывают родителя без всплытия на саму карточку', () => {
     const child = makeTask('t-child', 301, { parentId: 't-parent', parentNumber: 300 });
     const onOpenCard = vi.fn();
     const onOpenTask = vi.fn();

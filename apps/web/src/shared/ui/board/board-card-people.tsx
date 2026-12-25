@@ -97,6 +97,7 @@ function ParticipantsListHover({
         align="center"
         className="w-60 p-2.5"
         onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="mb-1.5 flex items-center justify-between border-b border-border/60 pb-1 text-label-sm font-medium text-foreground">
           <span>{title}</span>

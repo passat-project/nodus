@@ -83,6 +83,23 @@ describe('task-attachments-api', () => {
         .getQueryData<TaskDetail>(tasksKeys.detail('task-1'))
         ?.attachments.map((a) => a.id),
     ).toEqual(['att-1', 'att-2']);
+    expect(queryClient.getQueryData<TaskDetail>(tasksKeys.detail('task-1'))?.attachmentsCount).toBe(
+      2,
+    );
+  });
+
+  it('patchTaskDetailAttachment обновляет колонку канбана с задачей для счётчика файлов (#1901)', () => {
+    const queryClient = new QueryClient();
+    const colKey = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:active'] as const;
+    queryClient.setQueryData(colKey, {
+      items: [{ id: 'task-1', parentId: null }],
+      nextCursor: null,
+    });
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    patchTaskDetailAttachment(queryClient, 'task-1', makeAttachment('att-9'));
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: colKey });
   });
 
   it('taskAttachmentErrorMessage возвращает переводы известных кодов и фолбэк', () => {

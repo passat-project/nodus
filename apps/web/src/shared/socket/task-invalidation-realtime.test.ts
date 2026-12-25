@@ -127,4 +127,50 @@ describe('Realtime-инвалидация задач, правил автома�
 
     expect(invalidated).toContainEqual(projectsKeys.structures());
   });
+
+  it('ATTACHMENT_ADDED/REMOVED/UPDATED и UPDATED offscreen-родителя обновляют затронутые колонки канбана (#1901)', async () => {
+    const colTask = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:active'] as const;
+    const colChild = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:review'] as const;
+    const colOther = [...tasksKeys.kanban('board:all_mine'), 'column', 'system:done'] as const;
+    const invalidated: unknown[][] = [];
+    const qc = {
+      invalidateQueries: vi.fn(async ({ queryKey }: { queryKey: unknown[] }) => {
+        invalidated.push(queryKey);
+      }),
+      cancelQueries: vi.fn(async () => {}),
+      removeQueries: vi.fn(),
+      getQueryCache: () => ({
+        findAll: () => [
+          { queryKey: colTask, state: { data: { items: [{ id: 't-att', parentId: null }] } } },
+          {
+            queryKey: colChild,
+            state: { data: { items: [{ id: 't-child', parentId: 't-parent-off' }] } },
+          },
+          { queryKey: colOther, state: { data: { items: [{ id: 't-other', parentId: null }] } } },
+        ],
+      }),
+    } as unknown as QueryClient;
+
+    const invalidator = createRealtimeInvalidator(qc);
+    invalidator.handle({
+      type: TASK_EVENTS.ATTACHMENT_ADDED,
+      actorId: 'user-other',
+      seq: 10,
+      ts: new Date().toISOString(),
+      payload: { taskId: 't-att' },
+    });
+    invalidator.handle({
+      type: TASK_EVENTS.UPDATED,
+      actorId: 'user-other',
+      seq: 11,
+      ts: new Date().toISOString(),
+      payload: { taskId: 't-parent-off', fields: ['title'] },
+    });
+    invalidator.flush();
+    await vi.runAllTimersAsync();
+
+    expect(invalidated).toContainEqual(colTask);
+    expect(invalidated).toContainEqual(colChild);
+    expect(invalidated).not.toContainEqual(colOther);
+  });
 });

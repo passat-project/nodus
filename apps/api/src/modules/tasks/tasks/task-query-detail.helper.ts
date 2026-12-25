@@ -142,7 +142,6 @@ export async function assembleTaskDetail(
     ...attachmentRows.map((a) => a.uploadedById),
     ...detailLockUserIds(row.fieldLocks, lockKeys),
   ]);
-  const catalog = await deps.mapper.catalogOf([row as unknown as TaskListRow, ...children]);
   const projectRefs = await deps.projectsRefsFor(user, [row, ...children]);
   const cardConfig = normalizeTypeConfig(type?.config);
   const projectRef = row.projectId ? (projectRefs.get(row.projectId) ?? null) : null;
@@ -156,6 +155,11 @@ export async function assembleTaskDetail(
       projects: deps.projects,
       reads: deps.reads,
     });
+  const rowsForMap = [row as unknown as TaskListRow, ...children];
+  const visibleParentIds = new Set(
+    parentVisible && row.parentId ? [row.id, row.parentId] : [row.id],
+  );
+  const catalog = await deps.mapper.catalogOf(rowsForMap, visibleParentIds);
   const defaultTabs = await resolveTaskDefaultTabs(
     cardConfig.defaultTabs,
     { id: row.id, projectId: visibleProjectId, nodeId: visibleProjectId ? row.nodeId : null },
@@ -177,13 +181,9 @@ export async function assembleTaskDetail(
       ? [await buildChatMessageNode(deps.messages, full.sourceId, user.id)]
       : []),
   ];
-  const visibleParentIds = new Set<string>([
-    row.id,
-    ...(parentVisible && row.parentId ? [row.parentId] : []),
-  ]);
   const [withFormulasParent, ...withFormulasChildren] = await withFormulaState(
     deps.formulas,
-    [row as unknown as TaskListRow, ...children].map((item) =>
+    rowsForMap.map((item) =>
       deps.mapper.toListItem(item, refs, catalog, projectRefs, visibleParentIds),
     ),
     { registry: deps.customFields, actor: user },
