@@ -4,7 +4,6 @@ import {
   ErrorCode,
   ui,
   type AuthUser,
-  type MeetingInterval,
   type MeetingResourceInput,
   type ResourceAccessActor,
 } from '@nodus/contracts';
@@ -40,23 +39,21 @@ import {
   detachLinkedResourceFromMeetingsTx,
   meetingResourceInputKey,
   prepareMeetingResourceInputsTx,
+  type MeetingBookingOccurrenceInput,
+  type MeetingResourceReserveResult,
 } from './meeting-resources-linked.helper.js';
 import { MeetingsRepository } from './meetings.repository.js';
 
-/** Вхождение встречи для резервирования ресурсов с опциональными per-occurrence переопределениями. */
-export interface MeetingBookingOccurrenceInput {
-  occurrenceStart: string;
-  period: MeetingInterval;
-  title?: string;
-  visibility?: 'default' | 'private';
-  resources?: readonly MeetingResourceInput[];
-}
+export type { MeetingBookingOccurrenceInput, MeetingResourceReserveResult };
 
-/** Результат бронирования одного ресурса встречи на набор вхождений. */
-export interface MeetingResourceReserveResult {
-  /** Карта `occurrenceStartIso -> skippedResourceIds[]` (заполняется при `conflictPolicy: 'skip'`). */
-  skippedByOccurrence: Map<string, string[]>;
-}
+type ResolvedCandidates = Awaited<ReturnType<BookingAvailabilityService['resolveCandidates']>>;
+type CreatedBookingBucket = {
+  firstParentId: string;
+  pendingParentIds: string[];
+  count: number;
+  type: ResolvedCandidates['type'];
+  linkedType: ResolvedCandidates['linkedType'];
+};
 
 /**
  * Сервис атомарной синхронизации «Встреча ↔ Мульти-ресурсы (#470/#471)»:
@@ -189,17 +186,7 @@ export class MeetingResourcesSyncService {
 
     const parentRows: Prisma.ResourceBookingCreateManyInput[] = [];
     const childRows: Prisma.ResourceBookingCreateManyInput[] = [];
-    const createdByKey = new Map<
-      string,
-      {
-        firstParentId: string;
-        count: number;
-        type: Awaited<ReturnType<BookingAvailabilityService['resolveCandidates']>>['type'];
-        linkedType: Awaited<
-          ReturnType<BookingAvailabilityService['resolveCandidates']>
-        >['linkedType'];
-      }
-    >();
+    const createdByKey = new Map<string, CreatedBookingBucket>();
 
     for (const occ of input.occurrences) {
       const occRes = occ.resources ?? input.resources;
@@ -257,9 +244,11 @@ export class MeetingResourcesSyncService {
         const existingBucket = createdByKey.get(key);
         if (existingBucket) {
           existingBucket.count += 1;
+          if (status === 'pending') existingBucket.pendingParentIds.push(parentId);
         } else {
           createdByKey.set(key, {
             firstParentId: parentId,
+            pendingParentIds: status === 'pending' ? [parentId] : [],
             count: 1,
             type: entry.resolved.type,
             linkedType: entry.resolved.linkedType,

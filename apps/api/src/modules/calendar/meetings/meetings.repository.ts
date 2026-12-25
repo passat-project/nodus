@@ -14,15 +14,7 @@ import {
   type MeetingResourceBookingSlice,
 } from './meetings-repository.types.js';
 
-export {
-  EVENT_INCLUDE,
-  MEETING_BOOKING_LOCK_SELECT,
-  MEETING_BOOKING_SELECT,
-  type CalendarEventWithRelations,
-  type LockedExceptionRow,
-  type MeetingBookingLockSlice,
-  type MeetingResourceBookingSlice,
-} from './meetings-repository.types.js';
+export * from './meetings-repository.types.js';
 
 type DbClient = PrismaService | TransactionClient;
 
@@ -295,6 +287,10 @@ export class MeetingsRepository {
       select: { id: true },
     });
     if (children.length === 0) return;
+    await this.lockEventsForUpdate(
+      children.map((c) => c.id),
+      tx,
+    );
     const [newRoot, ...rest] = children;
     await tx.calendarEvent.updateMany({ where: { id: newRoot!.id }, data: { seriesRootId: null } });
     if (rest.length > 0) {

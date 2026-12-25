@@ -11,7 +11,11 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { MeetingChatPort } from '../../chat/ports/meeting-chat.port.js';
 import { resolveTargetOccurrence } from './meeting-occurrence.helper.js';
 import type { MeetingsRepository } from './meetings.repository.js';
-import { buildMeetingCardUrl, formatMeetingChatWhen } from './meetings-write.helpers.js';
+import {
+  buildMeetingCardUrl,
+  formatMeetingChatWhen,
+  serializationRetryError,
+} from './meetings-write.helpers.js';
 
 /**
  * «Обсудить в чате» (`POST /calendar/events/:id/chat`):
@@ -71,7 +75,7 @@ export async function openMeetingSeriesChat(
     );
   }
 
-  const rootId = event.seriesRootId ?? event.id;
+  let currentRootId = event.seriesRootId ?? event.id;
   const existingConversationId =
     event.conversationId ??
     (await deps.repo.findSeriesConversationId(event.id, event.seriesRootId));
@@ -83,6 +87,11 @@ export async function openMeetingSeriesChat(
   const masterTitle = event.title;
   const introText = `${ui.calendar.meetings.chatIntro(masterTitle, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
 
+  const runClaim = <T>(fn: Parameters<TransactionRunner['run']>[0]): Promise<T> =>
+    typeof deps.txRunner.runRetryable === 'function'
+      ? (deps.txRunner.runRetryable(fn, { attempts: 4 }) as Promise<T>)
+      : (deps.txRunner.run(fn) as Promise<T>);
+
   return deps.meetingChat.openOrCreateMeetingGroup({
     existingConversationId,
     actorId: user.id,
@@ -91,11 +100,33 @@ export async function openMeetingSeriesChat(
     memberIds: activeMemberIds,
     introText,
     claimSeriesConversation: (createdId) =>
-      deps.txRunner.run(async (tx) => {
-        await deps.repo.lockEventForUpdate(rootId, tx);
-        const winner = await deps.repo.findSeriesConversationId(event.id, event.seriesRootId, tx);
+      runClaim(async (tx) => {
+        if (typeof deps.repo.lockEventsForUpdate === 'function') {
+          await deps.repo.lockEventsForUpdate([currentRootId, event.id], tx);
+        } else {
+          await deps.repo.lockEventForUpdate(currentRootId, tx);
+        }
+        const fresh = await deps.repo.findById(event.id, tx);
+        const stillMasterMember = Boolean(
+          fresh &&
+          !fresh.cancelledAt &&
+          (fresh.organizerId === user.id ||
+            fresh.attendees.some((a) => a.userId === user.id && a.rsvpStatus !== 'declined')),
+        );
+        if (!fresh || !stillMasterMember) {
+          throw new DomainException(
+            ErrorCode.CALENDAR_EVENT_NOT_FOUND,
+            ui.calendar.meetings.missing,
+          );
+        }
+        const actualRootId = fresh.seriesRootId ?? fresh.id;
+        if (actualRootId !== currentRootId) {
+          currentRootId = actualRootId;
+          throw serializationRetryError();
+        }
+        const winner = await deps.repo.findSeriesConversationId(fresh.id, fresh.seriesRootId, tx);
         if (winner) return { conversationId: winner, claimed: false };
-        await deps.repo.attachSeriesConversation(event.id, event.seriesRootId, createdId, tx);
+        await deps.repo.attachSeriesConversation(fresh.id, fresh.seriesRootId, createdId, tx);
         return { conversationId: createdId, claimed: true };
       }),
   });

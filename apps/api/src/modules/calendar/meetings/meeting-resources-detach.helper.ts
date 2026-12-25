@@ -7,7 +7,10 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import { buildBookingCreatedPayload } from '../bookings/booking-slot-picker.helper.js';
 import type { ResourceBookingsRepository } from '../bookings/resource-bookings.repository.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
-import { resolvePendingApprovalManagers } from '../bookings/booking-events.helper.js';
+import {
+  resolveApprovalManagersForBookingIds,
+  type ApprovalTypeMeta,
+} from '../bookings/booking-approval.helper.js';
 import type { BookingReturnReminderInput } from '../reminders/calendar-reminders.service.js';
 import type { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { activeChildOf, type BookingWithRelations } from '../bookings/booking-include.js';
@@ -183,9 +186,10 @@ export async function finalizeMeetingBookingsTx(
     parentRows: readonly Prisma.ResourceBookingCreateManyInput[];
     createdByResource: ReadonlyArray<{
       firstParentId: string;
+      pendingParentIds?: readonly string[];
       count: number;
-      type: Parameters<typeof resolvePendingApprovalManagers>[0]['type'];
-      linkedType: Parameters<typeof resolvePendingApprovalManagers>[0]['linkedType'];
+      type: ApprovalTypeMeta;
+      linkedType: ApprovalTypeMeta | null;
     }>;
   },
 ): Promise<void> {
@@ -207,8 +211,12 @@ export async function finalizeMeetingBookingsTx(
   for (const item of input.createdByResource) {
     const first = await deps.bookingsRepo.findById(item.firstParentId, tx);
     if (!first) continue;
-    const managers = await resolvePendingApprovalManagers({
-      first,
+    const pendingIds = item.pendingParentIds ?? (first.status === 'pending' ? [first.id] : []);
+    const managers = await resolveApprovalManagersForBookingIds({
+      pendingIds,
+      firstRow: first,
+      firstRowId: item.firstParentId,
+      bookingsRepo: deps.bookingsRepo,
       type: item.type,
       linkedType: item.linkedType,
       access: deps.access,
@@ -220,6 +228,7 @@ export async function finalizeMeetingBookingsTx(
       buildBookingCreatedPayload(first, {
         seriesId: null,
         occurrencesCount: item.count,
+        approvalRequested: pendingIds.length > 0,
         approvalManagerUserIds: managers,
       }),
       { actorId: input.actorId, aggregateType: 'resource_booking', aggregateId: first.id },

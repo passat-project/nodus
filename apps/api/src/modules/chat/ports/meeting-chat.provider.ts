@@ -69,7 +69,13 @@ export class MeetingChatProvider implements MeetingChatPort {
     });
 
     if (input.claimSeriesConversation) {
-      const claim = await input.claimSeriesConversation(created.id);
+      let claim: { conversationId: string; claimed: boolean };
+      try {
+        claim = await input.claimSeriesConversation(created.id);
+      } catch (err) {
+        await this.conversationsWrites.deleteEmptyGroup(created.id).catch(() => undefined);
+        throw err;
+      }
       if (!claim.claimed && claim.conversationId !== created.id) {
         await this.conversationsWrites.deleteEmptyGroup(created.id).catch(() => undefined);
         const winner = await this.openExistingGroup(claim.conversationId, input, uniqueMembers);

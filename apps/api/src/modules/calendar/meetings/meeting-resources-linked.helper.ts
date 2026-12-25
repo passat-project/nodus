@@ -17,8 +17,22 @@ import type { BookingAvailabilityService } from '../bookings/booking-availabilit
 import { assertRequiredFormSlots } from '../bookings/booking-conflict.helpers.js';
 import { parseResourceTypeForm, type CalendarAccessService } from '../calendar-access.service.js';
 import { parseMeetingResources } from './meeting-occurrence.helper.js';
-import type { MeetingBookingOccurrenceInput } from './meeting-resources-sync.service.js';
 import type { CalendarEventWithRelations, MeetingsRepository } from './meetings.repository.js';
+
+/** Вхождение встречи для резервирования ресурсов с опциональными per-occurrence переопределениями. */
+export interface MeetingBookingOccurrenceInput {
+  occurrenceStart: string;
+  period: MeetingInterval;
+  title?: string;
+  visibility?: 'default' | 'private';
+  resources?: readonly MeetingResourceInput[];
+}
+
+/** Результат бронирования одного ресурса встречи на набор вхождений. */
+export interface MeetingResourceReserveResult {
+  /** Карта `occurrenceStartIso -> skippedResourceIds[]` (заполняется при `conflictPolicy: 'skip'`). */
+  skippedByOccurrence: Map<string, string[]>;
+}
 
 /**
  * Накладывает сохранённые исключения серии на список вхождений для бронирования ресурсов:

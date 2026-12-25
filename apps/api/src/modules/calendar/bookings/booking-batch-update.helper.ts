@@ -103,7 +103,10 @@ export function resolveUpdateStatusAndLinkedAccess(input: {
     (resChanged && itemRow.owner_user_id !== item.resource.ownerUserId) ||
     (linkedChanged &&
       Boolean(resultLinkedResId && effectiveLinkedType?.requiresApproval) &&
-      (linkedAction.kind === 'create' || resultLinkedOwnerId !== prevLinkedOwnerId));
+      (linkedAction.kind === 'create' || resultLinkedOwnerId !== prevLinkedOwnerId)) ||
+    (linkedAction.kind === 'cancel' &&
+      Boolean(activeChild?.resource.type.requiresApproval) &&
+      input.targetType.requiresApproval);
   const notifyApproval = nextStatus === 'pending' && (resetDecision || approverTargetChanged);
   return { nextStatus, resetDecision, notifyApproval };
 }

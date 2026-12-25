@@ -26,6 +26,7 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
   let carResId: string;
   let roomResId: string;
   const createdEventIds: string[] = [];
+  const createdExtraUserIds: string[] = [];
 
   beforeAll(async () => {
     ctx = await setupCalendarFixture();
@@ -96,6 +97,9 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
         where: { entityId: { in: createdEventIds } },
       });
       await ctx.fx.prisma.calendarEvent.deleteMany({ where: { id: { in: createdEventIds } } });
+    }
+    if (createdExtraUserIds.length > 0) {
+      await ctx.fx.prisma.user.deleteMany({ where: { id: { in: createdExtraUserIds } } });
     }
     await ctx.cleanup();
   }, 60_000);
@@ -187,12 +191,11 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
       },
     });
     expect(createSeries.status).toBe(201);
-    const seriesBody = (await createSeries.json()) as { id: string };
-    const seriesId = seriesBody.id;
+    const seriesId = ((await createSeries.json()) as { id: string }).id;
     createdEventIds.push(seriesId);
 
-    // День 2 переводим в приватное исключение (scope: 'this').
-    const privDay2 = await ctx.fx.api(ctx.user, 'PATCH', `/calendar/events/${seriesId}`, {
+    // День 2 переводим в приватное исключение (scope: 'this'), затем меняем заголовок всей серии (scope: 'all').
+    const p1 = await ctx.fx.api(ctx.user, 'PATCH', `/calendar/events/${seriesId}`, {
       body: {
         occurrenceStart: day2,
         scope: 'this',
@@ -202,17 +205,11 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
         endsAt: day2End,
       },
     });
-    expect(privDay2.status).toBe(200);
-
-    // Меняем заголовок всей серии (scope: 'all') — бронь дня 2 обязана сохранить hideDetails: true.
-    const patchAll = await ctx.fx.api(ctx.user, 'PATCH', `/calendar/events/${seriesId}`, {
-      body: {
-        occurrenceStart: day1,
-        scope: 'all',
-        title: 'Обновлённая серия',
-      },
+    expect(p1.status).toBe(200);
+    const p2 = await ctx.fx.api(ctx.user, 'PATCH', `/calendar/events/${seriesId}`, {
+      body: { occurrenceStart: day1, scope: 'all', title: 'Обновлённая серия' },
     });
-    expect(patchAll.status).toBe(200);
+    expect(p2.status).toBe(200);
     const day2Booking = await ctx.fx.prisma.resourceBooking.findFirst({
       where: {
         eventId: seriesId,
@@ -220,8 +217,7 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
         status: { in: ['pending', 'confirmed'] },
       },
     });
-    expect(day2Booking).not.toBeNull();
-    expect(day2Booking!.hideDetails).toBe(true);
+    expect(day2Booking?.hideDetails).toBe(true);
 
     // Событие компании с 31 RSVP-откликами в БД должно редактироваться без 422.
     const companyCreate = await ctx.fx.api(ctx.admin, 'POST', '/calendar/events', {
@@ -240,16 +236,20 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
       },
     });
     expect(companyCreate.status).toBe(201);
-    const companyBody = (await companyCreate.json()) as { id: string };
-    const companyEventId = companyBody.id;
+    const companyEventId = ((await companyCreate.json()) as { id: string }).id;
     createdEventIds.push(companyEventId);
 
-    const extraUsers = await ctx.fx.prisma.user.findMany({
-      where: { id: { not: ctx.admin.id }, status: 'active' },
-      select: { id: true },
-      take: 32,
-    });
-    expect(extraUsers.length).toBeGreaterThanOrEqual(31);
+    const extraTag = randomUUID().slice(0, 8);
+    const extraUsers = Array.from({ length: 31 }, (_, i) => ({
+      id: randomUUID(),
+      email: `w10b-${extraTag}-${i}@test.nodus.local`,
+      passwordHash: 'integration-test-no-login',
+      lastName: `Гость${extraTag}`,
+      firstName: `Н${i}`,
+      displayName: `Гость${extraTag} Н${i}`,
+    }));
+    createdExtraUserIds.push(...extraUsers.map((u) => u.id));
+    await ctx.fx.prisma.user.createMany({ data: extraUsers });
     await ctx.fx.prisma.calendarEventAttendee.createMany({
       data: extraUsers.map((u) => ({
         eventId: companyEventId,
@@ -272,23 +272,21 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
       },
     );
     expect(companyPatch.status).toBe(200);
-    const countAfter = await ctx.fx.prisma.calendarEventAttendee.count({
-      where: { eventId: companyEventId },
-    });
-    expect(countAfter).toBeGreaterThanOrEqual(32);
+    expect(
+      await ctx.fx.prisma.calendarEventAttendee.count({ where: { eventId: companyEventId } }),
+    ).toBeGreaterThanOrEqual(32);
   });
 
   it('проверяет CHECK resources_archived_status_check, запрет PATCH архивного ресурса/типа, входящие ссылки типа и removeFieldFromForms', async () => {
     // Архивируем водителя и проверяем запрет PATCH архивного ресурса + SQL CHECK.
-    const archiveRes = await ctx.fx.api(ctx.admin, 'POST', `/resources/${driverResId}/archive`, {
+    const res = (await ctx.fx.api(ctx.admin, 'POST', `/resources/${driverResId}/archive`, {
       body: { cancelFutureBookings: true },
-    });
-    expect(archiveRes.status).toBe(200);
-
-    const patchArchived = await ctx.fx.api(ctx.admin, 'PATCH', `/resources/${driverResId}`, {
+    })) as Response;
+    expect(res.status).toBe(200);
+    const patchArch = await ctx.fx.api(ctx.admin, 'PATCH', `/resources/${driverResId}`, {
       body: { status: 'available' },
     });
-    expect(patchArchived.status).toBe(409);
+    expect(patchArch.status).toBe(409);
 
     await expect(
       ctx.fx.prisma.$executeRaw`
@@ -304,8 +302,7 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
       {},
     );
     expect(archiveLinkedType.status).toBe(409);
-    const errBody = await ctx.errorOf(archiveLinkedType);
-    expect(errBody.code).toBe(ErrorCode.RESOURCE_TYPE_IN_USE);
+    expect((await ctx.errorOf(archiveLinkedType)).code).toBe(ErrorCode.RESOURCE_TYPE_IN_USE);
 
     // Атомарная очистка removeFieldFromForms сохраняет не-полевые элементы формы (разделитель/подсказка).
     const fieldId = randomUUID();
