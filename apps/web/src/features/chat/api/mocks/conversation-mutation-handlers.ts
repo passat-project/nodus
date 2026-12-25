@@ -143,7 +143,7 @@ export const conversationMutationHandlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
-  /** Полное удаление беседы администратором (#1688). */
+  /** Полное удаление беседы владельцем или администратором (#1688, #1876). */
   http.delete('/api/v1/chat/conversations/:id', ({ params }) => {
     const idx = demoConversations.findIndex((c) => c.id === params.id);
     if (idx === -1)

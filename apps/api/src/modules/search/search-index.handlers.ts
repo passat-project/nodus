@@ -78,7 +78,7 @@ export class SearchIndexRunner {
         return;
       }
 
-      // Полное удаление беседы администратором (#1688, #1833): сохраняем связанные file_id до сноса,
+      // Полное удаление беседы владельцем или администратором (#1688, #1833, #1876): сохраняем связанные file_id до сноса,
       // чтобы пересчитать confidential/ai_excluded разделяемых файлов после удаления сообщений.
       case CHAT_EVENTS.CONVERSATION_DELETED: {
         const conversationId = text(payload['conversationId']);
