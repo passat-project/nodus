@@ -1,11 +1,49 @@
-import { RESOURCE_EVENTS, type Resource, type UserRef } from '@nodus/contracts';
+import { ErrorCode, RESOURCE_EVENTS, type Resource, type UserRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { Resource as PrismaResource } from '../../../generated/prisma/client.js';
+import { repackIntervals } from '../bookings/booking-conflict.helpers.js';
 import type { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.service.js';
 import type { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import type { ResourcesRepository } from './resources.repository.js';
+
+/** Переупаковывает активные и пересекающиеся прошлые слоты при уменьшении `quantity` ресурса. */
+export async function repackResourceCapacityTx(
+  repo: ResourcesRepository,
+  tx: TransactionClient,
+  id: string,
+  nextQuantity: number,
+): Promise<void> {
+  const now = new Date();
+  const activeFuture = await repo.findActiveFutureBookings(id, now, tx);
+  const { requiredLanes, assignments } = repackIntervals(activeFuture);
+  if (requiredLanes > nextQuantity) {
+    throw new DomainException(
+      ErrorCode.RESOURCE_CAPACITY_IN_USE,
+      'Нельзя уменьшить количество: в пике одновременно занято больше единиц',
+      { requiredLanes, requestedQuantity: nextQuantity },
+    );
+  }
+  const maxSlot = await repo.findMaxActiveSlotIndex(id, tx);
+  const pastOffset = Math.max(maxSlot + 1, nextQuantity);
+  const pastAssignments: Array<{ id: string; slotIndex: number }> = [];
+  if (activeFuture.length > 0) {
+    const pastOverlapping = await repo.findOverlappingPastBookings(
+      id,
+      activeFuture[0]!.startsAt,
+      now,
+      tx,
+    );
+    for (const past of pastOverlapping) {
+      if (past.slotIndex < nextQuantity) {
+        pastAssignments.push({ id: past.id, slotIndex: pastOffset + past.slotIndex });
+      }
+    }
+  }
+  await repo.applySlotRepack([...pastAssignments, ...assignments], tx, maxSlot);
+}
 
 /** Преобразует запись Prisma в DTO `Resource` с `owner`, `availableNow` и `canManage`. */
 export function mapResourceToDto(
@@ -41,6 +79,21 @@ export function mapResourceToDto(
 export type ActiveFutureBookingRow = Awaited<
   ReturnType<ResourcesRepository['findActiveFutureBookings']>
 >[number];
+
+/** Собирает все смежные `resourceId` (архивируемый + родители + дочерние брони) для единого `FOR UPDATE`. */
+export function collectArchiveResourceLockIds(
+  resourceId: string,
+  activeFuture: readonly ActiveFutureBookingRow[],
+): string[] {
+  const ids = new Set<string>([resourceId]);
+  for (const row of activeFuture) {
+    if (row.linkedParentBooking?.resourceId) ids.add(row.linkedParentBooking.resourceId);
+    for (const child of row.linkedChildBookings) {
+      if (child.resourceId) ids.add(child.resourceId);
+    }
+  }
+  return [...ids].sort();
+}
 
 /** Группирует массив элементов по ключу (сохраняя порядок первого вхождения). */
 function groupByKey<T>(items: readonly T[], keyOf: (item: T) => string): T[][] {
@@ -111,9 +164,12 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
         resource: { name: p.resource.name },
       })),
   ];
+  const optionalEventBookings = optionalParents.filter((p) => Boolean(p.eventId));
   const affectedEventIds = [
     ...new Set(
-      detachedMeetingBookings.map((b) => b.eventId).filter((eid): eid is string => Boolean(eid)),
+      [...detachedMeetingBookings, ...optionalEventBookings]
+        .map((b) => b.eventId)
+        .filter((eid): eid is string => Boolean(eid)),
     ),
   ];
   if (affectedEventIds.length > 0) {
@@ -121,7 +177,21 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
   }
 
   const cancelIds = [...activeFuture.map((b) => b.id), ...mandatoryParents.map((p) => p.id)];
+  const autoConfirmIds = optionalParents
+    .filter((p) => p.status === 'pending' && p.resource.type.requiresApproval === false)
+    .map((p) => p.id);
+  const allBookingLockIds = [
+    ...cancelIds,
+    ...directParents.flatMap((d) => d.linkedChildBookings.map((c) => c.id)),
+    ...optionalParents.map((p) => p.id),
+  ];
+  if (typeof repo.lockBookingsForUpdate === 'function') {
+    await repo.lockBookingsForUpdate(allBookingLockIds, tx);
+  }
   await repo.cancelBookingsWithChildren(cancelIds, tx);
+  if (autoConfirmIds.length > 0 && typeof repo.confirmPendingBookingsByIds === 'function') {
+    await repo.confirmPendingBookingsByIds(autoConfirmIds, tx);
+  }
   await reminders?.cancelForBookingsTx(tx, cancelIds);
   if (detachedMeetingBookings.length > 0) {
     await meetingResourcesSync?.handleBookingsDetachedTx(
@@ -129,6 +199,14 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
       detachedMeetingBookings,
       actorId,
       'Ресурс перенесён в архив',
+    );
+  }
+  if (optionalEventBookings.length > 0) {
+    await meetingResourcesSync?.handleLinkedResourceDetachedTx?.(
+      tx,
+      existing.id,
+      optionalEventBookings,
+      actorId,
     );
   }
 
@@ -160,8 +238,11 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
     );
   }
 
-  // 2. Агрегированные отмены родительских броней с обязательным связанным ресурсом.
-  for (const group of groupByKey(mandatoryParents, (p) => p.seriesId ?? p.id)) {
+  // 2. Агрегированные отмены родительских броней с обязательным связанным ресурсом (раздельно по ресурсам в any_in_type).
+  for (const group of groupByKey(
+    mandatoryParents,
+    (p) => `${p.seriesId ?? p.id}:${p.resourceId}`,
+  )) {
     const first = group[0]!;
     await events.emit(
       tx,
@@ -189,8 +270,10 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
   }
 
   // 3. Уведомление держателям родительских броней с опциональным связанным ресурсом о снятии ресурса.
-  for (const group of groupByKey(optionalParents, (p) => p.seriesId ?? p.id)) {
+  const autoConfirmSet = new Set(autoConfirmIds);
+  for (const group of groupByKey(optionalParents, (p) => `${p.seriesId ?? p.id}:${p.resourceId}`)) {
     const first = group[0]!;
+    const effectiveStatus = autoConfirmSet.has(first.id) ? 'confirmed' : first.status;
     await events.emit(
       tx,
       RESOURCE_EVENTS.BOOKING_UPDATED,
@@ -208,7 +291,7 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
         title: first.title,
         startsAt: first.startsAt.toISOString(),
         endsAt: first.endsAt ? first.endsAt.toISOString() : null,
-        status: first.status,
+        status: effectiveStatus,
         hideDetails: first.hideDetails,
       },
       { actorId, aggregateType: 'resource_booking', aggregateId: first.id },

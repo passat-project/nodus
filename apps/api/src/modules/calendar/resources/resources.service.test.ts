@@ -160,13 +160,19 @@ describe('ResourcesService', () => {
   });
 
   it('update проверяет 404/403/пул, переупаковывает слоты или бросает RESOURCE_CAPACITY_IN_USE', async () => {
+    repo.findById.mockResolvedValueOnce(null);
+    await expect(service.update(makeUser(), RES_ID, { name: 'X' })).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+
+    repo.findById.mockResolvedValueOnce(makeResourceRow());
     repo.lockByIdsForUpdate.mockResolvedValueOnce([]);
     await expect(service.update(makeUser(), RES_ID, { name: 'X' })).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
 
     repo.lockByIdsForUpdate.mockResolvedValue([{ id: RES_ID }]);
-    repo.findById.mockResolvedValueOnce(null);
+    repo.findById.mockResolvedValueOnce(makeResourceRow()).mockResolvedValueOnce(null);
     await expect(service.update(makeUser(), RES_ID, { name: 'X' })).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
@@ -247,7 +253,7 @@ describe('ResourcesService', () => {
       code: ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS,
     });
 
-    repo.findActiveFutureBookings.mockResolvedValueOnce(active);
+    repo.findActiveFutureBookings.mockResolvedValueOnce(active).mockResolvedValueOnce(active);
     repo.update.mockResolvedValueOnce(
       makeResourceRow({ status: 'archived', archivedAt: new Date() }),
     );

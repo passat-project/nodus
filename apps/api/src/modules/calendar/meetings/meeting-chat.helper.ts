@@ -52,22 +52,42 @@ export async function openMeetingSeriesChat(
     throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
   }
 
+  const ex = event.exceptions.find(
+    (item) => item.occurrenceStart.toISOString() === occ.occurrenceStart,
+  );
+  // Запрещаем открывать/создавать общий чат серии из приватного или суженного по составу исключения дня.
+  const isRestrictedOccurrence = Boolean(
+    ex &&
+    ((ex.overrideVisibility === 'private' && event.visibility !== 'private') ||
+      (ex.overrideAttendeesSet &&
+        event.attendees.some(
+          (a) => a.userId !== event.organizerId && !ex.overrideAttendeeIds.includes(a.userId),
+        ))),
+  );
+  if (isRestrictedOccurrence) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Общий чат серии недоступен для приватного или ограниченного по составу вхождения',
+    );
+  }
+
   const rootId = event.seriesRootId ?? event.id;
   const existingConversationId =
     event.conversationId ??
     (await deps.repo.findSeriesConversationId(event.id, event.seriesRootId));
-  // Состав общего чата серии собираем строго по активным участникам мастер-события (без разовых гостей дня).
+  // Состав, заголовок и вводное сообщение общего чата серии строим строго по мастер-событию.
   const activeMemberIds = [
     event.organizerId,
     ...event.attendees.filter((a) => a.rsvpStatus !== 'declined').map((a) => a.userId),
   ];
-  const introText = `${ui.calendar.meetings.chatIntro(occ.title, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
+  const masterTitle = event.title;
+  const introText = `${ui.calendar.meetings.chatIntro(masterTitle, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
 
   return deps.meetingChat.openOrCreateMeetingGroup({
     existingConversationId,
     actorId: user.id,
     allowAutoJoinActor: isMasterMember,
-    title: occ.title,
+    title: masterTitle,
     memberIds: activeMemberIds,
     introText,
     claimSeriesConversation: (createdId) =>

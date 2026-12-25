@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type {
   AuthUser,
   CreateMeetingBody,
-  MeetingInterval,
   RecurrenceRule,
   ResourceAccessActor,
 } from '@nodus/contracts';
@@ -11,40 +10,18 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import type { LockedResourceRow } from '../resources/resources.repository.js';
-import { computeTailRecurrenceRule } from './meeting-occurrence.helper.js';
+import { computeTailRecurrenceRule, parseMeetingResources } from './meeting-occurrence.helper.js';
+import { applyExceptionsToBookingOccurrences } from './meeting-resources-linked.helper.js';
 import type { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
-import { buildUpdatedAttendeeRows, persistSkippedResourcesTx } from './meeting-update.helpers.js';
+import {
+  buildUpdatedAttendeeRows,
+  persistSkippedResourcesTx,
+  sameMeetingResources,
+} from './meeting-update.helpers.js';
 import type { CalendarEventWithRelations, MeetingsRepository } from './meetings.repository.js';
 import { expandBookingHorizon } from './meetings-write.helpers.js';
 
-/**
- * Накладывает сохранённые исключения серии на список вхождений для бронирования ресурсов:
- * отбрасывает отменённые дни (`isCancelled`) и подставляет перенесённые интервалы (`overrideStartsAt/EndsAt`).
- */
-export function applyExceptionsToBookingOccurrences(
-  occurrences: ReadonlyArray<{ occurrenceStart: string; period: MeetingInterval }>,
-  exceptions: CalendarEventWithRelations['exceptions'],
-): Array<{ occurrenceStart: string; period: MeetingInterval }> {
-  if (exceptions.length === 0) return [...occurrences];
-  const byIso = new Map(exceptions.map((ex) => [ex.occurrenceStart.toISOString(), ex]));
-  const result: Array<{ occurrenceStart: string; period: MeetingInterval }> = [];
-  for (const occ of occurrences) {
-    const ex = byIso.get(occ.occurrenceStart);
-    if (ex?.isCancelled) continue;
-    if (ex?.overrideStartsAt && ex?.overrideEndsAt) {
-      result.push({
-        occurrenceStart: occ.occurrenceStart,
-        period: {
-          startsAt: ex.overrideStartsAt.toISOString(),
-          endsAt: ex.overrideEndsAt.toISOString(),
-        },
-      });
-      continue;
-    }
-    result.push(occ);
-  }
-  return result;
-}
+export { applyExceptionsToBookingOccurrences };
 
 /** Разбивает повторяющуюся серию на «голову» и новый «хвост» (`scope: 'following'`). */
 export async function applyFollowingSplitTx(
@@ -150,7 +127,11 @@ export async function applyFollowingSplitTx(
   const tailOccs =
     timeOrRuleChanged || shiftedStart
       ? rawTailOccs
-      : applyExceptionsToBookingOccurrences(rawTailOccs, keptExceptions);
+      : applyExceptionsToBookingOccurrences(rawTailOccs, keptExceptions, {
+          title: nextBody.title,
+          visibility: nextBody.visibility,
+          resources: nextBody.resources,
+        });
 
   const { skippedByOccurrence } = await deps.resourceSync.reserveForOccurrencesTx(tx, {
     user: input.user,
@@ -174,4 +155,124 @@ export async function applyFollowingSplitTx(
     ? candidateFocus
     : rawTailOccs[0]?.occurrenceStart;
   return { tailEventId, focusOcc };
+}
+
+/** Обновляет мастер-событие (`scope: 'all'` или одиночную встречу), сохраняя исключения и отвязывая чат при сужении состава. */
+export async function applyMasterOrSingleUpdateTx(
+  deps: {
+    repo: MeetingsRepository;
+    resourceSync: MeetingResourcesSyncService;
+    reminders: CalendarRemindersService;
+  },
+  tx: TransactionClient,
+  input: {
+    user: AuthUser;
+    actor: ResourceAccessActor;
+    event: CalendarEventWithRelations;
+    currentStartsAt: string;
+    patchStartsAtDefined: boolean;
+    patchEndsAtDefined: boolean;
+    nextBody: CreateMeetingBody;
+    nextAttendeeIds: string[];
+    timeOrRuleChanged: boolean;
+    conflictPolicy: 'fail' | 'skip';
+    lockedMap: ReadonlyMap<string, LockedResourceRow>;
+    initialFocusOcc: string | undefined;
+  },
+): Promise<string | undefined> {
+  const { event, nextBody, timeOrRuleChanged } = input;
+  const deltaMs = input.patchStartsAtDefined
+    ? Date.parse(nextBody.startsAt) - Date.parse(input.currentStartsAt)
+    : 0;
+  const newMasterStart = new Date(event.startsAt.getTime() + deltaMs);
+  const newMasterEnd =
+    input.patchStartsAtDefined || input.patchEndsAtDefined
+      ? new Date(
+          newMasterStart.getTime() + (Date.parse(nextBody.endsAt) - Date.parse(nextBody.startsAt)),
+        )
+      : event.endsAt;
+  const prevMasterResources = parseMeetingResources(event.resourcesJson);
+  const needResyncResources =
+    timeOrRuleChanged ||
+    nextBody.visibility !== event.visibility ||
+    nextBody.title.trim() !== event.title.trim() ||
+    !sameMeetingResources(nextBody.resources, prevMasterResources);
+  const nextAttendeeSet = new Set([event.organizerId, ...input.nextAttendeeIds]);
+  const attendeesShrank = event.attendees.some((a) => !nextAttendeeSet.has(a.userId));
+  if (needResyncResources) {
+    await deps.resourceSync.releaseForEventTx(tx, event.id, () => true);
+  }
+  await deps.repo.updateEvent(
+    event.id,
+    {
+      title: nextBody.title.trim(),
+      description: nextBody.description,
+      startsAt: newMasterStart,
+      endsAt: newMasterEnd,
+      allDay: nextBody.allDay,
+      recurrenceJson: nextBody.recurrence
+        ? (nextBody.recurrence as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull,
+      recurrenceUntil: nextBody.recurrence?.until ? new Date(nextBody.recurrence.until) : null,
+      ...(attendeesShrank ? { conversationId: null, seriesRootId: null } : {}),
+      isCompanyEvent: nextBody.isCompanyEvent,
+      visibility: nextBody.visibility,
+      reminderMinutes: nextBody.reminderMinutes,
+      resourcesJson: nextBody.resources as unknown as Prisma.InputJsonValue,
+    },
+    tx,
+  );
+  const prevAttendeeMap = new Map(event.attendees.map((a) => [a.userId, a]));
+  await deps.repo.replaceAttendees(
+    event.id,
+    buildUpdatedAttendeeRows(
+      event.id,
+      event.organizerId,
+      input.nextAttendeeIds,
+      prevAttendeeMap,
+      timeOrRuleChanged,
+    ),
+    tx,
+  );
+  let focusOcc = input.initialFocusOcc;
+  if (timeOrRuleChanged) {
+    await deps.repo.deleteExceptions(event.id, tx);
+    focusOcc = nextBody.recurrence ? nextBody.startsAt : newMasterStart.toISOString();
+  } else if (!nextBody.recurrence) {
+    focusOcc = newMasterStart.toISOString();
+  }
+  if (needResyncResources) {
+    const rawAllOccs = expandBookingHorizon(
+      newMasterStart.toISOString(),
+      newMasterEnd.toISOString(),
+      nextBody.recurrence,
+      event.timezone,
+    );
+    const allOccs = timeOrRuleChanged
+      ? rawAllOccs
+      : applyExceptionsToBookingOccurrences(rawAllOccs, event.exceptions, {
+          title: nextBody.title,
+          visibility: nextBody.visibility,
+          resources: nextBody.resources,
+        });
+    if (focusOcc && !rawAllOccs.some((o) => o.occurrenceStart === focusOcc)) {
+      focusOcc = rawAllOccs[0]?.occurrenceStart;
+    }
+    const { skippedByOccurrence } = await deps.resourceSync.reserveForOccurrencesTx(tx, {
+      user: input.user,
+      actor: input.actor,
+      eventId: event.id,
+      organizerId: event.organizerId,
+      title: nextBody.title,
+      visibility: nextBody.visibility,
+      repeating: Boolean(nextBody.recurrence),
+      occurrences: allOccs,
+      resources: nextBody.resources,
+      conflictPolicy: input.conflictPolicy,
+      lockedMap: input.lockedMap,
+    });
+    await persistSkippedResourcesTx(deps.repo, tx, event.id, skippedByOccurrence);
+  }
+  await deps.reminders.syncForEventTx(tx, event.id);
+  return focusOcc;
 }

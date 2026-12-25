@@ -15,17 +15,13 @@ import type { ResourcesRepository } from '../resources/resources.repository.js';
 import type { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
 import type { MeetingsRepository } from './meetings.repository.js';
 
-/** При связи броней со встречами блокирует `resources → calendar_events` в каноническом порядке (Р3). */
+/** Блокирует `resources` и связанные `calendar_events` в каноническом порядке `resources → calendar_events` (Р3). */
 export async function lockResourcesAndMeetingEventsTx(
   tx: TransactionClient,
   targets: readonly BookingWithRelations[],
   resourcesRepo: ResourcesRepository,
   meetingResourcesSync?: MeetingResourcesSyncService,
-): Promise<void> {
-  const eventIds = [
-    ...new Set(targets.map((t) => t.eventId).filter((eid): eid is string => Boolean(eid))),
-  ];
-  if (eventIds.length === 0) return;
+): Promise<{ resourceIds: Set<string>; eventIds: Set<string> }> {
   const resIds = [
     ...new Set(
       targets.flatMap((t) => {
@@ -34,8 +30,16 @@ export async function lockResourcesAndMeetingEventsTx(
       }),
     ),
   ];
-  await resourcesRepo.lockByIdsForUpdate(resIds, tx);
-  await meetingResourcesSync?.lockMeetingEventsForBookingsTx(tx, eventIds);
+  const eventIds = [
+    ...new Set(targets.map((t) => t.eventId).filter((eid): eid is string => Boolean(eid))),
+  ];
+  if (resIds.length > 0) {
+    await resourcesRepo.lockByIdsForUpdate(resIds, tx);
+  }
+  if (eventIds.length > 0) {
+    await meetingResourcesSync?.lockMeetingEventsForBookingsTx(tx, eventIds);
+  }
+  return { resourceIds: new Set(resIds), eventIds: new Set(eventIds) };
 }
 
 /** Отменяет `booking_return_due` и отцепляет от встреч отменённые/отклонённые брони в одной tx. */

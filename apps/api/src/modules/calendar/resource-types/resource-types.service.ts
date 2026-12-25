@@ -35,6 +35,7 @@ import {
   assertValidResourceTypeForm,
   buildResourceTypeUpdateData,
   isUniqueViolation,
+  lockResourceTypesTx,
   mapResourceTypeToDto,
 } from './resource-type.mapper.js';
 import { ResourceTypesRepository } from './resource-types.repository.js';
@@ -83,10 +84,19 @@ export class ResourceTypesService {
     };
   }
 
-  /** Создание типа ресурса (`WORKFLOW_MANAGE`). */
+  /** Создание типа ресурса (`WORKFLOW_MANAGE`, канонический порядок: `cfRegistry → graphAdvisory`). */
   async create(user: AuthUser, body: CreateResourceTypeBody): Promise<ResourceType> {
     const actor = await this.access.resolveActor(user);
     const created = await this.txRunner.run(async (tx) => {
+      const form = body.form ?? { fields: [] };
+      const fieldIds = formSlots(form).map((s) => s.fieldId);
+      if (fieldIds.length > 0) {
+        await this.cfRegistry.lockRegistry(tx);
+        await assertValidResourceTypeForm(form, this.cfRegistry, tx);
+      }
+      if (body.linkedResourceTypeId && typeof this.repo.lockGraphAdvisory === 'function') {
+        await this.repo.lockGraphAdvisory(tx);
+      }
       if ((await this.repo.countActive(tx)) >= RESOURCE_TYPE_LIMITS.maxTypes) {
         throw new DomainException(
           ErrorCode.VALIDATION_FAILED,
@@ -95,13 +105,7 @@ export class ResourceTypesService {
         );
       }
       await assertValidLinkedResourceType(this.repo, null, body.linkedResourceTypeId, tx);
-      const form = body.form ?? { fields: [] };
-      const fieldIds = formSlots(form).map((s) => s.fieldId);
       const id = randomUUID();
-      if (fieldIds.length > 0) {
-        await this.cfRegistry.lockRegistry(tx);
-        await assertValidResourceTypeForm(form, this.cfRegistry, tx);
-      }
 
       let row: PrismaResourceType;
       try {
@@ -154,12 +158,22 @@ export class ResourceTypesService {
     return this.toDto(created, 0, actor);
   }
 
-  /** Обновление типа ресурса с проверкой `RESOURCE_TYPE_IN_USE` и синхронизацией формы. */
+  /** Обновление типа ресурса (запрещено для архивного; порядок: `cfRegistry → graphAdvisory → resource_types FOR UPDATE`). */
   async update(user: AuthUser, id: string, body: UpdateResourceTypeBody): Promise<ResourceType> {
     const actor = await this.access.resolveActor(user);
     const [updated, counts] = await this.txRunner.run(async (tx) => {
+      if (body.form !== undefined) await this.cfRegistry.lockRegistry(tx);
+      await lockResourceTypesTx(
+        this.repo,
+        tx,
+        [id, ...(body.linkedResourceTypeId ? [body.linkedResourceTypeId] : [])],
+        body.linkedResourceTypeId !== undefined,
+      );
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+      if (existing.archivedAt !== null) {
+        throw new DomainException(ErrorCode.CONFLICT, 'Архивный тип ресурса нельзя редактировать');
+      }
 
       if (body.linkedResourceTypeId !== undefined) {
         await assertValidLinkedResourceType(this.repo, id, body.linkedResourceTypeId, tx);
@@ -178,7 +192,6 @@ export class ResourceTypesService {
       }
 
       if (body.form !== undefined) {
-        await this.cfRegistry.lockRegistry(tx);
         await assertValidResourceTypeForm(body.form, this.cfRegistry, tx);
         const prevIds = new Set(
           formSlots(parseResourceTypeForm(existing.formJson)).map((s) => s.fieldId),
@@ -231,10 +244,11 @@ export class ResourceTypesService {
     return this.toDto(updated, counts.get(id) ?? 0, actor);
   }
 
-  /** Архивация типа ресурса (запрещена, если у типа есть неархивные ресурсы). */
+  /** Архивация типа ресурса (запрещена при активных ресурсах или входящих ссылках `linkedResourceTypeId`). */
   async archive(user: AuthUser, id: string): Promise<ResourceType> {
     const actor = await this.access.resolveActor(user);
     const updated = await this.txRunner.run(async (tx) => {
+      await lockResourceTypesTx(this.repo, tx, [id], true);
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
       if (existing.code === 'meeting_rooms') {
@@ -247,6 +261,15 @@ export class ResourceTypesService {
         throw new DomainException(
           ErrorCode.RESOURCE_TYPE_IN_USE,
           'Нельзя архивировать тип, пока в нём есть активные ресурсы',
+        );
+      }
+      if (
+        typeof this.repo.hasActiveReferencingTypes === 'function' &&
+        (await this.repo.hasActiveReferencingTypes(id, tx))
+      ) {
+        throw new DomainException(
+          ErrorCode.RESOURCE_TYPE_IN_USE,
+          'Нельзя архивировать тип: на него ссылаются другие активные типы ресурсов',
         );
       }
       const row = await this.repo.update(id, { archivedAt: new Date() }, tx);
@@ -269,6 +292,7 @@ export class ResourceTypesService {
   async restore(user: AuthUser, id: string): Promise<ResourceType> {
     const actor = await this.access.resolveActor(user);
     const updated = await this.txRunner.run(async (tx) => {
+      await lockResourceTypesTx(this.repo, tx, [id], true);
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
       let row: PrismaResourceType;

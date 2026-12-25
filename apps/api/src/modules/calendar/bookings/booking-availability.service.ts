@@ -35,6 +35,7 @@ export class BookingAvailabilityService {
     withLinked: boolean,
     linkedResourceId: string | null | undefined,
     tx?: TransactionClient,
+    opts?: { lockTypesForShare?: boolean },
   ) {
     let typeId: string;
     let primaryIds: string[];
@@ -51,6 +52,15 @@ export class BookingAvailabilityService {
       typeId = selection.typeId;
       const list = await this.resourcesRepo.findAll({ typeId, status: 'available' }, tx);
       primaryIds = list.map((r) => r.id);
+    }
+
+    if (opts?.lockTypesForShare && tx && typeof this.typesRepo.lockByIdsForShare === 'function') {
+      const preType = await this.typesRepo.findById(typeId, tx);
+      const lockTypeIds = [
+        typeId,
+        ...(withLinked && preType?.linkedResourceTypeId ? [preType.linkedResourceTypeId] : []),
+      ];
+      await this.typesRepo.lockByIdsForShare(lockTypeIds, tx);
     }
 
     const type = await this.typesRepo.findById(typeId, tx);

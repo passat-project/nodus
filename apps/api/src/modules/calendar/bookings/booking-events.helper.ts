@@ -7,10 +7,13 @@ import {
   type ResourceTypeViewerAccess,
 } from '@nodus/contracts';
 
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
 import { activeChildOf, type BookingWithRelations } from './booking-include.js';
+export {
+  resolvePendingApprovalManagers,
+  resolvePendingApprovalManagersForMany,
+} from './booking-approval.helper.js';
 
 /** Базовый outbox-payload для событий жизненного цикла бронирования (#470). */
 function baseBookingPayload(
@@ -81,7 +84,11 @@ export function buildBookingCancelledPayload(
 export function buildBookingUpdatedPayload(
   fresh: BookingWithRelations,
   occurrencesCount: number,
-  opts?: { approvalRequested?: boolean; approvalManagerUserIds?: string[] },
+  opts?: {
+    approvalRequested?: boolean;
+    approvalManagerUserIds?: string[];
+    removedLinkedResourceOwnerIds?: string[];
+  },
 ): ResourceBookingEventPayload {
   return {
     ...baseBookingPayload(fresh, activeChildOf(fresh)?.resource.ownerUserId ?? null),
@@ -89,6 +96,9 @@ export function buildBookingUpdatedPayload(
     ...(opts?.approvalRequested ? { approvalRequested: true } : {}),
     ...(opts?.approvalManagerUserIds !== undefined
       ? { approvalManagerUserIds: opts.approvalManagerUserIds }
+      : {}),
+    ...(opts?.removedLinkedResourceOwnerIds && opts.removedLinkedResourceOwnerIds.length > 0
+      ? { removedLinkedResourceOwnerIds: opts.removedLinkedResourceOwnerIds }
       : {}),
   };
 }
@@ -205,57 +215,6 @@ export function mapLinkedParentSummary(
     title: parentHidden ? null : parentRow.title,
     detailsHidden: parentHidden,
   };
-}
-
-/**
- * Вычисляет точный список активных получателей уведомления о согласовании по каждому
- * контуру с `requiresApproval`: активный `ownerUserId` этого контура, иначе менеджеры его типа.
- */
-export async function resolvePendingApprovalManagers(input: {
-  first: BookingWithRelations;
-  type: { requiresApproval: boolean; accessJson: unknown };
-  linkedType: { requiresApproval: boolean; accessJson: unknown } | null;
-  access: CalendarAccessService;
-  tx: TransactionClient;
-}): Promise<string[] | undefined> {
-  if (input.first.status !== 'pending') return undefined;
-  const childOwnerId = activeChildOf(input.first)?.resource.ownerUserId ?? null;
-  const ownerCandidates = [
-    input.type.requiresApproval ? input.first.resource.ownerUserId : null,
-    input.linkedType?.requiresApproval ? childOwnerId : null,
-  ].filter((v): v is string => Boolean(v));
-  const activeOwners = new Set(
-    ownerCandidates.length > 0
-      ? await input.access.filterActiveUserIds(ownerCandidates, input.tx)
-      : [],
-  );
-  const recipients = new Set<string>();
-  if (input.type.requiresApproval) {
-    const mainOwner = input.first.resource.ownerUserId;
-    if (mainOwner && activeOwners.has(mainOwner)) {
-      recipients.add(mainOwner);
-    } else {
-      for (const id of await input.access.resolveApprovalManagerUserIds(
-        input.type.accessJson,
-        input.tx,
-      )) {
-        recipients.add(id);
-      }
-    }
-  }
-  if (input.linkedType?.requiresApproval) {
-    if (childOwnerId && activeOwners.has(childOwnerId)) {
-      recipients.add(childOwnerId);
-    } else {
-      for (const id of await input.access.resolveApprovalManagerUserIds(
-        input.linkedType.accessJson,
-        input.tx,
-      )) {
-        recipients.add(id);
-      }
-    }
-  }
-  return [...recipients];
 }
 
 /** Проверяет права актёра и допустимость режима создания брони (`POST /resources/bookings`). */

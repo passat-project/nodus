@@ -5,7 +5,6 @@ import {
   ui,
   type AuthUser,
   type Meeting,
-  type RecurrenceRule,
   type UpdateMeetingBody,
 } from '@nodus/contracts';
 
@@ -16,7 +15,6 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import { Prisma } from '../../../generated/prisma/client.js';
 import { CalendarAccessService, hasCalendarManageAll } from '../calendar-access.service.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
@@ -27,33 +25,25 @@ import {
   resolveTargetOccurrence,
 } from './meeting-occurrence.helper.js';
 import {
-  applyExceptionsToBookingOccurrences,
   applyFollowingSplitTx,
+  applyMasterOrSingleUpdateTx,
 } from './meeting-update-series.helper.js';
 import {
   assertValidNewAttendees,
   buildSingleOccurrenceOverride,
-  buildUpdatedAttendeeRows,
   emitMeetingUpdatedEventsTx,
   hasPrivateVisibilityInScope,
   parseMergedMeetingBody,
-  persistSkippedResourcesTx,
 } from './meeting-update.helpers.js';
 import { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
 import { MeetingsQueryService } from './meetings-query.service.js';
 import { MeetingsRepository } from './meetings.repository.js';
 import {
   assertCompanyEventAccess,
-  expandBookingHorizon,
   hasNewUnlockedId,
   sameRecurrenceRule,
   serializationRetryError,
 } from './meetings-write.helpers.js';
-
-/** Вычисляет верхнюю дату `recurrence_until` из правила повторения. */
-function recurrenceUntilDate(rule: RecurrenceRule | null): Date | null {
-  return rule?.until ? new Date(rule.until) : null;
-}
 
 /**
  * Сервис редактирования встреч и серий (`PATCH /calendar/events/:id`, #471 Р2/Р3):
@@ -89,8 +79,16 @@ export class MeetingUpdateService {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
       }
       const preCurrent = resolveTargetOccurrence(preEvent, stamp);
-      const nextResourcesHint =
-        patch.resources ?? preCurrent?.resources ?? parseMeetingResources(preEvent.resourcesJson);
+      const preExceptionResources =
+        scope !== 'this'
+          ? preEvent.exceptions.flatMap((ex) => parseMeetingResources(ex.overrideResourcesJson))
+          : [];
+      const nextResourcesHint = [
+        ...(patch.resources ??
+          preCurrent?.resources ??
+          parseMeetingResources(preEvent.resourcesJson)),
+        ...preExceptionResources,
+      ];
       const initialLockIds = await this.resourceSync.collectLockResourceIds(
         tx,
         id,
@@ -108,11 +106,14 @@ export class MeetingUpdateService {
       if (!current) {
         throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
       }
-      const actualLockIds = await this.resourceSync.collectLockResourceIds(
-        tx,
-        id,
-        patch.resources ?? current.resources,
-      );
+      const actualExceptionResources =
+        scope !== 'this'
+          ? event.exceptions.flatMap((ex) => parseMeetingResources(ex.overrideResourcesJson))
+          : [];
+      const actualLockIds = await this.resourceSync.collectLockResourceIds(tx, id, [
+        ...(patch.resources ?? current.resources),
+        ...actualExceptionResources,
+      ]);
       if (hasNewUnlockedId(new Set(initialLockIds), actualLockIds)) {
         throw serializationRetryError();
       }
@@ -144,17 +145,24 @@ export class MeetingUpdateService {
       const split = Boolean(
         baseRule && scope === 'following' && Date.parse(stamp) !== event.startsAt.getTime(),
       );
-      const existingAttendeeSet = new Set(current.attendees.map((a) => a.userId));
-      const nextBody = parseMergedMeetingBody(current, event.organizerId, patch, single);
+      const existingAttendeeSet = new Set(
+        (single ? current.attendees : event.attendees).map((a) => a.userId),
+      );
+      const nextBody = parseMergedMeetingBody(current, event.organizerId, patch, single, event);
       assertCompanyEventAccess(user, nextBody.isCompanyEvent);
       await assertValidNewAttendees(this.users, tx, nextBody.attendeeIds, existingAttendeeSet);
 
       const timeOrRuleChanged =
-        Date.parse(current.startsAt) !== Date.parse(nextBody.startsAt) ||
-        Date.parse(current.endsAt) !== Date.parse(nextBody.endsAt) ||
+        (patch.startsAt !== undefined &&
+          Date.parse(current.startsAt) !== Date.parse(nextBody.startsAt)) ||
+        (patch.endsAt !== undefined &&
+          Date.parse(current.endsAt) !== Date.parse(nextBody.endsAt)) ||
         (!single && !sameRecurrenceRule(nextBody.recurrence, baseRule));
 
-      const oldAudience = new Set([event.organizerId, ...current.attendees.map((a) => a.userId)]);
+      const oldAudience = new Set([
+        event.organizerId,
+        ...(single ? current.attendees : event.attendees).map((a) => a.userId),
+      ]);
       const nextAttendeeIds = [...new Set(nextBody.attendeeIds)].filter(
         (uid) => uid !== event.organizerId,
       );
@@ -231,76 +239,24 @@ export class MeetingUpdateService {
         resultEventId = res.tailEventId;
         focusOcc = res.focusOcc;
       } else {
-        const deltaMs = Date.parse(nextBody.startsAt) - Date.parse(current.startsAt);
-        const newMasterStart = new Date(event.startsAt.getTime() + deltaMs);
-        const newMasterEnd = new Date(
-          newMasterStart.getTime() + (Date.parse(nextBody.endsAt) - Date.parse(nextBody.startsAt)),
-        );
-        await this.resourceSync.releaseForEventTx(tx, event.id, () => true);
-        await this.repo.updateEvent(
-          event.id,
+        focusOcc = await applyMasterOrSingleUpdateTx(
+          { repo: this.repo, resourceSync: this.resourceSync, reminders: this.reminders },
+          tx,
           {
-            title: nextBody.title.trim(),
-            description: nextBody.description,
-            startsAt: newMasterStart,
-            endsAt: newMasterEnd,
-            allDay: nextBody.allDay,
-            recurrenceJson: nextBody.recurrence
-              ? (nextBody.recurrence as unknown as Prisma.InputJsonValue)
-              : Prisma.DbNull,
-            recurrenceUntil: recurrenceUntilDate(nextBody.recurrence),
-            isCompanyEvent: nextBody.isCompanyEvent,
-            visibility: nextBody.visibility,
-            reminderMinutes: nextBody.reminderMinutes,
-            resourcesJson: nextBody.resources as unknown as Prisma.InputJsonValue,
-          },
-          tx,
-        );
-        const prevAttendeeMap = new Map(event.attendees.map((a) => [a.userId, a]));
-        await this.repo.replaceAttendees(
-          event.id,
-          buildUpdatedAttendeeRows(
-            event.id,
-            event.organizerId,
+            user,
+            actor,
+            event,
+            currentStartsAt: current.startsAt,
+            patchStartsAtDefined: patch.startsAt !== undefined,
+            patchEndsAtDefined: patch.endsAt !== undefined,
+            nextBody,
             nextAttendeeIds,
-            prevAttendeeMap,
             timeOrRuleChanged,
-          ),
-          tx,
+            conflictPolicy,
+            lockedMap,
+            initialFocusOcc: focusOcc,
+          },
         );
-        if (timeOrRuleChanged) {
-          await this.repo.deleteExceptions(event.id, tx);
-          focusOcc = nextBody.recurrence ? nextBody.startsAt : newMasterStart.toISOString();
-        } else if (!nextBody.recurrence) {
-          focusOcc = newMasterStart.toISOString();
-        }
-        const rawAllOccs = expandBookingHorizon(
-          newMasterStart.toISOString(),
-          newMasterEnd.toISOString(),
-          nextBody.recurrence,
-          event.timezone,
-        );
-        const allOccs = timeOrRuleChanged
-          ? rawAllOccs
-          : applyExceptionsToBookingOccurrences(rawAllOccs, event.exceptions);
-        if (focusOcc && !rawAllOccs.some((o) => o.occurrenceStart === focusOcc)) {
-          focusOcc = rawAllOccs[0]?.occurrenceStart;
-        }
-        const { skippedByOccurrence } = await this.resourceSync.reserveForOccurrencesTx(tx, {
-          user,
-          actor,
-          eventId: event.id,
-          organizerId: event.organizerId,
-          title: nextBody.title,
-          visibility: nextBody.visibility,
-          repeating: Boolean(nextBody.recurrence),
-          occurrences: allOccs,
-          resources: nextBody.resources,
-          conflictPolicy,
-          lockedMap,
-        });
-        await persistSkippedResourcesTx(this.repo, tx, event.id, skippedByOccurrence);
-        await this.reminders.syncForEventTx(tx, event.id);
       }
 
       const fullAudience = [...new Set([...oldAudience, event.organizerId, ...nextAttendeeIds])];

@@ -33,7 +33,7 @@ export function resolveUpdateStatusAndLinkedAccess(input: {
   actor: ResourceAccessActor;
   access: CalendarAccessService;
   lockedMap: ReadonlyMap<string, LockedResourceRow>;
-}): { nextStatus: 'pending' | 'confirmed'; resetDecision: boolean } {
+}): { nextStatus: 'pending' | 'confirmed'; resetDecision: boolean; notifyApproval: boolean } {
   const { item, activeChild, itemRow, resChanged, timeChanged, linkedAction, linkedIntent } = input;
   // В режиме `keep` берём фактический тип активной дочерней брони (на случай смены `linkedResourceTypeId`).
   const effectiveLinkedType =
@@ -62,6 +62,7 @@ export function resolveUpdateStatusAndLinkedAccess(input: {
 
   const linkedChanged =
     linkedAction.kind === 'create' ||
+    linkedAction.kind === 'cancel' ||
     (linkedAction.kind === 'update' && linkedAction.resourceId !== activeChild?.resourceId);
   if (
     linkedChanged &&
@@ -78,7 +79,12 @@ export function resolveUpdateStatusAndLinkedAccess(input: {
     linkedAction.kind === 'create' || linkedAction.kind === 'update'
       ? linkedAction.resourceId
       : null;
-  const shouldRecalc = item.status === 'confirmed' && (resChanged || timeChanged || linkedChanged);
+  const resultLinkedOwnerId = resultLinkedResId
+    ? (input.lockedMap.get(resultLinkedResId)?.owner_user_id ?? null)
+    : null;
+  const shouldRecalc =
+    (item.status === 'confirmed' || item.status === 'pending') &&
+    (resChanged || timeChanged || linkedChanged);
   const nextStatus: 'pending' | 'confirmed' = shouldRecalc
     ? resolveInitialBookingStatus({
         access: input.access,
@@ -88,12 +94,18 @@ export function resolveUpdateStatusAndLinkedAccess(input: {
         typeRequiresApproval: input.targetType.requiresApproval,
         linkedRequiresApproval: Boolean(resultLinkedResId && effectiveLinkedType?.requiresApproval),
         primaryOwnerId: itemRow.owner_user_id,
-        linkedOwnerId: resultLinkedResId
-          ? (input.lockedMap.get(resultLinkedResId)?.owner_user_id ?? null)
-          : null,
+        linkedOwnerId: resultLinkedOwnerId,
       })
     : (item.status as 'pending' | 'confirmed');
-  return { nextStatus, resetDecision: shouldRecalc && nextStatus === 'pending' };
+  const resetDecision = shouldRecalc && item.status === 'confirmed' && nextStatus === 'pending';
+  const prevLinkedOwnerId = activeChild?.resource.ownerUserId ?? null;
+  const approverTargetChanged =
+    (resChanged && itemRow.owner_user_id !== item.resource.ownerUserId) ||
+    (linkedChanged &&
+      Boolean(resultLinkedResId && effectiveLinkedType?.requiresApproval) &&
+      (linkedAction.kind === 'create' || resultLinkedOwnerId !== prevLinkedOwnerId));
+  const notifyApproval = nextStatus === 'pending' && (resetDecision || approverTargetChanged);
+  return { nextStatus, resetDecision, notifyApproval };
 }
 
 /** Элемент батчевого обновления бронирования ресурса через `jsonb_to_recordset`. */
@@ -256,4 +268,14 @@ export async function applyPlannedUpdates(input: {
   await bookingsRepo.batchUpdateBookings(parentRows, tx);
   if (childRows.length > 0) await bookingsRepo.batchUpdateBookings(childRows, tx);
   if (newChildren.length > 0) await bookingsRepo.createManyBookings(newChildren, tx);
+  if (
+    body.hideDetails !== undefined &&
+    typeof bookingsRepo.syncChildrenHideDetails === 'function'
+  ) {
+    await bookingsRepo.syncChildrenHideDetails(
+      planned.map((p) => p.item.id),
+      body.hideDetails,
+      tx,
+    );
+  }
 }

@@ -147,7 +147,7 @@ export class ResourcesRepository {
         linkedChildBookings: {
           where: { status: { in: ['pending', 'confirmed'] } },
           take: 1,
-          select: { id: true, resource: { select: { ownerUserId: true } } },
+          select: { id: true, resourceId: true, resource: { select: { ownerUserId: true } } },
         },
         linkedParentBooking: {
           select: {
@@ -168,7 +168,7 @@ export class ResourcesRepository {
                 name: true,
                 typeId: true,
                 ownerUserId: true,
-                type: { select: { linkedResourceOptional: true } },
+                type: { select: { linkedResourceOptional: true, requiresApproval: true } },
               },
             },
           },
@@ -236,6 +236,29 @@ export class ResourcesRepository {
         ) AS v
        WHERE rb."id" = v.id
     `;
+  }
+
+  /** Захватывает строки броней в детерминированном порядке `ORDER BY id ASC FOR UPDATE`. */
+  async lockBookingsForUpdate(ids: readonly string[], tx: TransactionClient): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    await tx.$queryRaw`
+      SELECT "id"
+        FROM "resource_bookings"
+       WHERE "id" = ANY(${unique}::uuid[])
+       ORDER BY "id" ASC
+         FOR UPDATE
+    `;
+  }
+
+  /** Автоматически подтверждает `pending`-брони после снятия единственного требующего согласования ресурса. */
+  async confirmPendingBookingsByIds(ids: readonly string[], tx: TransactionClient): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    await tx.resourceBooking.updateMany({
+      where: { id: { in: unique }, status: 'pending' },
+      data: { status: 'confirmed', decidedById: null, decidedAt: new Date(), decisionReason: null },
+    });
   }
 
   /** Отменяет указанные брони и их дочерние связанные брони (например, водителя) в одной tx. */

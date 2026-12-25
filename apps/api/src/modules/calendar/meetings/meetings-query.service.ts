@@ -152,7 +152,12 @@ export class MeetingsQueryService {
             startsAt: occ.startsAt,
             endsAt: occ.endsAt,
             ...(canManageAll && occ.visibility === 'private'
-              ? { id: occ.event.id, canAdminCancel: true as const }
+              ? {
+                  id: occ.event.id,
+                  occurrenceStart: occ.occurrenceStart,
+                  repeating: Boolean(occ.recurrence),
+                  canAdminCancel: true as const,
+                }
               : {}),
           };
           matched.push({
@@ -229,6 +234,8 @@ export class MeetingsQueryService {
         return {
           opaqueBusy: true,
           id: event.id,
+          occurrenceStart: occ.occurrenceStart,
+          repeating: Boolean(occ.recurrence),
           startsAt: occ.startsAt,
           endsAt: occ.endsAt,
           canAdminCancel: true,

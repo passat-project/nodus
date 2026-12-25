@@ -123,6 +123,13 @@ export class CalendarAccessService {
     return this.users.filterActiveUserIds(unique, tx);
   }
 
+  /** Возвращает ID активных держателей глобального права `calendar.manage_all`. */
+  async resolveManageAllUserIds(tx?: TransactionClient): Promise<string[]> {
+    if (typeof this.roles.holdersOf !== 'function') return [];
+    const holders = await this.roles.holdersOf(Permission.CALENDAR_MANAGE_ALL, tx);
+    return [...new Set(holders.map((h) => h.id))];
+  }
+
   /** Может ли актёр видеть скрытые детали (`hideDetails`) конкретной брони. */
   canSeeDetails(input: {
     actor: ResourceAccessActor;
