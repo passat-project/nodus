@@ -143,6 +143,17 @@ export class TasksQueryService {
     return row;
   }
 
+  /** Подмножество `parentIds`, видимых пользователю (#1901). */
+  async visibleParentIdsFor(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    parentIds: readonly string[],
+    preResolvedViewer?: Viewer,
+  ): Promise<ReadonlySet<string> | undefined> {
+    if (parentIds.length === 0 || typeof this.reads.visibleTaskIds !== 'function') return undefined;
+    const viewer = preResolvedViewer ?? (await this.viewer(user));
+    return this.reads.visibleTaskIds(parentIds, visibleTasksWhere(viewer, 'all'));
+  }
+
   /** id поддерева задачи (сам корень + живые потомки) — прокси репозитория. */
   subtreeIds(id: string): Promise<string[]> {
     return this.reads.subtreeIds(id);
@@ -214,10 +225,7 @@ export class TasksQueryService {
             : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
     }
     const parentIds = page.map((r) => r.parentId).filter((pid): pid is string => pid !== null);
-    const visibleParentIds =
-      parentIds.length > 0 && typeof this.reads.visibleTaskIds === 'function'
-        ? await this.reads.visibleTaskIds(parentIds, visibleTasksWhere(viewer, 'all'))
-        : undefined;
+    const visibleParentIds = await this.visibleParentIdsFor(user, parentIds, viewer);
     const baseItems = await this.mapper.toListItems(page, undefined, user, visibleParentIds);
     let items = await withFormulaState(this.formulas, baseItems, {
       registry: this.customFields,

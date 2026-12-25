@@ -263,9 +263,8 @@ export class TasksService {
       user.id,
       row.projectId,
     );
-    if (!taskAccess(roles, user.permissions).canDelete) {
+    if (!taskAccess(roles, user.permissions).canDelete)
       throw DomainException.forbidden('Only creator can delete task');
-    }
     await runTaskTx(this.txRunner, async (tx) => {
       // Единый порядок блокировок (#541, W3-13): проект → дерево → задача.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
@@ -279,21 +278,18 @@ export class TasksService {
         typeof this.repo.findWithParticipants === 'function'
           ? await this.repo.findWithParticipants(id, tx)
           : row;
-      if ('deletedAt' in fresh && fresh.deletedAt != null) {
+      if ('deletedAt' in fresh && fresh.deletedAt != null)
         throw DomainException.notFound('Task not found');
-      }
-      if ((fresh.projectId ?? null) !== (row.projectId ?? null)) {
+      if ((fresh.projectId ?? null) !== (row.projectId ?? null))
         throw DomainException.conflict('Task project changed, retry');
-      }
       const freshRoles = await this.projectRights.supplement(
         actorRoles(fresh, user.id),
         user.id,
         fresh.projectId,
         tx,
       );
-      if (!taskAccess(freshRoles, user.permissions).canDelete) {
+      if (!taskAccess(freshRoles, user.permissions).canDelete)
         throw DomainException.forbidden('Only creator can delete task');
-      }
       await finalizeSoftDeleteInTx({
         tx,
         repo: this.repo,
@@ -324,11 +320,16 @@ export class TasksService {
     tx?: TransactionClient,
   ): Promise<TaskListItem> {
     const row = await this.repo.findListRow(id, actor.id, tx);
-    const [item] = await withFormulaState(
-      this.formulas,
-      await this.mapper.toListItems([row], tx, actor),
-      { registry: this.customFields, actor, ...(tx ? { tx } : {}) },
-    );
+    // Маскируем данные недоступного родителя (#1901) при ответах PATCH/перехода/смены типа.
+    const visible = row.parentId
+      ? await this.query.visibleParentIdsFor?.(actor, [row.parentId])
+      : undefined;
+    const mapped = await this.mapper.toListItems([row], tx, actor, visible);
+    const [item] = await withFormulaState(this.formulas, mapped, {
+      registry: this.customFields,
+      actor,
+      ...(tx ? { tx } : {}),
+    });
     return item!;
   }
 

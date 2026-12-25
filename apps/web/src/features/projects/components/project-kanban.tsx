@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { FilterGroup, TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -13,6 +13,7 @@ import {
 } from '../../../shared/lib/board/merged-columns.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { BoardColumn } from '../../../shared/ui/board/board-column.js';
+import { BoardParentHighlightProvider } from '../../../shared/ui/board/board-parent-highlight.js';
 import { BoardScroller } from '../../../shared/ui/board/board-scroller.js';
 import { BoardSortableCard } from '../../../shared/ui/board/board-sortable-card.js';
 import { BoardTaskCard } from '../../../shared/ui/board/board-task-card.js';
@@ -124,6 +125,10 @@ export function ProjectKanban({
 
   const visibleItems = useFilteredList(board.items, filter);
   const filtering = isFilteringActive(filter) || query !== '';
+  const handleOpenParent = useCallback(
+    (id: string, rect: DOMRect) => openCard({ kind: 'task', id }, rect),
+    [openCard],
+  );
 
   if (!board.ready && columns.length > 0) {
     return <KanbanSkeleton />;
@@ -137,75 +142,82 @@ export function ProjectKanban({
       autoScroll={board.autoScroll}
       {...board.dndHandlers}
     >
-      <BoardScroller className="pt-3">
-        {stageGroups.map((group) => (
-          <div key={group.state} className="flex h-full shrink-0 flex-col">
-            <div className="mb-1.5 flex items-center gap-2 px-1">
-              <span className="text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase leading-none pt-px">
-                {group.label}
-              </span>
-              <span className="h-px flex-1 bg-border/50" />
-            </div>
-            <div className="flex min-h-0 flex-1 gap-3">
-              {group.columns.map((stage) => {
-                const totalCards = board.items.filter((t) => axis.keyOf(t) === stage.id).length;
-                const cards = visibleItems.filter((t) => axis.keyOf(t) === stage.id);
-                const singleStageId = stage.stageIds.length === 1 ? stage.stageIds[0] : undefined;
-                return (
-                  <BoardColumn
-                    key={stage.id}
-                    stage={stage}
-                    count={cards.length}
-                    total={filtering && query === '' ? totalCards : undefined}
-                    cardIds={cards.map((t) => t.id)}
-                    hasNext={
-                      board.cursors[stage.id] !== null && board.cursors[stage.id] !== undefined
-                    }
-                    loadingMore={Boolean(board.loadingMore[stage.id])}
-                    onLoadMore={board.loadMore}
-                    emptyLabel={ui.tasks.emptyColumn}
-                    dropLabel={ui.tasks.dropHere}
-                    quickAdd={
-                      singleStageId && stage.systemState !== 'closed'
-                        ? {
-                            placeholder: ui.tasks.quickTaskPlaceholder,
-                            addButtonLabel: ui.tasks.create,
-                            onCreate: (_colId, title) =>
-                              quick.run({
-                                title,
-                                stageId: singleStageId,
-                                projectId,
-                                ...(filterTypeId ? { typeId: filterTypeId } : {}),
-                                onCreated: (task) =>
-                                  board.insertNewTask(axis.keyOf(task) ?? stage.id, task),
-                              }),
-                          }
-                        : undefined
-                    }
-                  >
-                    {cards.map((task) => (
-                      <BoardSortableCard key={task.id} id={task.id} disabled={filtering}>
-                        {({ placeholder }) => (
-                          <BoardTaskCard
-                            task={task}
-                            parentNumber={
-                              task.parentId ? board.numberById.get(task.parentId) : undefined
+      <BoardParentHighlightProvider
+        items={visibleItems}
+        columns={columns}
+        axisKeyOf={axis.keyOf}
+        onOpenTask={handleOpenParent}
+      >
+        <BoardScroller className="pt-3">
+          {stageGroups.map((group) => (
+            <div key={group.state} className="flex h-full shrink-0 flex-col">
+              <div className="mb-1.5 flex items-center gap-2 px-1">
+                <span className="text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase leading-none pt-px">
+                  {group.label}
+                </span>
+                <span className="h-px flex-1 bg-border/50" />
+              </div>
+              <div className="flex min-h-0 flex-1 gap-3">
+                {group.columns.map((stage) => {
+                  const totalCards = board.items.filter((t) => axis.keyOf(t) === stage.id).length;
+                  const cards = visibleItems.filter((t) => axis.keyOf(t) === stage.id);
+                  const singleStageId = stage.stageIds.length === 1 ? stage.stageIds[0] : undefined;
+                  return (
+                    <BoardColumn
+                      key={stage.id}
+                      stage={stage}
+                      count={cards.length}
+                      total={filtering && query === '' ? totalCards : undefined}
+                      cardIds={cards.map((t) => t.id)}
+                      hasNext={
+                        board.cursors[stage.id] !== null && board.cursors[stage.id] !== undefined
+                      }
+                      loadingMore={Boolean(board.loadingMore[stage.id])}
+                      onLoadMore={board.loadMore}
+                      emptyLabel={ui.tasks.emptyColumn}
+                      dropLabel={ui.tasks.dropHere}
+                      quickAdd={
+                        singleStageId && stage.systemState !== 'closed'
+                          ? {
+                              placeholder: ui.tasks.quickTaskPlaceholder,
+                              addButtonLabel: ui.tasks.create,
+                              onCreate: (_colId, title) =>
+                                quick.run({
+                                  title,
+                                  stageId: singleStageId,
+                                  projectId,
+                                  ...(filterTypeId ? { typeId: filterTypeId } : {}),
+                                  onCreated: (task) =>
+                                    board.insertNewTask(axis.keyOf(task) ?? stage.id, task),
+                                }),
                             }
-                            isVisible={isVisible}
-                            fields={fields}
-                            placeholder={placeholder}
-                            onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
-                          />
-                        )}
-                      </BoardSortableCard>
-                    ))}
-                  </BoardColumn>
-                );
-              })}
+                          : undefined
+                      }
+                    >
+                      {cards.map((task) => (
+                        <BoardSortableCard key={task.id} id={task.id} disabled={filtering}>
+                          {({ placeholder }) => (
+                            <BoardTaskCard
+                              task={task}
+                              parentNumber={
+                                task.parentId ? board.numberById.get(task.parentId) : undefined
+                              }
+                              isVisible={isVisible}
+                              fields={fields}
+                              placeholder={placeholder}
+                              onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
+                            />
+                          )}
+                        </BoardSortableCard>
+                      ))}
+                    </BoardColumn>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
-      </BoardScroller>
+          ))}
+        </BoardScroller>
+      </BoardParentHighlightProvider>
       <DragOverlay>
         {board.activeTask ? (
           <BoardTaskCard

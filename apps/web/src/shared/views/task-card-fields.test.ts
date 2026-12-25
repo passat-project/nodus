@@ -102,4 +102,15 @@ describe('makeTaskCardFields (#403, #1426)', () => {
     const withoutProjects = makeTaskCardFields({ projectAvailable: false });
     expect(withoutProjects.find((f) => f.id === 'project')).toBeUndefined();
   });
+
+  it('содержит все поля ролей участников, чек-листа и вложений для настройки в шестерёнке (#1901)', () => {
+    const fields = makeTaskCardFields();
+    const byId = new Map(fields.map((f) => [f.id, f]));
+    expect(byId.get('creator')).toMatchObject({ defaultVisible: true });
+    expect(byId.get('assignee')).toMatchObject({ defaultVisible: true });
+    expect(byId.get('coexecutors')).toMatchObject({ defaultVisible: true });
+    expect(byId.get('observers')).toMatchObject({ defaultVisible: true });
+    expect(byId.get('checklist')).toMatchObject({ defaultVisible: true });
+    expect(byId.get('attachments')).toMatchObject({ defaultVisible: true });
+  });
 });

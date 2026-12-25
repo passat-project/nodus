@@ -124,11 +124,24 @@ export class TaskDtoMapper {
     return rows.flatMap((r) => [r.creatorId, r.assigneeId, ...r.participants.map((p) => p.userId)]);
   }
 
-  /** Каталоги типов и стадий для набора строк (один запрос на каждый). */
-  async catalogOf(rows: TaskListRow[]): Promise<CatalogMaps> {
+  /** Каталоги типов и стадий для набора строк (один запрос на каждый, включая видимую стадию родителя). */
+  async catalogOf(
+    rows: TaskListRow[],
+    visibleParentIds?: ReadonlySet<string>,
+  ): Promise<CatalogMaps> {
+    const stageIds = new Set<string>();
+    for (const r of rows) {
+      stageIds.add(r.stageId);
+      const canSeeParent =
+        !visibleParentIds || (r.parentId !== null && visibleParentIds.has(r.parentId));
+      const pStageId = canSeeParent
+        ? (r as { parent?: { stageId?: string } | null }).parent?.stageId
+        : undefined;
+      if (pStageId) stageIds.add(pStageId);
+    }
     const [types, stages] = await Promise.all([
       this.catalog.typeRefs([...new Set(rows.map((r) => r.typeId))]),
-      this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))]),
+      this.catalog.stagesByIds([...stageIds]),
     ]);
     return {
       types: new Map(types.map((t) => [t.id, t])),
@@ -147,7 +160,7 @@ export class TaskDtoMapper {
     ];
     const [map, catalog, projectMap] = await Promise.all([
       this.refs(this.userIdsOf(rows), tx),
-      this.catalogOf(rows),
+      this.catalogOf(rows, visibleParentIds),
       actor && projectIds.length > 0
         ? (this.projects.taskProjectRefsFor
             ? this.projects.taskProjectRefsFor(actor, projectIds)
@@ -172,6 +185,23 @@ export class TaskDtoMapper {
       !r.projectId || (project !== null && project.accessible !== false);
     const parentId =
       r.parentId && (!visibleParentIds || visibleParentIds.has(r.parentId)) ? r.parentId : null;
+    const parentRow = (
+      r as {
+        parent?: {
+          number: number;
+          title?: string;
+          stageId?: string;
+          deletedAt: Date | null;
+        } | null;
+      }
+    ).parent;
+    const liveParent = parentId && parentRow && !parentRow.deletedAt ? parentRow : null;
+    const parentNumber = liveParent ? liveParent.number : null;
+    const parentTitle = liveParent?.title ?? null;
+    const parentStageName = liveParent?.stageId
+      ? (catalog.stages.get(liveParent.stageId)?.name ?? null)
+      : null;
+    const countRow = (r as { _count?: { attachments?: number } })._count;
     return {
       id: r.id,
       number: r.number,
@@ -187,14 +217,21 @@ export class TaskDtoMapper {
       participants: r.participants
         .filter((p) => p.role === 'coexecutor')
         .map((p) => this.ref(map, p.userId)),
+      observers: r.participants
+        .filter((p) => p.role === 'observer')
+        .map((p) => this.ref(map, p.userId)),
       // Видимый проект — полная ссылка; закрытый проект внешнего участника — некликабельный реф (`accessible: false`).
       project,
       parentId,
+      parentNumber,
+      parentTitle,
+      parentStageName,
       // Узел структуры проекта (#467): null — «Без узла» или скрытая структура закрытого проекта (#1794).
       nodeId: canSeeProjectStructure ? r.nodeId : null,
       spentMinutes: r.spentMinutes,
       plannedMinutes: r.plannedMinutes,
       commentsCount: r.commentsCount,
+      attachmentsCount: countRow?.attachments ?? 0,
       checklistDone: r.checklistDone,
       checklistTotal: r.checklistTotal,
       source: r.source as TaskSource,

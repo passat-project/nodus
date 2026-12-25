@@ -902,6 +902,126 @@
     0 0 28px -6px color-mix(in oklch, var(--primary) 26%, transparent);
 }
 
+@property --parent-ring-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes parent-ring-spin {
+  to {
+    --parent-ring-angle: 360deg;
+  }
+}
+
+/* Мягкая движущаяся градиентная тень вокруг родительской карточки (без жёсткого контура!):
+   сама `.node-card` остаётся на 100% нетронутой сверху, а позади неё вращается двухслойное
+   размытое градиентное облако (плотное ядро + широкий полупрозрачный шлейф), плавно уходящее в ноль. */
+@utility card-parent-shadow-wave {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-xl);
+  opacity: 1;
+  transition: opacity 280ms ease-out;
+  @starting-style {
+    opacity: 0;
+  }
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    border-radius: inherit;
+    background: conic-gradient(
+      from var(--parent-ring-angle),
+      color-mix(in oklch, var(--primary) 26%, transparent) 0deg,
+      var(--primary) 75deg,
+      var(--tone-violet) 150deg,
+      var(--file-doc) 225deg,
+      color-mix(in oklch, var(--tone-violet) 55%, transparent) 295deg,
+      color-mix(in oklch, var(--primary) 26%, transparent) 360deg
+    );
+    animation: parent-ring-spin 3.6s linear infinite;
+  }
+  /* Ближний мягкий слой у кромки карточки */
+  &::before {
+    inset: -4px;
+    filter: blur(9px);
+    opacity: 0.72;
+  }
+  /* Широкий воздушный шлейф, плавно уходящий в полупрозрачность */
+  &::after {
+    inset: -10px;
+    filter: blur(18px);
+    opacity: 0.5;
+  }
+  [data-theme='dark'] & {
+    &::before,
+    &::after {
+      background: conic-gradient(
+        from var(--parent-ring-angle),
+        color-mix(in oklch, var(--primary) 22%, transparent) 0deg,
+        var(--primary) 75deg,
+        var(--tone-violet) 145deg,
+        color-mix(in oklch, var(--tone-cyan) 82%, var(--primary-foreground) 18%) 215deg,
+        color-mix(in oklch, var(--tone-violet) 58%, transparent) 290deg,
+        color-mix(in oklch, var(--primary) 22%, transparent) 360deg
+      );
+    }
+    &::before {
+      inset: -5px;
+      filter: blur(11px);
+      opacity: 0.82;
+    }
+    &::after {
+      inset: -12px;
+      filter: blur(22px);
+      opacity: 0.56;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &::before,
+    &::after {
+      animation: none;
+    }
+  }
+}
+
+/* Ещё более широкая и рассеянная движущаяся тень-облако. */
+@utility card-parent-shadow-wide {
+  &::before {
+    inset: -7px;
+    filter: blur(13px);
+    opacity: 0.68;
+  }
+  &::after {
+    inset: -16px;
+    filter: blur(26px);
+    opacity: 0.54;
+  }
+  [data-theme='dark'] & {
+    &::before {
+      inset: -8px;
+      filter: blur(15px);
+      opacity: 0.78;
+    }
+    &::after {
+      inset: -18px;
+      filter: blur(28px);
+      opacity: 0.6;
+    }
+  }
+}
+
+/* Спокойная мягкая градиентная тень без движения. */
+@utility card-parent-shadow-static {
+  &::before,
+  &::after {
+    animation: none;
+  }
+}
+
 /* Отрисовка ребра при появлении (pathLength=1 → dash в долях длины). */
 @utility node-edge-draw {
   stroke-dasharray: 1;

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import {
   ui,
   type CustomFieldDefinition,
@@ -118,7 +119,9 @@ function renderCard({
   isVisible?: (fieldId: string) => boolean;
 } = {}) {
   return render(
-    <BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={vi.fn()} />,
+    <TooltipProvider>
+      <BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={vi.fn()} />
+    </TooltipProvider>,
   );
 }
 
@@ -243,17 +246,19 @@ describe('BoardTaskCard: аватар исполнителя (#726)', () => {
 describe('BoardTaskCard: плотная карточка (#730)', () => {
   const DEADLINE = '2026-11-12T14:00:00.000Z';
 
-  it('исполнитель, срок и приоритет — в ОДНОЙ мета-строке', () => {
+  it('срок и приоритет — в верхней строке шапки, а роли участников — в мета-строке внизу', () => {
     const { container } = renderCard({
       task: taskOf({ deadline: DEADLINE, priority: 'high' }),
     });
+    const top = container.querySelector<HTMLElement>('[data-card-top]')!;
+    expect(top).not.toBeNull();
+    expect(top.textContent).toContain('12.11');
+    expect(top.querySelector('[aria-label="Высокий"]')).not.toBeNull();
+
     const meta = container.querySelector<HTMLElement>('[data-card-meta]')!;
     expect(meta).not.toBeNull();
     expect(container.querySelectorAll('[data-card-meta]')).toHaveLength(1);
-    // Внутри мета-строки: аватар, компактный срок и флажок приоритета.
     expect(meta.querySelector('[data-slot="avatar"]')).not.toBeNull();
-    expect(meta.textContent).toContain('12.11');
-    expect(meta.querySelector('[aria-label="Высокий"]')).not.toBeNull();
   });
 
   it('приоритет «обычный» и отсутствие срока строку не удлиняют', () => {
@@ -291,12 +296,18 @@ describe('BoardTaskCard: мемоизация карточки (A6-4)', () => {
     const fields: FieldDef[] = [attributeField()];
     const isVisible = vi.fn(() => true);
     const { rerender } = render(
-      <BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={() => {}} />,
+      <TooltipProvider>
+        <BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={() => {}} />
+      </TooltipProvider>,
     );
     const calls = isVisible.mock.calls.length;
 
     // Потребитель перерисовался: стрелки новые, данные те же.
-    rerender(<BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={() => {}} />);
+    rerender(
+      <TooltipProvider>
+        <BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={() => {}} />
+      </TooltipProvider>,
+    );
 
     expect(isVisible.mock.calls.length).toBe(calls);
   });
@@ -305,17 +316,21 @@ describe('BoardTaskCard: мемоизация карточки (A6-4)', () => {
     const fields: FieldDef[] = [attributeField()];
     const isVisible = vi.fn(() => true);
     const { rerender } = render(
-      <BoardTaskCard task={taskOf()} isVisible={isVisible} fields={fields} onOpen={() => {}} />,
+      <TooltipProvider>
+        <BoardTaskCard task={taskOf()} isVisible={isVisible} fields={fields} onOpen={() => {}} />
+      </TooltipProvider>,
     );
     const calls = isVisible.mock.calls.length;
 
     rerender(
-      <BoardTaskCard
-        task={taskOf({ title: 'Согласовать АР (правка)' })}
-        isVisible={isVisible}
-        fields={fields}
-        onOpen={() => {}}
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={taskOf({ title: 'Согласовать АР (правка)' })}
+          isVisible={isVisible}
+          fields={fields}
+          onOpen={() => {}}
+        />
+      </TooltipProvider>,
     );
 
     expect(isVisible.mock.calls.length).toBeGreaterThan(calls);

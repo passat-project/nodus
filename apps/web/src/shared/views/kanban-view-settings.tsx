@@ -176,26 +176,28 @@ export function KanbanViewSettings({ viewKey, defs }: { viewKey: string; defs: F
               role="menu"
               aria-label={ui.common.viewCardFields}
             >
-              {systemFields.map((field) => (
-                <button
-                  key={field.id}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={field.visible}
-                  disabled={field.locked}
-                  onClick={() => toggleField(field.id, !field.visible)}
-                  className="flex h-[1.6rem] w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
-                >
-                  <span className="whitespace-nowrap">{field.label}</span>
-                  <Check
-                    aria-hidden
-                    className={cn(
-                      'size-[0.8rem] shrink-0 text-primary transition-opacity',
-                      field.visible ? 'opacity-100' : 'opacity-0',
-                    )}
-                  />
-                </button>
-              ))}
+              <div className="flex max-h-[min(20rem,calc(100vh-12rem))] flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
+                {systemFields.map((field) => (
+                  <button
+                    key={field.id}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={field.visible}
+                    disabled={field.locked}
+                    onClick={() => toggleField(field.id, !field.visible)}
+                    className="flex h-[1.6rem] w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-default disabled:opacity-50"
+                  >
+                    <span className="whitespace-nowrap">{field.label}</span>
+                    <Check
+                      aria-hidden
+                      className={cn(
+                        'size-[0.8rem] shrink-0 text-primary transition-opacity',
+                        field.visible ? 'opacity-100' : 'opacity-0',
+                      )}
+                    />
+                  </button>
+                ))}
+              </div>
 
               {hasAttributes ? (
                 <>

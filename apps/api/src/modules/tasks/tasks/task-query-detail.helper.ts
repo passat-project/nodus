@@ -177,10 +177,14 @@ export async function assembleTaskDetail(
       ? [await buildChatMessageNode(deps.messages, full.sourceId, user.id)]
       : []),
   ];
+  const visibleParentIds = new Set<string>([
+    row.id,
+    ...(parentVisible && row.parentId ? [row.parentId] : []),
+  ]);
   const [withFormulasParent, ...withFormulasChildren] = await withFormulaState(
     deps.formulas,
     [row as unknown as TaskListRow, ...children].map((item) =>
-      deps.mapper.toListItem(item, refs, catalog, projectRefs),
+      deps.mapper.toListItem(item, refs, catalog, projectRefs, visibleParentIds),
     ),
     { registry: deps.customFields, actor: user },
   );
