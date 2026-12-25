@@ -317,6 +317,7 @@ async def run_with_client_guard(
         raise ClientDisconnectedError()
 
     disconnected = False
+    disconnect_ev = asyncio.Event()
     worker_task: asyncio.Task[T] = asyncio.create_task(run_in_thread_safely(fn, cancel_event))
 
     async def _await_cancelled_worker(reason: str) -> None:
@@ -344,6 +345,7 @@ async def run_with_client_guard(
                     disconnected = True
                     cancel_event.set()
                     worker_task.cancel()
+                    disconnect_ev.set()
                     return
         except asyncio.CancelledError:
             return
@@ -352,14 +354,37 @@ async def run_with_client_guard(
             disconnected = True
             cancel_event.set()
             worker_task.cancel()
+            disconnect_ev.set()
 
     watcher_task: asyncio.Task[None] | None = (
         asyncio.create_task(_watch_disconnect()) if request is not None else None
     )
+    disconnect_wait: asyncio.Task[bool] | None = (
+        asyncio.create_task(disconnect_ev.wait()) if request is not None else None
+    )
     try:
         try:
-            return await asyncio.wait_for(asyncio.shield(worker_task), timeout=timeout_sec)
-        except asyncio.TimeoutError:
+            wait_targets: list[asyncio.Task[object]] = [worker_task]  # type: ignore[list-item]
+            if disconnect_wait is not None:
+                wait_targets.append(disconnect_wait)  # type: ignore[arg-type]
+            done, _pending = await asyncio.wait(
+                wait_targets,
+                timeout=timeout_sec,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if worker_task in done:
+                if disconnected and worker_task.cancelled():
+                    raise ClientDisconnectedError()
+                return worker_task.result()
+            if disconnect_wait is not None and disconnect_wait in done:
+                cancel_event.set()
+                worker_task.cancel()
+                await _await_cancelled_worker(
+                    f"Поток OCR не завершился за {cancel_grace_sec:.1f} с после обрыва клиента"
+                    if cancel_grace_sec is not None
+                    else "Обрыв клиента OCR"
+                )
+                raise ClientDisconnectedError()
             cancel_event.set()
             worker_task.cancel()
             await _await_cancelled_worker(
@@ -379,6 +404,12 @@ async def run_with_client_guard(
                 raise ClientDisconnectedError()
             raise
     finally:
+        if disconnect_wait is not None:
+            disconnect_wait.cancel()
+            try:
+                await disconnect_wait
+            except BaseException:
+                pass
         if watcher_task is not None:
             watcher_task.cancel()
             try:

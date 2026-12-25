@@ -251,8 +251,9 @@ describe('prod-backup: безопасность, контрольные сумм
 });
 
 describe('prod-backup: лёгкий lite-режим, лимит verify и политики хранения (#1864)', () => {
-  it('buildPgDumpArgs по умолчанию исключает 4 пересчитываемые таблицы поиска и НЕ исключает OCR', () => {
+  it('buildPgDumpArgs по умолчанию исключает 5 пересчитываемых таблиц поиска (вкл. search_chat_backfill_state) и НЕ исключает OCR', () => {
     const liteArgs = buildPgDumpArgs({ pgUser: 'nodus', pgDb: 'nodus' });
+    assert.ok(SEARCH_EXCLUDED_TABLES.includes('public.search_chat_backfill_state'));
     for (const table of SEARCH_EXCLUDED_TABLES) {
       assert.ok(
         liteArgs.includes(`--exclude-table-data=${table}`),

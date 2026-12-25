@@ -18,6 +18,8 @@ import { FileOcrQueue } from './file-ocr.queue.js';
 const OCR_SWEEP_INTERVAL_MS = 15 * 60_000;
 /** Мягкая пауза перед первым прогоном после старта API (2 минуты). */
 const OCR_SWEEP_INITIAL_DELAY_MS = 2 * 60_000;
+/** Сколько тиков пропустить после пустого прохода (backoff 15 → 60 мин в установившемся режиме). */
+const IDLE_BACKOFF_TICKS = 3;
 /** Порог глубины очереди `file-ocr`, ниже которого свипер подбрасывает следующую пачку. */
 export const OCR_SWEEP_LOW_WATERMARK = 200;
 /** Размер одной пачки авто-добора OCR. */
@@ -32,9 +34,9 @@ export function mapUsageToOcrSourceKind(source: string, category: string): OcrSo
 
 /**
  * Автономный фоновый добор хвостов OCR (`file-ocr`, #1899):
- * раз в 15 минут проверяет глубину очереди BullMQ — если `< 200`, подбирает до 100
- * неконфиденциальных файлов (`file_usage_index.confidential = false`) без готового
- * `file_text_extracts` или зависших в `pending`/`partial` > 30 мин.
+ * раз в 15 минут (60 минут в простое) проверяет глубину очереди BullMQ fail-closed — если
+ * Redis готов и глубина `< 200`, подбирает до 100 неконфиденциальных файлов без готового
+ * `file_text_extracts` или с зависшими `pending`-страницами > 30 мин.
  * Использует строго таблицы модуля `files` через `FileOcrAutonomyRepository` (I3);
  * финальную проверку приватности выполняет `FileOcrService.processTriage` (ADR-0050).
  */
@@ -43,6 +45,7 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
   private initTimer: ReturnType<typeof setTimeout> | null = null;
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private idleSkipRemaining = 0;
 
   constructor(
     @Inject(FILE_OCR_CONFIG) private readonly config: FileOcrConfig,
@@ -67,6 +70,10 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
     this.initTimer = setTimeout(() => {
       void this.sweepOnce();
       this.intervalTimer = setInterval(() => {
+        if (this.idleSkipRemaining > 0) {
+          this.idleSkipRemaining -= 1;
+          return;
+        }
         void this.sweepOnce();
       }, OCR_SWEEP_INTERVAL_MS);
       this.intervalTimer.unref?.();
@@ -81,13 +88,13 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
     this.intervalTimer = null;
   }
 
-  /** Один идемпотентный цикл добора хвоста OCR с backpressure по глубине очереди. */
+  /** Один идемпотентный цикл добора хвоста OCR с fail-closed backpressure по глубине очереди. */
   async sweepOnce(): Promise<number> {
     if (this.running || (this.ocr && !this.ocr.isAvailable())) return 0;
     this.running = true;
     try {
       const pending = await this.queue.getPendingCount();
-      if (pending >= OCR_SWEEP_LOW_WATERMARK) return 0;
+      if (pending === null || pending >= OCR_SWEEP_LOW_WATERMARK) return 0;
 
       const allowedSources = this.config.chatEnabled
         ? ['letter', 'kb', 'task', 'project', 'direct_chat', 'group_chat', 'letter_chat']
@@ -95,9 +102,16 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
 
       const rows = await this.repository.findCandidates({
         maxFileBytes: this.config.maxFileBytes,
+        maxInMemoryFileBytes: this.config.maxInMemoryFileBytes,
         allowedSources,
         limit: OCR_SWEEP_BATCH_SIZE,
       });
+
+      if (rows.length === 0) {
+        this.idleSkipRemaining = IDLE_BACKOFF_TICKS;
+        return 0;
+      }
+      this.idleSkipRemaining = 0;
 
       let enqueued = 0;
       for (const row of rows) {

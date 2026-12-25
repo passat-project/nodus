@@ -45,6 +45,11 @@ describe('FileOcrAutonomySweeper и потоковая ветка FileOcrService
     expect(await sweeper.sweepOnce()).toBe(0);
     expect(repository.findCandidates).not.toHaveBeenCalled();
 
+    // Fail-closed: при null от Redis свипер пропускает SQL.
+    queue.getPendingCount.mockResolvedValueOnce(null as never);
+    expect(await sweeper.sweepOnce()).toBe(0);
+    expect(repository.findCandidates).not.toHaveBeenCalled();
+
     queue.getPendingCount.mockResolvedValueOnce(12);
     expect(await sweeper.sweepOnce()).toBe(2);
     expect(queue.enqueueTriage).toHaveBeenNthCalledWith(1, 'f-1', 'letter', 1);
@@ -171,5 +176,38 @@ describe('FileOcrAutonomySweeper и потоковая ветка FileOcrService
     });
     expect(ocr.extractPdfText).toHaveBeenCalledOnce();
     expect(queue.enqueueChunk).toHaveBeenCalledOnce();
+
+    // Крупный не-PDF (image > 120 МБ) отклоняется терминальной ошибкой без буферизации в RAM V8.
+    const hugeImage = {
+      ...bigFile,
+      id: '44444444-4444-4444-8444-444444444444',
+      name: 'huge.tiff',
+      mime: 'image/tiff',
+      size: 200 * 1024 * 1024,
+    };
+    const imgService = new FileOcrService(
+      getFileOcrConfig({}),
+      ocr as never,
+      { findById: vi.fn(async () => hugeImage) } as never,
+      pagesRepo as never,
+      { get: vi.fn() } as never,
+      { isTextDenied: vi.fn(async () => false) } as never,
+      queue as never,
+      { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) } as never,
+      { emit: vi.fn(async () => undefined) } as never,
+      mockLogger as never,
+    );
+    await imgService.processTriage({
+      kind: 'triage',
+      fileId: hugeImage.id,
+      version: 1,
+      sourceKind: 'document',
+    });
+    expect(pagesRepo.markExtractFailed).toHaveBeenCalledWith(
+      hugeImage.id,
+      'FILE_TEXT_TOO_LARGE',
+      1,
+      expect.anything(),
+    );
   });
 });

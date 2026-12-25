@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +10,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { OcrHttpError } from '../../../core/ocr/http-rapid-ocr.provider.js';
 import { FileTextError } from '../text/file-text.config.js';
 import {
+  cleanupOrphanedOcrTempFiles,
+  OCR_API_TEMP_PREFIX,
   runChunkRecognitionFromStream,
   runLargePdfTriageFlow,
   spoolStreamToTempFile,
@@ -77,6 +82,20 @@ describe('потоковый OCR крупных PDF до 500 МБ (#1899)', () =
       expect(res.ocrNeeded).toEqual([2]);
       expect(res.initialPages[0]).toMatchObject({ page: 1, source: 'native', ocrStatus: 'ready' });
       expect(res.initialPages[1]).toMatchObject({ page: 2, source: 'ocr', ocrStatus: 'pending' });
+
+      // 2b. PDF с 0 страниц из extractPdfText → терминальная ошибка.
+      const zeroPages = await triageLargePdfFromDisk({
+        file,
+        filePath: good.filePath,
+        maxPages: 10,
+        ocr: {
+          isAvailable: () => true,
+          extractPdfText: vi.fn(async () => ({ totalPages: 0, elapsedMs: 5, pages: [] })),
+        },
+        abortIfDenied: async () => false,
+        logger: mockLogger,
+      });
+      expect(zeroPages.terminalError).toBe('PDF contains 0 pages');
 
       // 3. Транзиентный сбой extractPdfText (503) → fallback на inspectPdfPages с ограничением maxPages.
       const fallbackRes = await triageLargePdfFromDisk({
@@ -184,6 +203,7 @@ describe('потоковый OCR крупных PDF до 500 МБ (#1899)', () =
       pages: [1],
       sourceKind: 'document',
       maxFileBytes: 500 * 1024 * 1024,
+      maxInMemoryFileBytes: 120 * 1024 * 1024,
       streamThresholdBytes: 50 * 1024 * 1024,
       ocr: { isAvailable: () => true, recognizePdfPages } as never,
       logger: mockLogger,
@@ -191,5 +211,21 @@ describe('потоковый OCR крупных PDF до 500 МБ (#1899)', () =
     expect('result' in chunkRes).toBe(true);
     expect(chunkPath).not.toBe('');
     expect(existsSync(chunkPath)).toBe(false);
+  });
+
+  it('cleanupOrphanedOcrTempFiles удаляет только файлы с префиксом nodus-api-ocr- (#1899)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nodus-orphan-test-'));
+    try {
+      const orphan = join(dir, `${OCR_API_TEMP_PREFIX}deadbeef.pdf`);
+      const foreign = join(dir, 'other-file.pdf');
+      await writeFile(orphan, '%PDF-1.7');
+      await writeFile(foreign, '%PDF-1.7');
+      const removed = await cleanupOrphanedOcrTempFiles(0, dir);
+      expect(removed).toBe(1);
+      expect(existsSync(orphan)).toBe(false);
+      expect(existsSync(foreign)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

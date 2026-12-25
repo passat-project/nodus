@@ -15,6 +15,7 @@ import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { FILE_OCR_CONFIG, type FileOcrConfig } from './file-ocr.config.js';
 import { FILE_OCR_QUEUE, FILE_OCR_QUEUE_PREFIX, type FileOcrJobData } from './file-ocr.queue.js';
 import { FileOcrService } from './file-ocr.service.js';
+import { cleanupOrphanedOcrTempFiles } from './file-ocr-stream.helpers.js';
 
 /**
  * In-process BullMQ-воркер фонового OCR (`file-ocr`, #1246, I1):
@@ -44,6 +45,14 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
     if (isWorkersDisabled() || (this.ocr && !this.ocr.isAvailable())) {
       return;
     }
+    // Зачищаем осиротевшие временные файлы `nodus-api-ocr-*` после возможных OOM/SIGKILL (#1899).
+    void cleanupOrphanedOcrTempFiles(0)
+      .then((removed) => {
+        if (removed > 0) {
+          this.logger.warn({ removed }, 'Очищены осиротевшие temp-файлы потокового OCR при старте');
+        }
+      })
+      .catch(() => undefined);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(

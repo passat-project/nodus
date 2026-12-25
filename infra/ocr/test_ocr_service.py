@@ -1632,8 +1632,9 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
                 sweep_cancelled = True
                 raise
 
-        def fake_stale_cleanup(*, max_age_sec: float = 0.0) -> int:
-            stale_args.append(max_age_sec)
+        def fake_stale_cleanup(*, max_age_sec: float = 0.0, temp_dir: str | None = None) -> int:
+            if temp_dir is None:
+                stale_args.append(max_age_sec)
             return 0
 
         def fake_active_cleanup() -> int:
@@ -1824,9 +1825,11 @@ class AutonomyResilienceTests(unittest.TestCase):
             SessionOptions=FakeSessionOptions,
             InferenceSession=FakeInferenceSession,
         )
+        # Имитируем ранний `from onnxruntime import InferenceSession` до инициализации движка (#1899).
+        early_imported_ref = fake_ort.InferenceSession
         with patch.dict("sys.modules", {"onnxruntime": fake_ort}):
             ocr_engine._configure_ort_session_defaults(omp_threads=4, allow_spinning=False)
-            fake_ort.InferenceSession("model.onnx")
+            early_imported_ref("model.onnx")
 
         self.assertEqual(len(captured_opts), 1)
         opts = captured_opts[0]
@@ -1835,6 +1838,58 @@ class AutonomyResilienceTests(unittest.TestCase):
         self.assertEqual(opts.inter_op_num_threads, 1)
         self.assertEqual(opts.entries.get("session.intra_op.allow_spinning"), "0")
         self.assertEqual(opts.entries.get("session.inter_op.allow_spinning"), "0")
+
+    def test_http_disconnect_triggers_on_hang_without_waiting_full_timeout(self) -> None:
+        """При http.disconnect зависший C++-поток ждётся только cancel_grace_sec, не весь timeout_sec (#1899)."""
+        import http_helpers
+
+        release = threading.Event()
+        hung_reasons: list[str] = []
+
+        def stubborn_worker() -> str:
+            release.wait(timeout=5.0)
+            return "late"
+
+        async def _run() -> None:
+            disconnect_ev = asyncio.Event()
+            req = _make_multipart_request(
+                b"x", filename="a.png", path="/v1/ocr/image", disconnect_event=disconnect_ev
+            )
+            cancel_event = threading.Event()
+            task = asyncio.create_task(
+                http_helpers.run_with_client_guard(
+                    req,
+                    stubborn_worker,
+                    cancel_event,
+                    timeout_sec=10.0,
+                    cancel_grace_sec=0.05,
+                    on_hang=lambda reason: hung_reasons.append(reason),
+                )
+            )
+            await asyncio.sleep(0.02)
+            disconnect_ev.set()
+            with self.assertRaises(http_helpers.ClientDisconnectedError):
+                await asyncio.wait_for(task, timeout=1.0)
+
+        try:
+            asyncio.run(_run())
+            self.assertEqual(len(hung_reasons), 1)
+        finally:
+            release.set()
+
+    def test_pdf_info_rejects_503_when_engine_hung(self) -> None:
+        """/v1/ocr/pdf-info отклоняет запросы с 503, если движок помечен зависшим (hung, #1899)."""
+        prev_hung = ocr_app.engine._hung
+        try:
+            ocr_app.engine._hung = True
+            req = _make_multipart_request(b"%PDF-1.7\nbody", filename="a.pdf", path="/v1/ocr/pdf-info")
+            with patch.object(ocr_app, "_schedule_cuda_restart_if_needed") as sched_mock:
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(ocr_app.ocr_pdf_info(req))
+            self.assertEqual(ctx.exception.status_code, 503)
+            sched_mock.assert_called_once()
+        finally:
+            ocr_app.engine._hung = prev_hung
 
 
 if __name__ == "__main__":

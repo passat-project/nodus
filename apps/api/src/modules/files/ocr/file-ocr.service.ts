@@ -111,11 +111,15 @@ export class FileOcrService {
       return;
     }
 
+    // Не-PDF (`image`/`docx`) буферизуются в V8: потолок `maxInMemoryFileBytes` защищает API от OOM (#1899).
+    if (kind !== 'pdf' && file.size > this.config.maxInMemoryFileBytes)
+      return this.markFailed(job, 'FILE_TEXT_TOO_LARGE');
+
     const stream = await this.driver.get(file.key);
     let buffer: Buffer;
     let sha256: string;
     try {
-      ({ buffer, sha256 } = await readStreamWithSha256(stream, this.config.maxFileBytes));
+      ({ buffer, sha256 } = await readStreamWithSha256(stream, this.config.maxInMemoryFileBytes));
     } catch (error) {
       if (isTerminalOcrError(error)) {
         await this.markFailed(job, error instanceof Error ? error.message : 'File exceeds limit');
@@ -223,6 +227,8 @@ export class FileOcrService {
     const file = await this.loadEligibleFile(job.fileId, job.version);
     if (!file) return;
 
+    if (job.fileKind !== 'pdf' && file.size > this.config.maxInMemoryFileBytes)
+      return this.markFailed(job, 'FILE_TEXT_TOO_LARGE');
     const stream = await this.driver.get(file.key);
     const recognizedChunk = await runChunkRecognitionFromStream({
       stream,
@@ -231,6 +237,7 @@ export class FileOcrService {
       pages: job.pages,
       sourceKind: job.sourceKind,
       maxFileBytes: this.config.maxFileBytes,
+      maxInMemoryFileBytes: this.config.maxInMemoryFileBytes,
       streamThresholdBytes: this.config.streamThresholdBytes,
       ocr: this.ocr,
       logger: this.logger,

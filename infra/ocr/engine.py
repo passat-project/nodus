@@ -55,15 +55,16 @@ def _is_cuda_runtime_exception(exc: BaseException) -> bool:
 
 
 _ort_patch_lock = threading.Lock()
-_ort_orig_inference_session: object | None = None
 _ort_runtime_settings: dict[str, object] = {"omp_threads": 4, "allow_spinning": False}
 
 
 def _configure_ort_session_defaults(omp_threads: int, allow_spinning: bool) -> None:
     """Настраивает дефолты ONNX Runtime для всех сессий процесса (RapidOCR и RapidOrientation, #1899).
 
-    Исключает `pthread_setaffinity_np failed` при `cpuset` (явно задаёт `intra_op_num_threads`
-    вместо 0) и отключает busy-spin пула потоков (`session.intra_op.allow_spinning = 0`).
+    Патчит `ort.InferenceSession.__init__` на месте (а не атрибут модуля), поэтому действует
+    даже для модулей, уже выполнивших `from onnxruntime import InferenceSession` до старта
+    (например, `rapid_orientation`). Исключает `pthread_setaffinity_np failed` и отключает
+    busy-spin пула потоков (`session.intra_op/inter_op.allow_spinning = 0`).
     """
     _ort_runtime_settings["omp_threads"] = max(1, int(omp_threads))
     _ort_runtime_settings["allow_spinning"] = bool(allow_spinning)
@@ -72,30 +73,28 @@ def _configure_ort_session_defaults(omp_threads: int, allow_spinning: bool) -> N
     except ImportError:
         return
     with _ort_patch_lock:
-        global _ort_orig_inference_session
-        if _ort_orig_inference_session is None:
-            orig_cls = ort.InferenceSession
-            _ort_orig_inference_session = orig_cls
+        session_cls = ort.InferenceSession
+        if getattr(session_cls, "_nodus_ort_init_patched", False):
+            return
+        orig_init = session_cls.__init__
 
-            class _ConfiguredInferenceSession(orig_cls):  # type: ignore[misc,valid-type]
-                """Обёртка InferenceSession: применяет лимит потоков и allow_spinning к любой сессии."""
+        def _patched_init(self, path_or_bytes, sess_options=None, *args, **kwargs):  # type: ignore[no-untyped-def]
+            so = sess_options if sess_options is not None else ort.SessionOptions()
+            threads = int(_ort_runtime_settings["omp_threads"])  # type: ignore[arg-type]
+            spin = "1" if _ort_runtime_settings["allow_spinning"] else "0"
+            if getattr(so, "intra_op_num_threads", 0) <= 0:
+                so.intra_op_num_threads = threads
+            if getattr(so, "inter_op_num_threads", 0) <= 0:
+                so.inter_op_num_threads = 1
+            for entry_key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
+                try:
+                    so.add_session_config_entry(entry_key, spin)
+                except Exception:
+                    pass
+            orig_init(self, path_or_bytes, so, *args, **kwargs)
 
-                def __init__(self, path_or_bytes, sess_options=None, *args, **kwargs):  # type: ignore[no-untyped-def]
-                    so = sess_options if sess_options is not None else ort.SessionOptions()
-                    threads = int(_ort_runtime_settings["omp_threads"])  # type: ignore[arg-type]
-                    spin = "1" if _ort_runtime_settings["allow_spinning"] else "0"
-                    if getattr(so, "intra_op_num_threads", 0) <= 0:
-                        so.intra_op_num_threads = threads
-                    if getattr(so, "inter_op_num_threads", 0) <= 0:
-                        so.inter_op_num_threads = 1
-                    try:
-                        so.add_session_config_entry("session.intra_op.allow_spinning", spin)
-                        so.add_session_config_entry("session.inter_op.allow_spinning", spin)
-                    except Exception:
-                        pass
-                    super().__init__(path_or_bytes, so, *args, **kwargs)
-
-            ort.InferenceSession = _ConfiguredInferenceSession  # type: ignore[misc]
+        session_cls.__init__ = _patched_init  # type: ignore[method-assign]
+        setattr(session_cls, "_nodus_ort_init_patched", True)
 
 try:
     from rapid_orientation import RapidOrientation

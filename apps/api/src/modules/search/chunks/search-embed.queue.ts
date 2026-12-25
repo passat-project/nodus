@@ -206,25 +206,34 @@ export class SearchEmbedQueue implements OnModuleDestroy {
     );
   }
 
-  /** Возвращает текущее число ожидающих и активных задач в `search-embed` (для backpressure и авто-добора, #1861). */
-  async getPendingCount(): Promise<number> {
-    if (!this.queue || (this.connection?.status && this.connection.status !== 'ready')) return 0;
-    if (typeof this.queue.getJobCounts !== 'function') return 0;
+  /** Возвращает число ожидающих/отложенных/активных задач в `search-embed` или `null` при сбое/неготовности Redis (fail-closed, #1861). */
+  async getPendingCount(): Promise<number | null> {
+    if (!this.queue || (this.connection?.status && this.connection.status !== 'ready')) return null;
+    if (typeof this.queue.getJobCounts !== 'function') return null;
     try {
-      const counts = await this.queue.getJobCounts('wait', 'prioritized', 'active');
-      return (counts.wait ?? 0) + (counts.prioritized ?? 0) + (counts.active ?? 0);
+      const counts = await this.queue.getJobCounts('wait', 'prioritized', 'active', 'delayed');
+      return (
+        (counts.wait ?? 0) +
+        (counts.prioritized ?? 0) +
+        (counts.active ?? 0) +
+        (counts.delayed ?? 0)
+      );
     } catch {
-      return 0;
+      return null;
     }
   }
 
-  /** Проверяет, достигла ли очередь порога backpressure для фонового бэкфилла (кэш 3 с, #1861). */
+  /** Проверяет, достигла ли очередь порога backpressure для фонового бэкфилла (fail-closed при `null`, кэш 3 с, #1861). */
   private async isBackfillSaturated(): Promise<boolean> {
     const now = Date.now();
     if (this.cachedDepth && now - this.cachedDepth.checkedAt < BACKFILL_DEPTH_CACHE_TTL_MS) {
       return this.cachedDepth.count >= this.maxBackfillQueue;
     }
     const count = await this.getPendingCount();
+    if (count === null) {
+      // Fail-closed для фонового бэкфилла: при сбое/неготовности Redis не добиваем его лишней нагрузкой.
+      return true;
+    }
     this.cachedDepth = { count, checkedAt: now };
     return count >= this.maxBackfillQueue;
   }
@@ -302,6 +311,9 @@ export class SearchEmbedQueue implements OnModuleDestroy {
         jobId,
         ...(opts.delayMs > 0 ? { delay: opts.delayMs } : {}),
       });
+      if (opts.priority >= SEARCH_EMBED_PRIORITY.backfill && this.cachedDepth) {
+        this.cachedDepth.count += 1;
+      }
       return true;
     } catch (error) {
       this.logger.warn(

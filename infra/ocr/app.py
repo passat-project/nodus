@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager, closing
@@ -299,7 +300,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         config.omp_threads,
         bool(config.auth_token),
     )
-    removed_on_start = _cleanup_stale_temp_files(max_age_sec=_stale_temp_max_age_sec())
+    max_age_start = _stale_temp_max_age_sec()
+    removed_on_start = _cleanup_stale_temp_files(max_age_sec=max_age_start)
+    large_dir = str(getattr(config, "large_tmp_dir", "") or "").strip()
+    if (
+        large_dir
+        and os.path.isdir(large_dir)
+        and os.path.abspath(large_dir) != os.path.abspath(tempfile.gettempdir())
+    ):
+        removed_on_start += _cleanup_stale_temp_files(
+            max_age_sec=max_age_start, temp_dir=large_dir
+        )
     if removed_on_start > 0:
         logger.warning(
             "При старте воркера удалены осиротевшие temp-файлы OCR: %d", removed_on_start
@@ -559,13 +570,14 @@ async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
 async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
     """Быстро подсчитывает число страниц PDF через pypdfium2 без рендера и OCR-семафора."""
     deadline = time.monotonic() + config.request_timeout_sec
-    if engine.cuda_failed:
-        raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
+    if engine.cuda_failed or getattr(engine, "hung", False):
+        _schedule_cuda_restart_if_needed()
+        raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя")
     await _acquire_semaphore_bounded(pdf_info_semaphore, deadline)
     tmp_path: str | None = None
     try:
-        if engine.cuda_failed:
-            raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
+        if engine.cuda_failed or getattr(engine, "hung", False):
+            raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя")
         tmp_path, head, _fields = await _stream_multipart_bounded(
             request, deadline, suffix=".pdf"
         )
@@ -580,7 +592,12 @@ async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
             return count_pdf_pages(tmp_path)
 
         total_pages = await _run_with_client_guard(
-            request, _count, cancel_event, _remaining_timeout(deadline)
+            request,
+            _count,
+            cancel_event,
+            _remaining_timeout(deadline),
+            cancel_grace_sec=float(getattr(config, "cancel_grace_sec", 15.0)),
+            on_hang=engine.mark_hung,
         )
     except ClientDisconnectedError:
         return Response(status_code=499)
@@ -597,11 +614,17 @@ async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
     finally:
         _remove_temp_file(tmp_path)
         pdf_info_semaphore.release()
+        _schedule_cuda_restart_if_needed()
     return PdfInfoResponse(totalPages=total_pages)
 
 
 @app.post("/v1/ocr/pdf-text", response_model=PdfTextResponse, dependencies=[Depends(_verify_auth)])
-@app.post("/ocr/pdf-text", response_model=PdfTextResponse, dependencies=[Depends(_verify_auth)])
+@app.post(
+    "/ocr/pdf-text",
+    response_model=PdfTextResponse,
+    dependencies=[Depends(_verify_auth)],
+    include_in_schema=False,
+)
 async def ocr_pdf_text(request: Request) -> PdfTextResponse | Response:
     """Постранично извлекает нативный текстовый слой PDF через `pypdfium2` с диска без рендера (#1899)."""
     started = time.perf_counter()

@@ -1,10 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { open, unlink } from 'node:fs/promises';
+import { lstat, open, readdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+
+/** Строгий префикс временных файлов потокового OCR в `tmpdir()` (#1899). */
+export const OCR_API_TEMP_PREFIX = 'nodus-api-ocr-';
 
 import type { PinoLogger } from 'nestjs-pino';
 
@@ -43,7 +46,10 @@ export async function spoolStreamToTempFile(
   ext = '.pdf',
 ): Promise<SpooledOcrFile> {
   const safeExt = /^[a-z0-9.]{1,10}$/i.test(ext) ? ext : '.bin';
-  const filePath = join(tmpdir(), `nodus-api-ocr-${randomBytes(8).toString('hex')}${safeExt}`);
+  const filePath = join(
+    tmpdir(),
+    `${OCR_API_TEMP_PREFIX}${randomBytes(8).toString('hex')}${safeExt}`,
+  );
   const hash = createHash('sha256');
   let size = 0;
   let cleaned = false;
@@ -120,6 +126,14 @@ export async function triageLargePdfFromDisk(deps: {
         fileName: file.name,
         maxPages,
       });
+      if (extracted.totalPages <= 0) {
+        return {
+          initialPages: [],
+          ocrNeeded: [],
+          totalPages: 0,
+          terminalError: 'PDF contains 0 pages',
+        };
+      }
       const { initialPages, ocrNeeded } = classifyPdfPages(extracted.pages);
       return {
         initialPages,
@@ -235,6 +249,7 @@ export async function runChunkRecognitionFromStream(deps: {
   pages: number[];
   sourceKind: OcrSourceKind;
   maxFileBytes: number;
+  maxInMemoryFileBytes: number;
   streamThresholdBytes: number;
   ocr: OcrProvider;
   logger: Pick<PinoLogger, 'warn'>;
@@ -245,7 +260,7 @@ export async function runChunkRecognitionFromStream(deps: {
     if (deps.fileKind === 'pdf' && deps.file.size > deps.streamThresholdBytes) {
       spooled = await spoolStreamToTempFile(deps.stream, deps.maxFileBytes, '.pdf');
     } else {
-      buffer = await readLimitedBuffer(deps.stream, deps.maxFileBytes);
+      buffer = await readLimitedBuffer(deps.stream, deps.maxInMemoryFileBytes);
     }
   } catch (error) {
     if (isTerminalOcrError(error)) {
@@ -293,4 +308,37 @@ export async function persistAndEnqueuePdfTriage(deps: {
     contentSha256: deps.contentSha256,
     pages: remainingOcrPages,
   });
+}
+
+/**
+ * Удаляет осиротевшие временные файлы `nodus-api-ocr-*` в `dir` (по умолчанию `tmpdir()`),
+ * оставшиеся после аварийного завершения `nodus_api` (OOM/SIGKILL, #1899).
+ * Проверяет `lstat().isFile()`, чтобы никогда не следовать по символическим ссылкам.
+ */
+export async function cleanupOrphanedOcrTempFiles(
+  maxAgeMs = 30 * 60_000,
+  dir: string = tmpdir(),
+): Promise<number> {
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return 0;
+  }
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  let removed = 0;
+  for (const name of entries) {
+    if (!name.startsWith(OCR_API_TEMP_PREFIX)) continue;
+    const fullPath = join(dir, name);
+    try {
+      const st = await lstat(fullPath);
+      if (!st.isFile()) continue;
+      if (maxAgeMs > 0 && st.mtimeMs > cutoff) continue;
+      await unlink(fullPath);
+      removed += 1;
+    } catch {
+      // Файл мог быть удалён параллельным потоком или недоступен.
+    }
+  }
+  return removed;
 }

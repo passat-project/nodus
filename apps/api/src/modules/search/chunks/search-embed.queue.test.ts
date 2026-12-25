@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const bullMocks = vi.hoisted(() => {
   const queueAdd = vi.fn();
   const queueGetJob = vi.fn(async () => undefined);
+  const queueGetJobCounts = vi.fn(async () => ({ wait: 0, prioritized: 0, active: 0, delayed: 0 }));
   const queueClose = vi.fn(async () => undefined);
   const workerClose = vi.fn(async () => undefined);
   const workerHandlers = new Map<string, (...args: unknown[]) => void>();
@@ -14,6 +15,7 @@ const bullMocks = vi.hoisted(() => {
   return {
     queueAdd,
     queueGetJob,
+    queueGetJobCounts,
     queueClose,
     workerClose,
     workerHandlers,
@@ -34,6 +36,7 @@ vi.mock('bullmq', () => ({
   Queue: class MockQueue {
     add = bullMocks.queueAdd;
     getJob = bullMocks.queueGetJob;
+    getJobCounts = bullMocks.queueGetJobCounts;
     close = bullMocks.queueClose;
   },
   Worker: class MockWorker {

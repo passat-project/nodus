@@ -279,7 +279,7 @@ export async function runSearchSourceScan(params: {
     const page = await params.scanPage(cursor, 500);
     if (params.type === 'message' && params.enqueueEmbed) {
       for (const doc of page.rows) {
-        if (!('deleted' in doc) && !doc.confidential && doc.conversationId) {
+        if (!('deleted' in doc) && !doc.confidential && !doc.aiExcluded && doc.conversationId) {
           chatConversations.add(doc.conversationId);
         }
       }

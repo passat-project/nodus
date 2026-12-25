@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bullMocks = vi.hoisted(() => {
   const queueAdd = vi.fn();
-  const queueGetJobCounts = vi.fn(async () => ({ wait: 5, prioritized: 10, active: 2 }));
+  const queueGetJobCounts = vi.fn(async () => ({
+    wait: 5,
+    prioritized: 10,
+    active: 2,
+    delayed: 0,
+  }));
   const queueClose = vi.fn(async () => undefined);
   const workerClose = vi.fn(async () => undefined);
   const workerHandlers = new Map<string, (...args: unknown[]) => void>();
@@ -237,13 +242,18 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     await queue.onModuleDestroy();
   });
 
-  it('getPendingCount суммирует wait + prioritized + active и возвращает 0 при ошибке/офлайне (#1899)', async () => {
-    bullMocks.queueGetJobCounts.mockResolvedValueOnce({ wait: 4, prioritized: 12, active: 1 });
+  it('getPendingCount суммирует wait + prioritized + active + delayed и возвращает null при ошибке/офлайне (#1899)', async () => {
+    bullMocks.queueGetJobCounts.mockResolvedValueOnce({
+      wait: 4,
+      prioritized: 12,
+      active: 1,
+      delayed: 3,
+    });
     const queue = new FileOcrQueue(getFileOcrConfig({}), mockLogger as never);
-    expect(await queue.getPendingCount()).toBe(17);
+    expect(await queue.getPendingCount()).toBe(20);
 
     bullMocks.queueGetJobCounts.mockRejectedValueOnce(new Error('redis timeout'));
-    expect(await queue.getPendingCount()).toBe(0);
+    expect(await queue.getPendingCount()).toBeNull();
     await queue.onModuleDestroy();
   });
 });

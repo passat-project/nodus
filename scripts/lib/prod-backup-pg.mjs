@@ -50,6 +50,7 @@ export const SEARCH_EXCLUDED_TABLES = Object.freeze([
   'public.search_documents',
   'public.search_document_files',
   'public.search_tombstones',
+  'public.search_chat_backfill_state',
 ]);
 /** Таймаут выполнения `pg_dump` и изолированной проверки `verify` (30 мин, W17-24). */
 export const DEFAULT_DUMP_TIMEOUT_MS = 30 * 60_000;

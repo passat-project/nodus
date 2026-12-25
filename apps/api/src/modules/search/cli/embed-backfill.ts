@@ -262,6 +262,16 @@ async function main(): Promise<void> {
     if ((!sourceType || sourceType === 'message') && remainingBudget > 0) {
       let convCursor = '00000000-0000-0000-0000-000000000000';
       while (conversationsFound < remainingBudget) {
+        if (queue) {
+          const counts = await queue.getJobCounts('wait', 'prioritized', 'delayed');
+          const depth = (counts.wait ?? 0) + (counts.prioritized ?? 0) + (counts.delayed ?? 0);
+          if (depth >= maxQueueDepth) {
+            console.log(
+              `search:embed-backfill: очередь search-embed достигла порога ${depth}/${maxQueueDepth} — бэкфилл бесед остановлен (защита Redis от OOM, #1861)`,
+            );
+            break;
+          }
+        }
         const take = Math.min(batchSize, remainingBudget - conversationsFound);
         const { rows } = await pool.query<ConversationCandidateRow>(
           `
@@ -270,6 +280,7 @@ async function main(): Promise<void> {
             FROM search_documents doc
             WHERE doc.source_type = 'message'
               AND doc.confidential = false
+              AND doc.ai_excluded = false
               AND doc.conversation_id IS NOT NULL
               AND doc.conversation_id > $1::uuid
           )
