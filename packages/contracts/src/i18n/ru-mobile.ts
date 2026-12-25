@@ -24,6 +24,7 @@ export const mobileStrings = {
     projects: 'Проекты',
     calendar: 'Календарь',
     kb: 'База знаний',
+    reports: 'Отчёты',
     employees: 'Сотрудники',
     absences: 'Отсутствия',
     crm: 'Контрагенты',

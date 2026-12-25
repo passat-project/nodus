@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   BookOpen,
   BriefcaseBusiness,
   CalendarDays,
@@ -25,6 +26,7 @@ import { calendarAvailable } from '../../shared/api/calendar-available.js';
 import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
+import { reportsAvailableForModules } from '../../shared/api/reports-available.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
@@ -53,6 +55,7 @@ export function MobileMenuPage() {
 
   const crmEnabled = useModuleEnabled('crm', 'crm');
   const kbEnabled = kbAvailable();
+  const reportsEnabled = reportsAvailableForModules(user?.modules);
   const absencesEnabled = absencesAvailable();
   const calendarEnabled = calendarAvailable();
   const { data: calendarCounters } = useCalendarCounters();
@@ -107,6 +110,14 @@ export function MobileMenuPage() {
           icon: BookOpen,
           label: ui.mobile.menu.kb,
           onClick: () => goTo('/company/kb'),
+        }
+      : null,
+    reportsEnabled
+      ? {
+          id: 'reports',
+          icon: BarChart3,
+          label: ui.mobile.menu.reports,
+          onClick: () => goTo('/reports', {}),
         }
       : null,
     {

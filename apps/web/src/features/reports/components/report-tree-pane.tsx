@@ -38,10 +38,7 @@ import {
 } from './report-tree-nodes.js';
 
 /** Параметры изменяемой левой колонки дерева отчётов (#1466, #1603). */
-const STORAGE_KEY = 'nodus-reports-tree-width-v1';
-const DEFAULT_WIDTH = 280;
-const MIN_WIDTH = 220;
-const MAX_WIDTH = 460;
+const PANE = { key: 'nodus-reports-tree-width-v1', def: 280, min: 220, max: 460 } as const;
 
 export type ReportTreePaneProps = Omit<
   ReportTreeNodeActions,
@@ -52,6 +49,8 @@ export type ReportTreePaneProps = Omit<
   /** Признак ошибки загрузки дерева (показывает «Повторить» вместо пустого состояния). */
   isError?: boolean;
   onRetry?: () => void;
+  /** Встроенный режим для мобильной шторки: без `ResizableLeftPane` и ресайза. */
+  embedded?: boolean;
 };
 
 /**
@@ -72,6 +71,7 @@ export function ReportTreePane(props: ReportTreePaneProps) {
     canCreateFolder,
     onCreateReport,
     onCreateFolder,
+    embedded = false,
   } = props;
   const [search, setSearch] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
@@ -141,16 +141,8 @@ export function ReportTreePane(props: ReportTreePaneProps) {
     else props.onMoveFolderToParent?.(action.folder, action.parentId);
   };
 
-  return (
-    <ResizableLeftPane
-      as="div"
-      storageKey={STORAGE_KEY}
-      defaultWidth={DEFAULT_WIDTH}
-      minWidth={MIN_WIDTH}
-      maxWidth={MAX_WIDTH}
-      minOtherWidth={360}
-      className="print:hidden"
-    >
+  const content = (
+    <>
       {/* Шапка дерева `h-14` по эталону `KbTree` / `RegistriesTab`: поиск с фильтром внутри и один `+` */}
       <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border pr-2 pl-2.5">
         <div className="relative min-w-0 flex-1">
@@ -310,6 +302,26 @@ export function ReportTreePane(props: ReportTreePaneProps) {
           </DndContext>
         )}
       </div>
+    </>
+  );
+  if (embedded) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card print:hidden">
+        {content}
+      </div>
+    );
+  }
+  return (
+    <ResizableLeftPane
+      as="div"
+      storageKey={PANE.key}
+      defaultWidth={PANE.def}
+      minWidth={PANE.min}
+      maxWidth={PANE.max}
+      minOtherWidth={360}
+      className="print:hidden"
+    >
+      {content}
     </ResizableLeftPane>
   );
 }

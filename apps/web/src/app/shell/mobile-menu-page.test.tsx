@@ -95,6 +95,10 @@ vi.mock('../../shared/api/kb-available.js', () => ({
   kbAvailable: () => true,
 }));
 
+vi.mock('../../shared/api/reports-available.js', () => ({
+  reportsAvailableForModules: () => true,
+}));
+
 vi.mock('../../shared/api/calendar-available.js', () => ({
   calendarAvailable: () => true,
 }));
@@ -155,6 +159,11 @@ describe('MobileMenuPage', () => {
       }
     ).state({ nodusExitGuard: true, key: 'k-1' });
     expect(kbState.nodusExitGuard).toBeUndefined();
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.reports));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/reports', search: {}, state: expect.any(Function) }),
+    );
 
     fireEvent.click(screen.getByText(ui.mobile.menu.employees));
     expect(mockNavigate).toHaveBeenCalledWith(

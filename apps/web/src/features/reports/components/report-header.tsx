@@ -94,7 +94,7 @@ export function ReportHeader({
             {isPrivatePersonal ? (
               <span
                 title={ui.reports.header.onlyYouTooltip}
-                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-2 text-xs font-medium text-muted-foreground"
+                className="hidden h-6 shrink-0 items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-2 text-xs font-medium text-muted-foreground @min-[540px]:inline-flex"
               >
                 <Lock className="size-3 shrink-0" />
                 <span className="optical-center whitespace-nowrap">

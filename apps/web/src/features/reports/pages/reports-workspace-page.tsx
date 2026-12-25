@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react';
-import { BarChart3, Building2, ChevronDown, Folder, Plus, User } from 'lucide-react';
+import { useNavigate } from '@tanstack/react-router';
+import { BarChart3, Plus } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { DashboardCanvas } from '../../../shared/dashboard/index.js';
+import { useElementWidthBelow } from '../../../shared/lib/use-element-width.js';
 import { ReportHeader } from '../components/report-header.js';
-import { ReportTreePane } from '../components/report-tree-pane.js';
+import { ReportScopeSlot } from '../components/report-scope-slot.js';
+import {
+  ReportsCompactBar,
+  ReportsCompactTreeSheet,
+  type ReportsNavSection,
+} from '../components/reports-compact-nav.js';
+import { ReportTreePane, type ReportTreePaneProps } from '../components/report-tree-pane.js';
 import { ReportWorkspaceDialogs } from './report-workspace-dialogs.js';
 import { useReportWorkspaceActions } from './use-report-workspace-actions.js';
+
+/** Порог доступной ширины рабочей зоны, ниже которого дерево уходит в шторку (#1869). */
+const COMPACT_LAYOUT_MAX_WIDTH = 960;
 
 interface ReportsWorkspacePageProps {
   section: 'shared' | 'personal' | 'templates';
@@ -28,6 +33,20 @@ interface ReportsWorkspacePageProps {
 export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorkspacePageProps) {
   const ws = useReportWorkspaceActions(section, selectedReportId);
   const { report, dialogs } = ws;
+  const navigate = useNavigate();
+  const { ref: rootRef, below: compactLayout } =
+    useElementWidthBelow<HTMLDivElement>(COMPACT_LAYOUT_MAX_WIDTH);
+  const [treeSheetOpen, setTreeSheetOpen] = useState(false);
+
+  /** Переключение вкладки раздела из компактной панели/шторки (#1869). */
+  const handleSelectSection = (next: ReportsNavSection) => {
+    setTreeSheetOpen(false);
+    if (next === 'access') {
+      void navigate({ to: '/reports/access' });
+      return;
+    }
+    if (next !== section) ws.navigateToReport(next);
+  };
 
   // Скелетон только на холодном старте при задержке > 280 мс (без вспышки на быстрых переходах, nodus-ui-style).
   const isColdLoading = Boolean(ws.effectiveReportId) && !report && ws.detailQuery.isPending;
@@ -41,35 +60,70 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
     return () => clearTimeout(timer);
   }, [isColdLoading]);
 
+  const treePaneProps: ReportTreePaneProps = {
+    section,
+    tree: ws.treeQuery.data,
+    loading: ws.treeQuery.isPending && !ws.treeQuery.data,
+    isError: ws.treeQuery.isError,
+    onRetry: () => void ws.treeQuery.refetch(),
+    selectedReportId: ws.effectiveReportId,
+    canCreateReport: ws.canCreateReport,
+    canCreateFolder: ws.canCreateFolder,
+    onSelectReport: (id) => {
+      setTreeSheetOpen(false);
+      ws.navigateToReport(section, id);
+    },
+    onPrefetchReport: ws.prefetchReport,
+    onCreateReport: (folderId) => {
+      setTreeSheetOpen(false);
+      ws.openCreateModal(folderId ?? null, null);
+    },
+    onCreateFolder: (parentId) => {
+      setTreeSheetOpen(false);
+      dialogs.setNameDialog({ kind: 'create_folder', parentId: parentId ?? null });
+    },
+    onRenameFolder: (folder) => {
+      setTreeSheetOpen(false);
+      dialogs.setNameDialog({ kind: 'rename_folder', folder });
+    },
+    onDeleteFolder: (folder) => {
+      setTreeSheetOpen(false);
+      dialogs.setDeleteFolderTarget(folder);
+    },
+    onRenameReport: (rep) => {
+      setTreeSheetOpen(false);
+      dialogs.setNameDialog({ kind: 'rename_report', report: rep });
+    },
+    onDuplicateReport: (rep) => void ws.handleDuplicate(rep),
+    onShareReport: (rep) => {
+      setTreeSheetOpen(false);
+      dialogs.setShareTarget({ id: rep.id, title: rep.title, section: rep.section });
+    },
+    onDeleteReport: (rep) => {
+      setTreeSheetOpen(false);
+      dialogs.setDeleteReportTarget(rep);
+    },
+    onToggleFavorite: (rep) => void ws.toggleFavorite(rep.id, !rep.isFavorite),
+    onMoveReportToFolder: (rep, folderId) => void ws.moveReportToFolder(rep.id, folderId),
+    onMoveFolderToParent: (folder, parentId) => void ws.moveFolderToParent(folder.id, parentId),
+  };
+
   return (
-    <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden">
-      <ReportTreePane
-        section={section}
-        tree={ws.treeQuery.data}
-        loading={ws.treeQuery.isPending && !ws.treeQuery.data}
-        isError={ws.treeQuery.isError}
-        onRetry={() => void ws.treeQuery.refetch()}
-        selectedReportId={ws.effectiveReportId}
-        canCreateReport={ws.canCreateReport}
-        canCreateFolder={ws.canCreateFolder}
-        onSelectReport={(id) => ws.navigateToReport(section, id)}
-        onPrefetchReport={ws.prefetchReport}
-        onCreateReport={(folderId) => ws.openCreateModal(folderId ?? null, null)}
-        onCreateFolder={(parentId) =>
-          dialogs.setNameDialog({ kind: 'create_folder', parentId: parentId ?? null })
-        }
-        onRenameFolder={(folder) => dialogs.setNameDialog({ kind: 'rename_folder', folder })}
-        onDeleteFolder={(folder) => dialogs.setDeleteFolderTarget(folder)}
-        onRenameReport={(rep) => dialogs.setNameDialog({ kind: 'rename_report', report: rep })}
-        onDuplicateReport={(rep) => void ws.handleDuplicate(rep)}
-        onShareReport={(rep) =>
-          dialogs.setShareTarget({ id: rep.id, title: rep.title, section: rep.section })
-        }
-        onDeleteReport={(rep) => dialogs.setDeleteReportTarget(rep)}
-        onToggleFavorite={(rep) => void ws.toggleFavorite(rep.id, !rep.isFavorite)}
-        onMoveReportToFolder={(rep, folderId) => void ws.moveReportToFolder(rep.id, folderId)}
-        onMoveFolderToParent={(folder, parentId) => void ws.moveFolderToParent(folder.id, parentId)}
-      />
+    <div
+      ref={rootRef}
+      className={cn(
+        'flex h-full min-h-0 w-full flex-1 overflow-hidden',
+        compactLayout && 'flex-col',
+      )}
+    >
+      {compactLayout ? (
+        <ReportsCompactBar
+          section={section}
+          onOpenTree={() => setTreeSheetOpen(true)}
+          onSelectSection={handleSelectSection}
+        />
+      ) : null}
+      {!compactLayout ? <ReportTreePane {...treePaneProps} /> : null}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-card">
         {!ws.effectiveReportId && ws.treeQuery.isError && !ws.treeQuery.data ? (
@@ -192,103 +246,32 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
               />
             )}
             toolbarLeftSlot={
-              report.scopeKind === 'personal' ? (
-                <span
-                  title={ui.reports.header.personalScopeTooltip}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium text-foreground"
-                >
-                  <User className="size-3 shrink-0 text-muted-foreground" />
-                  <span className="optical-center whitespace-nowrap">
-                    {ui.reports.header.personalScopeBadge}
-                  </span>
-                </span>
-              ) : report.scopeKind === 'project' || report.scopeKind === 'portfolio' ? (
-                (report.scopeKind === 'project' && !ws.needsProjectPicker) ||
-                (report.scopeKind === 'portfolio' && !ws.needsPortfolioPicker) ? (
-                  <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 text-xs font-medium text-foreground">
-                    {report.scopeKind === 'project' ? (
-                      <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="text-muted-foreground">
-                      {report.scopeKind === 'project'
-                        ? `${ui.reports.filters.projectPrefix}:`
-                        : `${ui.reports.filters.portfolioPrefix}:`}
-                    </span>
-                    <span className="max-w-[260px] truncate leading-normal">
-                      {(report.scopeKind === 'project'
-                        ? ws.previewProjects
-                        : ws.previewPortfolios
-                      ).find(
-                        (opt) =>
-                          opt.id ===
-                          (report.scopeKind === 'project' ? report.projectId : report.portfolioId),
-                      )?.name ?? ui.reports.projectTab.ownReportBadge}
-                    </span>
-                  </span>
-                ) : (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {report.scopeKind === 'project' ? (
-                          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                        ) : (
-                          <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
-                        )}
-                        <span className="text-muted-foreground">
-                          {report.scopeKind === 'project'
-                            ? `${ui.reports.filters.projectPrefix}:`
-                            : `${ui.reports.filters.portfolioPrefix}:`}
-                        </span>
-                        <span className="max-w-[260px] truncate leading-normal">
-                          {(report.scopeKind === 'project'
-                            ? ws.previewProjects
-                            : ws.previewPortfolios
-                          ).find(
-                            (opt) =>
-                              opt.id ===
-                              (report.scopeKind === 'project'
-                                ? ws.previewProjectId
-                                : ws.previewPortfolioId),
-                          )?.name ?? ui.reports.header.selectProjectPlaceholder}
-                        </span>
-                        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-72">
-                      <DropdownMenuRadioGroup
-                        value={
-                          report.scopeKind === 'project'
-                            ? ws.previewProjectId
-                            : ws.previewPortfolioId
-                        }
-                        onValueChange={
-                          report.scopeKind === 'project'
-                            ? ws.setPreviewProjectId
-                            : ws.setPreviewPortfolioId
-                        }
-                      >
-                        {(report.scopeKind === 'project'
-                          ? ws.previewProjects
-                          : ws.previewPortfolios
-                        ).map((opt) => (
-                          <DropdownMenuRadioItem key={opt.id} value={opt.id}>
-                            {opt.name}
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )
-              ) : undefined
+              <ReportScopeSlot
+                report={report}
+                needsProjectPicker={ws.needsProjectPicker}
+                needsPortfolioPicker={ws.needsPortfolioPicker}
+                previewProjects={ws.previewProjects}
+                previewPortfolios={ws.previewPortfolios}
+                previewProjectId={ws.previewProjectId}
+                previewPortfolioId={ws.previewPortfolioId}
+                onPreviewProjectIdChange={ws.setPreviewProjectId}
+                onPreviewPortfolioIdChange={ws.setPreviewPortfolioId}
+              />
             }
           />
         )}
       </main>
+
+      {compactLayout ? (
+        <ReportsCompactTreeSheet
+          open={treeSheetOpen}
+          onOpenChange={setTreeSheetOpen}
+          section={section}
+          onSelectSection={handleSelectSection}
+        >
+          <ReportTreePane {...treePaneProps} embedded />
+        </ReportsCompactTreeSheet>
+      ) : null}
 
       <ReportWorkspaceDialogs
         folders={ws.createFolders}

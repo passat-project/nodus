@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -18,6 +18,11 @@ import { ReportsWorkspacePage } from './reports-workspace-page.js';
 
 const mockApi = vi.fn();
 const mockNavigate = vi.fn();
+const compactWidth = vi.hoisted(() => ({ below: false }));
+
+vi.mock('../../../shared/lib/use-element-width.js', () => ({
+  useElementWidthBelow: () => ({ ref: { current: null }, below: compactWidth.below }),
+}));
 
 vi.mock('../../../shared/api-client.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../shared/api-client.js')>();
@@ -107,6 +112,7 @@ afterEach(() => {
   cleanup();
   mockApi.mockReset();
   mockNavigate.mockReset();
+  compactWidth.below = false;
   useAuthStore.setState({ user: null });
 });
 
@@ -243,6 +249,43 @@ describe('ReportsWorkspacePage (#1466)', () => {
     expect(qc.getQueryData<ReportDetail>(reportKeys.detail(REPORT_ID))?.sharesCount).toBe(1);
     await waitFor(() => {
       expect(screen.queryByText(ui.reports.header.onlyYouBadge)).toBeNull();
+    });
+  });
+
+  it('узкая рабочая зона: дерево уходит в шторку «Папки и отчёты», раздел доступен в компактной панели (#1869)', async () => {
+    compactWidth.below = true;
+    useAuthStore.setState({
+      user: {
+        id: 'u-admin',
+        displayName: 'Администратор',
+        email: 'a@nodus.by',
+        permissions: [Permission.REPORTS_MANAGE_SHARED],
+      },
+    });
+    setupReportsApi(true);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ReportsWorkspacePage section="shared" selectedReportId={REPORT_ID} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: SYSTEM_REPORT_TEMPLATES[2]!.title })).toBeTruthy();
+    });
+    // В компактном режиме сплит-дерева нет: оно открывается кнопкой-шторкой.
+    expect(screen.queryByText('Руководство')).toBeNull();
+    expect(
+      screen.getByRole('button', {
+        name: `${ui.reports.title}: ${ui.reports.tabs.shared}`,
+      }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: ui.reports.tree.treeSection }));
+    await waitFor(() => {
+      expect(screen.getByText('Руководство')).toBeTruthy();
+      expect(screen.getByRole('button', { name: ui.reports.tabs.templates })).toBeTruthy();
     });
   });
 });

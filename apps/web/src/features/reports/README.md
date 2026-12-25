@@ -5,7 +5,7 @@
 
 ## Структура
 
-- `pages/reports-workspace-page.tsx` — сплит-окно: изменяемое по ширине дерево папок/отчётов слева + шапка `ReportHeader` + полотно `DashboardCanvas` справа; 4 вкладки (`Мои отчёты` первая и дефолтная для `/reports` → `/reports/my`, `Общие`, `Шаблоны`, `Права доступа`); для личного отчёта с рамкой `personal` выводит пилюлю `Только мои данные` (`toolbarLeftSlot`).
+- `pages/reports-workspace-page.tsx` — сплит-окно: изменяемое по ширине дерево папок/отчётов слева + шапка `ReportHeader` + полотно `DashboardCanvas` справа; 4 вкладки (`Мои отчёты` первая и дефолтная для `/reports` → `/reports/my`, `Общие`, `Шаблоны`, `Права доступа`); для личного отчёта с рамкой `personal` выводит пилюлю `Только мои данные` (`toolbarLeftSlot`). На узкой рабочей зоне (< 960 px, включая мобильную оболочку) дерево скрывается из сплита и открывается шторкой «Папки и отчёты» (`components/reports-compact-nav.tsx`: `ReportsCompactBar` + `ReportsCompactTreeSheet`), вкладки раздела переключаются компактным селектом; в узкой шапке бейдж «Только вы» скрывается, чтобы не обрезать название. Раздел «Отчёты» добавлен в мобильное меню (`app/shell/mobile-menu-page.tsx`).
 - `pages/use-report-preview-scope.ts` — расчёт `scopeContext` для превью отчёта (`personal` → `{ kind: 'personal' }`, `project`/`portfolio`/`company`).
 - `pages/reports-access-page.tsx` — матрица прав модуля (`reports.manage_shared`, `reports.manage_all`).
 - `pages/report-copy-title.ts` — маршруты вкладок, объединение групп дерева и безопасная сборка названия/тела копии отчёта (≤ 120 символов).
