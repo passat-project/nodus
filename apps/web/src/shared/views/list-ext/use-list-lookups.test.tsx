@@ -6,7 +6,10 @@ import type { AuthUser, CustomFieldDefinition } from '@nodus/contracts';
 import { useAuthStore } from '../../auth-store.js';
 import { useGroupKeyLabeler } from './use-list-lookups.js';
 
-vi.mock('../../api/users-list.js', () => ({ useActiveUsersList: () => ({ data: { items: [] } }) }));
+vi.mock('../../api/users-list.js', () => ({
+  useActiveUsersList: () => ({ data: { items: [] } }),
+  useUsersList: () => ({ data: { items: [] } }),
+}));
 vi.mock('../../api/projects-list.js', () => ({ useProjectsList: () => ({ data: { items: [] } }) }));
 vi.mock('../../api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
 vi.mock('../../api/node-kinds.js', () => ({ useNodeKinds: () => ({ data: [] }) }));

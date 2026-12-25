@@ -63,6 +63,7 @@ vi.mock('../../../shared/calendar/calendar-queries.js', async (importOriginal) =
 
 vi.mock('../../../shared/api/users-list.js', () => ({
   useActiveUsersList: () => ({ data: { items: [] } }),
+  useUsersList: () => ({ data: { items: [] } }),
 }));
 
 vi.mock('../../../shared/custom-fields/filter-defs.js', () => ({
