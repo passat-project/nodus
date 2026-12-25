@@ -302,19 +302,38 @@ async def run_with_client_guard(
     fn: Callable[[], T],
     cancel_event: threading.Event,
     timeout_sec: float,
+    *,
+    cancel_grace_sec: float | None = None,
+    on_hang: Callable[[str], None] | None = None,
 ) -> T:
-    """Запускает синхронный OCR с отслеживанием `http.disconnect` и серверным таймаутом (W17-09).
+    """Запускает синхронный OCR с отслеживанием `http.disconnect`, таймаутом и watchdog зависания (#1706, #1899).
 
     Если клиент уже отключился — сразу бросает `ClientDisconnectedError` (без запуска потока).
-    Во время выполнения слушает `request.receive()` на `http.disconnect` в фоновой задаче:
-    при разрыве соединения выставляет `cancel_event`, отменяет задачу и дожидается выхода потока.
-    При превышении `timeout_sec` выставляет `cancel_event`, дожидается выхода потока и кидает HTTP 504.
+    Во время выполнения слушает `request.receive()` на `http.disconnect` в фоновой задаче.
+    При превышении `timeout_sec` выставляет `cancel_event` и ждёт завершения потока не дольше
+    `cancel_grace_sec` (если задан); если поток завис в C++ — вызывает `on_hang` и сразу отдаёт 504.
     """
     if request is not None and await request.is_disconnected():
         raise ClientDisconnectedError()
 
     disconnected = False
+    disconnect_ev = asyncio.Event()
     worker_task: asyncio.Task[T] = asyncio.create_task(run_in_thread_safely(fn, cancel_event))
+
+    async def _await_cancelled_worker(reason: str) -> None:
+        if cancel_grace_sec is None:
+            try:
+                await worker_task
+            except BaseException:
+                pass
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(worker_task), timeout=cancel_grace_sec)
+        except asyncio.TimeoutError:
+            if on_hang is not None:
+                on_hang(reason)
+        except BaseException:
+            pass
 
     async def _watch_disconnect() -> None:
         nonlocal disconnected
@@ -326,6 +345,7 @@ async def run_with_client_guard(
                     disconnected = True
                     cancel_event.set()
                     worker_task.cancel()
+                    disconnect_ev.set()
                     return
         except asyncio.CancelledError:
             return
@@ -334,20 +354,44 @@ async def run_with_client_guard(
             disconnected = True
             cancel_event.set()
             worker_task.cancel()
+            disconnect_ev.set()
 
     watcher_task: asyncio.Task[None] | None = (
         asyncio.create_task(_watch_disconnect()) if request is not None else None
     )
+    disconnect_wait: asyncio.Task[bool] | None = (
+        asyncio.create_task(disconnect_ev.wait()) if request is not None else None
+    )
     try:
         try:
-            return await asyncio.wait_for(asyncio.shield(worker_task), timeout=timeout_sec)
-        except asyncio.TimeoutError:
+            wait_targets: list[asyncio.Task[object]] = [worker_task]  # type: ignore[list-item]
+            if disconnect_wait is not None:
+                wait_targets.append(disconnect_wait)  # type: ignore[arg-type]
+            done, _pending = await asyncio.wait(
+                wait_targets,
+                timeout=timeout_sec,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if worker_task in done:
+                if disconnected and worker_task.cancelled():
+                    raise ClientDisconnectedError()
+                return worker_task.result()
+            if disconnect_wait is not None and disconnect_wait in done:
+                cancel_event.set()
+                worker_task.cancel()
+                await _await_cancelled_worker(
+                    f"Поток OCR не завершился за {cancel_grace_sec:.1f} с после обрыва клиента"
+                    if cancel_grace_sec is not None
+                    else "Обрыв клиента OCR"
+                )
+                raise ClientDisconnectedError()
             cancel_event.set()
             worker_task.cancel()
-            try:
-                await worker_task
-            except BaseException:
-                pass
+            await _await_cancelled_worker(
+                f"Поток OCR не завершился за {cancel_grace_sec:.1f} с после таймаута ({int(timeout_sec)} с)"
+                if cancel_grace_sec is not None
+                else "Таймаут OCR"
+            )
             raise HTTPException(
                 status_code=504,
                 detail=f"Превышен серверный таймаут обработки OCR ({int(timeout_sec)} с)",
@@ -355,14 +399,17 @@ async def run_with_client_guard(
         except asyncio.CancelledError:
             cancel_event.set()
             worker_task.cancel()
-            try:
-                await worker_task
-            except BaseException:
-                pass
+            await _await_cancelled_worker("Поток OCR не завершился после отмены клиентом")
             if disconnected:
                 raise ClientDisconnectedError()
             raise
     finally:
+        if disconnect_wait is not None:
+            disconnect_wait.cancel()
+            try:
+                await disconnect_wait
+            except BaseException:
+                pass
         if watcher_task is not None:
             watcher_task.cancel()
             try:
@@ -375,10 +422,12 @@ async def stream_bounded_multipart(
     request: Request,
     max_bytes: int,
     suffix: str = ".bin",
+    temp_dir: str | None = None,
 ) -> tuple[str, bytes, dict[str, str]]:
     """Потоково разбирает `multipart/form-data` и пишет поле `file` прямо в один temp-файл (W17-10).
 
     Исключает промежуточный `SpooledTemporaryFile` Starlette (нет 2× буферизации на диск).
+    При передаче `temp_dir` (например `/var/tmp` для крупных PDF > 150 МБ) спулит туда (#1899).
     Возвращает `(tmp_path, head_1024_bytes, text_fields)`.
     """
     content_type = request.headers.get("content-type", "")
@@ -387,7 +436,7 @@ async def stream_bounded_multipart(
         raise HTTPException(status_code=400, detail="Ожидается запрос multipart/form-data с boundary")
     boundary = params[b"boundary"]
 
-    fd, tmp_path = tempfile.mkstemp(prefix=TEMP_FILE_PREFIX, suffix=suffix)
+    fd, tmp_path = tempfile.mkstemp(prefix=TEMP_FILE_PREFIX, suffix=suffix, dir=temp_dir)
     with _active_temp_files_lock:
         _active_temp_files.add(tmp_path)
 

@@ -22,6 +22,18 @@ export const SEARCH_EMBED_PRIORITY = {
   backfill: 10,
 } as const;
 
+/** Потолок глубины очереди `search-embed` для фонового бэкфилла (защита Redis от OOM, #1861). */
+export const DEFAULT_MAX_BACKFILL_QUEUE = 15_000;
+const BACKFILL_DEPTH_CACHE_TTL_MS = 3_000;
+const BACKFILL_SATURATED_LOG_TTL_MS = 30_000;
+
+/** Читает потолок глубины фоновой очереди из `SEARCH_EMBED_MAX_BACKFILL_QUEUE`. */
+export function resolveMaxBackfillQueue(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.SEARCH_EMBED_MAX_BACKFILL_QUEUE);
+  if (!Number.isFinite(raw)) return DEFAULT_MAX_BACKFILL_QUEUE;
+  return Math.max(100, Math.min(200_000, Math.trunc(raw)));
+}
+
 /** Debounce-задержка (2 мин) для векторизации свежих сообщений чата в эпизоды/треды (#1269). */
 export const CHAT_EMBED_DEBOUNCE_MS = 120_000;
 /** Короткая debounce-задержка (5 с) для пересборки эпизода/треда после правки или удаления (#1269). */
@@ -62,12 +74,16 @@ export type SearchEmbedJobData =
 export class SearchEmbedQueue implements OnModuleDestroy {
   private readonly connection: Redis | null;
   private readonly queue: Queue<SearchEmbedJobData> | null;
+  private readonly maxBackfillQueue: number;
+  private cachedDepth: { count: number; checkedAt: number } | null = null;
+  private lastSaturatedLogAt = 0;
 
   constructor(
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(SearchEmbedQueue.name);
+    this.maxBackfillQueue = resolveMaxBackfillQueue();
     const redisUrl = process.env.REDIS_URL;
     if (!this.embeddings.isAvailable() || !redisUrl) {
       this.connection = null;
@@ -190,7 +206,39 @@ export class SearchEmbedQueue implements OnModuleDestroy {
     );
   }
 
-  /** Единый хелпер дедуплицированной постановки задачи с обработкой `active → rerun` и fail-open I9. */
+  /** Возвращает число ожидающих/отложенных/активных задач в `search-embed` или `null` при сбое/неготовности Redis (fail-closed, #1861). */
+  async getPendingCount(): Promise<number | null> {
+    if (!this.queue || (this.connection?.status && this.connection.status !== 'ready')) return null;
+    if (typeof this.queue.getJobCounts !== 'function') return null;
+    try {
+      const counts = await this.queue.getJobCounts('wait', 'prioritized', 'active', 'delayed');
+      return (
+        (counts.wait ?? 0) +
+        (counts.prioritized ?? 0) +
+        (counts.active ?? 0) +
+        (counts.delayed ?? 0)
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** Проверяет, достигла ли очередь порога backpressure для фонового бэкфилла (fail-closed при `null`, кэш 3 с, #1861). */
+  private async isBackfillSaturated(): Promise<boolean> {
+    const now = Date.now();
+    if (this.cachedDepth && now - this.cachedDepth.checkedAt < BACKFILL_DEPTH_CACHE_TTL_MS) {
+      return this.cachedDepth.count >= this.maxBackfillQueue;
+    }
+    const count = await this.getPendingCount();
+    if (count === null) {
+      // Fail-closed для фонового бэкфилла: при сбое/неготовности Redis не добиваем его лишней нагрузкой.
+      return true;
+    }
+    this.cachedDepth = { count, checkedAt: now };
+    return count >= this.maxBackfillQueue;
+  }
+
+  /** Единый хелпер дедуплицированной постановки задачи с обработкой `active → rerun`, backpressure и fail-open I9. */
   private async enqueueDeduplicated(
     jobName: string,
     jobId: string,
@@ -204,6 +252,18 @@ export class SearchEmbedQueue implements OnModuleDestroy {
         { jobName, jobId, redisStatus: this.connection.status },
         'Пропуск постановки в search-embed: Redis не в состоянии ready',
       );
+      return false;
+    }
+    // Backpressure (#1861): фоновый бэкфилл не переполняет Redis; живые пользовательские события (`fresh`) проходят всегда.
+    if (opts.priority >= SEARCH_EMBED_PRIORITY.backfill && (await this.isBackfillSaturated())) {
+      const now = Date.now();
+      if (now - this.lastSaturatedLogAt >= BACKFILL_SATURATED_LOG_TTL_MS) {
+        this.lastSaturatedLogAt = now;
+        this.logger.warn(
+          { depth: this.cachedDepth?.count, maxBackfillQueue: this.maxBackfillQueue },
+          'SearchEmbedQueue: фоновый бэкфилл приостановлен по backpressure очереди',
+        );
+      }
       return false;
     }
     const baseOpts = {
@@ -251,6 +311,9 @@ export class SearchEmbedQueue implements OnModuleDestroy {
         jobId,
         ...(opts.delayMs > 0 ? { delay: opts.delayMs } : {}),
       });
+      if (opts.priority >= SEARCH_EMBED_PRIORITY.backfill && this.cachedDepth) {
+        this.cachedDepth.count += 1;
+      }
       return true;
     } catch (error) {
       this.logger.warn(

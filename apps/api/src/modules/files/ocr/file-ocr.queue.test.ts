@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bullMocks = vi.hoisted(() => {
   const queueAdd = vi.fn();
+  const queueGetJobCounts = vi.fn(async () => ({
+    wait: 5,
+    prioritized: 10,
+    active: 2,
+    delayed: 0,
+  }));
   const queueClose = vi.fn(async () => undefined);
   const workerClose = vi.fn(async () => undefined);
   const workerHandlers = new Map<string, (...args: unknown[]) => void>();
@@ -15,6 +21,7 @@ const bullMocks = vi.hoisted(() => {
 
   return {
     queueAdd,
+    queueGetJobCounts,
     queueClose,
     workerClose,
     workerHandlers,
@@ -37,6 +44,7 @@ vi.mock('bullmq', () => ({
   },
   Queue: class MockQueue {
     add = bullMocks.queueAdd;
+    getJobCounts = bullMocks.queueGetJobCounts;
     close = bullMocks.queueClose;
   },
   Worker: class MockWorker {
@@ -152,7 +160,7 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     };
     const config = getFileOcrConfig({ OCR_CONCURRENCY: '2' });
     const worker = new FileOcrWorker(config, service as never, mockLogger as never);
-    worker.onModuleInit();
+    await worker.onModuleInit();
 
     expect(bullMocks.createRedisClient).toHaveBeenCalledWith(
       'redis://localhost:6379',
@@ -198,13 +206,19 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     expect(bullMocks.workerClose).toHaveBeenCalledOnce();
   });
 
-  it('ограничивает OCR_CONCURRENCY безопасным диапазоном 1..4 с дефолтом 1 (#1499)', () => {
+  it('ограничивает OCR_CONCURRENCY (1..4) и зажимает streamThresholdBytes <= maxInMemoryFileBytes (#1499, #1899)', () => {
     expect(getFileOcrConfig({}).concurrency).toBe(1);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: '0' }).concurrency).toBe(1);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: '-5' }).concurrency).toBe(1);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: '3' }).concurrency).toBe(3);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: '99' }).concurrency).toBe(4);
     expect(getFileOcrConfig({ OCR_CONCURRENCY: 'abc' }).concurrency).toBe(1);
+    // При сниженном OCR_MAX_IN_MEMORY_FILE_BYTES (32 МБ) потоковый порог не может его превышать (нет «мёртвой зоны»).
+    const clamped = getFileOcrConfig({
+      OCR_MAX_IN_MEMORY_FILE_BYTES: String(32 * 1024 * 1024),
+      OCR_STREAM_THRESHOLD_BYTES: String(80 * 1024 * 1024),
+    });
+    expect(clamped.streamThresholdBytes).toBe(32 * 1024 * 1024);
   });
 
   it('при connection.status !== ready тихо пропускает enqueueTriage и бросает ошибку в enqueueChunk при throwOnError=true', async () => {
@@ -231,6 +245,21 @@ describe('FileOcrQueue и FileOcrWorker', () => {
 
     expect(bullMocks.queueAdd).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledTimes(3);
+    await queue.onModuleDestroy();
+  });
+
+  it('getPendingCount суммирует wait + prioritized + active + delayed и возвращает null при ошибке/офлайне (#1899)', async () => {
+    bullMocks.queueGetJobCounts.mockResolvedValueOnce({
+      wait: 4,
+      prioritized: 12,
+      active: 1,
+      delayed: 3,
+    });
+    const queue = new FileOcrQueue(getFileOcrConfig({}), mockLogger as never);
+    expect(await queue.getPendingCount()).toBe(20);
+
+    bullMocks.queueGetJobCounts.mockRejectedValueOnce(new Error('redis timeout'));
+    expect(await queue.getPendingCount()).toBeNull();
     await queue.onModuleDestroy();
   });
 });

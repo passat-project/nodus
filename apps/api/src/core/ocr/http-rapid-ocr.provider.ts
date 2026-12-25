@@ -1,8 +1,11 @@
+import { openAsBlob } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 
 import type {
   OcrImageInput,
   OcrPdfInfoInput,
+  OcrPdfNativeTextInput,
+  OcrPdfNativeTextResult,
   OcrPdfPagesInput,
   OcrProvider,
   OcrRecognizedPage,
@@ -21,8 +24,12 @@ export interface HttpRapidOcrConfig {
 
 /** Потолок размера JSON-ответа от OCR-сервера (4 МБ на пачку страниц — защита от OOM). */
 export const MAX_OCR_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** Потолок размера JSON-ответа нативного текста PDF (`/v1/ocr/pdf-text`, 8 МБ, #1899). */
+export const MAX_PDF_TEXT_RESPONSE_BYTES = 8 * 1024 * 1024;
 /** Максимальный таймаут лёгкого запроса `/v1/ocr/pdf-info` (мс): быстрый подсчёт страниц без рендера. */
 export const PDF_INFO_MAX_TIMEOUT_MS = 30_000;
+/** Таймаут нативного извлечения текста крупного PDF через `pypdfium2` (90 с, #1899). */
+export const PDF_TEXT_MAX_TIMEOUT_MS = 90_000;
 
 /** HTTP-ошибка сервиса `nodus_ocr` со статус-кодом для различения 4xx (терминальных) и 5xx (ретраемых). */
 export class OcrHttpError extends Error {
@@ -48,10 +55,19 @@ interface RawOcrResponse {
   skipped?: unknown;
 }
 
-/**
- * Создаёт `Blob` поверх `Uint8Array`-view без предварительного промежуточного копирования
- * исходного `Buffer` (сам конструктор `Blob` выполняет одно копирование байтов).
- */
+/** Создаёт `Blob` из `Buffer` или потоково с диска (`openAsBlob`, 0 МБ RAM в V8, #1899). */
+async function sourceToBlob(
+  source: { buffer?: Buffer; filePath?: string },
+  mime: string,
+): Promise<Blob> {
+  if (source.filePath) {
+    return openAsBlob(source.filePath, { type: mime });
+  }
+  if (!source.buffer) {
+    throw new Error('OCR input requires either buffer or filePath');
+  }
+  return bufferToBlob(source.buffer, mime);
+}
 function bufferToBlob(buffer: Buffer, mime: string): Blob {
   // Buffer в Node.js живёт на ArrayBuffer (не SharedArrayBuffer); передаём view без лишней промежуточной копии.
   const view = new Uint8Array(buffer.buffer as ArrayBuffer, buffer.byteOffset, buffer.byteLength);
@@ -187,7 +203,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
       return { totalPages: 0, pages: [], elapsedMs: 0 };
     }
     const form = new FormData();
-    form.append('file', bufferToBlob(input.buffer, 'application/pdf'), input.filename);
+    form.append('file', await sourceToBlob(input, 'application/pdf'), input.filename);
     form.append('pages', input.pages.join(','));
     if (input.dpi !== undefined) {
       form.append('dpi', String(input.dpi));
@@ -198,7 +214,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
   /** Быстро запрашивает общее число страниц PDF через `/v1/ocr/pdf-info` (`pypdfium2`). */
   async inspectPdfPages(input: OcrPdfInfoInput): Promise<number> {
     const form = new FormData();
-    form.append('file', bufferToBlob(input.buffer, 'application/pdf'), input.fileName);
+    form.append('file', await sourceToBlob(input, 'application/pdf'), input.fileName);
     const { parsed } = await this.postFormJson(
       `${this.baseUrl}/v1/ocr/pdf-info`,
       form,
@@ -210,6 +226,38 @@ export class HttpRapidOcrProvider implements OcrProvider {
       throw new Error('OCR server returned invalid pdf-info payload (missing totalPages)');
     }
     return totalPages;
+  }
+
+  /** Потоково извлекает нативный текстовый слой PDF через `/v1/ocr/pdf-text` (`pypdfium2`, #1899). */
+  async extractPdfText(input: OcrPdfNativeTextInput): Promise<OcrPdfNativeTextResult> {
+    const form = new FormData();
+    form.append('file', await sourceToBlob(input, 'application/pdf'), input.fileName);
+    if (input.maxPages !== undefined) {
+      form.append('max_pages', String(input.maxPages));
+    }
+    const { parsed, elapsedMs } = await this.postFormJson(
+      `${this.baseUrl}/v1/ocr/pdf-text`,
+      form,
+      input.signal,
+      Math.min(this.timeoutMs, PDF_TEXT_MAX_TIMEOUT_MS),
+      MAX_PDF_TEXT_RESPONSE_BYTES,
+    );
+    const rawPages = Array.isArray(parsed.pages) ? (parsed.pages as RawOcrPage[]) : null;
+    if (!rawPages) {
+      throw new Error('OCR server returned invalid pdf-text payload (missing pages)');
+    }
+    const pages = rawPages
+      .filter((p) => typeof p?.page === 'number' && Number.isInteger(p.page) && p.page >= 1)
+      .map((p) => ({ page: p.page as number, text: typeof p.text === 'string' ? p.text : '' }));
+    const totalPages =
+      typeof parsed.totalPages === 'number' && Number.isInteger(parsed.totalPages)
+        ? parsed.totalPages
+        : pages.length;
+    const resolvedElapsed =
+      typeof parsed.elapsedMs === 'number' && Number.isFinite(parsed.elapsedMs)
+        ? parsed.elapsedMs
+        : elapsedMs;
+    return { totalPages, pages, elapsedMs: resolvedElapsed };
   }
 
   /** Выполняет авторизованный POST-запрос и разбирает JSON-ответ распознавания страниц. */
@@ -228,6 +276,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
     form: FormData,
     externalSignal?: AbortSignal,
     timeoutMs: number = this.timeoutMs,
+    maxResponseBytes: number = MAX_OCR_RESPONSE_BYTES,
   ): Promise<{ parsed: RawOcrResponse; elapsedMs: number }> {
     const started = performance.now();
     const headers: Record<string, string> = {};
@@ -254,7 +303,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
       throw new OcrHttpError(response.status);
     }
 
-    const rawBody = await readBoundedResponseText(response, MAX_OCR_RESPONSE_BYTES);
+    const rawBody = await readBoundedResponseText(response, maxResponseBytes);
     let parsed: RawOcrResponse;
     try {
       parsed = JSON.parse(rawBody) as RawOcrResponse;

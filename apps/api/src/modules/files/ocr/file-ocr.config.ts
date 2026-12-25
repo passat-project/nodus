@@ -16,8 +16,12 @@ export interface FileOcrConfig {
   concurrency: number;
   /** Макс. число страниц PDF в фоновом конвейере (по умолчанию 100). */
   maxPages: number;
-  /** Макс. размер файла в байтах (по умолчанию 120 МБ под тяжёлые сканы). */
+  /** Макс. размер PDF в байтах (по умолчанию 500 МБ под тяжёлые каталоги и чертежи, #1899). */
   maxFileBytes: number;
+  /** Макс. размер не-PDF файла (`image`/`docx`) для буферизации в RAM V8 (по умолчанию 120 МБ, защита от OOM, #1899). */
+  maxInMemoryFileBytes: number;
+  /** Порог размера файла (байт), выше которого PDF стримится через временный файл без загрузки в RAM V8 (по умолчанию 50 МБ, #1899). */
+  streamThresholdBytes: number;
   /** Число страниц в одной пачке хвоста многостраничного PDF (по умолчанию 6). */
   chunkSize: number;
   /** Сколько первых страниц скана идут в Fast-Track с высшим приоритетом (по умолчанию 2). */
@@ -59,14 +63,34 @@ function parseBoolFlag(raw: string | undefined, fallback: boolean): boolean {
 
 /** Читает параметры конвейера `file-ocr` из окружения с безопасными дефолтами. */
 export function getFileOcrConfig(env: NodeJS.ProcessEnv = process.env): FileOcrConfig {
+  const maxFileBytes = parseIntClamped(
+    env.OCR_MAX_FILE_BYTES,
+    500 * 1024 * 1024,
+    1_048_576,
+    600 * 1024 * 1024,
+  );
+  const maxInMemoryFileBytes = Math.min(
+    maxFileBytes,
+    parseIntClamped(
+      env.OCR_MAX_IN_MEMORY_FILE_BYTES,
+      120 * 1024 * 1024,
+      1_048_576,
+      150 * 1024 * 1024,
+    ),
+  );
   return {
     concurrency: parseIntClamped(env.OCR_CONCURRENCY, 1, 1, 4),
     maxPages: parseIntClamped(env.OCR_MAX_PAGES, 100, 1, 500),
-    maxFileBytes: parseIntClamped(
-      env.OCR_MAX_FILE_BYTES,
-      120 * 1024 * 1024,
-      1_048_576,
-      250 * 1024 * 1024,
+    maxFileBytes,
+    maxInMemoryFileBytes,
+    streamThresholdBytes: Math.min(
+      maxInMemoryFileBytes,
+      parseIntClamped(
+        env.OCR_STREAM_THRESHOLD_BYTES,
+        50 * 1024 * 1024,
+        1_048_576,
+        200 * 1024 * 1024,
+      ),
     ),
     chunkSize: parseIntClamped(env.OCR_CHUNK_SIZE, 6, 1, 20),
     fastTrackPages: parseIntClamped(env.OCR_FAST_TRACK_PAGES, 2, 1, 10),

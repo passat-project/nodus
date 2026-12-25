@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager, closing
@@ -50,6 +51,7 @@ from http_helpers import (
 )
 from tiling import (
     count_pdf_pages,
+    extract_pdf_native_text,
     is_system_error,
     iter_image_pages,
     iter_pdf_pages,
@@ -93,16 +95,21 @@ def _exit_after_cuda_failure() -> None:
 
 
 def _schedule_cuda_restart_if_needed() -> bool:
-    """Однократно планирует завершение процесса при фатальном сбое CUDA (#1667)."""
+    """Однократно планирует завершение процесса при фатальном сбое CUDA или зависании инференса (#1667, #1899)."""
     global _cuda_restart_scheduled
-    if not engine.cuda_failed or not config.cuda_exit_on_failure:
+    should_restart = (engine.cuda_failed and getattr(config, "cuda_exit_on_failure", True)) or (
+        getattr(engine, "hung", False) and getattr(config, "exit_on_hang", True)
+    )
+    if not should_restart:
         return False
     with _cuda_restart_lock:
         if _cuda_restart_scheduled:
             return False
         _cuda_restart_scheduled = True
+    reason = "сбой CUDA" if engine.cuda_failed else "зависание инференса"
     logger.critical(
-        "Фатальный сбой CUDA в nodus_ocr (pid=%d): завершаю процесс через %.1fс для автоперезапуска",
+        "Фатальное состояние (%s) в nodus_ocr (pid=%d): завершаю процесс через %.1fс для автоперезапуска",
+        reason,
         os.getpid(),
         CUDA_RESTART_DELAY_SEC,
     )
@@ -110,6 +117,22 @@ def _schedule_cuda_restart_if_needed() -> bool:
     timer.daemon = True
     timer.start()
     return True
+
+
+def _pick_spool_dir(request: Request) -> str | None:
+    """Выбирает дисковый `/var/tmp` для крупных загрузок (> 150 МБ), чтобы не переполнять `tmpfs` (#1899)."""
+    threshold = int(getattr(config, "large_upload_spool_bytes", 150 * 1024 * 1024))
+    large_dir = str(getattr(config, "large_tmp_dir", "") or "").strip()
+    if not large_dir or not os.path.isdir(large_dir) or not os.access(large_dir, os.W_OK):
+        return None
+    raw_len = request.headers.get("content-length")
+    if not raw_len:
+        return None
+    try:
+        declared = int(raw_len.strip())
+    except ValueError:
+        return None
+    return large_dir if declared >= threshold else None
 
 
 def _parse_bool_field(raw: str | None, default: bool = False) -> bool:
@@ -166,11 +189,13 @@ async def _stream_multipart_bounded(
     """Потоково читает multipart-тело в пределах серверного дедлайна (иначе HTTP 504).
 
     Исключает вечное удержание `ocr_semaphore` при полуоткрытом TCP-соединении клиента.
+    Для крупных загрузок (> large_upload_spool_bytes) спулит на диск (`large_tmp_dir`, #1899).
     """
     timeout = _remaining_timeout(deadline)
+    temp_dir = _pick_spool_dir(request)
     try:
         return await asyncio.wait_for(
-            _stream_bounded_multipart(request, config.max_upload_bytes, suffix=suffix),
+            _stream_bounded_multipart(request, config.max_upload_bytes, suffix=suffix, temp_dir=temp_dir),
             timeout=timeout,
         )
     except asyncio.TimeoutError as exc:
@@ -206,6 +231,21 @@ class PdfInfoResponse(BaseModel):
     totalPages: int
 
 
+class PdfNativeTextPagePayload(BaseModel):
+    """Нативный текст одной страницы PDF, извлечённый через `pypdfium2` без рендера (#1899)."""
+
+    page: int
+    text: str
+
+
+class PdfTextResponse(BaseModel):
+    """Ответ эндпоинта `/v1/ocr/pdf-text` (быстрый нативный разбор крупных PDF с диска, #1899)."""
+
+    totalPages: int
+    pages: list[PdfNativeTextPagePayload]
+    elapsedMs: int
+
+
 def _verify_auth(authorization: str | None = Header(default=None)) -> None:
     """FastAPI-зависимость авторизации межсервисных запросов (второй рубеж после ASGI middleware)."""
     verify_auth_header(authorization, config.auth_token, config.allow_unauthenticated)
@@ -233,10 +273,14 @@ def _stale_temp_max_age_sec() -> float:
 
 
 async def _periodic_stale_temp_cleanup() -> None:
-    """Фоновая корутина воркера: периодически удаляет осиротевшие `nodus-ocr-*` в /tmp (#1773)."""
+    """Фоновая корутина воркера: периодически удаляет осиротевшие `nodus-ocr-*` в /tmp и large_tmp_dir (#1773, #1899)."""
     while True:
         await asyncio.sleep(STALE_TEMP_SWEEP_INTERVAL_SEC)
-        removed = _cleanup_stale_temp_files(max_age_sec=_stale_temp_max_age_sec())
+        max_age = _stale_temp_max_age_sec()
+        removed = _cleanup_stale_temp_files(max_age_sec=max_age)
+        large_dir = str(getattr(config, "large_tmp_dir", "") or "").strip()
+        if large_dir and os.path.isdir(large_dir):
+            removed += _cleanup_stale_temp_files(max_age_sec=max_age, temp_dir=large_dir)
         if removed > 0:
             logger.warning("Фоновая очистка удалила осиротевшие temp-файлы OCR: %d", removed)
 
@@ -256,7 +300,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         config.omp_threads,
         bool(config.auth_token),
     )
-    removed_on_start = _cleanup_stale_temp_files(max_age_sec=_stale_temp_max_age_sec())
+    max_age_start = _stale_temp_max_age_sec()
+    removed_on_start = _cleanup_stale_temp_files(max_age_sec=max_age_start)
+    large_dir = str(getattr(config, "large_tmp_dir", "") or "").strip()
+    if (
+        large_dir
+        and os.path.isdir(large_dir)
+        and os.path.abspath(large_dir) != os.path.abspath(tempfile.gettempdir())
+    ):
+        removed_on_start += _cleanup_stale_temp_files(
+            max_age_sec=max_age_start, temp_dir=large_dir
+        )
     if removed_on_start > 0:
         logger.warning(
             "При старте воркера удалены осиротевшие temp-файлы OCR: %d", removed_on_start
@@ -285,8 +339,9 @@ app.add_middleware(
 
 @app.get("/health")
 async def health() -> JSONResponse:
-    """Проверка здоровья контейнера для Docker healthcheck: 503 пока модели не готовы или при сбое CUDA (#1264, #1663)."""
-    status = "unhealthy" if engine.cuda_failed else ("ok" if engine.ready else "starting")
+    """Проверка здоровья контейнера для Docker healthcheck: 503 пока модели не готовы, при сбое CUDA или зависании (#1264, #1663, #1899)."""
+    is_unhealthy = engine.cuda_failed or getattr(engine, "hung", False)
+    status = "unhealthy" if is_unhealthy else ("ok" if engine.ready else "starting")
     payload = {
         "status": status,
         "ready": engine.ready,
@@ -307,14 +362,14 @@ async def ocr_image(request: Request) -> OcrResponse | Response:
     """
     started = time.perf_counter()
     deadline = time.monotonic() + config.request_timeout_sec
-    if engine.cuda_failed:
+    if engine.cuda_failed or getattr(engine, "hung", False):
         _schedule_cuda_restart_if_needed()
-        raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
+        raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя")
     await _acquire_semaphore_bounded(ocr_semaphore, deadline)
     tmp_path: str | None = None
     try:
-        if engine.cuda_failed:
-            raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
+        if engine.cuda_failed or getattr(engine, "hung", False):
+            raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя")
         tmp_path, _head, fields = await _stream_multipart_bounded(
             request, deadline, suffix=".img"
         )
@@ -363,7 +418,12 @@ async def ocr_image(request: Request) -> OcrResponse | Response:
             return results
 
         results = await _run_with_client_guard(
-            request, _process, cancel_event, _remaining_timeout(deadline)
+            request,
+            _process,
+            cancel_event,
+            _remaining_timeout(deadline),
+            cancel_grace_sec=float(getattr(config, "cancel_grace_sec", 15.0)),
+            on_hang=engine.mark_hung,
         )
     except ClientDisconnectedError:
         return Response(status_code=499)
@@ -398,14 +458,14 @@ async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
     """Потоково рендерит и распознаёт только указанные страницы PDF-документа."""
     started = time.perf_counter()
     deadline = time.monotonic() + config.request_timeout_sec
-    if engine.cuda_failed:
+    if engine.cuda_failed or getattr(engine, "hung", False):
         _schedule_cuda_restart_if_needed()
-        raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
+        raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя")
     await _acquire_semaphore_bounded(ocr_semaphore, deadline)
     tmp_path: str | None = None
     try:
-        if engine.cuda_failed:
-            raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя CUDA")
+        if engine.cuda_failed or getattr(engine, "hung", False):
+            raise HTTPException(status_code=500, detail="Воркер OCR перезапускается после сбоя")
         tmp_path, head, fields = await _stream_multipart_bounded(
             request, deadline, suffix=".pdf"
         )
@@ -468,7 +528,12 @@ async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
             return total_pages, results
 
         total_pages, results = await _run_with_client_guard(
-            request, _process, cancel_event, _remaining_timeout(deadline)
+            request,
+            _process,
+            cancel_event,
+            _remaining_timeout(deadline),
+            cancel_grace_sec=float(getattr(config, "cancel_grace_sec", 15.0)),
+            on_hang=engine.mark_hung,
         )
     except ClientDisconnectedError:
         return Response(status_code=499)
@@ -505,13 +570,14 @@ async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
 async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
     """Быстро подсчитывает число страниц PDF через pypdfium2 без рендера и OCR-семафора."""
     deadline = time.monotonic() + config.request_timeout_sec
-    if engine.cuda_failed:
-        raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
+    if engine.cuda_failed or getattr(engine, "hung", False):
+        _schedule_cuda_restart_if_needed()
+        raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя")
     await _acquire_semaphore_bounded(pdf_info_semaphore, deadline)
     tmp_path: str | None = None
     try:
-        if engine.cuda_failed:
-            raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя CUDA")
+        if engine.cuda_failed or getattr(engine, "hung", False):
+            raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя")
         tmp_path, head, _fields = await _stream_multipart_bounded(
             request, deadline, suffix=".pdf"
         )
@@ -526,7 +592,12 @@ async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
             return count_pdf_pages(tmp_path)
 
         total_pages = await _run_with_client_guard(
-            request, _count, cancel_event, _remaining_timeout(deadline)
+            request,
+            _count,
+            cancel_event,
+            _remaining_timeout(deadline),
+            cancel_grace_sec=float(getattr(config, "cancel_grace_sec", 15.0)),
+            on_hang=engine.mark_hung,
         )
     except ClientDisconnectedError:
         return Response(status_code=499)
@@ -543,4 +614,73 @@ async def ocr_pdf_info(request: Request) -> PdfInfoResponse | Response:
     finally:
         _remove_temp_file(tmp_path)
         pdf_info_semaphore.release()
+        _schedule_cuda_restart_if_needed()
     return PdfInfoResponse(totalPages=total_pages)
+
+
+@app.post("/v1/ocr/pdf-text", response_model=PdfTextResponse, dependencies=[Depends(_verify_auth)])
+@app.post(
+    "/ocr/pdf-text",
+    response_model=PdfTextResponse,
+    dependencies=[Depends(_verify_auth)],
+    include_in_schema=False,
+)
+async def ocr_pdf_text(request: Request) -> PdfTextResponse | Response:
+    """Постранично извлекает нативный текстовый слой PDF через `pypdfium2` с диска без рендера (#1899)."""
+    started = time.perf_counter()
+    deadline = time.monotonic() + config.request_timeout_sec
+    if engine.cuda_failed or getattr(engine, "hung", False):
+        raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя")
+    await _acquire_semaphore_bounded(pdf_info_semaphore, deadline)
+    tmp_path: str | None = None
+    try:
+        if engine.cuda_failed or getattr(engine, "hung", False):
+            raise HTTPException(status_code=503, detail="Воркер OCR перезапускается после сбоя")
+        tmp_path, head, fields = await _stream_multipart_bounded(
+            request, deadline, suffix=".pdf"
+        )
+        if not _has_pdf_header(head):
+            raise HTTPException(status_code=422, detail="Файл не является корректным PDF")
+        raw_max_pages = _parse_optional_int_field(fields.get("max_pages"), "max_pages")
+        max_pages = 200 if raw_max_pages is None else max(1, min(500, raw_max_pages))
+        cancel_event = threading.Event()
+
+        def _extract() -> tuple[int, list[tuple[int, str]]]:
+            assert tmp_path is not None
+            if cancel_event.is_set():
+                return 0, []
+            return extract_pdf_native_text(
+                tmp_path, max_pages=max_pages, cancel_event=cancel_event
+            )
+
+        total_pages, extracted_pages = await _run_with_client_guard(
+            request,
+            _extract,
+            cancel_event,
+            _remaining_timeout(deadline),
+            cancel_grace_sec=float(getattr(config, "cancel_grace_sec", 15.0)),
+            on_hang=engine.mark_hung,
+        )
+    except ClientDisconnectedError:
+        return Response(status_code=499)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _is_input_format_error(exc):
+            raise HTTPException(
+                status_code=422, detail=f"Не удалось извлечь текст PDF: {type(exc).__name__}"
+            ) from exc
+        raise HTTPException(
+            status_code=500, detail=f"Внутренняя ошибка извлечения текста PDF: {type(exc).__name__}"
+        ) from exc
+    finally:
+        _remove_temp_file(tmp_path)
+        pdf_info_semaphore.release()
+        _schedule_cuda_restart_if_needed()
+
+    elapsed_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
+    return PdfTextResponse(
+        totalPages=total_pages,
+        pages=[PdfNativeTextPagePayload(page=p, text=t) for p, t in extracted_pages],
+        elapsedMs=elapsed_ms,
+    )

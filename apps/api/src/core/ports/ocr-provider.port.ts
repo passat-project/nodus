@@ -23,10 +23,12 @@ export interface OcrImageInput {
   prefilter?: boolean;
 }
 
-/** Вход для распознавания выбранных страниц PDF-документа. */
+/** Вход для распознавания выбранных страниц PDF-документа (`buffer` или потоковый `filePath`, #1899). */
 export interface OcrPdfPagesInput {
-  /** Сырые байты PDF-файла. */
-  buffer: Buffer;
+  /** Сырые байты PDF-файла (для обычных файлов ≤ 50 МБ). */
+  buffer?: Buffer;
+  /** Путь к локальному временному файлу на диске (для тяжёлых PDF > 50 МБ без нагрузки на RAM). */
+  filePath?: string;
   /** Имя файла. */
   filename: string;
   /** Номера страниц (1-based) для рендера и OCR в текущей пачке. */
@@ -40,11 +42,37 @@ export interface OcrPdfPagesInput {
 /** Вход для быстрого подсчёта числа страниц PDF на стороне OCR-сервиса (`pypdfium2`). */
 export interface OcrPdfInfoInput {
   /** Сырые байты PDF-файла. */
-  buffer: Buffer;
+  buffer?: Buffer;
+  /** Путь к временному файлу на диске для потоковой отправки без загрузки в RAM (#1899). */
+  filePath?: string;
   /** Имя файла для multipart/form-data. */
   fileName: string;
   /** Сигнал отмены запроса. */
   signal?: AbortSignal;
+}
+
+/** Вход для потокового извлечения нативного текстового слоя PDF через `pypdfium2` (#1899). */
+export interface OcrPdfNativeTextInput {
+  /** Сырые байты PDF-файла. */
+  buffer?: Buffer;
+  /** Путь к временному файлу на диске. */
+  filePath?: string;
+  /** Имя файла для multipart/form-data. */
+  fileName: string;
+  /** Максимум страниц для извлечения нативного текста. */
+  maxPages?: number;
+  /** Сигнал отмены запроса. */
+  signal?: AbortSignal;
+}
+
+/** Результат нативного извлечения текста PDF через `/v1/ocr/pdf-text` (#1899). */
+export interface OcrPdfNativeTextResult {
+  /** Общее число страниц в PDF. */
+  totalPages: number;
+  /** Извлечённый нативный текст по страницам (1-based). */
+  pages: { page: number; text: string }[];
+  /** Время разбора на стороне OCR-сервиса (мс). */
+  elapsedMs: number;
 }
 
 /** Результат OCR одной страницы. */
@@ -85,4 +113,6 @@ export interface OcrProvider {
   recognizePdfPages(input: OcrPdfPagesInput): Promise<OcrResult>;
   /** Быстро определяет общее число страниц PDF через `pypdfium2` (fallback при сбое/таймауте PDF.js). */
   inspectPdfPages?(input: OcrPdfInfoInput): Promise<number>;
+  /** Постранично извлекает нативный текстовый слой PDF через `pypdfium2` прямо с диска (#1899). */
+  extractPdfText?(input: OcrPdfNativeTextInput): Promise<OcrPdfNativeTextResult>;
 }

@@ -50,8 +50,10 @@ def main() -> None:
     cfg = load_config()
     if uvicorn is None:
         raise RuntimeError("Пакет uvicorn не установлен в текущем окружении")
-    # До спавна воркеров активных запросов нет — безопасно удаляем все брошенные `nodus-ocr-*` (#1773).
+    # До спавна воркеров активных запросов нет — безопасно удаляем все брошенные `nodus-ocr-*` (#1773, #1899).
     removed = cleanup_stale_temp_files(max_age_sec=0.0)
+    if cfg.large_tmp_dir:
+        removed += cleanup_stale_temp_files(max_age_sec=0.0, temp_dir=cfg.large_tmp_dir)
     if removed > 0:
         logger.warning("Очищены осиротевшие временные файлы OCR при старте: %d", removed)
     uvicorn.run(**build_uvicorn_kwargs(cfg))  # type: ignore[arg-type]

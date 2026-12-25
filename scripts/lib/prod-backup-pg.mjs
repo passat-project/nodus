@@ -37,35 +37,71 @@ const PG_CONTAINER = 'nodus_postgres';
 /** Запасной образ PostgreSQL 18 + pgvector для проверки бэкапа, если контейнер остановлен (#1251). */
 const FALLBACK_PG_IMAGE = 'pgvector/pgvector:0.8.7-pg18';
 const MIN_BACKUP_BYTES = 128;
-const MAX_VERIFY_SQL_BYTES = 4 * 1024 * 1024 * 1024; // 4 ГиБ потолок распаковки SQL
+const GIB = 1024 * 1024 * 1024;
+/** Потолок распаковки SQL при verify по умолчанию (64 ГиБ — защита от gzip-бомбы без ложных срабатываний на крупных БД, #1864). */
+export const DEFAULT_MAX_VERIFY_SQL_BYTES = 64 * GIB;
+/**
+ * Пересчитываемые таблицы поиска и векторов, данные которых исключаются из лёгкого `lite`-дампа
+ * (схема и индексы сохраняются). Дорогие таблицы OCR `file_text_pages` и `file_text_extracts`
+ * намеренно НЕ исключаются (#1864).
+ */
+export const SEARCH_EXCLUDED_TABLES = Object.freeze([
+  'public.search_chunks',
+  'public.search_documents',
+  'public.search_document_files',
+  'public.search_tombstones',
+  'public.search_chat_backfill_state',
+]);
 /** Таймаут выполнения `pg_dump` и изолированной проверки `verify` (30 мин, W17-24). */
 export const DEFAULT_DUMP_TIMEOUT_MS = 30 * 60_000;
 export const DEFAULT_VERIFY_TIMEOUT_MS = 30 * 60_000;
 
-/** Потоковый сжатый дамп PostgreSQL без загрузки в RAM + `--lock-wait-timeout` и таймаут (W17-24). */
+/** Вычисляет потолок распаковки SQL при `verify` в байтах (1..512 ГиБ, дефолт 64 ГиБ, #1864). */
+export function resolveMaxVerifySqlBytes(rawGb, env = process.env) {
+  const candidate = rawGb ?? env.NODUS_BACKUP_MAX_VERIFY_SQL_GB;
+  if (candidate === undefined || candidate === null || candidate === '') {
+    return DEFAULT_MAX_VERIFY_SQL_BYTES;
+  }
+  const gb = Number(candidate);
+  if (!Number.isFinite(gb) || gb < 1 || gb > 512) {
+    throw new Error(`некорректный лимит --max-verify-sql-gb «${candidate}» (допустимо 1..512 ГиБ)`);
+  }
+  return Math.round(gb * GIB);
+}
+
+/** Собирает аргументы `docker exec … pg_dump` с поддержкой лёгкого (`lite`) и полного (`full`) режима (#1864). */
+export function buildPgDumpArgs({ pgUser, pgDb, includeSearchData = false }) {
+  const excludeArgs = includeSearchData
+    ? []
+    : SEARCH_EXCLUDED_TABLES.map((table) => `--exclude-table-data=${table}`);
+  return [
+    'exec',
+    '-e',
+    'PGPASSWORD',
+    PG_CONTAINER,
+    'pg_dump',
+    '--lock-wait-timeout=60000',
+    ...excludeArgs,
+    '-U',
+    pgUser,
+    pgDb,
+  ];
+}
+
+/** Потоковый сжатый дамп PostgreSQL без загрузки в RAM + `--lock-wait-timeout` и таймаут (W17-24, #1864). */
 export async function dumpPostgresStream({
   pgUser,
   pgPass,
   pgDb,
   outPath,
+  includeSearchData = false,
   timeoutMs = DEFAULT_DUMP_TIMEOUT_MS,
 }) {
   const tmpPath = `${outPath}.tmp-${randomBytes(8).toString('hex')}`;
-  const child = spawn(
-    'docker',
-    [
-      'exec',
-      '-e',
-      'PGPASSWORD',
-      PG_CONTAINER,
-      'pg_dump',
-      '--lock-wait-timeout=60000',
-      '-U',
-      pgUser,
-      pgDb,
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...sanitizeEnv(), PGPASSWORD: pgPass } },
-  );
+  const child = spawn('docker', buildPgDumpArgs({ pgUser, pgDb, includeSearchData }), {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...sanitizeEnv(), PGPASSWORD: pgPass },
+  });
   const stderrChunks = [];
   child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
   let timedOut = false;
@@ -137,6 +173,7 @@ export async function verifyLatestBackup({
   pgUser,
   dryRun,
   allowUnverified,
+  maxVerifySqlBytes = DEFAULT_MAX_VERIFY_SQL_BYTES,
   timeoutMs = DEFAULT_VERIFY_TIMEOUT_MS,
 }) {
   const dailyDir = join(backupRoot, 'daily');
@@ -165,7 +202,7 @@ export async function verifyLatestBackup({
   if (dryRun) {
     console.log(`prod-backup: dry-run (verify)`);
     console.log(
-      `  кандидат: ${filePath} (${size} байт, sha256=${actualSha256.slice(0, 12)}…, реестр: ${check.reason})`,
+      `  кандидат: ${filePath} (${size} байт, sha256=${actualSha256.slice(0, 12)}…, реестр: ${check.reason}, лимит SQL: ${Math.round(maxVerifySqlBytes / GIB)} ГиБ)`,
     );
     return;
   }
@@ -225,7 +262,7 @@ export async function verifyLatestBackup({
     await pipeline(
       createReadStream(filePath),
       createGunzip(),
-      createByteLimitTransform(MAX_VERIFY_SQL_BYTES),
+      createByteLimitTransform(maxVerifySqlBytes),
       child.stdin,
     );
   } catch (error) {

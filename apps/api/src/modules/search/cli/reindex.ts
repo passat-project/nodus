@@ -32,6 +32,9 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const typeArg = args.find((arg) => arg.startsWith('--type='))?.slice('--type='.length);
   const rebuild = args.includes('--rebuild');
+  // По умолчанию `search:reindex` не заливает сотни тысяч задач в `search-embed` (#1861);
+  // для векторизации используйте `search:embed-backfill` или явный `--with-embed`.
+  const withEmbed = args.includes('--with-embed') && !args.includes('--no-embed');
   const requestedTypes: SearchSourceType[] = [];
   if (typeArg !== undefined) {
     const parts = typeArg
@@ -74,7 +77,7 @@ async function main(): Promise<void> {
       // Mark-and-sweep для `--rebuild` (#1709): живой индекс не обнуляется до скана —
       // сначала обновляем все актуальные строки, затем удаляем нетронутые старше `startedAt`.
       const startedAt = rebuild ? await indexRepo.dbNow() : null;
-      const processed = await index.scan(type);
+      const processed = await index.scan(type, { enqueueEmbed: withEmbed });
       if (rebuild && startedAt) {
         const swept = await indexRepo.sweepStaleBefore(type, startedAt);
         // Удаляем осиротевшие векторные чанки удалённых источников при полном перестроении (#1264).

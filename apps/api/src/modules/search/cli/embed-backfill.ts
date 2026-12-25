@@ -9,6 +9,7 @@ import { DEFAULT_EMBEDDING_MODEL } from '../../../core/ai-search/ai-search.modul
 import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import {
+  resolveMaxBackfillQueue,
   SEARCH_EMBED_PRIORITY,
   SEARCH_EMBED_QUEUE,
   SEARCH_EMBED_QUEUE_PREFIX,
@@ -98,6 +99,21 @@ async function filterReadyJobs<T extends { jobId: string }>(
   return ready;
 }
 
+/** Проверяет, не достигла ли очередь `search-embed` порога `maxQueueDepth` (защита Redis от OOM, #1861). */
+async function isQueueDepthExceeded(
+  queue: Queue<SearchEmbedJobData>,
+  maxQueueDepth: number,
+  label: string,
+): Promise<boolean> {
+  const c = await queue.getJobCounts('wait', 'prioritized', 'active', 'delayed');
+  const depth = (c.wait ?? 0) + (c.prioritized ?? 0) + (c.active ?? 0) + (c.delayed ?? 0);
+  if (depth < maxQueueDepth) return false;
+  console.warn(
+    `search:embed-backfill: достигнут лимит очереди Redis (${depth} >= ${maxQueueDepth}) — ${label} (#1861).`,
+  );
+  return true;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
@@ -118,13 +134,14 @@ async function main(): Promise<void> {
     DEFAULT_EMBEDDING_MODEL;
   const batchSize = Math.min(500, parseFlagInt(args, 'batch', 64));
   const limit = parseFlagInt(args, 'limit', 50_000);
+  const maxQueueDepth = parseFlagInt(args, 'max-queue', resolveMaxBackfillQueue());
 
   let sourceType: SearchSourceType | undefined;
   if (typeArg) {
     const parsed = searchSourceTypeSchema.safeParse(typeArg);
     if (!parsed.success) {
       throw new Error(
-        `Неизвестный --type=${typeArg}. Допустимы: task|letter|message|project|project_node|employee|kb_page`,
+        `Неизвестный --type=${typeArg}. Допустимы: task|letter|message|project|project_node|employee|kb_page|file`,
       );
     }
     sourceType = parsed.data;
@@ -165,6 +182,7 @@ async function main(): Promise<void> {
         SELECT doc.source_type, doc.source_id
         FROM search_documents doc
         WHERE doc.confidential = false
+          AND doc.ai_excluded = false
           AND ($1::text IS NULL OR doc.source_type = $1::text)
           AND (doc.source_type, doc.source_id) > ($2::text, $3::uuid)
           AND (
@@ -220,6 +238,7 @@ async function main(): Promise<void> {
       cursorId = last.source_id;
 
       if (queue) {
+        if (await isQueueDepthExceeded(queue, maxQueueDepth, 'остановка без переполнения')) break;
         const ready = await filterReadyJobs(
           queue,
           rows.map((row) => ({
@@ -251,6 +270,8 @@ async function main(): Promise<void> {
     if ((!sourceType || sourceType === 'message') && remainingBudget > 0) {
       let convCursor = '00000000-0000-0000-0000-000000000000';
       while (conversationsFound < remainingBudget) {
+        if (queue && (await isQueueDepthExceeded(queue, maxQueueDepth, 'бэкфилл бесед остановлен')))
+          break;
         const take = Math.min(batchSize, remainingBudget - conversationsFound);
         const { rows } = await pool.query<ConversationCandidateRow>(
           `
@@ -259,6 +280,7 @@ async function main(): Promise<void> {
             FROM search_documents doc
             WHERE doc.source_type = 'message'
               AND doc.confidential = false
+              AND doc.ai_excluded = false
               AND doc.conversation_id IS NOT NULL
               AND doc.conversation_id > $1::uuid
           )

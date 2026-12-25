@@ -71,6 +71,23 @@ export class FileOcrQueue implements OnModuleDestroy {
     }
   }
 
+  /** Возвращает число ожидающих/отложенных/активных задач в `file-ocr` или `null` при сбое/неготовности Redis (fail-closed, #1899). */
+  async getPendingCount(): Promise<number | null> {
+    if (this.connection.status && this.connection.status !== 'ready') return null;
+    if (typeof this.queue.getJobCounts !== 'function') return null;
+    try {
+      const counts = await this.queue.getJobCounts('wait', 'prioritized', 'active', 'delayed');
+      return (
+        (counts.wait ?? 0) +
+        (counts.prioritized ?? 0) +
+        (counts.active ?? 0) +
+        (counts.delayed ?? 0)
+      );
+    } catch {
+      return null;
+    }
+  }
+
   /** Best-effort постановка первичного анализа и маршрутизации файла. */
   async enqueueTriage(fileId: string, sourceKind: OcrSourceKind, version?: number): Promise<void> {
     if (this.connection.status && this.connection.status !== 'ready') {

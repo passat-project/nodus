@@ -171,7 +171,10 @@ services:
       OCR_TIMEOUT_MS: ${OCR_TIMEOUT_MS:-180000}
       OCR_CONCURRENCY: ${OCR_CONCURRENCY:-1}
       OCR_MAX_PAGES: ${OCR_MAX_PAGES:-100}
-      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-125829120}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-524288000}
+      OCR_MAX_IN_MEMORY_FILE_BYTES: ${OCR_MAX_IN_MEMORY_FILE_BYTES:-125829120}
+      OCR_STREAM_THRESHOLD_BYTES: ${OCR_STREAM_THRESHOLD_BYTES:-52428800}
+      OCR_AUTO_BACKFILL_ENABLED: ${OCR_AUTO_BACKFILL_ENABLED:-true}
       OCR_CHUNK_SIZE: ${OCR_CHUNK_SIZE:-6}
       OCR_FAST_TRACK_PAGES: ${OCR_FAST_TRACK_PAGES:-2}
       OCR_PRIORITY_LETTER: ${OCR_PRIORITY_LETTER:-1}
@@ -195,6 +198,8 @@ services:
       RERANKER_API_KEY: ${RERANKER_API_KEY:-}
       RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3-Q8_0}
       RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-6000}
+      SEARCH_EMBED_MAX_BACKFILL_QUEUE: ${SEARCH_EMBED_MAX_BACKFILL_QUEUE:-15000}
+      SEARCH_EMBED_AUTO_BACKFILL_ENABLED: ${SEARCH_EMBED_AUTO_BACKFILL_ENABLED:-true}
       # Web Push уведомления (iOS/Android PWA, #1283): выключены по умолчанию (I11).
       WEB_PUSH_ENABLED: ${WEB_PUSH_ENABLED:-false}
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
@@ -298,8 +303,8 @@ services:
     # процесс хоста/LAN мог FLUSHALL и читать стрим событий (аудит #123).
     # maxmemory-policy noeviction обязателен для BullMQ и Redis Streams (#1221):
     # вытеснение ключей ломает очереди задач и доставку событий.
-    # --save "" отключает RDB-fork при включённом AOF, а maxmemory 512mb оставляет
-    # 2x запас до лимита контейнера 1g на AOF rewrite (#1431).
+    # --save "" отключает RDB-fork при включённом AOF, а maxmemory 1024mb оставляет
+    # 2x запас до лимита контейнера 2g на AOF rewrite (#1431, #1861).
     command:
       [
         'redis-server',
@@ -308,7 +313,7 @@ services:
         '--save',
         '',
         '--maxmemory',
-        '${REDIS_MAXMEMORY:-512mb}',
+        '${REDIS_MAXMEMORY:-1024mb}',
         '--maxmemory-policy',
         'noeviction',
         '--requirepass',
@@ -621,9 +626,8 @@ services:
       dockerfile: Dockerfile
     container_name: nodus_ocr
     restart: unless-stopped
-    # Изоляция ядер CPU для фонового OCR (#1775): пустое значение опускается Compose и не ломает
-    # хосты с малым числом ядер; на гибридных CPU (i5-13600K) задаётся `OCR_CPUSET=12-19` (E-ядра),
-    # оставляя быстрые P-ядра 0-11 свободными для api/postgres/gateway/web.
+    # Опциональная привязка ядер CPU для фонового OCR (#1775, #1899): по умолчанию пусто
+    # (приоритет управляется `cpu_shares` в compose.prod.yaml — НЕ прибивать к E-ядрам Intel Hybrid!).
     cpuset: '${OCR_CPUSET:-${NODUS_OCR_CPUSET:-}}'
     security_opt:
       - no-new-privileges:true
@@ -637,12 +641,18 @@ services:
       OCR_PDF_DPI: ${OCR_PDF_DPI:-220}
       OCR_LIMIT_SIDE_LEN: ${OCR_LIMIT_SIDE_LEN:-2048}
       OCR_OMP_THREADS: ${OCR_OMP_THREADS:-4}
+      OCR_ALLOW_SPINNING: ${OCR_ALLOW_SPINNING:-false}
+      OCR_REQUEST_TIMEOUT_SEC: ${OCR_REQUEST_TIMEOUT_SEC:-150}
+      OCR_CANCEL_GRACE_SEC: ${OCR_CANCEL_GRACE_SEC:-15}
+      OCR_EXIT_ON_HANG: ${OCR_EXIT_ON_HANG:-true}
       # Число параллельных процессов Uvicorn внутри nodus_ocr (1..4, #1499).
       # Дефолт 1; для временного разгона при массовом бэкфилле см. docs/runbooks/ocr-boost.md.
       OCR_WORKERS: ${OCR_WORKERS:-1}
       OCR_DEVICE: ${OCR_DEVICE:-cpu}
-      # Потолок загружаемого PDF/изображения в OCR-сервис (#1264): синхронизирован с OCR_MAX_FILE_BYTES (120 МБ + запас).
-      OCR_MAX_UPLOAD_BYTES: ${OCR_MAX_UPLOAD_BYTES:-157286400}
+      # Потолок загружаемого PDF/изображения в OCR-сервис (#1264, #1899): синхронизирован с OCR_MAX_FILE_BYTES (500 МБ).
+      OCR_MAX_UPLOAD_BYTES: ${OCR_MAX_UPLOAD_BYTES:-524288000}
+      OCR_LARGE_UPLOAD_SPOOL_BYTES: ${OCR_LARGE_UPLOAD_SPOOL_BYTES:-157286400}
+      OCR_LARGE_TMP_DIR: ${OCR_LARGE_TMP_DIR:-/var/tmp}
     healthcheck:
       test:
         [

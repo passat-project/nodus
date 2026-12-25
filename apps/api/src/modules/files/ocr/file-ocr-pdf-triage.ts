@@ -9,8 +9,9 @@ import type { UpsertFileTextPageInput } from '../text/file-text-pages.repository
 import type { ReadyOcrDuplicate } from '../text/file-text-persist.helpers.js';
 import { hasPdfHeader } from '../text/file-text.parse.js';
 import { magicMatchesImage } from '../text/file-text.triage.js';
-import { prefilterChatImage } from './file-ocr-chat-filter.js';
-import { classifyPdfPages } from './file-ocr.helpers.js';
+import { applyChatImageQualityGate, prefilterChatImage } from './file-ocr-chat-filter.js';
+import { classifyPdfPages, cloneDuplicatePages } from './file-ocr.helpers.js';
+import { persistOcrPagesTx, type FileOcrPersistDeps } from './file-ocr-persist.js';
 
 /** Потолок знаков нативного разбора PDF в фоновом конвейере (без обрезки 60К). */
 const BG_PDF_EXTRACT_MAX_CHARS = 2_000_000;
@@ -224,7 +225,8 @@ export async function checkImageForOcr(deps: {
 export async function recognizeOcrChunk(deps: {
   ocr: Pick<OcrProvider, 'recognizeImage' | 'recognizePdfPages'>;
   file: Pick<FileObjectRow, 'id' | 'version' | 'name' | 'mime'>;
-  buffer: Buffer;
+  buffer?: Buffer;
+  filePath?: string;
   fileKind: 'pdf' | 'image';
   pages: number[];
   sourceKind: string;
@@ -234,13 +236,13 @@ export async function recognizeOcrChunk(deps: {
     const result =
       deps.fileKind === 'image'
         ? await deps.ocr.recognizeImage({
-            buffer: deps.buffer,
+            buffer: deps.buffer!,
             filename: deps.file.name,
             mime: deps.file.mime,
             prefilter: deps.sourceKind === 'chat_image',
           })
         : await deps.ocr.recognizePdfPages({
-            buffer: deps.buffer,
+            ...(deps.filePath ? { filePath: deps.filePath } : { buffer: deps.buffer }),
             filename: deps.file.name,
             pages: deps.pages,
           });
@@ -267,4 +269,45 @@ export async function pickAllowedOcrDonor(
     if (!(await isTextDenied(candidate.fileId))) return candidate;
   }
   return null;
+}
+
+/** Копирует готовый OCR-результат от первого неконфиденциального донора с тем же SHA-256 (ADR-0050). */
+export async function tryReuseOcrDuplicate(deps: {
+  persistDeps: FileOcrPersistDeps;
+  file: FileObjectRow;
+  kind: 'pdf' | 'docx' | 'image';
+  sha256: string;
+  sourceKind: string;
+  abortIfDenied: (fileId: string) => Promise<boolean>;
+  logger: Pick<PinoLogger, 'info'>;
+  logMessage: string;
+}): Promise<boolean> {
+  const candidates = await deps.persistDeps.pagesRepo.findReadyDuplicatesBySha256(
+    deps.sha256,
+    deps.file.id,
+    deps.kind,
+    5,
+  );
+  const dup = await pickAllowedOcrDonor(candidates, (id) =>
+    deps.persistDeps.accessRegistry.isTextDenied(id),
+  );
+  if (!dup) return false;
+  if (await deps.abortIfDenied(deps.file.id)) return true;
+  const copied =
+    deps.sourceKind === 'chat_image' && deps.kind === 'image'
+      ? applyChatImageQualityGate(cloneDuplicatePages(dup.pages))
+      : cloneDuplicatePages(dup.pages);
+  await persistOcrPagesTx(deps.persistDeps, {
+    file: deps.file,
+    kind: deps.kind,
+    totalPages: dup.totalPages,
+    pages: copied,
+    contentSha256: deps.sha256,
+    emitEvent: copied.some((p) => p.ocrStatus === 'ready'),
+  });
+  deps.logger.info(
+    { fileId: deps.file.id, reusedFrom: dup.fileId, pages: copied.length },
+    deps.logMessage,
+  );
+  return true;
 }

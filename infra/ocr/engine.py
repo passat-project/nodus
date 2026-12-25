@@ -53,6 +53,49 @@ def _is_cuda_runtime_exception(exc: BaseException) -> bool:
     msg = str(exc).lower()
     return any(marker in msg for marker in _CUDA_FATAL_MARKERS)
 
+
+_ort_patch_lock = threading.Lock()
+_ort_runtime_settings: dict[str, object] = {"omp_threads": 4, "allow_spinning": False}
+
+
+def _configure_ort_session_defaults(omp_threads: int, allow_spinning: bool) -> None:
+    """Настраивает дефолты ONNX Runtime для всех сессий процесса (RapidOCR и RapidOrientation, #1899).
+
+    Патчит `ort.InferenceSession.__init__` на месте (а не атрибут модуля), поэтому действует
+    даже для модулей, уже выполнивших `from onnxruntime import InferenceSession` до старта
+    (например, `rapid_orientation`). Исключает `pthread_setaffinity_np failed` и отключает
+    busy-spin пула потоков (`session.intra_op/inter_op.allow_spinning = 0`).
+    """
+    _ort_runtime_settings["omp_threads"] = max(1, int(omp_threads))
+    _ort_runtime_settings["allow_spinning"] = bool(allow_spinning)
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return
+    with _ort_patch_lock:
+        session_cls = ort.InferenceSession
+        if getattr(session_cls, "_nodus_ort_init_patched", False):
+            return
+        orig_init = session_cls.__init__
+
+        def _patched_init(self, path_or_bytes, sess_options=None, *args, **kwargs):  # type: ignore[no-untyped-def]
+            so = sess_options if sess_options is not None else ort.SessionOptions()
+            threads = int(_ort_runtime_settings["omp_threads"])  # type: ignore[arg-type]
+            spin = "1" if _ort_runtime_settings["allow_spinning"] else "0"
+            if getattr(so, "intra_op_num_threads", 0) <= 0:
+                so.intra_op_num_threads = threads
+            if getattr(so, "inter_op_num_threads", 0) <= 0:
+                so.inter_op_num_threads = 1
+            for entry_key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
+                try:
+                    so.add_session_config_entry(entry_key, spin)
+                except Exception:
+                    pass
+            orig_init(self, path_or_bytes, so, *args, **kwargs)
+
+        session_cls.__init__ = _patched_init  # type: ignore[method-assign]
+        setattr(session_cls, "_nodus_ort_init_patched", True)
+
 try:
     from rapid_orientation import RapidOrientation
     from rapidocr import EngineType, LangDet, LangRec, ModelType, OCRVersion, RapidOCR
@@ -91,17 +134,31 @@ class OcrEngine:
         self._ready = False
         self._cuda_failed = False
         self._cuda_error_reason: str | None = None
+        self._hung = False
+        self._hung_reason: str | None = None
         self._cudart: object | None = None
 
     @property
     def ready(self) -> bool:
-        """Возвращает True после успешной инициализации всех ONNX-сессий и при исправной CUDA."""
-        return self._ready and not self._cuda_failed
+        """Возвращает True после успешной инициализации моделей, при исправной CUDA и без зависания."""
+        return self._ready and not self._cuda_failed and not self._hung
 
     @property
     def cuda_failed(self) -> bool:
         """Возвращает True, если CUDA-контекст перешёл в состояние фатальной ошибки (OOM и т.п.)."""
         return self._cuda_failed
+
+    @property
+    def hung(self) -> bool:
+        """Возвращает True, если инференс не ответил на отмену и процесс помечен на рестарт (#1899)."""
+        return self._hung
+
+    def mark_hung(self, reason: str) -> None:
+        """Помечает воркер зависшим (/health → 503) для автоматического перезапуска (#1899)."""
+        self._hung = True
+        self._ready = False
+        self._hung_reason = reason
+        logger.error("Зависание инференса OCR — воркер помечен нездоровым: %s", reason)
 
     def _trip_cuda_failure(self, reason: str, cause: BaseException | None = None) -> None:
         """Фиксирует фатальный сбой CUDA, переводит /health в 503 и бросает MemoryError (#1663)."""
@@ -169,9 +226,15 @@ class OcrEngine:
             if RapidOCR is None:
                 raise RuntimeError("Пакет rapidocr не установлен в текущем окружении")
             os.environ.setdefault("OMP_NUM_THREADS", str(self.config.omp_threads))
-            # PASSIVE убирает OpenMP busy-spin под cgroup CPU-лимитом: без него 2+ воркера
-            # сжигают квоту на spin-wait и упираются в CFS throttling (#1499).
+            # Явные лимиты потоков ONNX Runtime (работает и для RapidOrientation без affinity-ошибок, #1899).
+            os.environ["ORT_INTRA_OP_NUM_THREADS"] = str(self.config.omp_threads)
+            os.environ["ORT_INTER_OP_NUM_THREADS"] = "1"
+            # PASSIVE убирает OpenMP busy-spin под cgroup CPU-лимитом (#1499).
             os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+            _configure_ort_session_defaults(
+                self.config.omp_threads,
+                getattr(self.config, "allow_spinning", False),
+            )
             det_type = ModelType.SERVER if self.config.det_model == "server" else ModelType.MOBILE
             rec_lang = LangRec.CYRILLIC if self.config.rec_lang == "cyrillic" else LangRec.ESLAV
             use_cuda = self.config.device == "cuda"

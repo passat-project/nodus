@@ -2,6 +2,7 @@ import type { SearchSourceType } from '@nodus/contracts';
 
 import {
   SEARCH_SOURCE_LIMITS,
+  type SearchScanCursor,
   type SearchSourceDocument,
   type SearchSourceRow,
 } from '../../core/ports/search-source.port.js';
@@ -243,4 +244,55 @@ export async function flushDeferredConversations(
       await deps.embedQueue?.enqueueChatConversationBackfill(conversationId, embedPriority);
     }
   }
+}
+
+/** Чанками доиндексирует привязанные `file`-документы родительских сущностей (#1833). */
+export async function syncLinkedFileDocuments(
+  fileIds: ReadonlySet<string>,
+  fileProvider:
+    { load(ids: readonly string[]): Promise<SearchSourceDocument[]> } | null | undefined,
+  batchSize: number,
+  applyFileDocs: (docs: readonly SearchSourceDocument[]) => Promise<void>,
+): Promise<void> {
+  if (!fileProvider || fileIds.size === 0) return;
+  const linkedIds = [...fileIds];
+  for (let offset = 0; offset < linkedIds.length; offset += batchSize) {
+    await applyFileDocs(await fileProvider.load(linkedIds.slice(offset, offset + batchSize)));
+  }
+}
+
+/** Выполняет постраничный обход провайдера с опциональной постановкой чатов в `search-embed` (#1861). */
+export async function runSearchSourceScan(params: {
+  type: SearchSourceType;
+  enqueueEmbed: boolean;
+  scanPage: (
+    cursor: SearchScanCursor | null,
+    limit: number,
+  ) => Promise<{ rows: SearchSourceDocument[]; next: SearchScanCursor | null }>;
+  applyPage: (rows: readonly SearchSourceDocument[]) => Promise<void>;
+  enqueueChatBackfill?: (conversationId: string) => Promise<unknown>;
+}): Promise<number> {
+  let cursor: SearchScanCursor | null = null;
+  let processed = 0;
+  const chatConversations = new Set<string>();
+  do {
+    const page = await params.scanPage(cursor, 500);
+    if (params.type === 'message' && params.enqueueEmbed) {
+      for (const doc of page.rows) {
+        if (!('deleted' in doc) && !doc.confidential && !doc.aiExcluded && doc.conversationId) {
+          chatConversations.add(doc.conversationId);
+        }
+      }
+    }
+    await params.applyPage(page.rows);
+    processed += page.rows.length;
+    cursor = page.next;
+    if (page.rows.length === 0) break;
+  } while (cursor !== null);
+  if (params.enqueueEmbed && params.enqueueChatBackfill) {
+    for (const conversationId of chatConversations) {
+      await params.enqueueChatBackfill(conversationId);
+    }
+  }
+  return processed;
 }

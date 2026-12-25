@@ -130,11 +130,12 @@ services:
           memory: ${NODUS_POSTGRES_MEM_LIMIT:-9g}
 
   redis:
-    memswap_limit: ${NODUS_REDIS_MEM_LIMIT:-1g}
+    # 2g контейнера при maxmemory 1024mb дают >=2x запас под форк BGREWRITEAOF без OOM (#1861).
+    memswap_limit: ${NODUS_REDIS_MEM_LIMIT:-2g}
     deploy:
       resources:
         limits:
-          memory: ${NODUS_REDIS_MEM_LIMIT:-1g}
+          memory: ${NODUS_REDIS_MEM_LIMIT:-2g}
 
   minio:
     memswap_limit: ${NODUS_MINIO_MEM_LIMIT:-2g}
@@ -189,10 +190,13 @@ services:
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_OCR_TAG:?задайте NODUS_OCR_TAG (content-hash образа infra/ocr) в .env прода}
     pull_policy: missing
     oom_score_adj: 500
-    # Потоковый спулинг PDF/изображений в /tmp идёт в RAM вместо дискового overlay на NVMe (#1773).
-    # В cgroup v2 занятое место tmpfs учитывается в memory.max — заложено в рекомендуемый лимит.
+    # Низкий вес планировщика Linux CFS (дефолт 1024): днём приоритет у api/postgres/поиска,
+    # в простое и ночью OCR свободно берёт быстрые P-ядра (без 35× деградации на E-ядрах, #1899).
+    cpu_shares: ${NODUS_OCR_CPU_SHARES:-256}
+    # Потоковый спулинг обычных PDF/изображений в /tmp идёт в RAM вместо NVMe (#1773);
+    # файлы крупнее 150 МБ автоматически спулятся в /var/tmp, не переполняя tmpfs (#1899).
     tmpfs:
-      - '/tmp:size=${NODUS_OCR_TMPFS_SIZE:-1g},noexec,nosuid,nodev'
+      - '/tmp:size=${NODUS_OCR_TMPFS_SIZE:-1536m},noexec,nosuid,nodev'
     memswap_limit: ${NODUS_OCR_MEM_LIMIT:-4g}
     deploy:
       resources:

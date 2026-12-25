@@ -67,6 +67,8 @@ import {
   FileOcrVersionHandler,
 } from './events/file-ocr.handler.js';
 import { FILE_OCR_CONFIG, getFileOcrConfig } from './ocr/file-ocr.config.js';
+import { FileOcrAutonomyRepository } from './ocr/file-ocr-autonomy.repository.js';
+import { FileOcrAutonomySweeper } from './ocr/file-ocr-autonomy.sweeper.js';
 import { FileOcrQueue } from './ocr/file-ocr.queue.js';
 import { FileOcrService } from './ocr/file-ocr.service.js';
 import { FileOcrWorker } from './ocr/file-ocr.worker.js';
@@ -177,6 +179,8 @@ import { FileSearchSourceProvider } from './search/file-search-source.provider.j
     // друг друга), реализация — AvatarService (см. avatars/).
     { provide: AVATAR_PROCESSOR, useExisting: AvatarService },
     FilesDashboardProvider,
+    FileOcrAutonomyRepository,
+    FileOcrAutonomySweeper,
   ],
   exports: [
     FILE_STORAGE,

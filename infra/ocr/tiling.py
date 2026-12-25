@@ -168,15 +168,84 @@ def iter_image_pages(
         raise ValueError("Файл изображения не содержит кадров")
 
 
+# Глобальный mutex вокруг C-библиотеки PDFium: официальная документация pypdfium2
+# запрещает одновременные вызовы любых функций PDFium из разных потоков (даже для разных
+# документов — иначе SIGSEGV или повреждение памяти под нагрузкой, #1899).
+_pdfium_lock = threading.Lock()
+
+
 def count_pdf_pages(data: BinarySource) -> int:
     """Возвращает число страниц PDF через pypdfium2 без рендера и копирования буфера в RAM."""
     if pdfium is None:
         raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
-    doc = pdfium.PdfDocument(data)
+    with _pdfium_lock:
+        doc = pdfium.PdfDocument(data)
+        try:
+            return len(doc)
+        finally:
+            doc.close()
+
+
+def extract_pdf_native_text(
+    data: BinarySource,
+    *,
+    max_pages: int = 200,
+    max_page_chars: int = 120_000,
+    max_total_chars: int = 2_000_000,
+    cancel_event: threading.Event | None = None,
+) -> tuple[int, list[tuple[int, str]]]:
+    """Постранично извлекает нативный текстовый слой PDF через pypdfium2 прямо с диска (#1899).
+
+    Не рендерит страницы в растр и не держит PDF в RAM Node.js — безопасно работает с файлами 200–500 МБ.
+    Все обращения к C-библиотеке PDFium сериализованы через `_pdfium_lock`, с отпусканием между
+    страницами, чтобы не блокировать параллельные запросы `/v1/ocr/pdf-info` и `/v1/ocr/pdf-pages`.
+    Возвращает `(total_pages, [(page_num_1_based, text), ...])`.
+    """
+    if pdfium is None:
+        raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
+    with _pdfium_lock:
+        doc = pdfium.PdfDocument(data)
+        try:
+            total_pages = len(doc)
+        except BaseException:
+            doc.close()
+            raise
+    pages: list[tuple[int, str]] = []
+    remaining_chars = max(1, int(max_total_chars))
     try:
-        return len(doc)
+        limit = min(total_pages, max(1, int(max_pages)))
+        for idx in range(limit):
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            with _pdfium_lock:
+                page = doc[idx]
+                textpage = None
+                try:
+                    textpage = page.get_textpage()
+                    raw = textpage.get_text_range() or ""
+                finally:
+                    if textpage is not None:
+                        try:
+                            textpage.close()
+                        except Exception:
+                            pass
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+            cleaned = raw.strip()
+            if len(cleaned) > max_page_chars:
+                cleaned = cleaned[:max_page_chars]
+            if len(cleaned) > remaining_chars:
+                cleaned = cleaned[:remaining_chars]
+            remaining_chars = max(0, remaining_chars - len(cleaned))
+            pages.append((idx + 1, cleaned))
+            if remaining_chars == 0:
+                break
+        return total_pages, pages
     finally:
-        doc.close()
+        with _pdfium_lock:
+            doc.close()
 
 
 class _PdfPageIterator:
@@ -184,7 +253,7 @@ class _PdfPageIterator:
 
     Решает ловушку Python-генераторов: `gen.close()` до первого `next()` не выполняет
     блок `finally` внутри тела генератора. Обёртка хранит ссылку на `doc` и закрывает
-    его идемпотентно при `close()`, `StopIteration` или любом исключении.
+    его идемпотентно под `_pdfium_lock` при `close()`, `StopIteration` или любом исключении.
     """
 
     def __init__(
@@ -209,14 +278,15 @@ class _PdfPageIterator:
             raise
 
     def close(self) -> None:
-        """Закрывает внутренний генератор и нативный `PdfDocument` ровно один раз."""
+        """Закрывает внутренний генератор и нативный `PdfDocument` ровно один раз под `_pdfium_lock`."""
         if self._closed:
             return
         self._closed = True
         try:
             self._gen.close()
         finally:
-            self._doc.close()  # type: ignore[attr-defined]
+            with _pdfium_lock:
+                self._doc.close()  # type: ignore[attr-defined]
 
 
 def iter_pdf_pages(
@@ -228,19 +298,18 @@ def iter_pdf_pages(
 ) -> tuple[int, Iterator[tuple[int, PreparedPage | None, str | None]]]:
     """Потоково рендерит запрошенные страницы PDF по одной штуке (защита от OOM).
 
-    Возвращает `(total_pages, iterator)`. Каждый `PIL.Image` закрывается сразу после
-    шага итерации; `doc.close()` гарантированно вызывается при `close()` итератора
-    (включая закрытие до первого `next()`), завершении итерации или исключении.
-    При срабатывании `cancel_event` цикл прерывается до рендера следующей страницы.
+    Возвращает `(total_pages, iterator)`. Все вызовы PDFium защищены `_pdfium_lock`,
+    который освобождается перед `yield` (на время ONNX-инференса).
     """
     if pdfium is None:
         raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
-    doc = pdfium.PdfDocument(data)
-    try:
-        total_pages = len(doc)
-    except BaseException:
-        doc.close()
-        raise
+    with _pdfium_lock:
+        doc = pdfium.PdfDocument(data)
+        try:
+            total_pages = len(doc)
+        except BaseException:
+            doc.close()
+            raise
 
     def _gen() -> Generator[tuple[int, PreparedPage | None, str | None], None, None]:
         for page_num in page_numbers:
@@ -249,35 +318,48 @@ def iter_pdf_pages(
             if page_num < 1 or page_num > total_pages:
                 yield (page_num, None, f"Страница {page_num} вне диапазона 1..{total_pages}")
                 continue
-            page_obj = None
-            bitmap = None
-            raw_pil = None
             pil_img = None
+            w_pt = 0.0
+            h_pt = 0.0
+            render_error: str | None = None
+            cancelled = False
             try:
-                page_obj = doc[page_num - 1]
-                w_pt = float(page_obj.get_width())
-                h_pt = float(page_obj.get_height())
-                if not (math.isfinite(w_pt) and math.isfinite(h_pt) and w_pt > 0 and h_pt > 0):
-                    yield (page_num, None, "Некорректные размеры страницы PDF")
-                    continue
-                if cancel_event is not None and cancel_event.is_set():
+                with _pdfium_lock:
+                    page_obj = None
+                    bitmap = None
+                    raw_pil = None
+                    try:
+                        page_obj = doc[page_num - 1]
+                        w_pt = float(page_obj.get_width())
+                        h_pt = float(page_obj.get_height())
+                        if not (math.isfinite(w_pt) and math.isfinite(h_pt) and w_pt > 0 and h_pt > 0):
+                            render_error = "Некорректные размеры страницы PDF"
+                        elif cancel_event is not None and cancel_event.is_set():
+                            cancelled = True
+                        else:
+                            scale = dpi / 72.0
+                            max_dim = max(w_pt, h_pt) * scale
+                            if max_dim > max_render_side:
+                                scale = max_render_side / max(w_pt, h_pt)
+                            bitmap = page_obj.render(scale=scale)
+                            raw_pil = bitmap.to_pil()
+                            pil_img = raw_pil.convert("RGB")
+                            if raw_pil is not pil_img:
+                                raw_pil.close()
+                            raw_pil = None
+                    finally:
+                        if raw_pil is not None:
+                            raw_pil.close()
+                        if bitmap is not None:
+                            bitmap.close()
+                        if page_obj is not None:
+                            page_obj.close()
+                if cancelled:
                     break
-                scale = dpi / 72.0
-                max_dim = max(w_pt, h_pt) * scale
-                if max_dim > max_render_side:
-                    scale = max_render_side / max(w_pt, h_pt)
-                bitmap = page_obj.render(scale=scale)
-                raw_pil = bitmap.to_pil()
-                pil_img = raw_pil.convert("RGB")
-                if raw_pil is not pil_img:
-                    raw_pil.close()
-                raw_pil = None
-                # Освобождаем нативный RGBA-буфер pypdfium2 (~70 МБ на A4) и page_obj ДО yield,
-                # чтобы они не держали RAM на время ONNX-инференса (#1264).
-                bitmap.close()
-                bitmap = None
-                page_obj.close()
-                page_obj = None
+                if render_error is not None:
+                    yield (page_num, None, render_error)
+                    continue
+                assert pil_img is not None
                 yield (
                     page_num,
                     PreparedPage(page=page_num, image=pil_img, width_pt=w_pt, height_pt=h_pt),
@@ -290,12 +372,6 @@ def iter_pdf_pages(
             finally:
                 if pil_img is not None:
                     pil_img.close()
-                if raw_pil is not None:
-                    raw_pil.close()
-                if bitmap is not None:
-                    bitmap.close()
-                if page_obj is not None:
-                    page_obj.close()
 
     return total_pages, _PdfPageIterator(doc, _gen())
 

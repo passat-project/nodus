@@ -198,8 +198,23 @@ const envSchema = z
       .number()
       .int()
       .min(1_048_576)
-      .max(250 * 1024 * 1024)
+      .max(600 * 1024 * 1024)
+      .default(500 * 1024 * 1024),
+    OCR_MAX_IN_MEMORY_FILE_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_048_576)
+      .max(150 * 1024 * 1024)
       .default(120 * 1024 * 1024),
+    OCR_STREAM_THRESHOLD_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_048_576)
+      .max(200 * 1024 * 1024)
+      .default(50 * 1024 * 1024),
+    OCR_AUTO_BACKFILL_ENABLED: z
+      .preprocess(emptyToUndefined, z.stringbool().optional())
+      .default(true),
     OCR_CHUNK_SIZE: z.coerce.number().int().min(1).max(20).default(6),
     OCR_FAST_TRACK_PAGES: z.coerce.number().int().min(1).max(10).default(2),
     OCR_PRIORITY_LETTER: z.coerce.number().int().min(1).max(100).default(1),
@@ -242,6 +257,10 @@ const envSchema = z
       .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
       .default('bge-reranker-v2-m3-Q8_0'),
     RERANKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(6_000),
+    SEARCH_EMBED_MAX_BACKFILL_QUEUE: z.coerce.number().int().min(100).max(200_000).default(15_000),
+    SEARCH_EMBED_AUTO_BACKFILL_ENABLED: z
+      .preprocess(emptyToUndefined, z.stringbool().optional())
+      .default(true),
     /** Web Push уведомления (#1283). */
     WEB_PUSH_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()).default(false),
     WEB_PUSH_VAPID_PUBLIC_KEY: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
