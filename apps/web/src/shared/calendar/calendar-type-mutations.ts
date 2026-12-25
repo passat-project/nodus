@@ -14,6 +14,15 @@ import { customFieldsKeys } from '../custom-fields/queries.js';
 import { invalidateNow } from '../api/task-invalidate.js';
 import { calendarKeys } from './calendar-keys.js';
 
+/** Обновляет счётчики, ресурсы, брони и очередь заявок при изменении типа ресурса без ожидания WS. */
+function settleResourceTypeCaches(qc: ReturnType<typeof useQueryClient>) {
+  void invalidateNow(qc, calendarKeys.typesRoot());
+  void invalidateNow(qc, calendarKeys.resourcesRoot());
+  void invalidateNow(qc, calendarKeys.bookingsRoot());
+  void invalidateNow(qc, calendarKeys.bookingDetailRoot());
+  void invalidateNow(qc, calendarKeys.availabilityRoot());
+  settleApprovalCounters(qc);
+}
 /** Обновляет счётчики и очередь заявок при изменении типов/ресурсов без ожидания WS (#1495). */
 function settleApprovalCounters(qc: ReturnType<typeof useQueryClient>) {
   void invalidateNow(qc, calendarKeys.counters());
@@ -61,9 +70,8 @@ export function useUpdateResourceType() {
       for (const [key, data] of ctx.prev) qc.setQueryData(key, data);
     },
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
       void qc.invalidateQueries({ queryKey: customFieldsKeys.all });
-      settleApprovalCounters(qc);
+      settleResourceTypeCaches(qc);
     },
   });
 }
@@ -75,8 +83,7 @@ export function useArchiveResourceType() {
     mutationFn: (id: string) =>
       api<ResourceType>(`/resources/types/${id}/archive`, { method: 'POST', body: {} }),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
-      settleApprovalCounters(qc);
+      settleResourceTypeCaches(qc);
     },
   });
 }
@@ -88,8 +95,7 @@ export function useRestoreResourceType() {
     mutationFn: (id: string) =>
       api<ResourceType>(`/resources/types/${id}/restore`, { method: 'POST', body: {} }),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
-      settleApprovalCounters(qc);
+      settleResourceTypeCaches(qc);
     },
   });
 }
@@ -128,6 +134,8 @@ export function useUpdateResource() {
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: calendarKeys.resourcesRoot() });
       void qc.invalidateQueries({ queryKey: calendarKeys.bookingsRoot() });
+      void qc.invalidateQueries({ queryKey: calendarKeys.bookingDetailRoot() });
+      void qc.invalidateQueries({ queryKey: calendarKeys.availabilityRoot() });
       settleApprovalCounters(qc);
     },
   });

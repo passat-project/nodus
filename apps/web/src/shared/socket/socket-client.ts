@@ -9,9 +9,9 @@ import { createPresenceReporter, type PresenceReporter } from './presence-report
 import { usePresenceStore } from './presence-store.js';
 import {
   bindSocketDataListeners,
+  invalidateAfterOnline,
   invalidateAfterReconnect,
   invalidateAfterRoleAccessChanged,
-  invalidateOpenConversations,
 } from './socket-data-listeners.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
@@ -140,7 +140,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     () => {
       authRetryAttempt = 0;
       clearAuthRetry();
-      invalidateOpenConversations(queryClient);
+      invalidateAfterOnline(queryClient);
     },
   );
   // Внешнее обновление `accessToken` (HTTP-клиент / другая вкладка) будит WS из cooldown,

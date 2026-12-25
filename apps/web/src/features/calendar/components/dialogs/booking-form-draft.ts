@@ -10,6 +10,13 @@ import {
   type UpdateResourceBookingBody,
 } from '@nodus/contracts';
 
+import {
+  minskDateTimeToIso,
+  minskLocalIsoDay,
+  minskPickerDate,
+  minskPickerIso,
+} from '../../lib/booking-timeline.js';
+
 /** Префикс выбора «Любой свободный» в типе ресурса. */
 export const ANY_IN_TYPE_PREFIX = 'any:';
 /** Значение Select для отсутствия повтора. */
@@ -43,15 +50,19 @@ export interface BookingFormDraft {
   customFieldRefs: CustomFieldRef[];
 }
 
-/** Округляет текущее время вверх до ближайших 30 минут. */
+/** Округляет текущее время вверх до ближайших 30 минут в поясе `Europe/Minsk` для пикера. */
 export function defaultStartDate(): Date {
-  const d = new Date();
-  d.setSeconds(0, 0);
-  d.setMinutes(d.getMinutes() < 30 ? 30 : 60);
-  return d;
+  const stepMs = 30 * 60_000;
+  const roundedMs = Math.ceil((Date.now() + 1) / stepMs) * stepMs;
+  return minskPickerDate(new Date(roundedMs).toISOString());
 }
 
-/** Формирует начальный черновик формы из существующей брони или prefill. */
+/** Прибавляет заданное число миллисекунд к настенной дате `Europe/Minsk` без искажений от DST устройства. */
+function addMsMinskPicker(date: Date, deltaMs: number): Date {
+  return minskPickerDate(new Date(Date.parse(minskPickerIso(date)) + deltaMs).toISOString());
+}
+
+/** Формирует начальный черновик формы из существующей брони или prefill (в часах `Europe/Minsk`). */
 export function buildInitialDraft(
   booking: ResourceBooking | null,
   prefill: BookingDialogPrefill | null | undefined,
@@ -61,8 +72,8 @@ export function buildInitialDraft(
   if (booking) {
     return {
       selectionKey: booking.resourceId,
-      startsAt: new Date(booking.startsAt),
-      endsAt: booking.endsAt ? new Date(booking.endsAt) : null,
+      startsAt: minskPickerDate(booking.startsAt),
+      endsAt: booking.endsAt ? minskPickerDate(booking.endsAt) : null,
       openEnded: booking.endsAt === null,
       recurrenceFreq: RECURRENCE_NONE,
       recurrenceUntil: null,
@@ -76,13 +87,14 @@ export function buildInitialDraft(
       customFieldRefs: [...booking.customFieldRefs],
     };
   }
-  const start = prefill?.startsAt ? new Date(prefill.startsAt) : defaultStartDate();
+  const start = prefill?.startsAt ? minskPickerDate(prefill.startsAt) : defaultStartDate();
+  const fallbackEnd = addMsMinskPicker(start, 3_600_000);
   const end =
     prefill?.endsAt === null
       ? null
       : prefill?.endsAt
-        ? new Date(prefill.endsAt)
-        : new Date(start.getTime() + 3_600_000);
+        ? minskPickerDate(prefill.endsAt)
+        : fallbackEnd;
   const defaultResId =
     prefill?.resourceId ??
     (prefill?.typeId
@@ -92,7 +104,7 @@ export function buildInitialDraft(
   return {
     selectionKey: defaultResId,
     startsAt: start,
-    endsAt: end ?? new Date(start.getTime() + 3_600_000),
+    endsAt: end ?? fallbackEnd,
     openEnded: prefill?.endsAt === null,
     recurrenceFreq: RECURRENCE_NONE,
     recurrenceUntil: null,
@@ -116,6 +128,35 @@ export function resolveTypeIdForSelection(
     return selectionKey.slice(ANY_IN_TYPE_PREFIX.length);
   }
   return resources.find((r) => r.id === selectionKey)?.typeId ?? null;
+}
+
+/** Применяет смену ресурса/типа в черновике с очисткой несовместимых кастомных атрибутов. */
+export function applyResourceSelection(
+  prev: BookingFormDraft,
+  nextKey: string,
+  resources: readonly Resource[],
+  types: readonly ResourceType[],
+): BookingFormDraft {
+  const prevTypeId = resolveTypeIdForSelection(prev.selectionKey, resources);
+  const nextTypeId = resolveTypeIdForSelection(nextKey, resources);
+  if (prevTypeId === nextTypeId) return { ...prev, selectionKey: nextKey };
+  const prevType = types.find((item) => item.id === prevTypeId);
+  const nextType = types.find((item) => item.id === nextTypeId);
+  const linkedChanged = prevType?.linkedResourceTypeId !== nextType?.linkedResourceTypeId;
+  return {
+    ...prev,
+    selectionKey: nextKey,
+    customFields: {},
+    customFieldRefs: [],
+    ...(linkedChanged ? { linkedResourceId: LINKED_ANY } : {}),
+  };
+}
+
+/** Проверяет корректность интервала бронирования в часовом поясе `Europe/Minsk`. */
+export function hasValidBookingInterval(draft: BookingFormDraft, openEnded: boolean): boolean {
+  if (!draft.startsAt) return false;
+  if (openEnded) return true;
+  return Boolean(draft.endsAt && minskPickerIso(draft.endsAt) > minskPickerIso(draft.startsAt));
 }
 
 /** Преобразует строковый `selectionKey` в контрактный объект `selection`. */
@@ -209,8 +250,8 @@ export function buildCreateBookingPayload(input: {
     effectiveWithLinked && draft.linkedResourceId !== LINKED_ANY ? draft.linkedResourceId : null;
   return {
     selection,
-    startsAt: draft.startsAt!.toISOString(),
-    endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
+    startsAt: minskPickerIso(draft.startsAt!),
+    endsAt: effectiveOpenEnded ? null : minskPickerIso(draft.endsAt!),
     withLinked: effectiveWithLinked,
     linkedResourceId: linkedId,
     ...(input.canPickHolder && draft.holderUserId && draft.holderUserId !== input.meId
@@ -225,14 +266,17 @@ export function buildCreateBookingPayload(input: {
         ? {
             frequency: draft.recurrenceFreq,
             interval: 1,
-            until: draft.recurrenceUntil ? draft.recurrenceUntil.toISOString() : null,
+            // Граница серии — конец выбранного дня `23:59` в часовом поясе `Europe/Minsk`.
+            until: draft.recurrenceUntil
+              ? minskDateTimeToIso(minskLocalIsoDay(draft.recurrenceUntil), '23:59')
+              : null,
           }
         : null,
     conflictPolicy: input.conflictPolicy,
   };
 }
 
-/** Собирает тело `PATCH /resources/bookings/:id` из черновика формы. */
+/** Собирает тело `PATCH /resources/bookings/:id` из черновика формы (даты в поясе `Europe/Minsk`). */
 export function buildUpdateBookingPayload(input: {
   booking: ResourceBooking;
   draft: BookingFormDraft;
@@ -255,8 +299,8 @@ export function buildUpdateBookingPayload(input: {
     effectiveWithLinked && draft.linkedResourceId !== LINKED_ANY ? draft.linkedResourceId : null;
   return {
     resourceId: selection.mode === 'resource' ? selection.resourceId : undefined,
-    startsAt: draft.startsAt!.toISOString(),
-    endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
+    startsAt: minskPickerIso(draft.startsAt!),
+    endsAt: effectiveOpenEnded ? null : minskPickerIso(draft.endsAt!),
     ...(hasLinkedType ? { withLinked: effectiveWithLinked, linkedResourceId: linkedId } : {}),
     title: draft.title.trim(),
     comment: draft.comment.trim() || null,

@@ -18,11 +18,14 @@ import {
   useCreateResourceBooking,
   useUpdateResourceBooking,
 } from '../../../../shared/calendar/calendar-api.js';
+import { minskPickerDate, minskPickerIso } from '../../lib/booking-timeline.js';
 import {
   LINKED_ANY,
+  applyResourceSelection,
   buildCreateBookingPayload,
   buildInitialDraft,
   buildUpdateBookingPayload,
+  hasValidBookingInterval,
   resolveBookingFallbackOption,
   resolveTypeIdForSelection,
   selectionFromKey,
@@ -118,23 +121,8 @@ export function useBookingForm({
 
   /** Смена ресурса/типа с очисткой несовместимых кастомных атрибутов и связанного ресурса. */
   const selectResource = useCallback(
-    (nextKey: string) => {
-      setDraft((prev) => {
-        const prevTypeId = resolveTypeIdForSelection(prev.selectionKey, resources);
-        const nextTypeId = resolveTypeIdForSelection(nextKey, resources);
-        if (prevTypeId === nextTypeId) return { ...prev, selectionKey: nextKey };
-        const prevType = types.find((item) => item.id === prevTypeId);
-        const nextType = types.find((item) => item.id === nextTypeId);
-        const linkedChanged = prevType?.linkedResourceTypeId !== nextType?.linkedResourceTypeId;
-        return {
-          ...prev,
-          selectionKey: nextKey,
-          customFields: {},
-          customFieldRefs: [],
-          ...(linkedChanged ? { linkedResourceId: LINKED_ANY } : {}),
-        };
-      });
-    },
+    (nextKey: string) =>
+      setDraft((prev) => applyResourceSelection(prev, nextKey, resources, types)),
     [resources, types],
   );
 
@@ -161,6 +149,7 @@ export function useBookingForm({
 
   // Счётчик поколений защищает от гонки запоздавших ответов `POST /resources/availability`.
   const availSeqRef = useRef(0);
+  const submittingRef = useRef(false);
   const excludeBookingId = booking?.id;
   useEffect(() => {
     availSeqRef.current += 1;
@@ -170,7 +159,9 @@ export function useBookingForm({
       setSuggestedSlots([]);
       return;
     }
-    if (!effectiveOpenEnded && (!draft.endsAt || draft.endsAt <= draft.startsAt)) {
+    const availStartsAt = minskPickerIso(draft.startsAt);
+    const availEndsAt = effectiveOpenEnded || !draft.endsAt ? null : minskPickerIso(draft.endsAt);
+    if (!effectiveOpenEnded && (!availEndsAt || availEndsAt <= availStartsAt)) {
       setConflicts([]);
       setSuggestedSlots([]);
       return;
@@ -180,8 +171,8 @@ export function useBookingForm({
       runCheckAvail(
         {
           selection: selectionObj,
-          startsAt: draft.startsAt!.toISOString(),
-          endsAt: effectiveOpenEnded ? null : draft.endsAt!.toISOString(),
+          startsAt: availStartsAt,
+          endsAt: availEndsAt,
           withLinked: effectiveWithLinked,
           linkedResourceId:
             effectiveWithLinked && draft.linkedResourceId !== LINKED_ANY
@@ -219,15 +210,16 @@ export function useBookingForm({
 
   const isSubmitting = createBooking.isPending || updateBooking.isPending;
 
-  /** Отправка формы создания или редактирования бронирования. */
+  /** Отправка формы создания или редактирования бронирования с синхронным замком от дабл-клика. */
   const submit = async (conflictPolicy: 'fail' | 'skip' = 'fail') => {
-    if (isSubmitting || !draft.startsAt || !draft.selectionKey || !draft.title.trim()) return;
-    if (!effectiveOpenEnded && (!draft.endsAt || draft.endsAt <= draft.startsAt)) return;
+    if (submittingRef.current || isSubmitting || !draft.selectionKey || !draft.title.trim()) return;
+    if (!hasValidBookingInterval(draft, effectiveOpenEnded)) return;
+    submittingRef.current = true;
     // Инвалидируем запоздавшие ответы живой проверки доступности, чтобы они не стёрли 409-баннер серии.
     availSeqRef.current += 1;
     try {
       if (booking) {
-        const patch = buildUpdateBookingPayload({
+        const patchPayload = buildUpdateBookingPayload({
           booking,
           draft,
           selection: selectionObj,
@@ -236,7 +228,7 @@ export function useBookingForm({
           effectiveOpenEnded,
           effectiveWithLinked,
         });
-        await updateBooking.mutateAsync({ id: booking.id, patch });
+        await updateBooking.mutateAsync({ id: booking.id, patch: patchPayload });
         toast.success(t.updatedSuccess);
       } else {
         const res = await createBooking.mutateAsync(
@@ -272,20 +264,21 @@ export function useBookingForm({
         return;
       }
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
-  /** Подстановка предложенного свободного слота из баннера конфликта. */
+  /** Подстановка предложенного свободного слота из баннера конфликта (в часах `Europe/Minsk`). */
   const pickSlot = (slot: ResourceBookingSuggestedSlot) => {
     selectResource(slot.resourceId);
-    patch({ startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt) });
+    patch({ startsAt: minskPickerDate(slot.startsAt), endsAt: minskPickerDate(slot.endsAt) });
     setConflicts([]);
   };
 
   const canSubmit =
-    Boolean(draft.selectionKey && draft.startsAt && draft.title.trim()) &&
-    (effectiveOpenEnded ||
-      Boolean(draft.endsAt && draft.startsAt && draft.endsAt > draft.startsAt)) &&
+    Boolean(draft.selectionKey && draft.title.trim()) &&
+    hasValidBookingInterval(draft, effectiveOpenEnded) &&
     !isSubmitting;
 
   const bookingResourceOption = useMemo(

@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { ProjectNode } from '@nodus/contracts';
 import { isCustomFieldValueFilled, Permission, ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.js';
@@ -294,6 +295,16 @@ export function StructureTab({
       </div>
     );
   }
+  if (model.isError && model.nodes.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
+        <span>{ui.projects.structureLoadError}</span>
+        <Button type="button" variant="ghost" onClick={() => void model.refetchStructure()}>
+          {ui.common.retry}
+        </Button>
+      </div>
+    );
+  }
 
   const target = dnd.dropTarget;
 
@@ -477,7 +488,8 @@ export function StructureTab({
       <NodePropertiesPanel
         projectId={projectId}
         node={propertiesNode}
-        kinds={allowedKinds}
+        kinds={model.kinds}
+        allowedKinds={allowedKinds}
         definitions={definitions.data ?? []}
         refs={model.customFieldRefs}
         canEdit={canEdit}

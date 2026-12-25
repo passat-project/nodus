@@ -25,8 +25,9 @@ export function pushNodeKindKeys(
   // Форма места синхронизирует привязки (#646): «Где используется» в
   // реестре атрибутов и фильтр модуля перечитываются.
   batcher.push(customFieldsKeys.all, 'list');
-  if (type === PROJECT_EVENTS.TYPE_CHANGED) {
-    batcher.push(projectsKeys.types(), 'list');
+  if (type === PROJECT_EVENTS.TYPE_CHANGED || type === PROJECT_EVENTS.TYPE_COPIED) {
+    batcher.push(projectsKeys.typesAll(), 'list');
+    batcher.push(projectsKeys.typeRolesAll(), 'list');
   }
   return true;
 }

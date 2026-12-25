@@ -85,11 +85,14 @@ describe('useSchemeLayoutAutosave (#1376)', () => {
       vi.advanceTimersByTime(SCHEME_LAYOUT_DEBOUNCE_MS);
     });
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith({
-      areas: { a1: { position: { x: 260, y: 100 } } },
-      cards: { c1: { position: { x: 44, y: 60 } } },
-      edges: {},
-    });
+    expect(save).toHaveBeenCalledWith(
+      {
+        areas: { a1: { position: { x: 260, y: 100 } } },
+        cards: { c1: { position: { x: 44, y: 60 } } },
+        edges: {},
+      },
+      expect.any(AbortSignal),
+    );
     expect(onSaved).toHaveBeenCalledWith(moved);
   });
 

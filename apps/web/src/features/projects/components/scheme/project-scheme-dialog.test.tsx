@@ -119,6 +119,7 @@ describe('ProjectSchemeDialog (#38 п.15)', () => {
     fireEvent.click(saveBtn);
     expect(saveMutate).toHaveBeenCalledTimes(1);
     expect(saveMutate.mock.calls[0]?.[0]).toEqual({
+      baseVersion: 1,
       reason: 'Добавлена автовеха по согласованию',
       scheme: {
         areas: [],

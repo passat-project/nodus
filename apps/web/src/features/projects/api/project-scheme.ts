@@ -45,10 +45,11 @@ export function useProjectInstanceScheme(projectId: string | null | undefined, e
 export function saveProjectTypeSchemeLayout(
   typeId: string,
   patch: ProjectSchemeLayoutPatch,
+  signal?: AbortSignal,
 ): Promise<SaveProjectSchemeLayoutResult> {
   return api<SaveProjectSchemeLayoutResult>(
     `/projects/types/${encodeURIComponent(typeId)}/scheme/layout`,
-    { method: 'PUT', body: patch },
+    { method: 'PUT', body: patch, signal },
   );
 }
 
@@ -56,10 +57,11 @@ export function saveProjectTypeSchemeLayout(
 export function saveProjectInstanceSchemeLayout(
   projectId: string,
   patch: ProjectSchemeLayoutPatch,
+  signal?: AbortSignal,
 ): Promise<SaveProjectSchemeLayoutResult> {
   return api<SaveProjectSchemeLayoutResult>(
     `/projects/${encodeURIComponent(projectId)}/scheme/layout`,
-    { method: 'PUT', body: patch },
+    { method: 'PUT', body: patch, signal },
   );
 }
 
@@ -76,9 +78,7 @@ export function useUpdateProjectInstanceScheme(projectId: string) {
       toast.success(ui.projects.savedDone);
       queryClient.setQueryData(projectSchemeKeys.instance(projectId), updated);
       void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(projectId) });
-      void queryClient.invalidateQueries({
-        queryKey: [...projectsKeys.detail(projectId), 'history'],
-      });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.history(projectId) });
     },
     onError: (error) => toastApiError(error),
   });

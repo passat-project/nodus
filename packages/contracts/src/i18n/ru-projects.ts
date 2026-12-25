@@ -9,6 +9,10 @@ export const projectsStrings = {
   createProject: 'Создать проект',
   journalEmpty: 'Проектов пока нет',
   journalEmptyFiltered: 'Ничего не найдено — измените фильтры',
+  journalLoadError: 'Не удалось загрузить список проектов',
+  loadError: 'Не удалось загрузить проект',
+  notFoundOrForbidden: 'Проект не найден или у вас нет к нему доступа',
+  structureLoadError: 'Не удалось загрузить структуру папок',
   // Фильтры журнала
   filterPortfolio: 'Портфель',
   filterRole: 'Моя роль',

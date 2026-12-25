@@ -1,14 +1,27 @@
-import { Check, Lock, X } from 'lucide-react';
-import { ui, type CustomFieldDefinition, type ResourceBooking } from '@nodus/contracts';
+import { Check, Lock, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  ui,
+  type CustomFieldDefinition,
+  type ResourceBooking,
+  type ResourceBookingScope,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { DialogFooter } from '@nodus/ui/components/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { CustomFieldValueView, refsById } from '../../../../shared/custom-fields/value-view.js';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
-import { formatDateTimeShort, withoutPatronymic } from '../../../../shared/lib/format.js';
+import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
+import { formatMinskDateTimeShort } from '../../lib/booking-timeline.js';
 
 /** Панель согласования/отклонения для заявки в статусе `pending`. */
 export function BookingDecisionBar({
@@ -110,10 +123,10 @@ export function BookingCardDetails({
         <div className="flex flex-col gap-0.5">
           <dt className="text-xs text-muted-foreground">{t.fieldPeriod}</dt>
           <dd className="font-mono text-xs tabular-nums text-foreground">
-            {formatDateTimeShort(booking.startsAt)}
+            {formatMinskDateTimeShort(booking.startsAt)}
             {' — '}
             {booking.endsAt
-              ? formatDateTimeShort(booking.endsAt)
+              ? formatMinskDateTimeShort(booking.endsAt)
               : ui.calendar.resources.openEndedBadge}
           </dd>
         </div>
@@ -169,7 +182,7 @@ export function BookingCardDetails({
           <div className="flex flex-col gap-0.5">
             <dt className="text-xs text-muted-foreground">{t.fieldReturnedAt}</dt>
             <dd className="font-mono text-xs tabular-nums">
-              {formatDateTimeShort(booking.returnedAt)}
+              {formatMinskDateTimeShort(booking.returnedAt)}
             </dd>
           </div>
         ) : null}
@@ -215,5 +228,90 @@ export function BookingCardDetails({
         <p className="text-xs text-muted-foreground">{t.linkedManagedHint}</p>
       ) : null}
     </div>
+  );
+}
+
+/** Нижняя панель действий карточки бронирования (отмена, редактирование, возврат). */
+export function BookingCardFooter({
+  booking,
+  disabled,
+  onCancel,
+  onEdit,
+  onReturn,
+  onClose,
+}: {
+  booking: ResourceBooking;
+  disabled: boolean;
+  onCancel: (scope: ResourceBookingScope) => void;
+  onEdit: () => void;
+  onReturn: () => void;
+  onClose?: () => void;
+}) {
+  const t = ui.calendar.bookingCard;
+  return (
+    <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 px-5 pt-1 pb-4">
+      <div>
+        {booking.permissions.canCancel ? (
+          booking.seriesId ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="default"
+                  className="text-danger hover:text-danger"
+                  disabled={disabled}
+                >
+                  <Trash2 className="size-4" />
+                  <span>{t.cancelAction}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-auto min-w-52">
+                <DropdownMenuItem disabled={disabled} onClick={() => onCancel('this')}>
+                  {t.cancelScopeThis}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={disabled} onClick={() => onCancel('following')}>
+                  {t.cancelScopeFollowing}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={disabled} onClick={() => onCancel('all')}>
+                  {t.cancelScopeAll}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="default"
+              className="text-danger hover:text-danger"
+              disabled={disabled}
+              onClick={() => onCancel('this')}
+            >
+              <Trash2 className="size-4" />
+              <span>{t.cancelAction}</span>
+            </Button>
+          )
+        ) : null}
+      </div>
+
+      <div className="flex items-center gap-2">
+        {booking.permissions.canEdit && !booking.eventId ? (
+          <Button type="button" variant="ghost" size="default" disabled={disabled} onClick={onEdit}>
+            <Pencil className="size-4" />
+            <span>{t.editAction}</span>
+          </Button>
+        ) : null}
+        {booking.permissions.canReturn ? (
+          <Button type="button" size="default" disabled={disabled} onClick={onReturn}>
+            <RotateCcw className="size-4" />
+            <span>{t.returnAction}</span>
+          </Button>
+        ) : !booking.permissions.canEdit && !booking.permissions.canCancel ? (
+          <Button type="button" variant="ghost" size="default" onClick={() => onClose?.()}>
+            {ui.common.close}
+          </Button>
+        ) : null}
+      </div>
+    </DialogFooter>
   );
 }

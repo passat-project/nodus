@@ -37,22 +37,25 @@ const t = ui.calendar.meetings;
 const VISIBLE = 2;
 type Catalog = { types: ResourceType[]; resources: Resource[] };
 
-/** Блок появляется только у ресурса, которому нужны ответы: связанный ресурс или поля формы. */
+/** Блок настроек ресурса: всегда рендерится для недоступного ресурса, связанного ресурса или полей формы. */
 function ResourceSettings({
   value,
   catalog: { types, resources },
+  catalogReady = true,
   definitions,
   onChange,
   remove,
 }: {
   value: MeetingResourceInput;
   catalog: Catalog;
+  catalogReady?: boolean;
   definitions: CustomFieldDefinition[];
   onChange: (v: MeetingResourceInput) => void;
   remove: () => void;
 }) {
   const [refs, setRefs] = useState<CustomFieldRef[]>([]);
   const resource = resources.find((r) => r.id === value.resourceId);
+  const unavailable = catalogReady && (!resource || !bookingAllowed(resource, types));
   const type = types.find((t) => t.id === resource?.typeId);
   const linked = types.find(
     (t) => t.id === type?.linkedResourceTypeId && t.viewer.canBook && !t.archivedAt,
@@ -69,7 +72,7 @@ function ResourceSettings({
   );
   const optional = !!linked && !!type?.linkedResourceOptional;
   const choice = !!linked && value.withLinked;
-  if (!optional && !choice && !fields.length) return null;
+  if (!unavailable && !optional && !choice && !fields.length) return null;
   const Icon = resourceIconOf(type?.icon);
   const name = resource?.name ?? t.resourceUnavailable;
   return (
@@ -87,52 +90,63 @@ function ResourceSettings({
           <X />
         </Button>
       </div>
-      {optional && linked ? (
-        <CheckRow
-          title={t.linked(linked.name)}
-          checked={value.withLinked}
-          hint={!value.withLinked && type?.code === 'vehicles' ? t.selfDrive : undefined}
-          onChange={(checked) =>
-            onChange({ ...value, withLinked: checked, linkedResourceId: null })
-          }
-        />
-      ) : null}
-      {choice && linked ? (
-        <Select
-          value={value.linkedResourceId ?? 'any'}
-          onValueChange={(id) => onChange({ ...value, linkedResourceId: id === 'any' ? null : id })}
-        >
-          <SelectTrigger className="h-8 w-full" aria-label={linked.name}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper">
-            <SelectGroup>
-              <SelectItem value="any">{t.anyFree}</SelectItem>
-              {resources
-                .filter((r) => r.typeId === linked.id && bookingAllowed(r, types))
-                .map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    {r.name}
-                  </SelectItem>
-                ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      ) : null}
-      {fields.length ? <FormGrid items={fields} /> : null}
+      {unavailable ? (
+        <p className="text-label text-danger">{t.resourceUnavailableHint}</p>
+      ) : (
+        <>
+          {optional && linked ? (
+            <CheckRow
+              title={t.linked(linked.name)}
+              checked={value.withLinked}
+              hint={!value.withLinked && type?.code === 'vehicles' ? t.selfDrive : undefined}
+              onChange={(checked) =>
+                onChange({ ...value, withLinked: checked, linkedResourceId: null })
+              }
+            />
+          ) : null}
+          {choice && linked ? (
+            <Select
+              value={value.linkedResourceId ?? 'any'}
+              onValueChange={(id) =>
+                onChange({ ...value, linkedResourceId: id === 'any' ? null : id })
+              }
+            >
+              <SelectTrigger className="h-8 w-full" aria-label={linked.name}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectGroup>
+                  <SelectItem value="any">{t.anyFree}</SelectItem>
+                  {resources
+                    .filter((r) => r.typeId === linked.id && bookingAllowed(r, types))
+                    .map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.name}
+                      </SelectItem>
+                    ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          ) : null}
+          {fields.length ? <FormGrid items={fields} /> : null}
+        </>
+      )}
     </div>
   );
 }
 
+/** Секция выбора и настройки ресурсов встречи с отображением недоступных позиций для открепления. */
 export function MeetingResources({
   draft,
   patch,
   catalog,
+  catalogReady = true,
   meeting,
 }: {
   draft: CreateMeetingBody;
   patch: PatchMeeting;
   catalog: Catalog;
+  catalogReady?: boolean;
   meeting?: Meeting;
 }) {
   const definitions = useCustomFieldDefinitions('resource', draft.resources.length > 0);
@@ -206,6 +220,7 @@ export function MeetingResources({
           key={item.resourceId}
           value={item}
           catalog={catalog}
+          catalogReady={catalogReady}
           definitions={definitions.data ?? []}
           onChange={(value) =>
             patch({ resources: selected.map((r, index) => (index === i ? value : r)) })

@@ -56,17 +56,15 @@ export function useProjectsJournal(filters: ProjectJournalFilters) {
   });
 }
 
-/** Карточка проекта (деталь: поля, атрибуты, права). 404 не ретраится, чтобы
- *  инлайн-ссылки на недоступные проекты не спамили повторными запросами (#1395). */
+/** Карточка проекта (деталь: поля, атрибуты, права). 403/404 не ретраятся,
+ *  а `keepPreviousData` не используется, чтобы при смене `projectId` не утекали данные другого проекта. */
 export function useProjectDetail(id: string) {
   return useQuery({
     queryKey: projectsKeys.detail(id),
     queryFn: () => api<ProjectDetail>(`/projects/${id}`),
-    // Смена проекта в стеке слайдеров: прежний контент остаётся, пока
-    // грузится новый — панель не мигает скелетоном (I4).
-    placeholderData: keepPreviousData,
     enabled: id.length > 0,
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 3,
+    retry: (count, error) =>
+      !(error instanceof ApiError && (error.status === 403 || error.status === 404)) && count < 3,
   });
 }
 

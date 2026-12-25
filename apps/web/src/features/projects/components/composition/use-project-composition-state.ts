@@ -21,7 +21,7 @@ import {
   type CompositionSelection,
   type PreviewFolderItem,
 } from './composition-model.js';
-import { findMissingCompositionFields } from './composition-submit.js';
+import { buildCompositionShortIdMap, findMissingCompositionFields } from './composition-submit.js';
 import { useCompositionWorksPreview } from './composition-works-step.js';
 
 /** Сводка валидности выбора структуры проекта для родительского окна (#468). */
@@ -152,8 +152,21 @@ export function useProjectCompositionState({
 
   const input: ProjectCompositionInput = useMemo(() => {
     const baseInput = previewToCompositionInput(preview);
-    return worksPreview.validOverrides.length > 0
-      ? { ...baseInput, workOverrides: worksPreview.validOverrides }
+    if (worksPreview.validOverrides.length === 0) return baseInput;
+    // Переводим стабильные длинные `preview.tempId` в короткие `f1`/`f2` на границе API.
+    const { toShort } = buildCompositionShortIdMap(preview);
+    const mappedOverrides: ProjectCompositionWorkOverride[] = [];
+    for (const ov of worksPreview.validOverrides) {
+      if (ov.folderTempId) {
+        const shortId = toShort.get(ov.folderTempId);
+        if (!shortId) continue;
+        mappedOverrides.push({ ...ov, folderTempId: shortId });
+      } else {
+        mappedOverrides.push(ov);
+      }
+    }
+    return mappedOverrides.length > 0
+      ? { ...baseInput, workOverrides: mappedOverrides }
       : baseInput;
   }, [preview, worksPreview.validOverrides]);
 

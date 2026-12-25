@@ -26,20 +26,39 @@ export function SchemeLayerBarTools({
   canAddCard,
   canAddEdge,
   canSyncAreas,
+  hasExternalConflict = false,
   onAddCard,
   onAddEdge,
   onSyncAreas,
+  onReloadServer,
+  onDismissConflict,
 }: {
   canAddCard: boolean;
   canAddEdge: boolean;
   canSyncAreas: boolean;
+  hasExternalConflict?: boolean;
   onAddCard: () => void;
   onAddEdge: () => void;
   onSyncAreas: () => void;
+  onReloadServer?: () => void;
+  onDismissConflict?: () => void;
 }) {
   const s = ui.projectScheme.scheme;
   return (
     <>
+      {hasExternalConflict && onReloadServer ? (
+        <span className="inline-flex items-center gap-1 rounded-md border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs text-foreground">
+          <span>{s.instanceEditor.conflictBanner}</span>
+          <Button type="button" variant="ghost" onClick={onReloadServer}>
+            {s.instanceEditor.conflictReload}
+          </Button>
+          {onDismissConflict ? (
+            <Button type="button" variant="ghost" onClick={onDismissConflict}>
+              {s.instanceEditor.conflictOverwrite}
+            </Button>
+          ) : null}
+        </span>
+      ) : null}
       <Button
         type="button"
         variant="ghost"

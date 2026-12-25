@@ -6,7 +6,7 @@ import {
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
-import { formatDateTimeShort } from '../../../../shared/lib/format.js';
+import { formatMinskDateTimeShort } from '../../lib/booking-timeline.js';
 
 /** Плашка конфликта бронирования с датами, свободными окнами и кнопкой «Пропустить занятые» (#470). */
 export function BookingConflictBanner({
@@ -39,9 +39,9 @@ export function BookingConflictBanner({
         <ul className="flex flex-col gap-1 text-xs text-foreground">
           {conflicts.slice(0, 5).map((item) => (
             <li key={`${item.bookingId}-${item.startsAt}`} className="font-mono tabular-nums">
-              {item.resourceName} · {formatDateTimeShort(item.startsAt)}
+              {item.resourceName} · {formatMinskDateTimeShort(item.startsAt)}
               {item.endsAt
-                ? ` – ${formatDateTimeShort(item.endsAt)}`
+                ? ` – ${formatMinskDateTimeShort(item.endsAt)}`
                 : ` (${ui.calendar.resources.openEndedBadge})`}
               {' · '}
               {item.detailsHidden
@@ -67,7 +67,7 @@ export function BookingConflictBanner({
               >
                 <Clock className="size-3.5" />
                 <span>
-                  {slot.resourceName} · {formatDateTimeShort(slot.startsAt)}
+                  {slot.resourceName} · {formatMinskDateTimeShort(slot.startsAt)}
                 </span>
               </Button>
             ))}

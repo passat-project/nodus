@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@nodus/ui/components/dialog';
 
-import { formatDateTimeShort } from '../../../../shared/lib/format.js';
+import { formatMinskDateTimeShort } from '../../lib/booking-timeline.js';
 
 /**
  * Подтверждение переноса/изменения времени бронирования после drag/resize на Ганте (#470):
@@ -20,12 +20,15 @@ export function BookingChangeDialog({
   booking,
   nextStartsAt,
   nextEndsAt,
+  pending = false,
   onConfirm,
   onCancel,
 }: {
   booking: ResourceBooking;
   nextStartsAt: string;
   nextEndsAt: string;
+  /** Идёт сохранение переноса — блокирует повторное нажатие кнопки подтверждения. */
+  pending?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -49,19 +52,19 @@ export function BookingChangeDialog({
             <span className="flex items-baseline gap-2">
               <span className="w-16 shrink-0 text-xs text-muted-foreground">{t.dragFrom}</span>
               <span className="font-mono text-xs tabular-nums text-foreground">
-                {formatDateTimeShort(booking.startsAt)}
+                {formatMinskDateTimeShort(booking.startsAt)}
                 {' — '}
                 {booking.endsAt
-                  ? formatDateTimeShort(booking.endsAt)
+                  ? formatMinskDateTimeShort(booking.endsAt)
                   : ui.calendar.resources.openEndedBadge}
               </span>
             </span>
             <span className="flex items-baseline gap-2">
               <span className="w-16 shrink-0 text-xs text-muted-foreground">{t.dragTo}</span>
               <span className="font-mono text-xs font-medium tabular-nums text-foreground">
-                {formatDateTimeShort(nextStartsAt)}
+                {formatMinskDateTimeShort(nextStartsAt)}
                 {' — '}
-                {formatDateTimeShort(nextEndsAt)}
+                {formatMinskDateTimeShort(nextEndsAt)}
               </span>
             </span>
           </div>
@@ -71,10 +74,16 @@ export function BookingChangeDialog({
         </div>
 
         <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2 px-5 pt-0 pb-4">
-          <Button type="button" variant="ghost" size="default" onClick={onCancel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="default"
+            disabled={pending}
+            onClick={onCancel}
+          >
             {ui.common.cancel}
           </Button>
-          <Button type="button" size="default" onClick={onConfirm}>
+          <Button type="button" size="default" disabled={pending} onClick={onConfirm}>
             {t.dragConfirmApply}
           </Button>
         </DialogFooter>

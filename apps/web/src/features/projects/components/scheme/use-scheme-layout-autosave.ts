@@ -21,15 +21,19 @@ import { clearSchemeDraft, persistSchemeDraft, readSchemeDraft } from './scheme-
 /** Тишина после последнего перемещения на холсте до автосохранения раскладки. */
 export const SCHEME_LAYOUT_DEBOUNCE_MS = 600;
 
-/** Обновляет сохранённую схему типа проекта во всех кэшах списка типов без лишнего рефеча. */
+/** Обновляет сохранённую схему типа проекта в точных кэшах списка типов без задевания соседних ключей. */
 export function patchProjectTypeSchemeInCache(
   queryClient: QueryClient,
   typeId: string,
   scheme: ProjectSchemeDocument,
 ): void {
-  queryClient.setQueriesData<ProjectType[]>({ queryKey: [...projectsKeys.all, 'types'] }, (items) =>
-    items?.map((row) => (row.id === typeId ? { ...row, scheme } : row)),
-  );
+  for (const key of [projectsKeys.types(false), projectsKeys.types(true)] as const) {
+    queryClient.setQueryData<ProjectType[]>(key, (items) =>
+      Array.isArray(items)
+        ? items.map((row) => (row.id === typeId ? { ...row, scheme } : row))
+        : items,
+    );
+  }
 }
 
 /** Обновляет сохранённую схему идущего проекта в кэше диалога без лишнего рефеча. */
@@ -63,16 +67,24 @@ export function useSchemeLayoutAutosave({
   enabled: boolean;
   draft: ProjectSchemeDocument | null;
   baseline: ProjectSchemeDocument | null;
-  save: (patch: ProjectSchemeLayoutPatch) => Promise<SaveProjectSchemeLayoutResult>;
+  save: (
+    patch: ProjectSchemeLayoutPatch,
+    signal?: AbortSignal,
+  ) => Promise<SaveProjectSchemeLayoutResult>;
   onSaved: (scheme: ProjectSchemeDocument) => void;
 }): { cancelPending: () => void } {
   const pendingRef = useRef<{
     scopeKey: string;
     patch: ProjectSchemeLayoutPatch;
-    save: (patch: ProjectSchemeLayoutPatch) => Promise<SaveProjectSchemeLayoutResult>;
+    save: (
+      patch: ProjectSchemeLayoutPatch,
+      signal?: AbortSignal,
+    ) => Promise<SaveProjectSchemeLayoutResult>;
     onSaved: (scheme: ProjectSchemeDocument) => void;
   } | null>(null);
   const timerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const epochRef = useRef(0);
   const scopeRef = useRef(scopeKey);
   scopeRef.current = scopeKey;
 
@@ -84,20 +96,40 @@ export function useSchemeLayoutAutosave({
     const item = pendingRef.current;
     if (!item) return;
     pendingRef.current = null;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const capturedEpoch = epochRef.current;
     try {
-      const result = await item.save(item.patch);
-      if (scopeRef.current === item.scopeKey) item.onSaved(result.scheme);
-    } catch {
-      toast.error(ui.automation.layoutSaveFailed);
+      const result = await item.save(item.patch, controller.signal);
+      if (
+        !controller.signal.aborted &&
+        epochRef.current === capturedEpoch &&
+        scopeRef.current === item.scopeKey
+      ) {
+        item.onSaved(result.scheme);
+      }
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      if (epochRef.current === capturedEpoch && scopeRef.current === item.scopeKey) {
+        toast.error(ui.automation.layoutSaveFailed);
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
   }, []);
 
   const cancelPending = useCallback(() => {
+    epochRef.current += 1;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     pendingRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -153,26 +185,39 @@ export function useProjectTypeSchemeDraft({
   );
   const [savedBaseline, setSavedBaseline] = useState<ProjectSchemeDocument>(serverScheme);
   const [synced, setSynced] = useState({ typeId, serverKey });
+  const [hasExternalConflict, setHasExternalConflict] = useState(false);
 
   if (typeId !== synced.typeId) {
     setSynced({ typeId, serverKey });
     setDraft(initialDraft(typeId, serverScheme));
     setSavedBaseline(serverScheme);
+    setHasExternalConflict(false);
     onResetUi();
   } else if (serverKey !== synced.serverKey) {
     const structUntouched =
       projectSchemeStructureKey(draft) === projectSchemeStructureKey(savedBaseline);
     setSynced({ typeId, serverKey });
-    setSavedBaseline(serverScheme);
     if (structUntouched) {
       // Берём свежую структуру с сервера, сохраняя поверх неё ещё не отправленные локальные сдвиги.
       const pendingPatch = extractProjectSchemeLayoutPatch(draft, savedBaseline);
+      setSavedBaseline(serverScheme);
+      setHasExternalConflict(false);
       setDraft(pendingPatch ? mergeProjectSchemeLayout(serverScheme, pendingPatch) : serverScheme);
+    } else {
+      // При локальных структурных правках НЕ сдвигаем `savedBaseline` молча — фиксируем конфликт.
+      setHasExternalConflict(true);
     }
   }
 
+  const baseStructureKey = useMemo(() => projectSchemeStructureKey(savedBaseline), [savedBaseline]);
+  const dirty = useMemo(
+    () => projectSchemeStructureKey(draft) !== baseStructureKey,
+    [draft, baseStructureKey],
+  );
+
   const saveLayout = useCallback(
-    (patch: ProjectSchemeLayoutPatch) => saveProjectTypeSchemeLayout(typeId, patch),
+    (patch: ProjectSchemeLayoutPatch, signal?: AbortSignal) =>
+      saveProjectTypeSchemeLayout(typeId, patch, signal),
     [typeId],
   );
   const handleLayoutSaved = useCallback(
@@ -185,18 +230,12 @@ export function useProjectTypeSchemeDraft({
   );
   const { cancelPending: cancelPendingLayout } = useSchemeLayoutAutosave({
     scopeKey: `type:${typeId}`,
-    enabled: !readOnly,
+    enabled: !readOnly && !dirty && !hasExternalConflict,
     draft,
     baseline: savedBaseline,
     save: saveLayout,
     onSaved: handleLayoutSaved,
   });
-
-  const baseStructureKey = useMemo(() => projectSchemeStructureKey(savedBaseline), [savedBaseline]);
-  const dirty = useMemo(
-    () => projectSchemeStructureKey(draft) !== baseStructureKey,
-    [draft, baseStructureKey],
-  );
 
   // Сохраняем неопубликованный структурный черновик схемы в `localStorage`, чтобы открытие
   // слайдера типа задачи (`suspended = true`) или перезагрузка страницы не теряли правки.
@@ -208,26 +247,38 @@ export function useProjectTypeSchemeDraft({
 
   const commitServerScheme = useCallback(
     (next: ProjectSchemeDocument) => {
+      cancelPendingLayout();
       clearSchemeDraft(typeId);
       setDraft(next);
       setSavedBaseline(next);
       setSynced({ typeId, serverKey: JSON.stringify(next) });
+      setHasExternalConflict(false);
     },
-    [typeId],
+    [typeId, cancelPendingLayout],
   );
 
   const discardDraft = useCallback(() => {
+    cancelPendingLayout();
     clearSchemeDraft(typeId);
-    setDraft(savedBaseline);
-  }, [typeId, savedBaseline]);
+    setDraft(serverScheme);
+    setSavedBaseline(serverScheme);
+    setSynced({ typeId, serverKey });
+    setHasExternalConflict(false);
+  }, [typeId, serverScheme, serverKey, cancelPendingLayout]);
+
+  const dismissExternalConflict = useCallback(() => {
+    setHasExternalConflict(false);
+  }, []);
 
   return {
     draft,
     setDraft,
     savedBaseline,
     dirty,
+    hasExternalConflict,
     cancelPendingLayout,
     commitServerScheme,
     discardDraft,
+    dismissExternalConflict,
   };
 }

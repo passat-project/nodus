@@ -52,6 +52,7 @@ export function NodePropertiesPanel({
   projectId,
   node,
   kinds,
+  allowedKinds,
   definitions,
   refs,
   canEdit,
@@ -61,6 +62,7 @@ export function NodePropertiesPanel({
   projectId: string;
   node: ProjectNode | null;
   kinds: NodeKind[];
+  allowedKinds?: NodeKind[];
   definitions: readonly CustomFieldDefinition[];
   refs: readonly CustomFieldRef[];
   canEdit: boolean;
@@ -211,7 +213,15 @@ export function NodePropertiesPanel({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent position="popper">
-                    {kinds
+                    {(allowedKinds
+                      ? [
+                          ...allowedKinds,
+                          ...(kind && !allowedKinds.some((entry) => entry.id === kind.id)
+                            ? [kind]
+                            : []),
+                        ]
+                      : kinds
+                    )
                       .filter((entry) => entry.archivedAt === null || entry.id === shownNode.kindId)
                       .map((entry) => (
                         <SelectItem key={entry.id} value={entry.id}>

@@ -11,9 +11,11 @@ import {
 
 import { absencesKeys } from '../absences/absences-keys.js';
 import { kbKeys } from '../api/kb-keys.js';
+import { projectsKeys } from '../api/projects-list.js';
 import { reportKeys } from '../api/reports-keys.js';
 import { rolesKeys } from '../api/roles.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { calendarKeys } from '../calendar/calendar-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
 import { counterpartiesKeys } from '../counterparties/keys.js';
@@ -107,6 +109,13 @@ export function invalidateOpenConversations(queryClient: QueryClient): void {
   }
 }
 
+/** Инвалидирует открытые беседы и активные кэши проектов после возврата из офлайна (`window` `'online'`). */
+export function invalidateAfterOnline(queryClient: QueryClient): void {
+  invalidateOpenConversations(queryClient);
+  void queryClient.invalidateQueries({ queryKey: projectsKeys.all, refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: projectsKeys.counters() });
+}
+
 /** Выполняет догон кэша после реального WS-переподключения (PERF-14). */
 export function invalidateAfterReconnect(queryClient: QueryClient): void {
   invalidateConversationLists(queryClient);
@@ -132,6 +141,37 @@ export function invalidateAfterReconnect(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.settings() });
   void queryClient.invalidateQueries({ queryKey: kbKeys.all });
+  void queryClient.invalidateQueries({ queryKey: projectsKeys.all, refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: projectsKeys.counters() });
+  void queryClient.invalidateQueries({ queryKey: calendarKeys.counters() });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.eventsRoot(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.meetingsRoot(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.invitationsRoot(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.bookingsRoot(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.approvalRequestsRoot(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.availabilityRoot(),
+    refetchType: 'active',
+  });
+  void queryClient.invalidateQueries({
+    queryKey: calendarKeys.deadlinesRoot(),
+    refetchType: 'active',
+  });
   void queryClient.invalidateQueries({ queryKey: counterpartiesKeys.all });
   void queryClient.invalidateQueries({ queryKey: fileServersQueryKey });
   void queryClient.invalidateQueries({ queryKey: reportKeys.all });
@@ -149,6 +189,8 @@ export function invalidateAfterRoleAccessChanged(queryClient: QueryClient): void
   void queryClient.invalidateQueries({ queryKey: absencesKeys.requestsRoot() });
   void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
   void queryClient.invalidateQueries({ queryKey: kbKeys.all });
+  void queryClient.invalidateQueries({ queryKey: projectsKeys.all, refetchType: 'active' });
+  void queryClient.invalidateQueries({ queryKey: calendarKeys.all });
   void queryClient.invalidateQueries({ queryKey: reportKeys.all });
   void queryClient.invalidateQueries({ queryKey: ['dashboard-widget'] });
 }

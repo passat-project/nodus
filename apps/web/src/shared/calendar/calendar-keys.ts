@@ -26,6 +26,7 @@ export const calendarKeys = {
     ['calendar', 'availability', body] as const,
   deadlinesRoot: () => ['calendar', 'deadlines'] as const,
   deadlines: (range: CalendarWindow) => ['calendar', 'deadlines', range] as const,
+  birthdaysRoot: () => ['calendar', 'birthdays'] as const,
   birthdays: (range: CalendarWindow) => ['calendar', 'birthdays', range] as const,
   typesRoot: () => ['calendar', 'types'] as const,
   types: (includeArchived = false) => ['calendar', 'types', { includeArchived }] as const,

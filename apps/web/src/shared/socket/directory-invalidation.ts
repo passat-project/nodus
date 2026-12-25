@@ -1,6 +1,7 @@
 import { DIRECTORY_BROADCAST_EVENTS, DIRECTORY_EVENTS } from '@nodus/contracts';
 
 import { absencesKeys } from '../absences/absences-keys.js';
+import { calendarKeys } from '../calendar/calendar-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { positionsKeys } from '../api/positions.js';
 import { rolesKeys } from '../api/roles.js';
@@ -69,6 +70,10 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
     batcher.push(absencesKeys.scope(), 'list');
     batcher.push(absencesKeys.current(), 'list');
     batcher.push(workflowKeys.resolveCreationAll(), 'list');
+  }
+  if (isUserEvent) {
+    // Правка профиля/статуса/даты рождения сотрудника обновляет слой «Дни рождения» календаря.
+    batcher.push(calendarKeys.birthdaysRoot(), 'list');
   }
   if (USER_LIFECYCLE_EVENTS.has(type)) {
     // При найме/увольнении/восстановлении обновляем списки, участников и открытые

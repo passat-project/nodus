@@ -15,13 +15,15 @@ export function ProjectTitle({ projectId }: { projectId: string }) {
   const update = useUpdateProject(projectId);
   const [draft, setDraft] = useState<string | null>(null);
 
-  if (!project) return <>{ui.projects.title}</>;
+  if (!project || project.id !== projectId) return <>{ui.projects.title}</>;
   if (!project.access.canManage) return <>{project.name}</>;
 
   function commit() {
     const value = draft?.trim();
     setDraft(null);
-    if (value && project && value !== project.name) update.mutate({ body: { name: value } });
+    if (value && project && project.id === projectId && value !== project.name) {
+      update.mutate({ body: { name: value } });
+    }
   }
 
   if (draft !== null) {
