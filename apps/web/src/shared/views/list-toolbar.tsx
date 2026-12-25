@@ -288,6 +288,7 @@ export function ListToolbar<T>({
               setPanelOpen={setPanelOpen}
               hasPanel={hasPanel}
               workspace={workspace}
+              builtinPresets={builtinPresets}
               searchAssist={searchAssist}
               searchPlaceholder={searchPlaceholder}
               toolbar={toolbar}

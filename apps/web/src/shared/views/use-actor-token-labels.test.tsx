@@ -161,4 +161,27 @@ describe('useActorTokenLabels', () => {
     expect(result.current).toEqual({});
     expect(mocks.api).not.toHaveBeenCalled();
   });
+
+  it('запрашивает /directory/users с includeInactive=true и резолвит имя уволенного без отравления кэша (#1873)', async () => {
+    const FORMER_ID = '00000000-0000-4000-8000-000000000777';
+    useAuthStore.setState({
+      user: { id: 'u-me', email: 'a@b.by', displayName: 'Я', permissions: [] } as never,
+    });
+    mocks.api.mockResolvedValue({
+      items: [{ id: FORMER_ID, displayName: 'Бывший Сергей', status: 'deactivated' }],
+      nextCursor: null,
+    });
+    const filters: FilterState = {
+      assignee: {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'user', id: FORMER_ID }],
+      },
+    };
+    const { result } = renderHook(() => useActorTokenLabels(filters), { wrapper: makeWrapper() });
+    await waitFor(() => {
+      expect(result.current[`user:${FORMER_ID}`]).toBe('Бывший Сергей');
+    });
+    expect(mocks.api).toHaveBeenCalledWith(expect.stringContaining('includeInactive=true'));
+  });
 });

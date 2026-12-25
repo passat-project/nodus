@@ -78,16 +78,15 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
     },
   }),
 }));
-vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
-  EMPLOYEE_DEFAULT_VISIBLE_FIELDS: [],
+vi.mock('../../../shared/views/employee-filter-fields.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../shared/views/employee-filter-fields.js')>()),
   useEmployeeFilterDefs: () => [],
-  employeeSearchText: () => '',
 }));
 vi.mock('../../../shared/views/data-table.js', () => ({
   DataTable: () => <div data-testid="data-table" />,
 }));
 vi.mock('../../../shared/views/list-toolbar.js', () => ({
-  ListToolbar: (props: { left?: ReactNode }) => <div data-testid="list-toolbar">{props.left}</div>,
+  ListToolbar: (p: { left?: ReactNode }) => <div data-testid="list-toolbar">{p.left}</div>,
 }));
 vi.mock('../components/divisions-view.js', () => ({
   DivisionsView: (props: Record<string, unknown>) => {

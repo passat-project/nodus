@@ -131,8 +131,8 @@ export function useProjectFilterDefs(
             }
           : {
               simpleOnly: true,
+              placeholder: ui.projects.archivedOptions.exclude,
               options: [
-                { value: 'exclude', label: ui.projects.archivedOptions.exclude },
                 { value: 'only', label: ui.projects.archivedOptions.only },
                 { value: 'all', label: ui.projects.archivedOptions.all },
               ],

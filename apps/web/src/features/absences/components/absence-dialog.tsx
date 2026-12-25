@@ -15,6 +15,7 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useDeleteAbsence } from '../api/absences-api.js';
 import type { AbsenceFormPrefill } from '../lib/absence-form.js';
 import { AbsenceTypeLabel } from './absence-dialog-fields.js';
@@ -119,6 +120,7 @@ export function AbsenceDialog({
                   className="size-6 shrink-0"
                 />
                 <span className="min-w-0 truncate font-medium">{name}</span>
+                <UserDeactivatedBadge status={person?.status} />
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                 <AbsenceTypeLabel type={absence.type} />

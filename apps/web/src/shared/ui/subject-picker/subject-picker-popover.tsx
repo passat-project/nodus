@@ -2,7 +2,6 @@ import { Clock, Network, Shield, Users } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   actorTokenKey,
-  filterWithLayoutFallback,
   filtersStrings,
   Permission,
   type ActorToken,
@@ -15,9 +14,15 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { flattenDepartments, useDepartmentTreeManagement } from '../../api/departments-list.js';
 import { useRoles } from '../../api/roles.js';
-import { useActiveUsersList } from '../../api/users-list.js';
+import { useUsersList } from '../../api/users-list.js';
 import { useAuthStore } from '../../auth-store.js';
 import { actorTokenChipText } from '../../views/list-filters.js';
+import {
+  filterActiveRecentSubjects,
+  filterSubjectDepts,
+  filterSubjectRoles,
+  filterSubjectUsers,
+} from './subject-picker-helpers.js';
 import { SubjectPickerResults, type SubjectTab } from './subject-picker-results.js';
 import { SubjectPickerTrigger, SubjectSelectedStrip } from './subject-picker-trigger.js';
 import { loadRecentSubjects, pushRecentSubject } from './subject-recent.js';
@@ -62,14 +67,21 @@ export function SubjectPicker({
   const hasUserToken = tokens.some((t) => t.kind === 'user');
   const hasDeptToken = tokens.some((t) => t.kind === 'department' || t.kind === 'department_head');
   const hasRoleToken = tokens.some((t) => t.kind === 'role');
-  const usersQuery = useActiveUsersList({ enabled: open || hasUserToken });
+  const usersQuery = useUsersList({ enabled: open || hasUserToken });
   const deptTreeQuery = useDepartmentTreeManagement({
     enabled: (open || hasDeptToken) && canSeeOrg,
   });
   const rolesQuery = useRoles({ enabled: (open || hasRoleToken) && canSeeOrg });
 
-  const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
-  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const allUsers = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
+  // Вкладки «Сотрудники», «Структура» и «Недавние» показывают только действующих;
+  // уволенные находятся исключительно при явном поиске по фамилии/имени (#1873).
+  const users = useMemo(() => allUsers.filter((u) => u.status === 'active'), [allUsers]);
+  const deactivatedUsers = useMemo(
+    () => allUsers.filter((u) => u.status === 'deactivated'),
+    [allUsers],
+  );
+  const usersById = useMemo(() => new Map(allUsers.map((u) => [u.id, u])), [allUsers]);
   const deptNodes = useMemo(() => deptTreeQuery.data ?? [], [deptTreeQuery.data]);
   const flatDepts = useMemo(() => flattenDepartments(deptNodes), [deptNodes]);
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
@@ -87,18 +99,22 @@ export function SubjectPicker({
 
   const resolvedLabels = useMemo(() => {
     const next: Record<string, string> = { ...(labels ?? {}) };
-    for (const u of users) next[`user:${u.id}`] = u.displayName;
+    for (const u of allUsers) next[`user:${u.id}`] = u.displayName;
     for (const d of flatDepts) {
       next[`dept:${d.id}`] = d.name;
       next[`head:${d.id}`] = d.name;
     }
     for (const r of roles) next[`role:${r.id}`] = r.name;
     return next;
-  }, [flatDepts, labels, roles, users]);
+  }, [allUsers, flatDepts, labels, roles]);
 
   const selectedKeys = useMemo(() => new Set(tokens.map(actorTokenKey)), [tokens]);
+  const activeRecent = useMemo(
+    () => filterActiveRecentSubjects(recent, usersById, allUsers.length > 0),
+    [allUsers.length, recent, usersById],
+  );
 
-  /** Переключает выбор токена субъекта и синхронизирует локальный список недавних. */
+  /** Переключает выбор токена субъекта и синхронизирует локальный список недавних (без уволенных). */
   const toggleToken = (token: ActorToken, label: string) => {
     const key = actorTokenKey(token);
     const nextLabels = { ...resolvedLabels };
@@ -114,43 +130,21 @@ export function SubjectPicker({
       );
       return;
     }
-    setRecent(pushRecentSubject({ token, label }));
+    const isDeactivatedUser = token.kind === 'user' && usersById.get(token.id)?.status !== 'active';
+    if (!isDeactivatedUser) {
+      setRecent(pushRecentSubject({ token, label }));
+    }
     onChange([...tokens, token], nextLabels);
   };
 
   const q = search.trim();
-  const filteredUsers = useMemo(
-    () =>
-      q
-        ? filterWithLayoutFallback(
-            users,
-            q,
-            (u, needle) =>
-              u.displayName.toLowerCase().includes(needle) ||
-              (u.positionName?.toLowerCase().includes(needle) ?? false) ||
-              (u.departmentName?.toLowerCase().includes(needle) ?? false),
-          )
-        : users,
-    [q, users],
+  const filteredUsers = useMemo(() => filterSubjectUsers(users, q), [q, users]);
+  const filteredDeactivatedUsers = useMemo(
+    () => (q ? filterSubjectUsers(deactivatedUsers, q) : []),
+    [deactivatedUsers, q],
   );
-  const filteredDepts = useMemo(
-    () =>
-      q
-        ? filterWithLayoutFallback(
-            flatDepts.filter((d) => d.isActive),
-            q,
-            (d, needle) => d.name.toLowerCase().includes(needle),
-          )
-        : [],
-    [flatDepts, q],
-  );
-  const filteredRoles = useMemo(
-    () =>
-      q
-        ? filterWithLayoutFallback(roles, q, (r, needle) => r.name.toLowerCase().includes(needle))
-        : roles,
-    [q, roles],
-  );
+  const filteredDepts = useMemo(() => filterSubjectDepts(flatDepts, q), [flatDepts, q]);
+  const filteredRoles = useMemo(() => filterSubjectRoles(roles, q), [q, roles]);
 
   /** Навигационные вкладки левой вертикальной панели пикера. */
   const navTabs: { id: SubjectTab; label: string; icon: typeof Clock; show: boolean }[] = [
@@ -269,12 +263,13 @@ export function SubjectPicker({
                 canSeeOrg={canSeeOrg}
                 users={users}
                 filteredUsers={filteredUsers}
+                filteredDeactivatedUsers={filteredDeactivatedUsers}
                 filteredDepts={filteredDepts}
                 filteredRoles={filteredRoles}
                 deptNodes={deptNodes}
                 usersByDept={usersByDept}
                 roles={roles}
-                recent={recent}
+                recent={activeRecent}
                 selectedKeys={selectedKeys}
                 resolvedLabels={resolvedLabels}
                 isLoading={

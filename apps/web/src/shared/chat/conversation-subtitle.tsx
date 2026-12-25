@@ -1,11 +1,12 @@
 import type { ConversationListItem, PresenceStatus } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { plural, withoutPatronymic } from '../lib/format.js';
+import { plural } from '../lib/format.js';
 import { useAuthStore } from '../auth-store.js';
 import { usePresenceStatus } from '../socket/presence-store.js';
 import { useTypingStore } from '../socket/typing-store.js';
 import { conversationSubtitle, directPeer, isNotesConversation } from './conversations.js';
+import { buildTypingLabel } from './typing-label.js';
 
 /**
  * Живая подпись беседы — ЕДИНАЯ точка (ревизия #211 05.10): бар беседы и
@@ -17,11 +18,6 @@ import { conversationSubtitle, directPeer, isNotesConversation } from './convers
 /** Собеседник личного чата — логика в `conversations.ts` (её же берёт аватар
  *  беседы, #726); имя оставлено для существующих потребителей. */
 export const findPeer = directPeer;
-
-export function memberName(conversation: ConversationListItem, userId: string): string | null {
-  const raw = conversation.membersPreview.find((member) => member.id === userId)?.displayName;
-  return raw ? withoutPatronymic(raw) : null;
-}
 
 /** Возвращает текстовую подпись статуса присутствия для личного чата (#772). */
 function presenceSubtitle(status: PresenceStatus): string {
@@ -36,17 +32,12 @@ export function buildSubtitle(
   conversation: ConversationListItem,
   meId: string | undefined,
   live: {
-    typingName: string | null;
+    typingLabel: string | null;
     peerStatus: PresenceStatus;
     onOpenMembers?: () => void;
   },
 ) {
-  if (live.typingName !== null) {
-    // Direct — просто «печатает…»; группа/канал — «Имя печатает…».
-    return conversation.type === 'direct' || live.typingName === ''
-      ? ui.chat.typing
-      : `${live.typingName} ${ui.chat.typing}`;
-  }
+  if (live.typingLabel !== null) return live.typingLabel;
   if (conversation.type === 'direct' && !isNotesConversation(conversation, meId)) {
     if (findPeer(conversation, meId)?.status === 'deactivated') {
       return ui.employees.statusDeactivated;
@@ -87,13 +78,10 @@ export function buildSubtitle(
  *  без кнопки участников. Хуки — безусловно, беседы может не быть в кэше. */
 export function useConversationSubtitle(conversation: ConversationListItem | null) {
   const meId = useAuthStore((s) => s.user?.id);
-  const typing = useTypingStore((s) =>
-    conversation ? (s.entries[conversation.id] ?? null) : null,
-  );
-  const typingVisible = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
+  const typing = useTypingStore((s) => (conversation ? s.entries[conversation.id] : undefined));
   const peer = conversation && conversation.type === 'direct' ? findPeer(conversation, meId) : null;
   const peerStatus = usePresenceStatus(peer?.id);
   if (!conversation) return '';
-  const typingName = typingVisible ? memberName(conversation, typing.userId) : null;
-  return buildSubtitle(conversation, meId, { typingName, peerStatus });
+  const typingLabel = buildTypingLabel(typing, { conversation, meId });
+  return buildSubtitle(conversation, meId, { typingLabel, peerStatus });
 }

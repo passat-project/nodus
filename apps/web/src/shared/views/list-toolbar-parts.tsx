@@ -1,6 +1,6 @@
 import { Search, X } from 'lucide-react';
 import { lazy, Suspense, type MutableRefObject, type ReactNode } from 'react';
-import { filtersStrings, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type {
@@ -9,8 +9,8 @@ import type {
   ApplyForAllDraft,
 } from './apply-defaults-target.js';
 import type { FilterPanelExt } from './filter-panel.js';
-import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
-import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
+import type { FilterFieldDef } from './list-filters.js';
+import { DesktopToolbarChips } from './list-toolbar-chips.js';
 import type { ListSearchAssist } from './list-toolbar.js';
 import { MobileJournalTools } from './mobile-journal-tools.js';
 import { MobileListToolbar } from './mobile-list-toolbar.js';
@@ -139,6 +139,7 @@ export function ListToolbarSearchField<T>({
   setPanelOpen,
   hasPanel,
   workspace,
+  builtinPresets = [],
   searchAssist,
   searchPlaceholder,
   toolbar,
@@ -151,6 +152,7 @@ export function ListToolbarSearchField<T>({
   setPanelOpen: (open: boolean) => void;
   hasPanel: boolean;
   workspace?: FilterWorkspaceState;
+  builtinPresets?: readonly FilterPreset[];
   searchAssist?: ListSearchAssist;
   searchPlaceholder: string;
   toolbar: ListToolbarState;
@@ -174,66 +176,14 @@ export function ListToolbarSearchField<T>({
     >
       <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
       {searchAssist?.prefix}
-      <div
-        className={cn(
-          'flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden',
-          searchAssist && 'max-w-[48%] overflow-x-auto [scrollbar-width:none]',
-        )}
-      >
-        {workspace?.hasComplexTree ? (
-          <span className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openAdvanced(workspace.activeViewId);
-              }}
-              className="text-left hover:underline"
-            >
-              {filtersStrings.panel.advancedFilterLink}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                workspace.applyAdvancedTree(null);
-              }}
-              aria-label={`${ui.filters.reset}: ${filtersStrings.panel.advancedFilterLink}`}
-              className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3" strokeWidth={1.75} />
-            </button>
-          </span>
-        ) : null}
-        {activeDefs.map((def) => {
-          const rawVal = toolbar.filters[def.id];
-          const chipText =
-            def.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
-              ? filtersStrings.panel.builtinRecent14dChip
-              : `${def.label}: ${filterValueLabel(def, rawVal, workspace?.actorLabels)}`;
-          return (
-            <span
-              key={def.id}
-              className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground"
-            >
-              <span className="max-w-44 truncate" title={chipText}>
-                {chipText}
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toolbar.setFilter(def.id, undefined);
-                }}
-                aria-label={`${ui.filters.reset}: ${def.label}`}
-                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3" strokeWidth={1.75} />
-              </button>
-            </span>
-          );
-        })}
-      </div>
+      <DesktopToolbarChips
+        toolbar={toolbar}
+        activeDefs={activeDefs}
+        builtinPresets={builtinPresets}
+        workspace={workspace}
+        compactWidth={Boolean(searchAssist)}
+        openAdvanced={openAdvanced}
+      />
       <input
         ref={inputRef}
         role={searchAssist ? 'combobox' : undefined}

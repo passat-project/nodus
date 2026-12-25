@@ -68,11 +68,17 @@ vi.mock('../api/directory-api.js', () => ({
 vi.mock('../api/department-actions-api.js', () => ({
   useReorderDepartments: () => ({ mutate: vi.fn() }),
 }));
-vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
-  EMPLOYEE_DEFAULT_VISIBLE_FIELDS: ['department', 'position', 'manager', 'status'],
-  useEmployeeFilterDefs: () => [],
-  employeeSearchText: () => '',
-}));
+vi.mock('../../../shared/views/employee-filter-fields.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../shared/views/employee-filter-fields.js')>();
+  return {
+    ...actual,
+    EMPLOYEE_BUILTIN_PRESETS: [],
+    EMPLOYEE_DEFAULT_VISIBLE_FIELDS: ['department', 'position', 'manager', 'status'],
+    useEmployeeFilterDefs: () => [],
+    employeeSearchText: () => '',
+  };
+});
 vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   useFilterWorkspace: () => ({
     query: '',
@@ -181,6 +187,9 @@ describe('EmployeesPage: счётчик шапки (#723)', () => {
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading.textContent).toBe(`${ui.employees.title}${active}`);
     expect(heading.textContent).not.toBe(`${ui.employees.title}${demo.items.length}`);
+    // При снятом фильтре («Статус = Все», `filterTree === null`) таблица честно показывает всех (#1873).
+    const rows = demo.lastTableProps?.rows as Array<{ status: string }>;
+    expect(rows).toHaveLength(demo.items.length);
   });
 
   it('пробрасывает isError и onRetry активного запроса в DataTable и MobileEmployeeCardList (W9-18)', () => {

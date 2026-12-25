@@ -31,13 +31,19 @@ import { invalidateNow } from '../../../shared/api/task-invalidate.js';
 export function useAbsencesWindow(
   from: string,
   to: string,
-  options: { enabled?: boolean; filterTree?: FilterGroup | null; viewId?: string } = {},
+  options: {
+    enabled?: boolean;
+    filterTree?: FilterGroup | null;
+    viewId?: string;
+    includeDeactivated?: boolean;
+  } = {},
 ) {
   const filter =
-    options.filterTree || options.viewId
+    options.filterTree || options.viewId || options.includeDeactivated
       ? {
           ...(options.filterTree ? { filterTree: options.filterTree } : {}),
           ...(options.viewId ? { viewId: options.viewId } : {}),
+          ...(options.includeDeactivated ? { includeDeactivated: true } : {}),
         }
       : undefined;
   return useQuery({
@@ -46,6 +52,7 @@ export function useAbsencesWindow(
       const qs = new URLSearchParams({ from, to });
       if (options.filterTree) qs.set('filterTree', JSON.stringify(options.filterTree));
       if (options.viewId) qs.set('viewId', options.viewId);
+      if (options.includeDeactivated) qs.set('includeDeactivated', 'true');
       return api<AbsenceList>(`/absences?${qs.toString()}`);
     },
     placeholderData: keepPreviousData,

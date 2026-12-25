@@ -144,7 +144,7 @@ export function AbsencesToolbar({
             </Button>
             {/* Масштаб — выпадающий список (день/неделя/месяц/год). */}
             <Select value={scale} onValueChange={(next) => onScale(next as TimelineScale)}>
-              <SelectTrigger className="ml-1 h-8 w-28 shrink-0" aria-label={ui.absences.scaleLabel}>
+              <SelectTrigger className="ml-1 h-8 w-24 shrink-0" aria-label={ui.absences.scaleLabel}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">

@@ -265,12 +265,12 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
       this.prisma,
       query,
       spec,
-      [Prisma.sql`a."status" = 'confirmed'`],
+      [Prisma.sql`a."status" = 'confirmed'`, Prisma.sql`u."status" = 'active'`],
       bounds,
     );
   }
 
-  /** Drill-down («Показать записи») по оформленным отсутствиям с маскировкой приватных причин. */
+  /** Drill-down («Показать записи») по оформленным отсутствиям активных сотрудников с маскировкой приватных причин. */
   async drillDown(body: DrilldownQueryBody, actor: AuthUser): Promise<DrilldownResponse> {
     if (!(await this.isAvailable()) || !this.prisma)
       return { title: 'Отсутствия', items: [], total: 0 };
@@ -287,7 +287,7 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
           ? query.builderQuery
           : undefined;
     const hasBuilderQuery = query.kind === 'pivot' || query.kind === 'table' || Boolean(bq);
-    const extra: Prisma.Sql[] = [];
+    const extra: Prisma.Sql[] = [Prisma.sql`u."status" = 'active'`];
     let bounds: ReturnType<typeof resolvePeriodBounds> | null = null;
     if (hasBuilderQuery) {
       const period = 'period' in query ? query.period : '30d';
@@ -303,7 +303,6 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
       extra.push(
         Prisma.sql`a."start_date" <= ${today}::date`,
         Prisma.sql`(a."end_date" IS NULL OR a."end_date" >= ${today}::date)`,
-        Prisma.sql`u."status" = 'active'`,
       );
       if (body.dimension === 'absenceType' && body.bucketKey) {
         extra.push(Prisma.sql`(${buildPublicTypeSql(scope)}) = ${body.bucketKey}`);

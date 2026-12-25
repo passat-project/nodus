@@ -2,10 +2,17 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
+import { useAuthStore } from '../../../shared/auth-store.js';
+import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { ConversationRowPreview } from './conversation-row-preview.js';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  useAuthStore.setState({ user: null });
+  useTypingStore.setState({ entries: {} });
+});
 
 function makeMessage(extra?: Partial<ChatMessage>): ChatMessage {
   return {
@@ -189,5 +196,26 @@ describe('ConversationRowPreview (#733)', () => {
       />,
     );
     expect(screen.getByText(/удалено/i)).toBeTruthy();
+  });
+
+  it('показывает нескольких печатающих, а не одно имя (#1838)', () => {
+    const now = Date.now() + 60_000;
+    useTypingStore.setState({
+      entries: { c1: { u1: now, u2: now } },
+    });
+    render(
+      <ConversationRowPreview
+        conversation={{
+          ...makeConversation(makeMessage()),
+          membersPreview: [
+            { id: 'u1', displayName: 'Иванов Иван Иванович', avatarUrl: null },
+            { id: 'u2', displayName: 'Петров Пётр Петрович', avatarUrl: null },
+          ],
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(`Иванов Иван ${ui.chat.andConjunction} Петров Пётр ${ui.chat.typingMany}`),
+    ).toBeTruthy();
   });
 });

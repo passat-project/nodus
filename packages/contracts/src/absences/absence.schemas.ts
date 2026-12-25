@@ -124,6 +124,11 @@ export const listAbsencesQuerySchema = z
     to: z.iso.date(),
     /** Только отсутствия одного сотрудника (карточка, окно пересечений). */
     userId: z.uuid().optional(),
+    /** Включить отсутствия уволенных сотрудников для аналитики (#1873). */
+    includeDeactivated: z
+      .union([z.boolean(), z.enum(['true', 'false'])])
+      .transform((v) => v === true || v === 'true')
+      .optional(),
     /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
     filterTree: filterTreeQueryParam.optional(),
     viewId: z.uuid().optional(),

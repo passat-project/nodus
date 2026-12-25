@@ -14,25 +14,25 @@
 
 ## Эндпоинты (`/api/v1/directory`)
 
-| Маршрут                                                         | Права              | Назначение                                                                                   |
-| --------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------- |
-| `GET /users`                                                    | directory.read     | Список: `?cursor=&limit=&search=&departmentId=&status=`                                      |
-| `GET /users/:id`                                                | directory.read     | Карточка сотрудника: `customFields` + `customFieldRefs` (имена ссылок глазами зрителя, #814) |
-| `GET /users/me/organization`                                    | directory.read     | «Кто я»: профиль, руководитель, отдел с путём, подчинённые (#919)                            |
-| `PATCH /users/me`                                               | auth               | Саморедактирование: ФИО, контакты (#923) + СВОИ значения `customFields` (#814)               |
-| `POST/DELETE /users/me/avatar`                                  | auth               | Аватар СВОЕГО профиля: multipart → WebP-дериват (#186)                                       |
-| `POST /users`, `PATCH /users/:id`, `POST /users/:id/deactivate` | directory.manage   | Управление сотрудниками; PATCH принимает частичный `customFields` (null — очистить, #814)    |
-| `POST /users/:id/activate`                                      | directory.manage   | Возврат уволенного в работу (AUD-016)                                                        |
-| `GET /departments/tree`                                         | directory.read     | Дерево управленческой оргструктуры (head/deputy/memberCount)                                 |
-| `POST/PATCH/DELETE /departments/:id`                            | directory.manage   | Управление деревом; удаление — с переносом детей и сотрудников                               |
-| `PATCH /departments/reorder`                                    | directory.manage   | Пакетная перестановка порядка и колонок гребёнки прямых детей родителя (#1483)               |
-| `GET /positions`, `POST`, `PATCH /:id`, `DELETE /:id`           | read / manage      | Справочник управленческих должностей                                                         |
-| `POST /positions/:id/reassign`                                  | directory.manage   | Перевести всех сотрудников (перед удалением)                                                 |
-| `GET /roles`, `POST`, `PATCH /:id`, `DELETE /:id`               | read / role.manage | Роли и состав прав                                                                           |
-| `PUT/DELETE /roles/:id/permissions/:permission`                 | role.manage        | Точечная выдача/отзыв права (#379, идемпотентно)                                             |
-| `GET /roles/:id/members`                                        | directory.read     | Состав роли: сотрудники и подразделения                                                      |
-| `PUT/DELETE /roles/:id/members/users/:userId`                   | role.manage        | Добавить/убрать сотрудника (#379)                                                            |
-| `PUT/DELETE /roles/:id/members/departments/:departmentId`       | role.manage        | Привязать/отвязать подразделение (#379)                                                      |
+| Маршрут                                                         | Права              | Назначение                                                                                                 |
+| --------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `GET /users`                                                    | directory.read     | Список: `?cursor=&limit=&search=&departmentId=&status=&includeInactive=` (дефолт — только `active`, #1873) |
+| `GET /users/:id`                                                | directory.read     | Карточка сотрудника: `customFields` + `customFieldRefs` (имена ссылок глазами зрителя, #814)               |
+| `GET /users/me/organization`                                    | directory.read     | «Кто я»: профиль, руководитель, отдел с путём, подчинённые (#919)                                          |
+| `PATCH /users/me`                                               | auth               | Саморедактирование: ФИО, контакты (#923) + СВОИ значения `customFields` (#814)                             |
+| `POST/DELETE /users/me/avatar`                                  | auth               | Аватар СВОЕГО профиля: multipart → WebP-дериват (#186)                                                     |
+| `POST /users`, `PATCH /users/:id`, `POST /users/:id/deactivate` | directory.manage   | Управление сотрудниками; PATCH принимает частичный `customFields` (null — очистить, #814)                  |
+| `POST /users/:id/activate`                                      | directory.manage   | Возврат уволенного в работу (AUD-016)                                                                      |
+| `GET /departments/tree`                                         | directory.read     | Дерево управленческой оргструктуры (head/deputy/memberCount)                                               |
+| `POST/PATCH/DELETE /departments/:id`                            | directory.manage   | Управление деревом; удаление — с переносом детей и сотрудников                                             |
+| `PATCH /departments/reorder`                                    | directory.manage   | Пакетная перестановка порядка и колонок гребёнки прямых детей родителя (#1483)                             |
+| `GET /positions`, `POST`, `PATCH /:id`, `DELETE /:id`           | read / manage      | Справочник управленческих должностей                                                                       |
+| `POST /positions/:id/reassign`                                  | directory.manage   | Перевести всех сотрудников (перед удалением)                                                               |
+| `GET /roles`, `POST`, `PATCH /:id`, `DELETE /:id`               | read / role.manage | Роли и состав прав                                                                                         |
+| `PUT/DELETE /roles/:id/permissions/:permission`                 | role.manage        | Точечная выдача/отзыв права (#379, идемпотентно)                                                           |
+| `GET /roles/:id/members`                                        | directory.read     | Состав роли: сотрудники и подразделения                                                                    |
+| `PUT/DELETE /roles/:id/members/users/:userId`                   | role.manage        | Добавить/убрать сотрудника (#379)                                                                          |
+| `PUT/DELETE /roles/:id/members/departments/:departmentId`       | role.manage        | Привязать/отвязать подразделение (#379)                                                                    |
 
 ## События (outbox, I9)
 

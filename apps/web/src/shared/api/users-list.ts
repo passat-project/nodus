@@ -20,6 +20,8 @@ export interface UsersListFilterParams {
   search?: string;
   filterTree?: FilterGroup | null;
   viewId?: string;
+  /** Включить уволенных и приглашённых (по умолчанию сервер отдаёт только `active`, #1873). */
+  includeInactive?: boolean;
 }
 
 /** Фабрика ключей справочника людей (канон patterns.md: ключи только через
@@ -49,6 +51,7 @@ export async function fetchAllUsers(
     const params = new URLSearchParams({ limit: String(PAGINATION_MAX_LIMIT) });
     if (cursor) params.set('cursor', cursor);
     if (filter?.search) params.set('search', filter.search);
+    if (filter?.includeInactive) params.set('includeInactive', 'true');
     if (filter?.filterTree) params.set('filterTree', JSON.stringify(filter.filterTree));
     if (filter?.viewId) params.set('viewId', filter.viewId);
     const result: Paginated<UserListItem> = await api<Paginated<UserListItem>>(
@@ -88,12 +91,12 @@ export function useUsersSearch(
 }
 
 /** Справочник ЦЕЛИКОМ на клиенте (~170 человек — канон «малый справочник
- *  целиком»): добор всех страниц внутри queryFn, иначе журнал сотрудников,
- *  пикеры и фильтры молча теряли людей за первой страницей. */
+ *  целиком»): добор всех страниц с `includeInactive=true`, чтобы резолв имён
+ *  уволенных в карточках, истории, фильтрах и структуре не терял людей (#1873). */
 export function useUsersList(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: usersListKey,
-    queryFn: () => fetchAllUsers(),
+    queryFn: () => fetchAllUsers({ includeInactive: true }),
     enabled: options.enabled ?? true,
     // Малый справочник (~170 чел.) редко меняется; мутации/WS инвалидируют явно (#1431).
     staleTime: 5 * 60_000,

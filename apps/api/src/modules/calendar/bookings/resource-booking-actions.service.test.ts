@@ -237,6 +237,7 @@ describe('ResourceBookingActionsService', () => {
       txRunner as never,
       events as never,
       {} as never,
+      { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) } as never,
     );
     await expect(
       createService.create(makeUser(), {

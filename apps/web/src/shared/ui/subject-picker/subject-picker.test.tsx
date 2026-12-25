@@ -13,14 +13,24 @@ import { loadRecentSubjects, pushRecentSubject } from './subject-recent.js';
 const rolesSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('../../api/users-list.js', () => ({
-  useActiveUsersList: () => ({
+  useUsersList: () => ({
     data: {
       items: [
         {
           id: '00000000-0000-4000-8000-000000000001',
           displayName: 'Иванов Иван',
+          status: 'active',
           avatarUrl: null,
           positionName: 'ГИП',
+          departmentId: '00000000-0000-4000-8000-0000000000d1',
+          departmentName: 'Отдел АР',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000009',
+          displayName: 'Уволенный Олег',
+          status: 'deactivated',
+          avatarUrl: null,
+          positionName: 'Архитектор',
           departmentId: '00000000-0000-4000-8000-0000000000d1',
           departmentName: 'Отдел АР',
         },
@@ -292,5 +302,41 @@ describe('SubjectPicker (#1319 / #1444)', () => {
     expect(items).toEqual([
       { token: { kind: 'user', id: '00000000-0000-4000-8000-000000000001' }, label: 'Иванов' },
     ]);
+  });
+
+  it('скрывает уволенных во вкладках и недавних, но находит их при вводе фамилии в поиск (#1873)', () => {
+    const DEACTIVATED_ID = '00000000-0000-4000-8000-000000000009';
+    useAuthStore.setState({
+      user: {
+        id: 'u-1',
+        email: 'a@b.by',
+        displayName: 'Иванов Иван',
+        permissions: [Permission.DIRECTORY_READ],
+      } as never,
+    });
+    // Устаревшая запись уволенного в localStorage «Недавние» не должна отображаться.
+    pushRecentSubject({
+      token: { kind: 'user', id: DEACTIVATED_ID },
+      label: 'Уволенный Олег',
+    });
+
+    const onChange = vi.fn();
+    renderPicker([], onChange);
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
+
+    // В «Недавних» и во вкладке «Сотрудники» уволенного нет.
+    expect(screen.queryByText('Уволенный Олег')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: filtersStrings.subjectPicker.tabs.people }));
+    expect(screen.queryByText('Уволенный Олег')).toBeNull();
+
+    // При вводе фамилии в поиск уволенный находится внизу в секции «Уволенные» с бейджем.
+    const search = screen.getByRole('combobox');
+    fireEvent.change(search, { target: { value: 'Уволенный' } });
+    expect(screen.getByText(filtersStrings.subjectPicker.deactivatedHeading)).toBeDefined();
+    expect(screen.getByText('Уволенный Олег')).toBeDefined();
+
+    // Клик выбирает токен уволенного, но не записывает его повторно в «Недавние».
+    fireEvent.click(screen.getByText('Уволенный Олег'));
+    expect(onChange).toHaveBeenCalledWith([{ kind: 'user', id: DEACTIVATED_ID }]);
   });
 });

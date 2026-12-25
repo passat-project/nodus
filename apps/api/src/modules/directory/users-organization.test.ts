@@ -127,8 +127,18 @@ describe('listUsersOf: страница справочника', () => {
     const page = await listUsersOf({ search: 'bdfy', limit: 20 }, deps);
 
     expect(findPage).toHaveBeenCalledTimes(2);
-    expect(findPage).toHaveBeenNthCalledWith(1, { search: 'bdfy' }, undefined, 20);
-    expect(findPage).toHaveBeenNthCalledWith(2, { search: 'иван' }, undefined, 20);
+    expect(findPage).toHaveBeenNthCalledWith(
+      1,
+      { search: 'bdfy', status: 'active' },
+      undefined,
+      20,
+    );
+    expect(findPage).toHaveBeenNthCalledWith(
+      2,
+      { search: 'иван', status: 'active' },
+      undefined,
+      20,
+    );
     expect(page.items).toHaveLength(1);
   });
 
@@ -144,10 +154,55 @@ describe('listUsersOf: страница справочника', () => {
     const page = await listUsersOf({ search: 'bdfy', cursor: 'c1', limit: 20 }, deps);
 
     expect(findPage).toHaveBeenCalledTimes(3);
-    expect(findPage).toHaveBeenNthCalledWith(1, { search: 'bdfy' }, 'c1', 20);
-    expect(findPage).toHaveBeenNthCalledWith(2, { search: 'bdfy' }, undefined, 1);
-    expect(findPage).toHaveBeenNthCalledWith(3, { search: 'иван' }, 'c1', 20);
+    expect(findPage).toHaveBeenNthCalledWith(1, { search: 'bdfy', status: 'active' }, 'c1', 20);
+    expect(findPage).toHaveBeenNthCalledWith(2, { search: 'bdfy', status: 'active' }, undefined, 1);
+    expect(findPage).toHaveBeenNthCalledWith(3, { search: 'иван', status: 'active' }, 'c1', 20);
     expect(page.items).toHaveLength(1);
+  });
+
+  it('по умолчанию возвращает только active; includeInactive=true и filterTree по status снимают дефолт (#1873)', async () => {
+    const { deps, users } = makeDeps();
+    await listUsersOf({ limit: 50 }, deps);
+    expect(users.findPage).toHaveBeenLastCalledWith(
+      { search: undefined, departmentId: undefined, status: 'active' },
+      undefined,
+      50,
+    );
+
+    await listUsersOf({ limit: 50, includeInactive: true }, deps);
+    expect(users.findPage).toHaveBeenLastCalledWith(
+      { search: undefined, departmentId: undefined, status: undefined },
+      undefined,
+      50,
+    );
+
+    await listUsersOf({ limit: 50, status: 'deactivated' }, deps);
+    expect(users.findPage).toHaveBeenLastCalledWith(
+      { search: undefined, departmentId: undefined, status: 'deactivated' },
+      undefined,
+      50,
+    );
+
+    const depsWithRegistry: OrganizationDeps = {
+      ...deps,
+      registry: { definitions: vi.fn(async () => []), refs: vi.fn(async () => []) } as never,
+    };
+    await listUsersOf(
+      {
+        limit: 50,
+        filterTree: {
+          kind: 'group',
+          logic: 'and',
+          items: [{ kind: 'rule', field: 'status', op: 'eq', value: 'invited' }],
+        },
+      },
+      depsWithRegistry,
+    );
+    expect(users.findPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: undefined, extraFilter: expect.anything() }),
+      undefined,
+      50,
+    );
   });
 
   it('на 2-й странице блокирует fallback, если probe нашёл записи по исходному запросу', async () => {

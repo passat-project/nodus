@@ -38,7 +38,12 @@ export class AbsencesReaderProvider implements AbsencesReader {
     if (!userIds.length || !actor.permissions.includes(Permission.DIRECTORY_READ)) return [];
     if (!(await this.featureFlags.isEnabled('absences'))) return [];
     const [rows, scope] = await Promise.all([
-      this.absences.findWindow(fromDate, toDate, { userIds, status: 'confirmed' }, tx),
+      this.absences.findWindow(
+        fromDate,
+        toDate,
+        { userIds, status: 'confirmed', activeUsersOnly: true },
+        tx,
+      ),
       this.access.scopeOf(actor),
     ]);
     return rows.map(({ userId, type, startDate, endDate, startTime, endTime }) => ({

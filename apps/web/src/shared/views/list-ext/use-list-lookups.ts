@@ -8,7 +8,7 @@ import {
   listsStrings,
 } from '@nodus/contracts';
 
-import { useActiveUsersList } from '../../api/users-list.js';
+import { useUsersList } from '../../api/users-list.js';
 import { useProjectsList } from '../../api/projects-list.js';
 import { useTaskStages } from '../../api/task-stages.js';
 import { useNodeKinds } from '../../api/node-kinds.js';
@@ -37,7 +37,8 @@ export function useGroupKeyLabeler(
   definitions: readonly CustomFieldDefinition[] | undefined,
   sources: GroupLabelSources = {},
 ): GroupKeyLabeler {
-  const { data: users } = useActiveUsersList();
+  // Полный справочник нужен для подписей свёрнутых групп с уволенными сотрудниками (#1873).
+  const { data: users } = useUsersList();
   const { data: projects } = useProjectsList();
   const { data: stages } = useTaskStages();
   const { data: kinds } = useNodeKinds();

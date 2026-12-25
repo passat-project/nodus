@@ -278,7 +278,8 @@ describe('AbsencesDashboardProvider (#1201)', () => {
     expect(sql).toContain('COUNT(*) OVER()::int AS "_total"');
     expect(sql).toContain('SELECT DISTINCT ON (a."user_id")');
     expect(sql).toContain('a."start_date" >=');
-    expect(sql).not.toContain('u."status" = \'active\'');
+    // В BI-конструкторе по отсутствиям уволенные скрываются по умолчанию (#1873).
+    expect(sql).toContain(`u."status" = 'active'`);
     // bucketKey при наличии bq.groupBy не дублируется через extra.
     const vacationMatches = (queries[0]?.values ?? []).filter((v) => v === 'vacation');
     expect(vacationMatches.length).toBeLessThanOrEqual(2);

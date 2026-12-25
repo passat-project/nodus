@@ -17,6 +17,10 @@ import {
   type FilterActorResolver,
 } from '../../../core/ports/filter-actor-resolver.port.js';
 import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
@@ -44,7 +48,7 @@ import {
 import { resolveApprovalManagersForBookingIds } from './booking-approval.helper.js';
 import { extractCreateConflictContext } from './booking-lock.helper.js';
 import { planCreateOccurrences } from './booking-create-plan.helper.js';
-import { assertCreateBookingAccess } from './booking-events.helper.js';
+import { assertActiveBookingHolder, assertCreateBookingAccess } from './booking-events.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';
 import {
   buildBookingCreatedPayload,
@@ -72,6 +76,7 @@ export class ResourceBookingsService {
     private readonly events: EventBus,
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
+    @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Optional() private readonly reminders?: CalendarRemindersService,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
@@ -169,6 +174,7 @@ export class ResourceBookingsService {
             linkedViewer,
             allowOpenEnded: type.allowOpenEnded,
           });
+          await assertActiveBookingHolder(this.users, holderUserId, user.id, tx);
 
           const lockIds = [...new Set([...primaryIds, ...linkedIds])];
           if (primaryIds.length === 0 || (needLinked && linkedIds.length === 0)) {

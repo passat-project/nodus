@@ -7,7 +7,9 @@ import {
   type ResourceTypeViewerAccess,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
 import { activeChildOf, type BookingWithRelations } from './booking-include.js';
 export {
@@ -251,6 +253,24 @@ export function assertCreateBookingAccess(input: {
     throw new DomainException(
       ErrorCode.FORBIDDEN,
       'Оформлять бронь на другого сотрудника могут только ответственные за ресурсы',
+    );
+  }
+}
+
+/** Проверяет активность сотрудника, на которого оформляется бронь ресурса (fail-closed, #1873). */
+export async function assertActiveBookingHolder(
+  users: UserProfileReader,
+  holderUserId: string,
+  actorId: string,
+  tx: TransactionClient,
+): Promise<void> {
+  if (holderUserId === actorId) return;
+  const active = await users.filterActiveUserIds([holderUserId], tx);
+  if (!active.includes(holderUserId)) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Нельзя оформить бронь на уволенного или неактивного сотрудника',
+      { field: 'holderUserId', reason: 'inactive' },
     );
   }
 }

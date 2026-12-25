@@ -34,7 +34,7 @@ import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/us
 import { companyDate, companyDayBounds } from '../../core/time/company-time.js';
 import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
-import { filterMaskedAbsences } from './absence-filter.helper.js';
+import { extractExplicitPositiveUserIds, filterMaskedAbsences } from './absence-filter.helper.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { absenceRefIds, toAbsenceDto } from './absence-dto.mapper.js';
 import { AbsenceHistoryRepository, type AbsenceHistoryRow } from './absence-history.repository.js';
@@ -57,12 +57,24 @@ export class AbsencesQueryService {
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
   ) {}
 
-  /** График: все активные отсутствия (кроме отклонённых), задевающие окно, одним срезом (ADR-0057) + Контур Б (#1319). */
+  /** График: все активные отсутствия (кроме отклонённых), задевающие окно, одним срезом (ADR-0057) + Контур Б (#1319).
+   *  По умолчанию уволенные исключаются (`activeUsersOnly: true`), кроме явного `includeDeactivated`,
+   *  выборки по `userId` или конкретных пользователей в позитивном правиле `user` (#1873). */
   async list(query: ListAbsencesQuery, actor: AuthUser): Promise<AbsenceList> {
+    const viewTree =
+      query.viewId && this.savedViews
+        ? await this.savedViews.resolveFilterTree(query.viewId, 'absence', actor)
+        : null;
+    const allowAllDeactivated = Boolean(query.userId) || query.includeDeactivated === true;
+    const explicitUserIds = allowAllDeactivated
+      ? []
+      : extractExplicitPositiveUserIds([viewTree, query.filterTree]);
     const [records, scope] = await Promise.all([
       this.absences.findWindow(query.from, query.to, {
         userId: query.userId,
         excludeStatus: 'rejected',
+        activeUsersOnly: !allowAllDeactivated,
+        ...(explicitUserIds.length > 0 ? { includeUserIds: explicitUserIds } : {}),
       }),
       this.access.scopeOf(actor),
     ]);
@@ -75,6 +87,7 @@ export class AbsencesQueryService {
       items,
       actor,
       viewId: query.viewId,
+      resolvedViewTree: viewTree,
       filterTree: query.filterTree,
       savedViews: this.savedViews,
       actorResolver: this.actorResolver,

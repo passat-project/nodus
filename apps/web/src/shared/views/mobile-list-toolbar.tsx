@@ -7,8 +7,8 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import type { ApplyForAllDraft } from './apply-defaults-target.js';
 import type { FilterPanelExt } from './filter-panel.js';
-import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
-import { filterValueLabel, type FilterFieldDef } from './list-filters.js';
+import type { FilterFieldDef } from './list-filters.js';
+import { resolveToolbarChips } from './list-toolbar-chips.js';
 import type { MobileFilterSheet as MobileFilterSheetType } from './mobile-filter-panel.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
@@ -99,7 +99,9 @@ export function MobileListToolbar<T>({
       </>
     ) : null;
   const hasSecondary = secondaryContent !== null && secondaryContent !== false;
-  const activeCount = activeDefs.length + (workspace?.hasComplexTree ? 1 : 0);
+  const chips = resolveToolbarChips({ toolbar, activeDefs, builtinPresets, workspace });
+  const activeCount =
+    (chips.named ? 1 : 0) + (chips.complexAnonymous ? 1 : 0) + chips.conditions.length;
   const showSecondRow = hasSecondary || activeCount > 0;
 
   return (
@@ -205,13 +207,35 @@ export function MobileListToolbar<T>({
           className="flex flex-nowrap items-center gap-1.5 overflow-x-auto px-3 pb-2"
         >
           {hasSecondary ? secondaryContent : null}
-          {workspace?.hasComplexTree ? (
+          {chips.named ? (
+            <span
+              title={chips.named.title}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary"
+            >
+              <span>{chips.named.label}</span>
+              <button
+                type="button"
+                data-compact-btn=""
+                onClick={() => {
+                  if (chips.named?.resetFieldId)
+                    toolbar.setFilter(chips.named.resetFieldId, undefined);
+                  else if (workspace) workspace.resetAll();
+                  else toolbar.resetAll();
+                }}
+                aria-label={`${ui.filters.reset}: ${chips.named.label}`}
+                className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
+              >
+                <X className="size-3" strokeWidth={2} />
+              </button>
+            </span>
+          ) : null}
+          {chips.complexAnonymous ? (
             <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary">
               <span>{filtersStrings.panel.advancedFilterLink}</span>
               <button
                 type="button"
                 data-compact-btn=""
-                onClick={() => workspace.applyAdvancedTree(null)}
+                onClick={() => workspace?.applyAdvancedTree(null)}
                 aria-label={`${ui.filters.reset}: ${filtersStrings.panel.advancedFilterLink}`}
                 className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
               >
@@ -219,30 +243,23 @@ export function MobileListToolbar<T>({
               </button>
             </span>
           ) : null}
-          {activeDefs.map((def) => {
-            const rawVal = toolbar.filters[def.id];
-            const chipText =
-              def.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
-                ? filtersStrings.panel.builtinRecent14dChip
-                : `${def.label}: ${filterValueLabel(def, rawVal, workspace?.actorLabels)}`;
-            return (
-              <span
-                key={def.id}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary"
+          {chips.conditions.map((chip) => (
+            <span
+              key={chip.id}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 pr-1.5 pl-2.5 text-xs whitespace-nowrap text-primary"
+            >
+              <span>{chip.text}</span>
+              <button
+                type="button"
+                data-compact-btn=""
+                onClick={() => toolbar.setFilter(chip.id, undefined)}
+                aria-label={`${ui.filters.reset}: ${chip.label}`}
+                className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
               >
-                <span>{chipText}</span>
-                <button
-                  type="button"
-                  data-compact-btn=""
-                  onClick={() => toolbar.setFilter(def.id, undefined)}
-                  aria-label={`${ui.filters.reset}: ${def.label}`}
-                  className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
-                >
-                  <X className="size-3" strokeWidth={2} />
-                </button>
-              </span>
-            );
-          })}
+                <X className="size-3" strokeWidth={2} />
+              </button>
+            </span>
+          ))}
         </div>
       ) : null}
 

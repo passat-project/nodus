@@ -1,9 +1,10 @@
 import type { FilterGroup } from '@nodus/contracts';
 
-/** Параметры фильтрации окна отсутствий (`GET /absences`, #1319). */
+/** Параметры фильтрации окна отсутствий (`GET /absences`, #1319, #1873). */
 export interface AbsencesWindowFilter {
   filterTree?: FilterGroup;
   viewId?: string;
+  includeDeactivated?: boolean;
 }
 
 /**

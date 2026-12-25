@@ -12,10 +12,9 @@ import { Button } from '@nodus/ui/components/button';
 import { Spinner } from '@nodus/ui/components/spinner';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { AbsenceBadge } from '../../absences/absence-badge.js';
 import type { DepartmentOption } from '../../api/departments-list.js';
 import { actorTokenChipText } from '../../views/list-filters.js';
-import { PersonAvatar } from '../person-avatar.js';
+import { SubjectPersonRow as PersonRow } from './subject-picker-helpers.js';
 import { SubjectStructureTree } from './subject-structure-tree.js';
 import type { RecentSubjectEntry } from './subject-recent.js';
 
@@ -30,6 +29,8 @@ export interface SubjectPickerResultsProps {
   canSeeOrg: boolean;
   users: readonly UserListItem[];
   filteredUsers: readonly UserListItem[];
+  /** Найденные по поисковому запросу уволенные сотрудники (показываются внизу результатов, #1873). */
+  filteredDeactivatedUsers?: readonly UserListItem[];
   filteredDepts: readonly DepartmentOption[];
   filteredRoles: readonly Role[];
   deptNodes: readonly DepartmentNode[];
@@ -58,6 +59,7 @@ export function SubjectPickerResults({
   canSeeOrg,
   users,
   filteredUsers,
+  filteredDeactivatedUsers = [],
   filteredDepts,
   filteredRoles,
   deptNodes,
@@ -92,15 +94,19 @@ export function SubjectPickerResults({
       </div>
     );
   }
-  // Без DIRECTORY_READ скрываем сохранённые в LRU org-токены отделов, руководителей и ролей.
-  const visibleRecent = canSeeOrg
-    ? recent
-    : recent.filter(
-        (entry) =>
-          entry.token.kind !== 'department' &&
-          entry.token.kind !== 'department_head' &&
-          entry.token.kind !== 'role',
-      );
+  // В режиме `users_only` (напр. «История отсутствий») оставляем только конкретных людей;
+  // без DIRECTORY_READ скрываем сохранённые в LRU org-токены отделов, руководителей и ролей (#1873).
+  const visibleRecent =
+    mode === 'users_only'
+      ? recent.filter((entry) => entry.token.kind === 'user')
+      : canSeeOrg
+        ? recent
+        : recent.filter(
+            (entry) =>
+              entry.token.kind !== 'department' &&
+              entry.token.kind !== 'department_head' &&
+              entry.token.kind !== 'role',
+          );
 
   if (query) {
     return (
@@ -159,7 +165,25 @@ export function SubjectPickerResults({
               );
             })
           : null}
-        {filteredUsers.length === 0 && filteredDepts.length === 0 && filteredRoles.length === 0 ? (
+        {filteredDeactivatedUsers.length > 0 ? (
+          <>
+            <div className="px-2 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">
+              {s.deactivatedHeading}
+            </div>
+            {filteredDeactivatedUsers.map((u) => (
+              <PersonRow
+                key={u.id}
+                user={u}
+                selected={selectedKeys.has(`user:${u.id}`)}
+                onClick={() => onToggle({ kind: 'user', id: u.id }, u.displayName)}
+              />
+            ))}
+          </>
+        ) : null}
+        {filteredUsers.length === 0 &&
+        filteredDeactivatedUsers.length === 0 &&
+        filteredDepts.length === 0 &&
+        filteredRoles.length === 0 ? (
           <div className="px-2 py-6 text-center text-xs text-muted-foreground">{s.emptySearch}</div>
         ) : null}
       </div>
@@ -279,43 +303,5 @@ export function SubjectPickerResults({
         );
       })}
     </div>
-  );
-}
-
-/** Строка сотрудника с аватаром, бейджем отсутствия и должностью. */
-function PersonRow({
-  user,
-  selected,
-  onClick,
-}: {
-  user: UserListItem;
-  selected: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent/60',
-        selected && 'bg-accent font-medium',
-      )}
-    >
-      <PersonAvatar
-        name={user.displayName}
-        avatarUrl={user.avatarUrl}
-        className="size-6 shrink-0"
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-foreground">
-          <span>{user.displayName}</span>
-          <AbsenceBadge userId={user.id} />
-        </div>
-        {user.positionName ? (
-          <div className="text-[11px] text-muted-foreground">{user.positionName}</div>
-        ) : null}
-      </div>
-      {selected ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
-    </button>
   );
 }

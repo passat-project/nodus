@@ -29,22 +29,22 @@
 
 ## Маршруты (`/api/v1/absences`)
 
-| Маршрут               | Право                             | Назначение                                                                                                |
-| --------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `GET /`               | `directory.read`                  | График: `?from=&to=[&userId=]` — отсутствия (без `rejected`), задевающие окно (≤ 400 дней), одним срезом  |
-| `GET /current`        | `directory.read`                  | Кого нет сегодня и кто уходит в ближайшие 14 дней (только `confirmed`) — не больше строки на сотрудника   |
-| `GET /history`        | `directory.read`                  | История изменений: `?from=&to=[&userId=][&action=create\|update\|delete\|approve\|reject]` (до 300 строк) |
-| `GET /scope`          | `directory.read`                  | Область зрителя: `{ all, subordinateIds, canApprove }` — для интерфейса                                   |
-| `GET /counters`       | `directory.read`                  | 4-уровневые счётчики `{ buckets, inbox, mine, canApprove }` (без «Прогула»)                               |
-| `GET /requests`       | `directory.read` (+ `canApprove`) | Очередь заявок: `?tab=inbox\|mine&range=&status=&departmentId=&type=&search=&cursor=&limit=`              |
-| `POST /requests/seen` | `directory.read`                  | Пометка просмотренных строк «Моих» (`{ ids }` или `{ all: true }`), `204`, без аудита                     |
-| `GET /settings`       | `directory.read`                  | Настройки напоминаний и порогов по ТК РБ (`portal_settings` → `absences.settings`)                        |
-| `PATCH /settings`     | `absence.manage` \|\| `approve`   | Обновление порогов и тумблера `notifyEmployee`, аудит + `Idempotency-Key`                                 |
-| `POST /`              | `directory.read` + по записи      | Создать заявку (`planned`) или оформленное (`confirmed`, с правом); `vacationAdjust` для `confirmed`      |
-| `POST /:id/approve`   | `absence.approve` + область       | Одобрить `planned`-заявку (`confirmed`, ст. 171 ТК РБ для `sick`), аудит + `Idempotency-Key`              |
-| `POST /:id/reject`    | `absence.approve` + область       | Отклонить `planned`-заявку с обязательной причиной (`rejected`), аудит + `Idempotency-Key`                |
-| `PATCH /:id`          | `directory.read` + по записи      | Изменить даты, причину, статус, заместителя, комментарий (сотрудник не меняется)                          |
-| `DELETE /:id`         | `directory.read` + по записи      | Удалить/отозвать доступную для правки запись                                                              |
+| Маршрут               | Право                             | Назначение                                                                                                                                                                  |
+| --------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /`               | `directory.read`                  | График: `?from=&to=[&userId=][&includeDeactivated=true]` — отсутствия (без `rejected`, по умолчанию только `active`-сотрудники), задевающие окно (≤ 400 дней), одним срезом |
+| `GET /current`        | `directory.read`                  | Кого нет сегодня и кто уходит в ближайшие 14 дней (только `confirmed`) — не больше строки на сотрудника                                                                     |
+| `GET /history`        | `directory.read`                  | История изменений: `?from=&to=[&userId=][&action=create\|update\|delete\|approve\|reject]` (до 300 строк)                                                                   |
+| `GET /scope`          | `directory.read`                  | Область зрителя: `{ all, subordinateIds, canApprove }` — для интерфейса                                                                                                     |
+| `GET /counters`       | `directory.read`                  | 4-уровневые счётчики `{ buckets, inbox, mine, canApprove }` (без «Прогула»)                                                                                                 |
+| `GET /requests`       | `directory.read` (+ `canApprove`) | Очередь заявок: `?tab=inbox\|mine&range=&status=&departmentId=&type=&search=&cursor=&limit=`                                                                                |
+| `POST /requests/seen` | `directory.read`                  | Пометка просмотренных строк «Моих» (`{ ids }` или `{ all: true }`), `204`, без аудита                                                                                       |
+| `GET /settings`       | `directory.read`                  | Настройки напоминаний и порогов по ТК РБ (`portal_settings` → `absences.settings`)                                                                                          |
+| `PATCH /settings`     | `absence.manage` \|\| `approve`   | Обновление порогов и тумблера `notifyEmployee`, аудит + `Idempotency-Key`                                                                                                   |
+| `POST /`              | `directory.read` + по записи      | Создать заявку (`planned`) или оформленное (`confirmed`, с правом); `vacationAdjust` для `confirmed`                                                                        |
+| `POST /:id/approve`   | `absence.approve` + область       | Одобрить `planned`-заявку (`confirmed`, ст. 171 ТК РБ для `sick`), аудит + `Idempotency-Key`                                                                                |
+| `POST /:id/reject`    | `absence.approve` + область       | Отклонить `planned`-заявку с обязательной причиной (`rejected`), аудит + `Idempotency-Key`                                                                                  |
+| `PATCH /:id`          | `directory.read` + по записи      | Изменить даты, причину, статус, заместителя, комментарий (сотрудник не меняется)                                                                                            |
+| `DELETE /:id`         | `directory.read` + по записи      | Удалить/отозвать доступную для правки запись                                                                                                                                |
 
 `GET /` отвечает `{ items, nextCursor: null }`: график — календарный срез, а
 не лента, поэтому окно отдаётся целиком (обоснование — ADR-0057).

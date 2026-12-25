@@ -27,7 +27,7 @@ export function MobileFilterPresetsStrip({
 }: {
   presets: readonly FilterPreset[];
   filters: FilterState;
-  onSelect: (state: FilterState) => void;
+  onSelect: (state: FilterState, presetId?: string) => void;
 }) {
   if (presets.length === 0) return null;
   return (
@@ -46,7 +46,7 @@ export function MobileFilterPresetsStrip({
               key={preset.id}
               type="button"
               aria-pressed={active}
-              onClick={() => onSelect(preset.state)}
+              onClick={() => onSelect(preset.state, preset.id)}
               className={cn(
                 'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition-colors',
                 active

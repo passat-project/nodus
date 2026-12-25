@@ -96,7 +96,11 @@ export function FilterPanel<T>({
             >
               <button
                 type="button"
-                onClick={() => toolbar.setFilters(preset.state)}
+                onClick={() =>
+                  toolbar.applyPreset
+                    ? toolbar.applyPreset(preset.id, preset.state)
+                    : toolbar.setFilters(preset.state)
+                }
                 title={preset.name}
                 className={cn(
                   'min-w-0 flex-1 truncate text-left text-body-xs leading-5',

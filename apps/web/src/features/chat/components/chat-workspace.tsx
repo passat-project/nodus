@@ -54,8 +54,10 @@ export function ChatWorkspace({
   // Панель беседы (закон: у каждого чата) — хостится рабочей областью;
   // тоггл — кнопка СПРАВА ВВЕРХУ бара беседы (канон кнопки «О задаче»).
   const panel = useChatSidePanel();
-  const [membersView, setMembersView] = useState(false);
-  const [searchView, setSearchView] = useState(false);
+  // Вид правой панели поверх файлов — ОДНО взаимоисключающее состояние
+  // («участники» / «поиск» / null = «О чате»): лупа, «N участников» и «i»
+  // переключают виды без возврата чужого вида после закрытия (#1839).
+  const [panelView, setPanelView] = useState<'members' | 'search' | null>(null);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   // Окно-источник «Избранного» (#211 Ф3): клик по источнику в панели —
   // лента, выезжающая справа налево поверх витрины; смена беседы сбрасывает.
@@ -63,8 +65,7 @@ export function ChatWorkspace({
   // Смена беседы без ремаунта (карточка мессенджера подменяет верхнюю):
   // виды панели персональны беседе — сбрасываем.
   useEffect(() => {
-    setMembersView(false);
-    setSearchView(false);
+    setPanelView(null);
     setAddMembersOpen(false);
     setNotesSource(null);
   }, [conversation.id]);
@@ -78,31 +79,23 @@ export function ChatWorkspace({
   function closeMembers() {
     // Стрелка «назад»: под видом участников была открыта панель «О чате» —
     // возвращаемся к файлам; иначе крестик сворачивает колонку целиком.
-    if (panel.open) {
-      setMembersView(false);
-    } else {
-      setMembersView(false);
-      panel.close();
-    }
+    setPanelView(null);
+    if (!panel.open) panel.close();
   }
 
   function closePanelView() {
     // Крестик панели: сворачивает колонку целиком из ЛЮБОГО вида (файлы,
     // поиск standalone) — правка раунда 4: раньше при открытой панели
     // вложений крестик не срабатывал вовсе.
-    setSearchView(false);
+    setPanelView(null);
     panel.close();
   }
 
-  function backFromSearch() {
-    // «Назад» из поиска: под ним открыта панель вложений — возвращаемся к
-    // ней, колонку не трогаем (канон вида участников).
-    setSearchView(false);
-  }
-
   function togglePanel() {
-    // Тоггл — про панель «О чате»: из режима поиска возвращает к файлам.
-    setSearchView(false);
+    // Тоггл — про панель «О чате»: из «Участников»/поиска возвращает к файлам
+    // (если панель была открыта под видом — сворачивает колонку, иначе
+    // открывает «О чате/О канале»).
+    setPanelView(null);
     panel.toggle();
   }
 
@@ -113,8 +106,8 @@ export function ChatWorkspace({
         conversation={conversation}
         panelOpen={panel.open}
         onPanelToggle={togglePanel}
-        onOpenSearch={() => setSearchView(true)}
-        onOpenMembers={() => setMembersView(true)}
+        onOpenSearch={() => setPanelView('search')}
+        onOpenMembers={() => setPanelView('members')}
         onAddMembers={() => setAddMembersOpen(true)}
         onBackToList={onBackToList}
       />
@@ -174,10 +167,10 @@ export function ChatWorkspace({
         open={panel.open}
         onClose={closePanelView}
         title={conversation.type === 'project_channel' ? ui.chat.aboutChannel : ui.chat.aboutChat}
-        view={membersView ? 'members' : searchView ? 'search' : 'files'}
+        view={panelView ?? 'files'}
         onMembersClose={closeMembers}
-        onSearchBack={backFromSearch}
-        onOpenSearch={() => setSearchView(true)}
+        onSearchBack={() => setPanelView(null)}
+        onOpenSearch={() => setPanelView('search')}
         onAddMembers={() => setAddMembersOpen(true)}
         onOpenNotesSource={setNotesSource}
         showChatActions
