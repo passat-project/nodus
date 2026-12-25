@@ -29,6 +29,7 @@ const FULL_COVERAGE_PATTERNS = [
   /^package\.json$/,
   /^turbo\.json$/,
   /^tsconfig(?:\.[^/]+)?\.json$/,
+  /^(?:apps|packages)\/[^/]+\/tsconfig(?:\.[^/]+)?\.json$/,
   /^packages\/(?:config|contracts|formula-engine|ui)\//,
   /^\.github\/workflows\//,
   /^(?:apps|packages)\/[^/]+\/(?:vite|vitest(?:\.[^/]+)?)\.config\./,

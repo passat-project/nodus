@@ -63,6 +63,7 @@ test('правки глобальных конфигов, пакетных ко�
     'packages/ui/src/components/button.tsx',
     'apps/web/vite.config.ts',
     'apps/api/vitest.config.ts',
+    'apps/api/tsconfig.json',
     'apps/api/package.json',
   ];
   for (const file of cases) {
