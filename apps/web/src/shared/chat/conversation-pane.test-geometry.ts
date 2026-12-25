@@ -81,6 +81,21 @@ export function makeTestConversation(
   } as unknown as ConversationListItem;
 }
 
+/** Быстрый поиск первого потомка с атрибутом без CSS-парсера `nwsapi` jsdom (убирает O(N²) тормоза в замерах). */
+function findFirstWithAttr(root: Element, attr: string, value?: string): Element | null {
+  const stack: Element[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (value === undefined ? node.hasAttribute(attr) : node.getAttribute(attr) === value) {
+      return node;
+    }
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      stack.push(node.children[i]!);
+    }
+  }
+  return null;
+}
+
 /**
  * Быстрая геометрия вьюпорта `MessageScroller` в jsdom: за один проход считает
  * `total` и позиции блоков/плашек с браузерным clamping `scrollTop` (#1868).
@@ -88,7 +103,7 @@ export function makeTestConversation(
 export function installFeedTestGeometry(): void {
   const scrollTops = new WeakMap<Element, number>();
   const measureContent = (vp: Element) => {
-    const group = vp.querySelector('[data-slot="message-group"]');
+    const group = findFirstWithAttr(vp, 'data-slot', 'message-group');
     const boxes = new Map<Element, { top: number; height: number }>();
     if (!group) return { total: 0, boxes };
     let y = 8;
@@ -107,11 +122,11 @@ export function installFeedTestGeometry(): void {
         const groupStart = y;
         for (const part of Array.from(child.children) as HTMLElement[]) {
           if (!part.hasAttribute('data-feed-block')) continue;
-          const divider = part.querySelector('[data-divider-for]');
+          const divider = findFirstWithAttr(part, 'data-divider-for');
           const h = TEST_BLOCK_H + (divider ? TEST_DIVIDER_H : 0);
           boxes.set(part, { top: y, height: h });
           if (divider) boxes.set(divider, { top: y, height: TEST_DIVIDER_H });
-          const row = part.querySelector('[data-message-id]');
+          const row = findFirstWithAttr(part, 'data-message-id');
           if (row)
             boxes.set(row, { top: y + (divider ? TEST_DIVIDER_H : 0), height: TEST_BLOCK_H });
           y += h;

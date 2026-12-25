@@ -50,7 +50,26 @@ vi.mock('../../features/chat/components/messenger-body.js', () => ({
   ),
 }));
 vi.mock('../../features/tasks/components/task-card.js', () => ({ TaskCard: () => null }));
-vi.mock('../../features/tasks/components/task-title.js', () => ({ TaskTitle: () => null }));
+vi.mock('./card-stack-lazy.js', async () => {
+  const { useState } = await import('react');
+  const LazyTaskCard = ({ taskId }: { taskId: string }) => {
+    const [mountToken] = useState(() => Math.random().toString(36).slice(2));
+    return <div data-testid="lazy-task-card" data-task-id={taskId} data-mount={mountToken} />;
+  };
+  return {
+    LazyTaskCard,
+    LazyBookingCard: () => null,
+    LazyCounterpartyCard: () => null,
+    LazyEmployeeCard: () => null,
+    LazyKbProjectTab: () => null,
+    LazyMeetingCard: () => null,
+  };
+});
+vi.mock('../../features/tasks/components/task-title.js', () => ({
+  TaskTitle: ({ taskId }: { taskId: string }) => (
+    <span data-testid="task-title" data-task-id={taskId} />
+  ),
+}));
 vi.mock('../../features/projects/api/projects-api.js', () => ({
   useProjectDetail: () => ({ data: undefined }),
 }));
@@ -161,5 +180,22 @@ describe('CardStackHost — MessengerEntry навигация из Ctrl+K (#1264
       conversationId: 'conv-2',
       threadRootId: 'thread-88',
     });
+  });
+
+  it('замена верхней карточки задачи (replaceTopCard) не перемонтирует LazyTaskCard (#1879)', () => {
+    mocks.stack = [{ kind: 'task', id: 'task-1' }];
+    const { rerender } = render(<CardStackHost />);
+
+    const cardBefore = screen.getByTestId('lazy-task-card');
+    const mountBefore = cardBefore.getAttribute('data-mount');
+    expect(cardBefore.getAttribute('data-task-id')).toBe('task-1');
+
+    mocks.stack = [{ kind: 'task', id: 'task-2' }];
+    rerender(<CardStackHost />);
+
+    const cardAfter = screen.getByTestId('lazy-task-card');
+    expect(cardAfter.getAttribute('data-task-id')).toBe('task-2');
+    // Тот же экземпляр TaskCard: левая панель ветки и история «Назад» не сбрасываются.
+    expect(cardAfter.getAttribute('data-mount')).toBe(mountBefore);
   });
 });

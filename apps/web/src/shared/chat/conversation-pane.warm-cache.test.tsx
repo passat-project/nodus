@@ -57,140 +57,162 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Потолок на тяжёлый рендер полного `ConversationPane` (50 сообщений) под V8 coverage на 2-vCPU CI. */
+const HEAVY_PANE_TIMEOUT_MS = 30_000;
+
 describe('ConversationPane — тёплый stale-кэш и фоновый рефеч (#1868)', () => {
-  it('прочитанный чат из тёплого stale-кэша: прокрутка вверх во время isFetching не сбрасывается вниз после ответа рефеча', async () => {
-    const conv = makeConv(TOTAL, 0);
-    let resolveRefetch!: (page: Paginated<ChatMessage>) => void;
-    const refetchPromise = new Promise<Paginated<ChatMessage>>((resolve) => {
-      resolveRefetch = resolve;
-    });
-    vi.mocked(api).mockImplementation(async (path: unknown) => {
-      const url = String(path);
-      if (url.includes('/messages')) return refetchPromise;
-      if (url === '/chat/conversations') return { items: [conv], nextCursor: null };
-      return { items: [], nextCursor: null };
-    });
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
-    client.setQueryData(chatKeys.conversations(), { items: [conv], nextCursor: null });
-    client.setQueryData(chatKeys.messages(CONV), PAGE);
-
-    render(
-      <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <ConversationPane conversationId={CONV} conversation={conv} />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(
-      () => expect(document.querySelector(`[data-message-id="w${TOTAL}"]`)).not.toBeNull(),
-      { timeout: 5000 },
-    );
-    const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
-    expect(vp.scrollTop).toBe(vp.scrollHeight - vp.clientHeight);
-
-    // Пользователь прокрутил ленту вверх ДО завершения фонового рефеча.
-    act(() => {
-      vp.scrollTop = 900;
-      vp.dispatchEvent(new Event('scroll'));
-    });
-
-    // Фоновый рефеч завершается — позиция читателя обязана сохраниться, без отброса в дно.
-    await act(async () => {
-      resolveRefetch(PAGE);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
-    expect(vp.scrollTop).toBe(900);
-  });
-
-  it('тёплый stale-кэш с 45 непрочитанными (w6 вне tailRange): после фонового рефеча встаёт на плашку', async () => {
-    const conv = makeConv(5, 45);
-    vi.mocked(api).mockImplementation(async (path: unknown) => {
-      const url = String(path);
-      if (url.includes('/messages')) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return PAGE;
-      }
-      if (url === '/chat/conversations') return { items: [conv], nextCursor: null };
-      return { items: [], nextCursor: null };
-    });
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
-    client.setQueryData(chatKeys.conversations(), { items: [conv], nextCursor: null });
-    client.setQueryData(chatKeys.messages(CONV), {
-      items: PAGE.items.slice(0, 40),
-      nextCursor: 'cursor-older',
-    });
-
-    render(
-      <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <ConversationPane conversationId={CONV} conversation={conv} />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull(), {
-      timeout: 5000,
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
-
-    const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
-    expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull();
-    expect(vp.scrollTop).toBeLessThan(vp.scrollHeight - vp.clientHeight - 1500);
-  });
-
-  it('недостижимое position + приход нового сообщения (unreadCount 0→1): свежий UnreadAnchor не монтируется и не сбрасывает прокрутку', async () => {
-    const conv0 = makeConv(TOTAL, 0);
-    const closedPage: Paginated<ChatMessage> = { items: PAGE.items.slice(5), nextCursor: null };
-    useFeedPositionStore.setState({
-      byUser: {
-        [ME]: {
-          [`conversation:${CONV}`]: { messageId: 'gone', seq: 1, offset: 20, at: Date.now() },
-        },
-      },
-    });
-    vi.mocked(api).mockImplementation(async (path: unknown) => {
-      const url = String(path);
-      if (url.includes('/messages')) return closedPage;
-      if (url === '/chat/conversations') return { items: [conv0], nextCursor: null };
-      return { items: [], nextCursor: null };
-    });
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(chatKeys.conversations(), { items: [conv0], nextCursor: null });
-    client.setQueryData(chatKeys.messages(CONV), closedPage);
-
-    render(
-      <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <ConversationPane conversationId={CONV} conversation={conv0} />
-        </TooltipProvider>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(
-      () => expect(document.querySelector(`[data-message-id="w${TOTAL}"]`)).not.toBeNull(),
-      { timeout: 5000 },
-    );
-    const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
-    act(() => {
-      vp.scrollTop = 900;
-      vp.dispatchEvent(new Event('scroll'));
-    });
-
-    const conv1 = makeConv(TOTAL, 1);
-    await act(async () => {
-      client.setQueryData(chatKeys.conversations(), { items: [conv1], nextCursor: null });
-      client.setQueryData(chatKeys.messages(CONV), {
-        items: [...closedPage.items, makeTestMessage(CONV, TOTAL + 1, 'w')],
-        nextCursor: null,
+  it(
+    'прочитанный чат из тёплого stale-кэша: прокрутка вверх во время isFetching не сбрасывается вниз после ответа рефеча',
+    async () => {
+      const conv = makeConv(TOTAL, 0);
+      let resolveRefetch!: (page: Paginated<ChatMessage>) => void;
+      const refetchPromise = new Promise<Paginated<ChatMessage>>((resolve) => {
+        resolveRefetch = resolve;
       });
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
-    expect(vp.scrollTop).toBe(900);
-  });
+      vi.mocked(api).mockImplementation(async (path: unknown) => {
+        const url = String(path);
+        if (url.includes('/messages')) return refetchPromise;
+        if (url === '/chat/conversations') return { items: [conv], nextCursor: null };
+        return { items: [], nextCursor: null };
+      });
+
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 0 } },
+      });
+      client.setQueryData(chatKeys.conversations(), { items: [conv], nextCursor: null });
+      client.setQueryData(chatKeys.messages(CONV), PAGE);
+
+      render(
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <ConversationPane conversationId={CONV} conversation={conv} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(
+        () => expect(document.querySelector(`[data-message-id="w${TOTAL}"]`)).not.toBeNull(),
+        { timeout: 5000 },
+      );
+      const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+      expect(vp.scrollTop).toBe(vp.scrollHeight - vp.clientHeight);
+
+      // Пользователь прокрутил ленту вверх ДО завершения фонового рефеча.
+      act(() => {
+        vp.scrollTop = 900;
+        vp.dispatchEvent(new Event('scroll'));
+      });
+
+      // Фоновый рефеч завершается — позиция читателя обязана сохраниться, без отброса в дно.
+      await act(async () => {
+        resolveRefetch(PAGE);
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      expect(vp.scrollTop).toBe(900);
+    },
+    HEAVY_PANE_TIMEOUT_MS,
+  );
+
+  it(
+    'тёплый stale-кэш с 45 непрочитанными (w6 вне tailRange): после фонового рефеча встаёт на плашку',
+    async () => {
+      const conv = makeConv(5, 45);
+      vi.mocked(api).mockImplementation(async (path: unknown) => {
+        const url = String(path);
+        if (url.includes('/messages')) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return PAGE;
+        }
+        if (url === '/chat/conversations') return { items: [conv], nextCursor: null };
+        return { items: [], nextCursor: null };
+      });
+
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 0 } },
+      });
+      client.setQueryData(chatKeys.conversations(), { items: [conv], nextCursor: null });
+      client.setQueryData(chatKeys.messages(CONV), {
+        items: PAGE.items.slice(0, 40),
+        nextCursor: 'cursor-older',
+      });
+
+      render(
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <ConversationPane conversationId={CONV} conversation={conv} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(
+        () => expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull(),
+        {
+          timeout: 5000,
+        },
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+
+      const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+      expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull();
+      expect(vp.scrollTop).toBeLessThan(vp.scrollHeight - vp.clientHeight - 1500);
+    },
+    HEAVY_PANE_TIMEOUT_MS,
+  );
+
+  it(
+    'недостижимое position + приход нового сообщения (unreadCount 0→1): свежий UnreadAnchor не монтируется и не сбрасывает прокрутку',
+    async () => {
+      const conv0 = makeConv(TOTAL, 0);
+      const closedPage: Paginated<ChatMessage> = { items: PAGE.items.slice(5), nextCursor: null };
+      useFeedPositionStore.setState({
+        byUser: {
+          [ME]: {
+            [`conversation:${CONV}`]: { messageId: 'gone', seq: 1, offset: 20, at: Date.now() },
+          },
+        },
+      });
+      vi.mocked(api).mockImplementation(async (path: unknown) => {
+        const url = String(path);
+        if (url.includes('/messages')) return closedPage;
+        if (url === '/chat/conversations') return { items: [conv0], nextCursor: null };
+        return { items: [], nextCursor: null };
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(chatKeys.conversations(), { items: [conv0], nextCursor: null });
+      client.setQueryData(chatKeys.messages(CONV), closedPage);
+
+      render(
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <ConversationPane conversationId={CONV} conversation={conv0} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(
+        () => expect(document.querySelector(`[data-message-id="w${TOTAL}"]`)).not.toBeNull(),
+        { timeout: 5000 },
+      );
+      const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+      act(() => {
+        vp.scrollTop = 900;
+        vp.dispatchEvent(new Event('scroll'));
+      });
+
+      const conv1 = makeConv(TOTAL, 1);
+      await act(async () => {
+        client.setQueryData(chatKeys.conversations(), { items: [conv1], nextCursor: null });
+        client.setQueryData(chatKeys.messages(CONV), {
+          items: [...closedPage.items, makeTestMessage(CONV, TOTAL + 1, 'w')],
+          nextCursor: null,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      });
+      expect(vp.scrollTop).toBe(900);
+    },
+    HEAVY_PANE_TIMEOUT_MS,
+  );
 });

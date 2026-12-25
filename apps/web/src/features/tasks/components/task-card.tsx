@@ -1,28 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorCode, errorMessages } from '@nodus/contracts';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
-import {
-  CardBranchSlot,
-  CardBranchSplitter,
-} from '../../../shared/ui/entity-card/card-branch-slot.js';
-import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
-import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
-import { PANEL_HIDDEN_HINT } from '../../../shared/ui/entity-card/card-width-hint.js';
-import {
-  mergeAllGroups,
-  splitActiveTab,
-} from '../../../shared/ui/entity-card/card-tabs-actions.js';
+import { CardBranchSlot } from '../../../shared/ui/entity-card/card-branch-slot.js';
 import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useCardActionBarWidth } from '../../../shared/ui/entity-card/use-action-bar-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
-import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useTaskDetail, useTaskRelations } from '../api/tasks-api.js';
 import { useBranchWidth } from '../lib/use-branch-width.js';
@@ -30,10 +18,9 @@ import { useTaskBranchNav } from '../lib/use-task-branch-nav.js';
 import { useTaskCardLayout } from '../lib/task-card-type-layout.js';
 import { fileTabId } from '../lib/task-tabs.js';
 import { useCloseRemovedTaskAttachmentTabs, useTaskTabs } from '../lib/use-task-tabs.js';
-import { TaskAboutSlot } from './task-about-slot.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
-import { TaskCardDataPanel } from './task-card-data-panel.js';
-import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
+import { TaskCardDesktopBody } from './task-card-desktop-body.js';
+import { useTaskCardSourceTabs } from './task-card-side-tabs.js';
 import { TaskCardSkeleton } from './task-card-skeleton.js';
 import { MobileTaskCard } from './mobile-task-card.js';
 import { useMarkTaskViewed } from '../api/mark-task-viewed.js';
@@ -49,8 +36,9 @@ const ABOUT_W = 360;
  * и файлы. Ширины решает solver: чат — буфер, данные 340→320, вторая
  * область и «О задаче» временно уступают, при расширении всё возвращается.
  * Панель данных можно тянуть (min 320), порядок/области/ширины — личные
- * (#745). Файловые вкладки монтируются один раз и переезжают между
- * областями без ремаунта (зум/скролл живы).
+ * (#745). Левый `CardBranchSlot` смонтирован постоянно на десктопе (#1879):
+ * при быстром переключении подзадач ветка не закрывается и не мигает даже
+ * во время подгрузки новой задачи.
  */
 export function TaskCard({ taskId }: { taskId: string }) {
   const isMobile = useIsMobile();
@@ -151,28 +139,26 @@ export function TaskCard({ taskId }: { taskId: string }) {
 
   // Состав карточки по типу (#432, Р7) — хук до ранних возвратов.
   const layout = useTaskCardLayout(task ?? null);
-
-  // Задачи нет (удалена, сняли с участия, чужая ссылка): объяснение вместо
-  // вечного скелетона.
-  if (!task && error instanceof ApiError && error.status === 404) {
-    return (
-      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-        {errorMessages[ErrorCode.NOT_FOUND]}
-      </div>
-    );
-  }
-  if (isLoading || !task) {
-    return <TaskCardSkeleton dataW={dataW} />;
-  }
-
+  const isNotFound = !task && error instanceof ApiError && error.status === 404;
   const showChat = layout.blockVisible('chat');
   const showBranch = layout.blockVisible('subtasks') || layout.blockVisible('relations');
   const openChat = showChat ? () => activateTab('chat') : undefined;
 
   // Мобильная одноколоночная раскладка карточки задачи (< 768px, #1283).
   if (isMobile) {
+    if (isNotFound) {
+      return (
+        <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+          {errorMessages[ErrorCode.NOT_FOUND]}
+        </div>
+      );
+    }
+    if (isLoading || !task) {
+      return <TaskCardSkeleton dataW={dataW} />;
+    }
     return (
       <MobileTaskCard
+        key={task.id}
         task={task}
         taskId={taskId}
         rootId={branchNav.rootId}
@@ -228,101 +214,65 @@ export function TaskCard({ taskId }: { taskId: string }) {
             />
           </CardBranchSlot>
 
-          <div
-            ref={dataRef}
-            className={cn(
-              '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
-              !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
-            )}
-            style={{ width: dataW, minWidth }}
-          >
-            {branchRendered ? (
-              <CardBranchSplitter
-                onPointerDown={(event) =>
-                  branch.onDividerDown(event, { floor: 280, widthFor: (w) => w })
-                }
-                onDoubleClick={branch.onDividerReset}
-              />
-            ) : null}
-            <TaskCardDataPanel
+          {isNotFound ? (
+            <div className="flex h-full min-w-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+              {errorMessages[ErrorCode.NOT_FOUND]}
+            </div>
+          ) : isLoading || !task ? (
+            <div className="h-full min-w-0 flex-1">
+              <TaskCardSkeleton dataW={dataW} />
+            </div>
+          ) : (
+            <TaskCardDesktopBody
               task={task}
               layout={layout}
-              onOpenSubtask={branchNav.navigateInCard}
-              showBranch={showBranch}
-              branchOpen={branchNav.branchOpen}
-              onToggleBranch={branchNav.toggleBranch}
-              onFileRemoved={closeFile}
-              actionBarRef={actionBarRef}
-              compact={actionBarCompact}
-              onOpenChat={openChat}
-            />
-            <CardDataSplitter
               dataRef={dataRef}
               dataW={dataW}
-              min={minWidth}
-              max={dataMax}
-              onCommit={cardTabs.setDataWidth}
-              onReset={() => cardTabs.setDataWidth(undefined)}
-              onDraggingChange={setDataDragging}
-            />
-          </div>
-
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-            <TaskCardSideTabs
-              task={task}
-              host={tabHost}
+              minWidth={minWidth}
+              dataMax={dataMax}
+              dataDragging={dataDragging}
+              animateWidth={animateWidth}
+              branchRendered={branchRendered}
+              showBranch={showBranch}
+              branchOpen={branchNav.branchOpen}
+              actionBarRef={actionBarRef}
+              actionBarCompact={actionBarCompact}
+              onBranchDividerDown={(event) =>
+                branch.onDividerDown(event, { floor: 280, widthFor: (w) => w })
+              }
+              onBranchDividerReset={branch.onDividerReset}
+              onNavigateInCard={branchNav.navigateInCard}
+              onToggleBranch={branchNav.toggleBranch}
+              onDataWidthCommit={cardTabs.setDataWidth}
+              onDataWidthReset={() => cardTabs.setDataWidth(undefined)}
+              onDataDraggingChange={setDataDragging}
+              tabHost={tabHost}
               sourceTabs={sourceTabs}
               relatedTasks={relatedTasks ?? []}
               tabs={tabs}
               conversation={conversation}
               aboutOpen={aboutOpen}
-              showAbout
+              aboutMounted={aboutMounted}
+              aboutWidth={ABOUT_W}
+              aboutRendered={solved.panelRendered}
               state={state}
               groupW={solved.groupW}
               collapsedGroupId={solved.collapsedGroupId}
               onStateChange={cardTabs.setState}
               onSplitTab={cardTabs.splitIntoTwo}
               onGroupWidthsChange={cardTabs.setGroupWidths}
-              groupMin={(group) =>
-                group.tabs.includes('chat')
-                  ? solved.panelRendered
-                    ? CARD_TAB_WIDTH.chatMinWithPanel
-                    : CARD_TAB_WIDTH.chatMin
-                  : CARD_TAB_WIDTH.groupMin
-              }
-              hintText={aboutOpen && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
-              layoutButton={
-                <CardLayoutButton
-                  groupCount={state.groups.length}
-                  onSplit={() =>
-                    cardTabs.splitIntoTwo(
-                      splitActiveTab(state),
-                      solved.groupW.reduce((sum, width) => sum + width, 0),
-                    )
-                  }
-                  onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-                />
-              }
-              onActivate={activateTab}
-              onClose={closeFile}
+              onActivateTab={activateTab}
+              onCloseFile={closeFile}
               onAddCustomTab={cardTabs.addCustomTab}
               onRemoveCustomTab={cardTabs.removeCustomTab}
               onToggleAbout={() => {
                 setAboutMounted(true);
                 cardTabs.setPanelOpen(!cardTabs.panelOpen);
               }}
+              onCloseAbout={closeAbout}
+              openChat={openChat}
             />
-          </div>
-
-          <TaskAboutSlot
-            open={solved.panelRendered}
-            mounted={aboutMounted}
-            animateWidth={animateWidth}
-            width={ABOUT_W}
-            task={task}
-            onJumpToChat={openChat}
-            onClose={closeAbout}
-          />
+          )}
         </div>
       </div>
     </ViewerHostProvider>
