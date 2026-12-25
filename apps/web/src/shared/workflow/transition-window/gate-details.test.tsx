@@ -177,4 +177,31 @@ describe('TransitionGateDetails: подробности гейтов', () => {
     );
     expect(screen.getByText('Комплект не собран')).toBeTruthy();
   });
+
+  it('блокирует клик и показывает «…» для оптимистичной temp-подзадачи в OpenSubtasksList (#1892)', () => {
+    const onOpenSubtask = vi.fn();
+    const tempSubtask = {
+      id: 'temp-sub-1',
+      number: 0,
+      title: 'Сохраняется',
+      stage: { name: 'Новая', systemState: 'backlog', color: 'neutral' },
+    } as unknown as TaskListItem;
+    render(
+      <TransitionGateDetails
+        reasons={[{ kind: 'no_open_subtasks', count: 1 }]}
+        gate={{
+          task: { subtasks: [tempSubtask], checklistDone: 0, checklistTotal: 0 },
+          definitions: DEFINITIONS,
+          onOpenSubtask,
+        }}
+      />,
+    );
+
+    const btn = screen.getByText('Сохраняется').closest('button')!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.textContent).toContain('…');
+    expect(btn.textContent).not.toContain('0');
+    fireEvent.click(btn);
+    expect(onOpenSubtask).not.toHaveBeenCalled();
+  });
 });

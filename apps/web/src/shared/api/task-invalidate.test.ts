@@ -124,6 +124,7 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
       .map((f) => JSON.stringify(f.queryKey));
 
     expect(keys).toContain(JSON.stringify(tasksKeys.detail('parent-1')));
+    expect(keys).toContain(JSON.stringify(tasksKeys.branchAll()));
     expect(keys).toContain(JSON.stringify(tasksKeys.transitions('parent-1')));
     expect(keys).toContain(JSON.stringify(tasksKeys.actions('parent-1')));
     expect(keys).toContain(JSON.stringify(colWork));

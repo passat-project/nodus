@@ -144,15 +144,16 @@ export function invalidateKanbanColumnsHolding(
   }
 }
 
-/** Сразу обновляет карточку, кнопки переходов/действий и колонку канбана
- *  родительской задачи после изменения подзадачи (завершение, создание,
- *  удаление — гейт `no_open_subtasks` снимается без F5, #1441). */
+/** Сразу обновляет карточку, дерево ветки, кнопки переходов/действий и колонку
+ *  канбана родительской задачи после изменения подзадачи (завершение, создание,
+ *  удаление — гейт `no_open_subtasks` и левая панель обновляются без ожидания WS, #1441, #1892). */
 export function invalidateParentTaskGates(
   queryClient: QueryClient,
   parentId: string | null | undefined,
 ): void {
   if (!parentId) return;
   void invalidateNow(queryClient, tasksKeys.detail(parentId));
+  void invalidateNow(queryClient, tasksKeys.branchAll());
   void invalidateNow(queryClient, tasksKeys.transitions(parentId));
   void invalidateNow(queryClient, tasksKeys.actions(parentId));
   queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', parentId] });

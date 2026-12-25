@@ -1,66 +1,45 @@
 import type { AuthUser, TaskDetail, TaskListItem, TaskStage } from '@nodus/contracts';
 
+import {
+  buildTempSubtaskItem,
+  initialStageFromCache,
+  isTempTaskId,
+  TEMP_TASK_NUMBER,
+  TEMP_TASK_PREFIX,
+} from '../../../shared/api/task-subtask-optimistic.js';
+
 /**
- * Временные записи оптимистичных мутаций задач (I4, patterns.md): маркер
- * темпа и построение темп-подзадачи. Пока запись темп, действия по её id
- * (открыть, отметить, удалить) заблокированы — сервер такого id не знает.
+ * Временные записи оптимистичных мутаций задач (I4, patterns.md): тонкий
+ * реэкспорт единого источника правды `shared/api/task-subtask-optimistic.ts` (#1892),
+ * чтобы маркер `temp-<uuid>` и поля темпа не расходились между слоями.
  */
 
-/** Префикс id временной записи (patterns.md: `temp-<uuid>`). */
-export const TEMP_PREFIX = 'temp-';
+/** Префикс id временной записи (`temp-<uuid>`). */
+export const TEMP_PREFIX = TEMP_TASK_PREFIX;
 
-export function isTempId(id: string): boolean {
-  return id.startsWith(TEMP_PREFIX);
-}
+/** Проверка неподтверждённого сервером `temp-` id (действия по нему блокируются). */
+export const isTempId = isTempTaskId;
 
-/** Номер ещё не выдан сервером: `number` темпа — 0 (контракт требует ≥ 1
- *  только у серверных записей); UI вместо номера показывает плейсхолдер. */
-export const TEMP_NUMBER = 0;
+/** Временный номер до ответа сервера (`0`; UI отображает плейсхолдер `…`). */
+export const TEMP_NUMBER = TEMP_TASK_NUMBER;
 
-/** Начальная стадия новой задачи по кэшу каталога: сервер ставит начальную
- *  стадию маршрута (открытое состояние, backlog первым), каталог отдаёт её
- *  первой по order. Каталога в кэше нет — стадия родителя (допустимо:
- *  сервер вернёт точную, onSuccess заменит темп). */
+/** Начальная стадия новой задачи по кэшу каталога (backlog первой, иначе минимальный order). */
 export function initialStageOf(stages: readonly TaskStage[] | undefined): TaskStage | undefined {
-  const sorted = [...(stages ?? [])].sort((a, b) => a.order - b.order);
-  return sorted.find((s) => s.systemState === 'backlog') ?? sorted[0];
+  return initialStageFromCache(stages) ?? undefined;
 }
 
-/** Темп подзадачи (I4): ЯВНЫЕ поля того, что вернёт сервер (`POST
- *  /tasks/:id/subtasks` = create с parentId: постановщик и ответственный
- *  по умолчанию — актор, приоритет normal, без срока/проекта/соисполнителей,
- *  начальная стадия). Копировать родителя нельзя: номер, срок, участники и
- *  стадия родителя выдавали бы темп за чужую задачу (а срок родителя попадал
- *  в каскад сдвига сроков подзадач). */
+/** Темп подзадачи с явными дефолтами сервера (I4) — делегирует в единый билдер `shared/api`. */
 export function buildTempSubtask(
   parent: TaskDetail,
   title: string,
   stages: readonly TaskStage[] | undefined,
   me: AuthUser | null,
 ): TaskListItem {
-  const actor = me ? { id: me.id, displayName: me.displayName, avatarUrl: null } : null;
-  return {
-    id: `${TEMP_PREFIX}${crypto.randomUUID()}`,
-    number: TEMP_NUMBER,
+  return buildTempSubtaskItem(
+    `${TEMP_TASK_PREFIX}${crypto.randomUUID()}`,
+    parent,
     title,
-    type: parent.type,
-    stage: initialStageOf(stages) ?? parent.stage,
-    personalStageId: null,
-    customFields: {},
-    priority: 'normal',
-    deadline: null,
-    creator: actor ?? parent.creator,
-    assignee: actor,
-    participants: [],
-    project: null,
-    parentId: parent.id,
-    nodeId: null,
-    spentMinutes: 0,
-    plannedMinutes: null,
-    commentsCount: 0,
-    checklistDone: 0,
-    checklistTotal: 0,
-    source: 'manual',
-    updatedAt: new Date().toISOString(),
-  };
+    initialStageFromCache(stages),
+    me,
+  );
 }
