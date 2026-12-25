@@ -32,13 +32,26 @@ test('web-only правка гоняет build/bundle:check ДО тяжёлог�
   assert.ok(typecheck.args.includes('--filter=@nodus/web'));
   assert.equal(typecheck.args.includes('--filter=@nodus/api'), false);
   const coverage = plan.steps.find((s) => s.id === 'test:coverage');
-  assert.ok(coverage.args.includes('--concurrency=1'));
+  assert.equal(coverage.cmd, 'node');
+  assert.ok(coverage.args.includes('scripts/scoped-coverage.mjs'));
+  assert.ok(coverage.args.includes('--filter=@nodus/web'));
+
+  const fullPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx'], { full: true });
+  const fullCoverage = fullPlan.steps.find((s) => s.id === 'test:coverage');
+  assert.ok(fullCoverage.args.includes('--concurrency=1'));
 
   const fastPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx'], { fast: true });
   assert.deepEqual(
     fastPlan.steps.map((s) => s.id),
     ['format:check', 'lint', 'typecheck', 'build', 'bundle:check'],
   );
+});
+
+test('правка только unit-теста гоняет scoped-тесты без пустого diff-coverage', () => {
+  const plan = buildGatePlan(['apps/web/src/features/tasks/task-card.test.tsx']);
+  const ids = plan.steps.map((s) => s.id);
+  assert.ok(ids.includes('test:coverage'));
+  assert.equal(ids.includes('diff-coverage'), false);
 });
 
 test('isOnlyLegacyMaxLinesWarnings пропускает только легаси max-lines-warn из base без полного pnpm lint', () => {

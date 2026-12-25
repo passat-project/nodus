@@ -14,6 +14,11 @@ import {
   pickPrettierTargets,
   planChangedTests,
 } from './lib/changed-checks.mjs';
+import {
+  buildReverseImportGraph,
+  collectPackageFiles,
+  findAffectedTests,
+} from './lib/import-graph.mjs';
 import { resolveLintHeapLimitMb } from './lint-monorepo.mjs';
 
 /**
@@ -162,10 +167,25 @@ function runTest(base) {
     }
     const packageDir = path.resolve(item.dir);
     const vitestBin = path.resolve(packageDir, 'node_modules/vitest/vitest.mjs');
-    console.log(`test:changed — ${item.name} (--changed ${base})`);
+    const prefix = `${item.dir}/`;
+    const pkgChanged = files
+      .filter((f) => f.startsWith(prefix))
+      .map((f) => f.slice(prefix.length))
+      .filter((rel) => fs.existsSync(path.join(packageDir, rel)));
+    const allFiles = collectPackageFiles(packageDir);
+    const reverseGraph = buildReverseImportGraph(allFiles, (rel) =>
+      fs.readFileSync(path.join(packageDir, rel), 'utf8'),
+    );
+    const { tests, truncated, totalReachable } = findAffectedTests(pkgChanged, reverseGraph);
+    if (tests.length === 0) {
+      console.log(`test:changed — ${item.name} (затронутых тестов не найдено)`);
+      continue;
+    }
+    const note = truncated ? ` (из ${totalReachable} транзитивных)` : '';
+    console.log(`test:changed — ${item.name} (${tests.length} затронутых тест-ф.${note})`);
     const res = spawnSync(
       process.execPath,
-      [vitestBin, 'run', '--changed', base, '--passWithNoTests'],
+      ['--max-old-space-size=6144', vitestBin, 'run', ...tests],
       { stdio: 'inherit', cwd: packageDir },
     );
     if (res.status !== 0) status = res.status ?? 1;

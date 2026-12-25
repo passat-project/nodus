@@ -1,15 +1,19 @@
 import { classifyCiChanges } from './ci-changes.mjs';
+import { isCoverageSource } from './diff-coverage.mjs';
 
 /**
  * Чистая логика быстрого локального гейта Nodus (`pnpm gate:verify`).
  *
  * По списку изменённых файлов вычисляет минимально достаточный, но полный
- * по требованиям DoD/CI набор проверок (только затронутые слои и пакеты),
- * а также проверяет валидность локального штампа прогона для `code-reviewer`.
+ * по требованиям DoD/CI набор проверок (только затронутые слои и пакеты):
+ * - в обычном (`scoped`) режиме локально гоняет только затронутые тесты
+ *   по обратному графу импортов с V8-coverage изменённых файлов (`scoped-coverage.mjs`)
+ *   + строгий гейт `diff-coverage ≥ 80%` (секунды вместо 10–15 минут);
+ * - полный прогон всех 15 000+ тестов и глобальных порогов остаётся в CI и `--full`.
  */
 
 /** Версия схемы штампа `nodus-gate-stamp.json`. */
-export const GATE_STAMP_VERSION = 1;
+export const GATE_STAMP_VERSION = 2;
 
 /** Конфиги, правка которых требует полного `pnpm lint` по всему монорепо. */
 const FULL_LINT_PATTERNS = [/^eslint\.config\./, /^packages\/config\//, /^pnpm-lock\.yaml$/];
@@ -217,11 +221,18 @@ export function buildGatePlan(
     });
   }
 
-  // 7. Тяжёлые тесты с покрытием и diff-coverage (в --fast пропускаются для 30-секундного префлайта).
-  // `--concurrency=1` исключает CPU-драку между Vitest-пулами `api` и `web` на локальном Windows-хосте.
+  // 7. Тесты с покрытием и diff-coverage (в --fast пропускаются для 30-секундного префлайта).
+  // В обычном scoped-режиме гоняем только затронутые тесты с V8-coverage изменённых файлов
+  // (`scripts/scoped-coverage.mjs` — секунды вместо 10–15 минут); полный прогон всех тестов
+  // и глобальные пороги пакета выполняются в GitHub Actions CI и при явном `--full` (#1884).
   if (!fast) {
-    const coverageFilters = turboFilters.filter((f) => f !== '--filter=@nodus/desktop');
-    const hasTsSourceDiff = files.some((f) => /^(?:apps|packages)\/.*\.tsx?$/.test(f));
+    const coverageFilters = turboFilters.filter(
+      (f) =>
+        f !== '--filter=@nodus/desktop' &&
+        f !== '--filter=@nodus/ui' &&
+        f !== '--filter=@nodus/tests-lint',
+    );
+    const hasCoverageSourceDiff = files.some((f) => isCoverageSource(f));
     if (full) {
       steps.push({
         id: 'test:coverage',
@@ -229,7 +240,7 @@ export function buildGatePlan(
         cmd: 'pnpm',
         args: ['exec', 'turbo', 'test:coverage', '--concurrency=1'],
       });
-      if (hasTsSourceDiff) {
+      if (hasCoverageSourceDiff) {
         steps.push({
           id: 'diff-coverage',
           label: `diff-coverage (--base ${base})`,
@@ -238,13 +249,15 @@ export function buildGatePlan(
         });
       }
     } else if (flags.has_coverage && coverageFilters.length > 0) {
+      const pkgNames = coverageFilters.map((f) => f.replace('--filter=', ''));
       steps.push({
         id: 'test:coverage',
-        label: `turbo test:coverage (${coverageFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
-        cmd: 'pnpm',
-        args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
+        label: `scoped test:coverage (${pkgNames.join(', ')})`,
+        cmd: 'node',
+        args: ['scripts/scoped-coverage.mjs', '--base', base, ...coverageFilters],
+        supportsWorkingFlag: true,
       });
-      if (hasTsSourceDiff) {
+      if (hasCoverageSourceDiff) {
         steps.push({
           id: 'diff-coverage',
           label: `diff-coverage (--base ${base})`,
