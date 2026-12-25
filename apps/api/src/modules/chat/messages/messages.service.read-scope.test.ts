@@ -83,6 +83,49 @@ describe('MessagesService.readConversation: область квитанции (#
     );
   });
 
+  it('первое чужое прочтение последнего корневого сообщения передаёт notifyAuthorId, а тред — нет (#1880)', async () => {
+    const AUTHOR = 'author-1';
+    const readAt = new Date('2026-12-25T11:46:00Z');
+    const findFirstReaderNotifyAuthorId = vi.fn().mockResolvedValue(AUTHOR);
+    Object.assign(repo, { findFirstReaderNotifyAuthorId });
+    repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: readAt });
+
+    await service.readConversation(ME, CONV, 10);
+
+    expect(findFirstReaderNotifyAuthorId).toHaveBeenCalledWith(CONV, ME, 10n, readAt, TX);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      CHAT_EVENTS.MESSAGE_READ,
+      expect.objectContaining({
+        conversationId: CONV,
+        userId: ME,
+        upToSeq: 10,
+        threadRootId: null,
+        notifyAuthorId: AUTHOR,
+      }),
+      { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
+    );
+
+    vi.clearAllMocks();
+    conversations.findMembership.mockResolvedValue({ userId: ME, role: 'member' });
+    repo.lockMembership.mockResolvedValue(true);
+    conversations.findLastSeq.mockResolvedValue(10n);
+    repo.findByIdInConversation.mockResolvedValue({ id: ROOT, threadRootId: null });
+    repo.findMaxThreadSeq.mockResolvedValue(10n);
+    repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: readAt });
+    threadReads.advance.mockResolvedValue({ advanced: true, lastReadAt: readAt });
+
+    await service.readConversation(ME, CONV, 9, ROOT);
+    expect(findFirstReaderNotifyAuthorId).not.toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      CHAT_EVENTS.MESSAGE_READ,
+      expect.not.objectContaining({ notifyAuthorId: expect.anything() }),
+      { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
+    );
+    delete (repo as { findFirstReaderNotifyAuthorId?: unknown }).findFirstReaderNotifyAuthorId;
+  });
+
   it('квитанция треда несёт threadRootId треда и не двигает курсор ленты', async () => {
     const readAt = new Date('2026-09-25T11:00:00Z');
     repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: readAt });

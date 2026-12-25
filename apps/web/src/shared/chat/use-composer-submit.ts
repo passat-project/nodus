@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { notifyLocalReadActivity } from '../socket/typing-emitter.js';
 import { useChatDrafts, type ChatDraft } from './chat-drafts.js';
 import { focusComposer } from './composer-focus.js';
 import { toWireText, type DraftMention } from './composer-mention-registry.js';
@@ -89,6 +90,9 @@ export function useComposerSubmit({
     if (pending) {
       const target = pending;
       const comment = toWireText(text, draftMentions).trim();
+      // #1880: пересылка в открытый чат без ввода комментария — осознанное
+      // действие, сразу пересчитываем видимые квитанции в целевой беседе/треде.
+      notifyLocalReadActivity(target.conversationId, target.threadRootId ?? null);
       // Комментарий уходит из поля на сабмите (#248, модель Telegram):
       // мгновенно, не по подтверждению; ошибка пересылки вернёт его в поле.
       useChatDrafts.getState().setText(focusId, '');

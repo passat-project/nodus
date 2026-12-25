@@ -73,7 +73,7 @@ export function routeTaskEvent(
 /**
  * Вырезает служебные поля адресации (`audience`, `parentAudience`,
  * `previousParentAudience`, `deciderIds`, `participantIds`, `realtimeBroadcast`,
- * `roleActionUserIds`, `awaitingUserIds`), чтобы они не утекали в WS клиентам.
+ * `roleActionUserIds`, `awaitingUserIds`, `notifyAuthorId`), чтобы они не утекали в WS клиентам.
  */
 export function stripServiceAudience(
   envelope: RealtimeEnvelope,
@@ -87,7 +87,8 @@ export function stripServiceAudience(
     !('participantIds' in payload) &&
     !('realtimeBroadcast' in payload) &&
     !('roleActionUserIds' in payload) &&
-    !('awaitingUserIds' in payload)
+    !('awaitingUserIds' in payload) &&
+    !('notifyAuthorId' in payload)
   ) {
     return envelope;
   }
@@ -100,6 +101,7 @@ export function stripServiceAudience(
   delete visible.realtimeBroadcast;
   delete visible.roleActionUserIds;
   delete visible.awaitingUserIds;
+  delete visible.notifyAuthorId;
   return { ...envelope, payload: visible };
 }
 

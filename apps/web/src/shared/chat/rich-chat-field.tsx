@@ -61,6 +61,7 @@ export function RichChatField({
   onMentionOpenChange,
   stickerSuggest,
   registerFocusOwner = true,
+  emitTypingEnabled = true,
   showBubbleMenu = true,
   className,
 }: RichChatFieldProps) {
@@ -89,6 +90,7 @@ export function RichChatField({
     stickerSuggest,
     conversationId,
     typingThreadRootId,
+    emitTypingEnabled,
     focusId,
   };
   const callbacksRef = useRef(liveCallbacks);
@@ -185,7 +187,11 @@ export function RichChatField({
       setEntityHitRef.current(nextEntityHit);
       setMentionHit(nextEntityHit ? null : detectEditorMentionQuery(current));
       callbacksRef.current.onChange(md, plain, caret);
-      if (callbacksRef.current.conversationId && md.length > 0) {
+      if (
+        callbacksRef.current.emitTypingEnabled &&
+        callbacksRef.current.conversationId &&
+        md.length > 0
+      ) {
         emitTyping(callbacksRef.current.conversationId, callbacksRef.current.typingThreadRootId);
       }
     },

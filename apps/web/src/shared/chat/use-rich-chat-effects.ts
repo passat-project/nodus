@@ -80,6 +80,8 @@ export interface RichChatFieldProps {
     dismiss: () => void;
   };
   registerFocusOwner?: boolean;
+  /** Отправлять WS `chat.typing` при вводе (выключается в модальном окне вложений `AttachSendDialog`, #1880). */
+  emitTypingEnabled?: boolean;
   /** Показывать плавающую панель на выделении (выключается при раскрытой верхней панели `Aa`). */
   showBubbleMenu?: boolean;
   className?: string;

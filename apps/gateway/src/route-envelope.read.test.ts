@@ -49,6 +49,70 @@ describe('routeEnvelope: личные статусы чтения и просл�
     expect(calls[1]!.envelope.payload).toMatchObject({ upToSeq: 4, unreadCount: 3, unread });
   });
 
+  it('message_read (#1880): доставляет квитанцию автору последнего сообщения в user-комнату вне conv и вырезает notifyAuthorId', async () => {
+    const { io, calls } = fakeIo();
+    const isMemberForFanout = vi.fn().mockResolvedValue(true);
+    const store: MembershipStore = {
+      isMember: vi.fn(),
+      isMemberForFanout,
+      memberIds: vi.fn(),
+      userRef: vi.fn(),
+    };
+    const AUTHOR = '00000000-0000-4000-8000-0000000000a2';
+    const unread = { urgent: 0, important: 0, normal: 0, quiet: 0 };
+    const payload = {
+      conversationId: CONV,
+      userId: USER_A,
+      upToSeq: 4,
+      unreadCount: 0,
+      unread,
+      notifyAuthorId: AUTHOR,
+    };
+    await routeEnvelope(io, store, envelope('chat.message_read', payload));
+
+    expect(isMemberForFanout).toHaveBeenCalledWith(AUTHOR, CONV);
+    expect(calls.map((c) => [c.room, c.except])).toEqual([
+      [`conv:${CONV}`, `user:${USER_A}`],
+      [`user:${AUTHOR}`, `conv:${CONV}`],
+      [`user:${USER_A}`, undefined],
+    ]);
+    for (const call of calls) {
+      expect(call.envelope.payload).not.toHaveProperty('notifyAuthorId');
+    }
+    expect(calls[1]!.envelope.payload).not.toHaveProperty('unreadCount');
+    expect(calls[1]!.envelope.payload).not.toHaveProperty('unread');
+    expect(calls[2]!.envelope.payload).toMatchObject({ upToSeq: 4, unreadCount: 0, unread });
+    // Не дублируем автору, если читатель и автор совпали (защита от невалидного события).
+    calls.length = 0;
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.message_read', { ...payload, notifyAuthorId: USER_A }),
+    );
+    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
+    expect(store.memberIds).not.toHaveBeenCalled();
+  });
+
+  it('message_read (#1880): не отправляет в user:{notifyAuthorId}, если автор уже исключён или беседа удалена (TOCTOU/PEL)', async () => {
+    const { io, calls } = fakeIo();
+    const isMember = vi.fn().mockResolvedValue(false);
+    const store: MembershipStore = { isMember, memberIds: vi.fn(), userRef: vi.fn() };
+    const AUTHOR = '00000000-0000-4000-8000-0000000000a2';
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.message_read', {
+        conversationId: CONV,
+        userId: USER_A,
+        upToSeq: 4,
+        notifyAuthorId: AUTHOR,
+      }),
+    );
+
+    expect(isMember).toHaveBeenCalledWith(AUTHOR, CONV);
+    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
+  });
+
   it('chat.project_activity (#456): только user-комнаты audience и без служебного поля audience в payload', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };

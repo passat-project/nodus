@@ -10,7 +10,12 @@ import {
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { applyReadEvent, applySentMessage } from './ws-apply.js';
-import { applyBufferedReadsToMessage, pruneRemovedReader } from './ws-apply-read-by.js';
+import { mergeStaleConversationItem } from './ws-apply-conversations.js';
+import {
+  applyBufferedReadsToMessage,
+  pruneRemovedReader,
+  reapplyRecentReadsSince,
+} from './ws-apply-read-by.js';
 
 /**
  * Гонка чужой квитанции `chat.message_read` против летящего темпа `seq: 0` (#1638):
@@ -151,5 +156,64 @@ describe('буферизация чужой квитанции на время s
       false,
     );
     expect(confirmed.readBy).toEqual([]);
+  });
+
+  it('reapplyRecentReadsSince накатывает квитанции, пришедшие во время полёта GET /messages, не откатывая readBy/readAt (#1880)', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.conversations(), { items: [makeConv()], nextCursor: null });
+    const msg12 = makeMsg({ id: 'server-12', seq: 12, clientMessageId: 'cid-12' });
+    qc.setQueryData(chatKeys.messages(CONV), { items: [msg12], nextCursor: null });
+
+    const fetchStartedAt = Date.now();
+    // Во время полёта GET /messages прилетело WS chat.message_read.
+    applyReadEvent(qc, {
+      conversationId: CONV,
+      userId: READER,
+      upToSeq: 12,
+      readAt: '2026-12-25T11:46:02Z',
+      threadRootId: null,
+    });
+
+    // Серверный ответ GET /messages снят до квитанции (readBy: [], readAt: null).
+    const staleServerItems = [makeMsg({ id: 'server-12', seq: 12, clientMessageId: 'cid-12' })];
+    const preserved = reapplyRecentReadsSince(
+      qc,
+      CONV,
+      staleServerItems,
+      fetchStartedAt,
+      ME,
+      false,
+    );
+    expect(preserved[0]?.readBy.map((u) => u.id)).toEqual([READER]);
+    expect(preserved[0]?.readAt).toBe('2026-12-25T11:46:02Z');
+
+    // Запрос, стартовавший ПОЗЖЕ записи квитанции, не воскрешает старую квитанцию.
+    const laterServerItems = [makeMsg({ id: 'server-12', seq: 12, clientMessageId: 'cid-12' })];
+    const notResurrected = reapplyRecentReadsSince(
+      qc,
+      CONV,
+      laterServerItems,
+      fetchStartedAt + 5_000,
+      ME,
+      false,
+    );
+    expect(notResurrected[0]?.readBy).toEqual([]);
+    expect(notResurrected[0]?.readAt).toBeNull();
+  });
+
+  it('mergeStaleConversationItem распаковывает обёртку byProjectNode ({ conversation, node }) (#1880)', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = chatKeys.byProjectNode('p-1', 'n-1');
+    const cachedConv = {
+      ...makeConv(),
+      lastMessage: makeMsg({ id: 'm-5', seq: 5, readAt: '2026-12-25T11:46:02Z' }),
+    };
+    qc.setQueryData(key, { conversation: cachedConv, node: { id: 'n-1' } });
+    const staleIncoming = {
+      ...makeConv(),
+      lastMessage: makeMsg({ id: 'm-5', seq: 5, readAt: null }),
+    };
+    const merged = mergeStaleConversationItem(qc, key, staleIncoming);
+    expect(merged.lastMessage?.readAt).toBe('2026-12-25T11:46:02Z');
   });
 });

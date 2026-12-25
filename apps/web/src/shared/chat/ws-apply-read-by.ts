@@ -20,18 +20,22 @@ export interface ReadReceiptBatchEntry {
   reader: ConversationListItem['membersPreview'][number];
 }
 
-/** Время жизни буфера квитанций, пришедших раньше подтверждения `seq: 0` (мс, #1638). */
-const PENDING_READ_TTL_MS = 10_000;
+/** Время жизни буфера недавних квитанций (мс, #1638, #1880): переживает и
+ *  подтверждение `seq: 0`, и полёт параллельного `GET /messages`. */
+const RECENT_READ_TTL_MS = 15_000;
 /** Максимум буферизованных квитанций на одну беседу (защита от роста памяти). */
 const MAX_PENDING_READS_PER_CONV = 32;
-/** Максимум отслеживаемых бесед в буфере ранних квитанций (защита от роста Map). */
+/** Максимум отслеживаемых бесед в буфере недавних квитанций (защита от роста Map). */
 const MAX_PENDING_READ_CONVS = 64;
 
 interface BufferedReadEntry extends ReadReceiptBatchEntry {
+  /** Момент локального применения квитанции (`Date.now`) для защиты летящего `GET /messages` (#1880). */
+  recordedAt: number;
   expiresAt: number;
 }
 
-/** Буфер чужих квитанций, пришедших пока в ленте есть летящая отправка `seq: 0` (#1638). */
+/** Буфер недавних квитанций беседы: закрывает гонку `seq: 0` (#1638) и откат
+ *  локальных WS-галочек устаревшим ответом `GET /messages` (#1880). */
 let pendingReadsByClient = new WeakMap<QueryClient, Map<string, BufferedReadEntry[]>>();
 
 // При выходе из аккаунта сбрасываем весь буфер, чтобы квитанции прошлой сессии не текли в новую.
@@ -39,8 +43,9 @@ registerSessionReset(() => {
   pendingReadsByClient = new WeakMap();
 });
 
-/** Сохраняет квитанции в короткий буфер беседы, чтобы применить их после замены `temp` на серверный DTO. */
-function bufferPendingReads(
+/** Сохраняет квитанции в короткий буфер беседы, чтобы применить их после замены
+ *  `temp` на серверный DTO (#1638) и поверх устаревшего ответа `GET /messages` (#1880). */
+function bufferRecentReads(
   queryClient: QueryClient,
   conversationId: string,
   entries: readonly ReadReceiptBatchEntry[],
@@ -64,7 +69,11 @@ function bufferPendingReads(
     const idx = active.findIndex(
       (e) => e.payload.userId === keyUser && (e.payload.threadRootId ?? null) === keyThread,
     );
-    const next: BufferedReadEntry = { ...entry, expiresAt: now + PENDING_READ_TTL_MS };
+    const next: BufferedReadEntry = {
+      ...entry,
+      recordedAt: now,
+      expiresAt: now + RECENT_READ_TTL_MS,
+    };
     if (idx >= 0) {
       if (entry.payload.upToSeq >= active[idx]!.payload.upToSeq) active[idx] = next;
     } else {
@@ -103,6 +112,41 @@ export function applyBufferedReadsToMessage(
   }
   if (fresh.length !== list.length) byConv!.set(conversationId, fresh);
   return applyReadBatchToMessage(message, fresh, meId, isDirect);
+}
+
+/**
+ * Накатывает поверх ответа `GET /messages` локальные квитанции (`chat.message_read`
+ * и свой `POST /read`), пришедшие ПОСЛЕ старта запроса (`recordedAt >= sinceMs`, #1880).
+ * Исключённые участники уже вычищены `pruneRemovedReader`, а осознанные правки
+ * с колокольчиком (`editNotifiedAt`) отсекаются внутри `applyReadBatchToMessage`.
+ */
+export function reapplyRecentReadsSince(
+  queryClient: QueryClient,
+  conversationId: string,
+  messages: readonly ChatMessage[],
+  sinceMs: number,
+  meId: string | null,
+  isDirect: boolean,
+): ChatMessage[] {
+  const byConv = pendingReadsByClient.get(queryClient);
+  const list = byConv?.get(conversationId);
+  if (!list || list.length === 0 || messages.length === 0) return messages as ChatMessage[];
+  const now = Date.now();
+  const fresh = list.filter((entry) => entry.expiresAt > now);
+  if (fresh.length === 0) {
+    byConv!.delete(conversationId);
+    return messages as ChatMessage[];
+  }
+  if (fresh.length !== list.length) byConv!.set(conversationId, fresh);
+  const duringFetch = fresh.filter((entry) => entry.recordedAt >= sinceMs);
+  if (duringFetch.length === 0) return messages as ChatMessage[];
+  let changed = false;
+  const next = messages.map((m) => {
+    const updated = applyReadBatchToMessage(m, duringFetch, meId, isDirect);
+    if (updated !== m) changed = true;
+    return updated;
+  });
+  return changed ? next : (messages as ChatMessage[]);
 }
 
 /** Проверяет, есть ли в кэше TanStack Query хотя бы одно непустое окно сообщений беседы. */
@@ -192,8 +236,10 @@ export function patchMessagesReadByBatch(
   isDirect: boolean,
 ): boolean {
   if (entries.length === 0) return false;
+  // Всегда фиксируем недавние квитанции в буфере (#1638, #1880): закрывает и
+  // гонку `seq: 0`, и откат локальных WS-галочек устаревшим ответом `GET /messages`.
+  bufferRecentReads(queryClient, conversationId, entries);
   let hasCache = false;
-  let hasPendingTemp = false;
   queryClient.setQueriesData<Paginated<ChatMessage>>(
     { queryKey: chatKeys.messages(conversationId) },
     (old) => {
@@ -201,7 +247,6 @@ export function patchMessagesReadByBatch(
       hasCache = true;
       let hit = false;
       const items = old.items.map((m) => {
-        if (m.seq === 0) hasPendingTemp = true;
         const next = applyReadBatchToMessage(m, entries, meId, isDirect);
         if (next !== m) hit = true;
         return next;
@@ -209,9 +254,6 @@ export function patchMessagesReadByBatch(
       return hit ? { ...old, items } : old;
     },
   );
-  if (hasPendingTemp) {
-    bufferPendingReads(queryClient, conversationId, entries);
-  }
   return hasCache;
 }
 

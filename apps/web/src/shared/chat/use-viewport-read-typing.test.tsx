@@ -11,8 +11,13 @@ import {
   resetAttentionForTests,
   setSystemActive,
 } from '../attention/attention-store.js';
+import { registerModalLayer, resetModalLayersForTests } from '../attention/modal-layers.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
-import { emitTyping } from '../socket/typing-emitter.js';
+import {
+  emitTyping,
+  notifyLocalReadActivity,
+  resetLocalTypingThrottle,
+} from '../socket/typing-emitter.js';
 import { animateFeedAppend } from './feed-enter-motion.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 
@@ -89,11 +94,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api).mockResolvedValue({ upToSeq: 12, lastSeq: 12, unreadCount: 0 } as never);
   globalThis.IntersectionObserver = SilentIntersectionObserver as never;
+  resetLocalTypingThrottle(CONV);
   resetAttentionForTests();
 });
 
 afterEach(() => {
   cleanup();
+  resetModalLayersForTests();
   resetAttentionForTests();
   vi.useRealTimers();
 });
@@ -215,5 +222,98 @@ describe('useFeedViewportRead: набор текста и окончание FLI
       vi.advanceTimersByTime(600);
     });
     expect(readCalls()).toEqual([12]);
+  });
+
+  function RowsHarness({ rows }: { rows: ChatMessage[] }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useFeedViewportRead(CONV, ref, rows);
+    return (
+      <div
+        ref={(el) => {
+          ref.current = el;
+          setRect(el, 400, 400, 400);
+        }}
+      >
+        {rows.map((r, i) => (
+          <div key={r.id} data-message-id={r.id} ref={(el) => setRect(el, 300 + i * 40)}>
+            {r.text}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const wrapRows = (qc: QueryClient, rows: ChatMessage[]) => (
+    <QueryClientProvider client={qc}>
+      <SurfaceVisibilityProvider visible>
+        <RowsHarness rows={rows} />
+      </SurfaceVisibilityProvider>
+    </QueryClientProvider>
+  );
+
+  it('закрытие модального слоя (AttachSendDialog) немедленно шлёт квитанцию даже при обновлении rows до тика rAF (#1880)', () => {
+    const modal = document.createElement('div');
+    const releaseModal = registerModalLayer(modal);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(wrapRows(qc, [sampleMessage]));
+
+    // Пока модалка открыта, квитанция не уходит.
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(readCalls()).toEqual([]);
+
+    // Закрываем модалку и до тика rAF (< 16 мс) обновляем rows (например, пришло эхо отправленного файла):
+    // флаг `pendingUncoverReadRef` обязан пережить cleanup предыдущего rAF и сразу послать квитанцию.
+    act(() => {
+      releaseModal();
+    });
+    const msg13: ChatMessage = { ...sampleMessage, id: 'm-13', seq: 13, clientMessageId: 'c-13' };
+    act(() => {
+      vi.advanceTimersByTime(5);
+      view.rerender(wrapRows(qc, [sampleMessage, msg13]));
+    });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(readCalls()).toEqual([13]);
+  });
+
+  it('приход нового сообщения сбрасывает 750-мс троттл emitTyping, и notifyLocalReadActivity сразу шлёт квитанцию (#1880)', async () => {
+    const msg13: ChatMessage = { ...sampleMessage, id: 'm-13', seq: 13, clientMessageId: 'c-13' };
+    vi.mocked(api)
+      .mockResolvedValueOnce({ upToSeq: 12, lastSeq: 12, unreadCount: 0 } as never)
+      .mockResolvedValueOnce({ upToSeq: 13, lastSeq: 13, unreadCount: 0 } as never);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(wrapRows(qc, [sampleMessage]));
+
+    await act(async () => {
+      emitTyping(CONV);
+    });
+    expect(readCalls()).toEqual([12]);
+
+    // Через 100 мс (< 750 мс троттла) прилетает новое сообщение seq=13.
+    act(() => {
+      vi.advanceTimersByTime(100);
+      view.rerender(wrapRows(qc, [sampleMessage, msg13]));
+    });
+
+    // Следующий символ в композере сразу пробивает сброшенный троттл и шлёт POST /read(13).
+    await act(async () => {
+      emitTyping(CONV);
+    });
+    expect(readCalls()).toEqual([12, 13]);
+
+    // Отдельно проверим notifyLocalReadActivity на новом сообщении seq=14.
+    const msg14: ChatMessage = { ...sampleMessage, id: 'm-14', seq: 14, clientMessageId: 'c-14' };
+    vi.mocked(api).mockResolvedValueOnce({ upToSeq: 14, lastSeq: 14, unreadCount: 0 } as never);
+    act(() => {
+      view.rerender(wrapRows(qc, [sampleMessage, msg13, msg14]));
+    });
+    await act(async () => {
+      notifyLocalReadActivity(CONV);
+    });
+    expect(readCalls()).toEqual([12, 13, 14]);
   });
 });

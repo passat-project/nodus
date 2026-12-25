@@ -74,6 +74,26 @@ describe('MessagesReadStateRepository (#1516)', () => {
     expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND msg.seq <=');
     expect(sqlText(tx.$queryRaw.mock.calls[0]?.[0])).toContain('AND NOT msg.obliterated');
   });
+
+  it('findFirstReaderNotifyAuthorId проверяет членство автора, отсутствие других читателей и игнорирует upToSeq <= 0 (#1880)', async () => {
+    const repo = new MessagesReadStateRepository();
+    const readAt = new Date('2026-12-25T11:46:00Z');
+    const txEmpty = { $queryRaw: vi.fn() };
+    expect(await repo.findFirstReaderNotifyAuthorId(CONV, USER, 0n, readAt, txEmpty as never)).toBe(
+      null,
+    );
+    expect(txEmpty.$queryRaw).not.toHaveBeenCalled();
+
+    const AUTHOR = '00000000-0000-4000-8000-0000000000a9';
+    const tx = { $queryRaw: vi.fn().mockResolvedValueOnce([{ author_id: AUTHOR }]) };
+    const authorId = await repo.findFirstReaderNotifyAuthorId(CONV, USER, 12n, readAt, tx as never);
+    expect(authorId).toBe(AUTHOR);
+    const sql = sqlText(tx.$queryRaw.mock.calls[0]?.[0]);
+    expect(sql).toContain('WHERE lm.author_id <>');
+    expect(sql).toContain('AND EXISTS (');
+    expect(sql).toContain('AND NOT EXISTS (');
+    expect(sql).toContain('other.last_feed_read_seq >= lm.seq');
+  });
 });
 
 describe('ThreadReadsRepository (#1516)', () => {

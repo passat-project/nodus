@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 
+import { notifyLocalReadActivity } from '../socket/typing-emitter.js';
 import { toSendVars, type ComposerSubmit } from './composer-submit.js';
 import { useEditMessage } from './edit-message-mutation.js';
 import { startMessageEdit, toEditVars } from './message-edit.js';
@@ -83,6 +84,10 @@ export function useFeedSubmit({
       if (vars) edit.mutate(vars);
       return;
     }
+    // #1880: осознанная отправка сообщения/стикера/голосового сразу запускает
+    // проверку видимых квитанций без ожидания 500–850 мс (для `AttachSendDialog`
+    // модалка закроется и сработает немедленный пересчёт на снятии `covered`).
+    notifyLocalReadActivity(conversationId, threadRootId);
     const vars = sendVars(submit);
     if (beforeSendRef.current) {
       void beforeSendRef.current().then(

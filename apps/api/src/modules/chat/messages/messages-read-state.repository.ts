@@ -129,4 +129,64 @@ export class MessagesReadStateRepository {
     }
     return { advanced: true, lastReadAt: feedReadAt ?? rows[0]?.last_read_at ?? null };
   }
+
+  /**
+   * Возвращает `author_id` последнего корневого сообщения беседы для адресной
+   * доставки `chat.message_read` в `user:<author>` (#1880), когда читатель стал
+   * ПЕРВЫМ чужим участником, прочитавшим это сообщение (после последней осознанной
+   * правки `edit_notified_at`). Проверка `NOT EXISTS` исключает шторм в больших
+   * чатах на 170+ участников, а `EXISTS (conversation_members)` гарантирует, что
+   * исключённый автор не получает события беседы.
+   */
+  async findFirstReaderNotifyAuthorId(
+    conversationId: string,
+    readerId: string,
+    upToSeq: bigint,
+    readAt: Date,
+    tx: TransactionClient,
+  ): Promise<string | null> {
+    if (upToSeq <= 0n) return null;
+    const seq = upToSeq.toString();
+    const rows = await tx.$queryRaw<{ author_id: string }[]>(Prisma.sql`
+      WITH last_msg AS (
+        SELECT m.author_id, m.seq, m.edit_notified_at, m.deleted_at, m.kind
+        FROM messages m
+        WHERE m.conversation_id = ${conversationId}::uuid
+          AND m.thread_root_id IS NULL
+          AND NOT m.obliterated
+        ORDER BY m.seq DESC
+        LIMIT 1
+      )
+      SELECT lm.author_id
+      FROM last_msg lm
+      WHERE lm.author_id <> ${readerId}::uuid
+        AND lm.deleted_at IS NULL
+        AND lm.kind NOT IN (
+          'system',
+          'task_transition',
+          'letter_transition',
+          'task_action',
+          'task_press',
+          'step_message'
+        )
+        AND lm.seq <= ${seq}::bigint
+        AND (lm.edit_notified_at IS NULL OR ${readAt}::timestamptz >= lm.edit_notified_at)
+        AND EXISTS (
+          SELECT 1 FROM conversation_members cm
+          WHERE cm.conversation_id = ${conversationId}::uuid
+            AND cm.user_id = lm.author_id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM conversation_members other
+          WHERE other.conversation_id = ${conversationId}::uuid
+            AND other.user_id <> lm.author_id
+            AND other.user_id <> ${readerId}::uuid
+            AND other.last_feed_read_seq >= lm.seq
+            AND other.last_feed_read_at IS NOT NULL
+            AND (lm.edit_notified_at IS NULL OR other.last_feed_read_at >= lm.edit_notified_at)
+        )
+      LIMIT 1
+    `);
+    return rows[0]?.author_id ?? null;
+  }
 }

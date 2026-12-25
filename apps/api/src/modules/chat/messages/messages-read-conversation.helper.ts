@@ -237,6 +237,21 @@ export async function executeReadConversation(
         threadRootId !== undefined
           ? (threadLastReadAt ?? lastReadAt ?? new Date())
           : (lastReadAt ?? new Date());
+      // #1880: при первом чужом прочтении последнего корневого сообщения передаём
+      // служебный `notifyAuthorId`, чтобы gateway обновил галочку автора в списке чатов,
+      // даже если он переключился в другую беседу (вырезается gateway до отправки клиенту).
+      const notifyAuthorId =
+        threadRootId === undefined &&
+        advanced &&
+        typeof deps.readState.findFirstReaderNotifyAuthorId === 'function'
+          ? await deps.readState.findFirstReaderNotifyAuthorId(
+              conversationId,
+              userId,
+              target,
+              effectiveReadAt,
+              tx,
+            )
+          : null;
       await deps.eventBus.emit(
         tx,
         CHAT_EVENTS.MESSAGE_READ,
@@ -249,6 +264,7 @@ export async function executeReadConversation(
           unreadCount,
           unread,
           lastSeq: Number(lastSeq),
+          ...(notifyAuthorId ? { notifyAuthorId } : {}),
         },
         { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
       );
