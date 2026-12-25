@@ -112,6 +112,72 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     expect(confirmBtn.disabled).toBe(false);
   });
 
+  it('показывает полное удаление владельцу обычных группы/канала и не показывает участнику и владельцу запрещённых типов (#1876)', () => {
+    const base = h.conversation;
+    const ownerGroup = {
+      ...base,
+      id: 'c-group',
+      type: 'group',
+      systemKey: null,
+      myRole: 'owner',
+    } as ConversationListItem;
+    const ownerChannel = {
+      ...base,
+      id: 'c-channel',
+      type: 'project_channel',
+      project: null,
+      systemKey: null,
+      myRole: 'owner',
+    } as ConversationListItem;
+    const forbidden = [
+      {
+        ...base,
+        id: 'c-direct',
+        type: 'direct',
+        membersPreview: [{ id: 'peer', displayName: 'Коллега' }],
+        myRole: 'owner',
+      },
+      { ...ownerGroup, id: 'c-system', systemKey: 'company_general' },
+      {
+        ...ownerChannel,
+        id: 'c-project-channel',
+        project: { id: 'p-1', code: 'P', name: 'Проект' },
+      },
+      { ...base, id: 'c-task-owner', type: 'task', myRole: 'owner' },
+    ] as ConversationListItem[];
+
+    useAuthStore.setState({ user: { id: 'me', permissions: [] } as never });
+
+    const { rerender } = render(
+      <ChatProfilePane conversationId={ownerGroup.id} conversation={ownerGroup} showChatActions />,
+    );
+    expect(screen.getByRole('button', { name: 'Удалить чат полностью' })).toBeTruthy();
+
+    rerender(
+      <ChatProfilePane
+        conversationId={ownerChannel.id}
+        conversation={ownerChannel}
+        showChatActions
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Удалить канал полностью' })).toBeTruthy();
+
+    for (const item of forbidden) {
+      rerender(<ChatProfilePane conversationId={item.id} conversation={item} showChatActions />);
+      expect(screen.queryByRole('button', { name: /Удалить (чат|канал) полностью/ })).toBeNull();
+    }
+
+    const memberGroup = { ...ownerGroup, myRole: 'member' } as ConversationListItem;
+    rerender(
+      <ChatProfilePane
+        conversationId={memberGroup.id}
+        conversation={memberGroup}
+        showChatActions
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Удалить чат полностью' })).toBeNull();
+  });
+
   it('строка «Избранное» скрыта при 0 и открывается при наличии закладок', () => {
     const onOpenFavorites = vi.fn();
     const { rerender } = render(

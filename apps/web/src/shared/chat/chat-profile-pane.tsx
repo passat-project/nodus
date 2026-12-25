@@ -27,11 +27,7 @@ import { useConversations } from './chat-queries.js';
 import { chatConversationUrl } from './messenger-nav.js';
 import { useUpdateConversation } from './conversation-actions.js';
 import { ConversationAvatar } from './conversation-avatar.js';
-import {
-  canAdminDeleteConversation,
-  canLeaveConversation,
-  conversationTitle,
-} from './conversations.js';
+import { canDeleteConversation, canLeaveConversation, conversationTitle } from './conversations.js';
 import { useConversationSubtitle } from './conversation-subtitle.js';
 import { useConversationVaultCounts } from './vault-api.js';
 import { useAuthStore } from '../auth-store.js';
@@ -41,7 +37,7 @@ const LeaveConversationDialog = lazy(() =>
   import('./chat-confirm-dialogs.js').then((m) => ({ default: m.LeaveConversationDialog })),
 );
 
-/** Ленивая загрузка диалога админского удаления чата, чтобы не раздувать стартовый бандл. */
+/** Ленивая загрузка диалога полного удаления чата, чтобы не раздувать стартовый бандл. */
 const AdminDeleteConversationDialog = lazy(() =>
   import('./chat-confirm-dialogs.js').then((m) => ({ default: m.AdminDeleteConversationDialog })),
 );
@@ -85,7 +81,7 @@ export function ChatProfilePane({
   onOpenFavorites?: () => void;
   /** Открыть окно «Обратные ссылки» (#1395). */
   onOpenBacklinks?: () => void;
-  /** Показывать действия выхода и админского удаления (только в мессенджере, не в карточках сущностей). */
+  /** Показывать действия выхода и полного удаления (только в мессенджере, не в карточках сущностей). */
   showChatActions?: boolean;
   /** Вызывается после успешного выхода или удаления беседы. */
   onConversationRemoved?: () => void;
@@ -111,8 +107,8 @@ export function ChatProfilePane({
   const update = useUpdateConversation();
   const subtitle = useConversationSubtitle(item);
   const canLeave = Boolean(showChatActions && item && canLeaveConversation(item));
-  const canAdminDelete = Boolean(
-    showChatActions && item && canAdminDeleteConversation(item, permissions, meId),
+  const canDelete = Boolean(
+    showChatActions && item && canDeleteConversation(item, permissions, meId),
   );
   const isChannel = item?.type === 'project_channel';
 
@@ -234,7 +230,7 @@ export function ChatProfilePane({
           </button>
         ) : null}
       </nav>
-      {item && (canLeave || canAdminDelete) ? (
+      {item && (canLeave || canDelete) ? (
         <div className="mt-auto flex flex-col gap-0.5 pt-4">
           {canLeave ? (
             <button
@@ -246,7 +242,7 @@ export function ChatProfilePane({
               <span>{isChannel ? ui.chat.leaveChannel : ui.chat.leaveChat}</span>
             </button>
           ) : null}
-          {canAdminDelete ? (
+          {canDelete ? (
             <button
               type="button"
               onClick={() => setDeleteOpen(true)}
@@ -266,7 +262,7 @@ export function ChatProfilePane({
               />
             </Suspense>
           ) : null}
-          {canAdminDelete && deleteOpen ? (
+          {canDelete && deleteOpen ? (
             <Suspense fallback={null}>
               <AdminDeleteConversationDialog
                 conversation={item}

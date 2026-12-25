@@ -102,6 +102,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/conversations/unread-summary':
     'сводка непрочитанных ТОЛЬКО своих бесед — та же граница членства, что у списка',
   'POST /chat/conversations/direct/:userId': DIRECT_CHAT,
+  'DELETE /chat/conversations/:id': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/members': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/messages': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/messages/lookup': CHAT_MEMBERSHIP,

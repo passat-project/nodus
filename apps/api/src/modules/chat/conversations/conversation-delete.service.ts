@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { CHAT_EVENTS, ErrorCode } from '@nodus/contracts';
+import { CHAT_EVENTS, ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -16,16 +16,24 @@ import {
 
 /** Типы бесед, которые администратор портала может удалить полностью (#1688). */
 const ADMIN_DELETABLE_TYPES = new Set(['direct', 'group', 'project_channel']);
+/** Типы бесед, которые владелец беседы может удалить полностью (#1876): обычная группа или ручной канал. */
+const OWNER_DELETABLE_TYPES = new Set(['group', 'project_channel']);
 /** Размер чанка при переводе файлов удалённой беседы в корзину (защита от лимита bind-параметров PG). */
 const TRASH_CHUNK_SIZE = 200;
 /** Размер чанка целей обратных ссылок в одном outbox-событии `chat.backlinks_changed`. */
 const BACKLINK_EVENT_CHUNK = 100;
 
 /**
- * Полное удаление беседы администратором портала (#1688, право `core.admin`).
+ * Полное удаление беседы владельцем или администратором портала (#1688, #1876).
  *
- * Разрешено для `direct` (кроме личных «Заметок»/«Избранного» с `user_min = user_max`),
- * `group` без `systemKey` и ручных `project_channel` без проекта и `systemKey`.
+ * Не-участнику беседа не видна (`404`). Администратору (`core.admin`) доступны
+ * `direct` (кроме личных «Заметок»/«Избранного» с `user_min = user_max`),
+ * `group` без `systemKey` и ручные `project_channel` без проекта и `systemKey`.
+ * Владелец беседы (`role = owner`, без `core.admin`) может удалить только
+ * обычную `group` и ручной `project_channel` без проекта и `systemKey`:
+ * личный чат, системные и проектные беседы, задачи и письма ему запрещены.
+ * Участник без прав — `403`.
+ *
  * В транзакции под `lockConversation`: сбор снимка → сброс `ON DELETE RESTRICT`
  * самоссылок `messages` → `DELETE FROM conversations` → `chat.conversation_deleted`
  * и `chat.backlinks_changed` (с `memberIds` для доставки после каскада).
@@ -48,18 +56,19 @@ export class ConversationDeleteService {
     @Optional() private readonly usageRegistry?: StorageUsageRegistry,
   ) {}
 
-  /** Полностью удаляет беседу, если администратор является её участником. */
-  async deleteByAdmin(actorId: string, conversationId: string): Promise<void> {
+  /** Полностью удаляет беседу, если актор — администратор портала или её владелец. */
+  async delete(actor: Pick<AuthUser, 'id' | 'permissions'>, conversationId: string): Promise<void> {
+    const isCoreAdmin = actor.permissions.includes(Permission.CORE_ADMIN);
     const snapshot = await this.txRunner.run<ConversationDeletionSnapshot>(async (tx) => {
       await this.writer.lockConversation(conversationId, tx);
 
-      const membership = await this.repo.findMembership(conversationId, actorId, tx);
+      const membership = await this.repo.findMembership(conversationId, actor.id, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
 
       const snap = await this.writer.collectDeletionSnapshot(conversationId, tx);
       if (!snap) throw DomainException.notFound('Conversation not found');
 
-      this.assertDeletable(snap);
+      this.assertCanDelete(snap, membership.role, isCoreAdmin);
 
       const deleted = await this.writer.deleteConversationCascade(conversationId, tx);
       if (!deleted) throw DomainException.notFound('Conversation not found');
@@ -67,8 +76,8 @@ export class ConversationDeleteService {
       await this.eventBus.emit(
         tx,
         CHAT_EVENTS.CONVERSATION_DELETED,
-        { conversationId, type: snap.type, memberIds: snap.memberIds, actorId },
-        { actorId, aggregateType: 'conversation', aggregateId: conversationId },
+        { conversationId, type: snap.type, memberIds: snap.memberIds, actorId: actor.id },
+        { actorId: actor.id, aggregateType: 'conversation', aggregateId: conversationId },
       );
 
       for (let i = 0; i < snap.backlinkTargets.length; i += BACKLINK_EVENT_CHUNK) {
@@ -80,23 +89,39 @@ export class ConversationDeleteService {
             memberIds: snap.memberIds,
             targets: snap.backlinkTargets.slice(i, i + BACKLINK_EVENT_CHUNK),
           },
-          { actorId, aggregateType: 'conversation', aggregateId: conversationId },
+          { actorId: actor.id, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
 
       return snap;
     });
 
-    await this.writeDetailedAudit(actorId, snapshot);
+    await this.writeDetailedAudit(actor.id, snapshot, isCoreAdmin ? 'admin' : 'owner');
     if (snapshot.avatarFileId && this.storage?.trashAvatar) {
       try {
-        await this.storage.trashAvatar(snapshot.avatarFileId, actorId);
+        await this.storage.trashAvatar(snapshot.avatarFileId, actor.id);
       } catch (error) {
         const errName = error instanceof Error ? error.name : 'unknown';
         this.logger.warn(`Avatar trash skipped for conversation ${snapshot.id} (${errName})`);
       }
     }
-    await this.trashOrphanFiles(snapshot.id, snapshot.fileIds, actorId);
+    await this.trashOrphanFiles(snapshot.id, snapshot.fileIds, actor.id);
+  }
+
+  /** Проверяет права актора и допустимость удаления беседы данного типа/состава. */
+  private assertCanDelete(
+    snap: ConversationDeletionSnapshot,
+    role: string,
+    isCoreAdmin: boolean,
+  ): void {
+    if (!isCoreAdmin) {
+      if (role !== 'owner' || !OWNER_DELETABLE_TYPES.has(snap.type)) {
+        throw DomainException.forbidden(
+          'Only portal admin or conversation owner can delete this conversation',
+        );
+      }
+    }
+    this.assertDeletable(snap);
   }
 
   /** Проверяет, что беседа не системная, не сущностная и не личные «Заметки». */
@@ -134,17 +159,19 @@ export class ConversationDeleteService {
   private async writeDetailedAudit(
     actorId: string,
     snapshot: ConversationDeletionSnapshot,
+    deletedBy: 'admin' | 'owner',
   ): Promise<void> {
     try {
       await this.audit.append({
         actorId,
-        action: 'chat.conversation_admin_delete_meta',
+        action: 'chat.conversation_delete_meta',
         entityType: 'conversation',
         entityId: snapshot.id,
         details: {
           type: snapshot.type,
           membersCount: snapshot.memberIds.length,
           filesCount: snapshot.fileIds.length,
+          deletedBy,
         },
       });
     } catch (error) {

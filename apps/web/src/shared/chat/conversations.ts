@@ -231,19 +231,22 @@ export function canLeaveConversation(conversation: ConversationListItem): boolea
 }
 
 /**
- * Может ли администратор портала полностью удалить беседу (#1688):
- * требуется право `core.admin`; разрешено для `direct` (кроме «Избранного»/«Заметок»),
- * обычных `group` и ручных `project_channel` без проекта и `systemKey`.
+ * Можно ли пользователю полностью удалить беседу (#1688, #1876):
+ * администратор портала (`core.admin`) — `direct` (кроме «Избранного»/«Заметок»),
+ * обычные `group` и ручные `project_channel` без проекта и `systemKey`;
+ * владелец беседы (`myRole === 'owner'`) — только обычные `group` и ручные
+ * `project_channel` (личные, системные и проектные беседы ему запрещены).
  */
-export function canAdminDeleteConversation(
+export function canDeleteConversation(
   conversation: ConversationListItem,
   permissions: readonly string[] | undefined,
   meId: string | null | undefined,
 ): boolean {
-  if (!permissions?.includes(Permission.CORE_ADMIN)) return false;
   if (isSystemCompanyChat(conversation) || isProjectManaged(conversation)) return false;
-  if (conversation.type === 'direct') {
-    return !isNotesConversation(conversation, meId);
+  const isDeletableType = conversation.type === 'group' || conversation.type === 'project_channel';
+  if (permissions?.includes(Permission.CORE_ADMIN)) {
+    if (conversation.type === 'direct') return !isNotesConversation(conversation, meId);
+    return isDeletableType;
   }
-  return conversation.type === 'group' || conversation.type === 'project_channel';
+  return conversation.myRole === 'owner' && isDeletableType;
 }
