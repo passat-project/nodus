@@ -45,10 +45,15 @@ export function buildDateBucketSql(
   };
 }
 
-/** Строит SQL-агрегат меры (`count`, `sum`, `avg`, `min`, `max`, `filled`, `share_pct`). */
+/**
+ * Строит SQL-агрегат меры (`count`, `sum`, `avg`, `min`, `max`, `filled`, `share_pct`).
+ * Для `sum` опционально принимает `sumDivisorSql` — делитель (>= 1) для равномерного
+ * распределения аддитивных сумм по элементам множественного поля (#1897).
+ */
 export function buildMeasureSql(
   measure: BiMeasure,
   spec: BiEntitySqlSpec,
+  sumDivisorSql?: Prisma.Sql,
 ): { sql: Prisma.Sql; resolvedField: ResolvedBiField | null } {
   if (measure.fn === 'count') {
     return { sql: Prisma.sql`COUNT(DISTINCT ${spec.idExpr})::float8`, resolvedField: null };
@@ -85,7 +90,9 @@ export function buildMeasureSql(
   switch (measure.fn) {
     case 'sum':
       return {
-        sql: Prisma.sql`COALESCE(SUM(${field.numericExpr}), 0)::float8`,
+        sql: sumDivisorSql
+          ? Prisma.sql`COALESCE(SUM((${field.numericExpr}) / (${sumDivisorSql})), 0)::float8`
+          : Prisma.sql`COALESCE(SUM(${field.numericExpr}), 0)::float8`,
         resolvedField: field,
       };
     case 'avg':

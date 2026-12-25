@@ -11,6 +11,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { resolveWeekBounds, type PeriodBounds } from '../ports/dashboard-period.js';
 import { companyDate, companyTimeZone } from '../time/company-time.js';
 import { safeIsoDateExpr, safeIsoTimestamptzInTzExpr } from './bi-query-date-sql.js';
+import { referencedProjectCfKeys } from './bi-query-multi-split.js';
 import { BI_EXCLUDED_CF_TYPES, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
 
 /** Регулярка UUID для sargable-сравнений системных колонок с `::uuid` (сохраняет B-tree индексы, #1616). */
@@ -78,37 +79,6 @@ export function buildBiPeriodClauseSql(
     return Prisma.sql`${target.expr} >= ${fromIso}::date AND ${target.expr} <= ${toIso}::date`;
   }
   return Prisma.sql`${target.expr} >= ${bounds.from} AND ${target.expr} <= ${bounds.to}`;
-}
-
-/**
- * Находит ключи `cf.<uuid>` типа `project` для глобального фильтра `projectId` (#1616):
- * сначала проверяет поля, явно упомянутые в `bq`, а если их нет (например, в KPI-виджете
- * без `groupBy`), берёт все определения типа `project` сущности (обычно 1–2 поля, как «Проект переработки»).
- */
-function referencedProjectCfKeys(bq: BiBuilderQuery | undefined, spec: BiEntitySqlSpec): string[] {
-  // Fail-closed: без явно переданного per-actor `hiddenProjectIds` поля `cf.*(project)` не участвуют в фильтре (#1616).
-  if (!spec.cfDefs || spec.hiddenProjectIds === undefined) return [];
-  const candidates = new Set<string>();
-  if (bq?.groupBy?.field) candidates.add(bq.groupBy.field);
-  if (bq?.seriesBy?.field) candidates.add(bq.seriesBy.field);
-  for (const col of bq?.columns ?? []) candidates.add(col);
-  for (const clause of bq?.where ?? []) {
-    if (clause.kind === 'field') candidates.add(clause.field);
-  }
-  const explicit: string[] = [];
-  for (const key of candidates) {
-    const cfId = customFieldIdOfKey(key);
-    if (cfId && spec.cfDefs.get(cfId)?.type === 'project') {
-      explicit.push(key);
-    }
-  }
-  if (explicit.length > 0) return explicit;
-  const fallback: string[] = [];
-  for (const def of spec.cfDefs.values()) {
-    if (def.type === 'project') fallback.push(`cf.${def.id}`);
-    if (fallback.length >= 10) break;
-  }
-  return fallback;
 }
 
 /**
@@ -213,10 +183,24 @@ export function buildBiCrossFilterClausesSql(
   }
 
   if (filters.customFilters) {
+    const hiddenSet = new Set((spec.hiddenProjectIds ?? []).map((id) => id.toLowerCase()));
     for (const [key, val] of Object.entries(filters.customFilters)) {
       try {
         const resolved = resolveBiField(key, spec);
-        parts.push(Prisma.sql`(${resolved.expr})::text = ${val}`);
+        // Fail-closed (I8): секретный проект нельзя подставить в кросс-фильтр `customFilters`.
+        if (resolved.type === 'project' && hiddenSet.has(val.toLowerCase())) {
+          parts.push(Prisma.sql`false`);
+          continue;
+        }
+        if (resolved.multiSelectJsonExpr) {
+          parts.push(
+            val === '__empty__'
+              ? Prisma.sql`jsonb_array_length(${resolved.multiSelectJsonExpr}) = 0`
+              : Prisma.sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${resolved.multiSelectJsonExpr}) AS elem WHERE elem = ${val})`,
+          );
+        } else {
+          parts.push(Prisma.sql`(${resolved.expr})::text = ${val}`);
+        }
       } catch {
         // Неприменимое к данной сущности кастомное поле игнорируем (кросс-фильтр другого виджета).
       }

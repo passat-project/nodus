@@ -3,8 +3,13 @@ import type { WidgetQueryBody } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
+import { resolveBiField } from '../../../core/lists/bi-query-sql.js';
 import type { Viewer } from '../access/task-visibility.js';
-import { executeTasksBuilder, executeTasksDrilldown } from './tasks-dashboard-builder.provider.js';
+import {
+  executeTasksBuilder,
+  executeTasksDrilldown,
+  loadTaskCfDefs,
+} from './tasks-dashboard-builder.provider.js';
 
 const P_VISIBLE = '00000000-0000-4000-8000-000000000101';
 const P_HIDDEN = '00000000-0000-4000-8000-000000000102';
@@ -164,5 +169,43 @@ describe('tasks-dashboard RLS и drill-down трудозатрат (#1843)', () 
     };
     await executeTasksBuilder(prisma, teProjQuery, REGULAR_VIEWER, null, null, [], true);
     expect(queries[0]?.sql).toContain('CASE WHEN COALESCE(te."project_id", t."project_id") = ANY(');
+  });
+
+  it('loadTaskCfDefs передаёт settings.multiple в BiCfDef, чтобы resolveBiField строил multiSelectJsonExpr (#1897)', async () => {
+    const cfProjMulti = '339e4ed8-35c0-4595-b18d-bab20ac3c0ea';
+    const prisma = {
+      fieldDefinition: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: cfProjMulti,
+            name: 'Проект переработки',
+            type: 'project',
+            settings: { multiple: true },
+          },
+        ]),
+      },
+    } as unknown as PrismaService;
+    const cfDefs = await loadTaskCfDefs(prisma);
+    expect(prisma.fieldDefinition.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ settings: true }),
+      }),
+    );
+    const def = cfDefs.get(cfProjMulti);
+    expect(def?.settings).toEqual({ multiple: true });
+
+    const field = resolveBiField(`cf.${cfProjMulti}`, {
+      entity: 'tasks',
+      label: 'Задачи',
+      fromSql: Prisma.sql`"tasks" t`,
+      idExpr: Prisma.sql`t."id"`,
+      titleExpr: Prisma.sql`t."title"`,
+      drilldownEntityKind: 'task',
+      columns: {},
+      cfColumn: Prisma.sql`t."custom_fields"`,
+      cfDefs,
+      hiddenProjectIds: [],
+    });
+    expect(field.multiSelectJsonExpr).toBeDefined();
   });
 });

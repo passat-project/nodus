@@ -14,6 +14,7 @@ import {
   executeBiBuilderQuery,
   executeBiDrilldown,
 } from '../../../core/lists/bi-query-executor.js';
+import { toBiCfDef } from '../../../core/lists/bi-query-multi-split.js';
 import {
   buildBiEntitySchema,
   runWithBiTimeout,
@@ -27,25 +28,21 @@ import { buildLettersRbacSql } from './correspondence-dashboard-rbac.js';
 
 export { buildLettersRbacSql };
 
-/** Загружает кастомные поля писем для `cf.*` в конструкторе через порт реестра (I3). */
+/** Загружает кастомные поля писем для `cf.*` в конструкторе через порт реестра (I3, включая `settings.multiple`). */
 async function loadLetterCfDefs(
   prisma: PrismaService,
   customFields?: CustomFieldRegistry,
 ): Promise<Map<string, BiCfDef>> {
   if (customFields) {
     const defs = await customFields.definitions();
-    return new Map(
-      defs.map((d) => [d.id, { id: d.id, name: d.name, type: d.type as BiCfDef['type'] }]),
-    );
+    return new Map(defs.map((d) => [d.id, toBiCfDef(d)]));
   }
   const rows = await prisma.fieldDefinition.findMany({
-    select: { id: true, name: true, type: true },
+    select: { id: true, name: true, type: true, settings: true },
     orderBy: { id: 'asc' },
     take: 1000,
   });
-  return new Map(
-    rows.map((r) => [r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] }]),
-  );
+  return new Map(rows.map((r) => [r.id, toBiCfDef(r)]));
 }
 
 /** SQL-спецификация сущности `letters` для No-Code BI-конструктора и Drill-down. */

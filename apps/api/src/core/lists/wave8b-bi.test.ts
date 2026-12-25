@@ -40,7 +40,7 @@ describe('BI-движок: устойчивость, ind.*, MoneyValue и рас
   it('buildUnnestSql отклоняет одновременное разворачивание двух разных multienum-полей (422)', () => {
     const fA = resolveBiField(`cf.${CF_MULTI_A}`, SPEC);
     const fB = resolveBiField(`cf.${CF_MULTI_B}`, SPEC);
-    expect(buildUnnestSql([fA, fA]).sql).toContain('CROSS JOIN LATERAL');
+    expect(buildUnnestSql([fA, fA]).sql).toContain('LEFT JOIN LATERAL');
     expect(() => buildUnnestSql([fA, fB])).toThrowError(
       expect.objectContaining({ code: ErrorCode.REPORT_QUERY_FIELD_INVALID, httpStatus: 422 }),
     );

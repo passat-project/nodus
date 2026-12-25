@@ -2,6 +2,7 @@ import { Permission } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
+import { toBiCfDef } from '../../../core/lists/bi-query-multi-split.js';
 import type { BiCfDef, BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
 import type { Viewer } from '../access/task-visibility.js';
 
@@ -31,16 +32,14 @@ function buildSafeSpentMinutesExpr(timeRls?: TaskSpentRlsContext): Prisma.Sql {
   return subQuery;
 }
 
-/** Загружает определения кастомных полей области `task` (для `cf.*` в конструкторе). */
+/** Загружает определения кастомных полей области `task` (для `cf.*` в конструкторе, включая `settings.multiple`). */
 export async function loadTaskCfDefs(prisma: PrismaService): Promise<Map<string, BiCfDef>> {
   const rows = await prisma.fieldDefinition.findMany({
-    select: { id: true, name: true, type: true },
+    select: { id: true, name: true, type: true, settings: true },
     orderBy: { sortOrder: 'asc' },
     take: 1000,
   });
-  return new Map(
-    rows.map((r) => [r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] }]),
-  );
+  return new Map(rows.map((r) => [r.id, toBiCfDef(r)]));
 }
 
 /** SQL-спецификация сущности `tasks` для No-Code BI-конструктора и Drill-down. */

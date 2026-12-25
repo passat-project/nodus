@@ -57,7 +57,8 @@ export function buildDimSql(
 }
 
 /**
- * Строит `CROSS JOIN LATERAL jsonb_array_elements_text(...)` для множественных полей (`settings.multiple`).
+ * Строит `LEFT JOIN LATERAL jsonb_array_elements_text(...) ON TRUE` для множественных полей (`settings.multiple`).
+ * Использование `LEFT JOIN` сохраняет записи с пустым массивом в группе «Не указано» (#1897).
  * Ограничение: не более одного `multienum`-разворачивания на запрос (защита от декартова взрыва).
  */
 export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
@@ -68,7 +69,7 @@ export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
     seen.add(f.key);
     const alias = Prisma.raw(`"_ms_${safeAlias(f.key)}"`);
     joins.push(
-      Prisma.sql`CROSS JOIN LATERAL jsonb_array_elements_text(${f.multiSelectJsonExpr}) AS ${alias}(val)`,
+      Prisma.sql`LEFT JOIN LATERAL jsonb_array_elements_text(${f.multiSelectJsonExpr}) AS ${alias}(val) ON TRUE`,
     );
   }
   if (joins.length > 1) {
@@ -113,13 +114,15 @@ export async function executeBiTable(
     return { status: 'empty', generatedAt, data: null };
   }
 
-  const hasDeferredLabels = resolvedCols.some((col) => Boolean(col.labelForKeyExpr));
+  const hasDeferredLabels = resolvedCols.some((col) =>
+    Boolean(col.labelForKeyExpr || col.multiSelectJsonExpr),
+  );
   const orderExpr = resolvePeriodDateField(bq, spec)?.expr ?? spec.dateExpr ?? spec.idExpr;
   // ID перехода по клику на строку (может отличаться от `idExpr`, например `user_id` у отсутствий).
   const targetIdSql = spec.drilldownIdExpr ?? spec.idExpr;
 
-  // При наличии ссылочных `cf.*` (`labelForKeyExpr`) откладываем скалярные подзапросы на внешний SELECT
-  // поверх уже обрезанных `LIMIT ${safeLimit}` строк, чтобы `WindowAgg` не вычислял их на всю таблицу.
+  // При наличии ссылочных `cf.*` (`labelForKeyExpr`) или множественных полей (`multiSelectJsonExpr`)
+  // откладываем скалярные подзапросы и склейку `string_agg` на внешний SELECT поверх `LIMIT ${safeLimit}` строк.
   const dataRows = hasDeferredLabels
     ? await tx.$queryRaw<Record<string, unknown>[]>`
         SELECT
@@ -128,6 +131,12 @@ export async function executeBiTable(
           ${Prisma.join(
             resolvedCols.map((col, idx) => {
               const ref = Prisma.raw(`sub."c_${idx}"`);
+              if (col.multiSelectJsonExpr) {
+                const elemExpr = col.labelForKeyExpr
+                  ? col.labelForKeyExpr(Prisma.sql`ms_elem.val`)
+                  : Prisma.sql`ms_elem.val`;
+                return Prisma.sql`(SELECT string_agg(NULLIF(btrim((${elemExpr})::text), ''), ', ' ORDER BY ms_elem.ord) FROM jsonb_array_elements_text(${ref}) WITH ORDINALITY AS ms_elem(val, ord)) AS ${Prisma.raw(`"c_${idx}"`)}`;
+              }
               return col.labelForKeyExpr
                 ? Prisma.sql`(${col.labelForKeyExpr(ref)})::text AS ${Prisma.raw(`"c_${idx}"`)}`
                 : Prisma.sql`${ref} AS ${Prisma.raw(`"c_${idx}"`)}`;
@@ -139,9 +148,10 @@ export async function executeBiTable(
             (${targetIdSql})::text AS row_id,
             COUNT(*) OVER()::int AS "_total",
             ${Prisma.join(
-              resolvedCols.map(
-                (col, idx) =>
-                  Prisma.sql`(${col.labelForKeyExpr ? col.expr : col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
+              resolvedCols.map((col, idx) =>
+                col.multiSelectJsonExpr
+                  ? Prisma.sql`(${col.multiSelectJsonExpr}) AS ${Prisma.raw(`"c_${idx}"`)}`
+                  : Prisma.sql`(${col.labelForKeyExpr ? col.expr : col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
               ),
               ', ',
             )}
