@@ -16,6 +16,7 @@ import {
   EMPLOYEE_BUILTIN_PRESETS,
   EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   employeeSearchText,
+  resolveEmployeeListSlice,
   useEmployeeFilterDefs,
 } from '../../../shared/views/employee-filter-fields.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
@@ -98,35 +99,26 @@ export function EmployeesPage() {
     builtinPresets: EMPLOYEE_BUILTIN_PRESETS,
     defaultVisibleFields: EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   });
-  const serverFilterActive = Boolean(
-    toolbar.serverFilter.filterTree || toolbar.serverFilter.viewId,
-  );
+  const items = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
+  const { serverFilterActive, listItems: clientItems } = resolveEmployeeListSlice(items, toolbar);
   const filteredUsersQuery = useFilteredUsersList(
     {
       filterTree: toolbar.serverFilter.filterTree,
       viewId: toolbar.serverFilter.viewId,
-      // Статусом управляет поле `status` (дефолт — «Работающие»); снятие фильтра («Все») отдаёт всех (#1873).
       includeInactive: true,
     },
     { enabled: tab === 'list' && serverFilterActive },
   );
-  const items = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
-  // Дефолт «Работающие» шлёт `status = active`; без фильтра («Все») показываем всех (#1873).
-  const listItems = serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items;
+  const listItems = serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : clientItems;
   const listQueryState = {
     isLoading: usersQuery.isLoading || (serverFilterActive && filteredUsersQuery.isLoading),
     isError: serverFilterActive ? filteredUsersQuery.isError : usersQuery.isError,
-    onRetry: () => {
-      void (serverFilterActive ? filteredUsersQuery.refetch() : usersQuery.refetch());
-    },
+    onRetry: () => void (serverFilterActive ? filteredUsersQuery.refetch() : usersQuery.refetch()),
   };
   const structureError = tree.isError || usersQuery.isError;
-  // Счётчик шапки — штат, а не длина выдачи (#723): уволенные остаются в
-  // журнале (их карточки открываются из упоминаний и истории), но не в числе.
   const staffCount = useMemo(() => activeStaffCount(items), [items]);
   const meItem = useMemo(() => items.find((user) => user.id === me?.id), [items, me]);
   const filter = useMemo<ActiveListFilter<UserListItem>>(
-    // Основные и кастомные условия применяет сервер через `filterTree`/`viewId` (#1319).
     () => ({
       defs: [],
       state: toolbar.filters,

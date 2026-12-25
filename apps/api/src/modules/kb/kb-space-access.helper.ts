@@ -32,7 +32,9 @@ export function deduplicateKbAccessRules(
   return unique;
 }
 
-/** Проверяет существование ролей/подразделений и активность сотрудников в правилах доступа (#1873). */
+/** Проверяет существование ролей/подразделений и активность новых сотрудников в правилах доступа (#1873).
+ *  Уже присутствующих в матрице `existingUserIds` проверяем только на существование (`findRefs`),
+ *  чтобы увольнение прежнего участника не блокировало редактирование остальных прав доступа. */
 export async function validateKbAccessSubjects(
   rules: readonly KbSpaceAccessRuleInput[],
   ports: {
@@ -40,6 +42,7 @@ export async function validateKbAccessSubjects(
     org: OrgStructureReader;
     users: UserProfileReader;
   },
+  existingUserIds?: ReadonlySet<string>,
 ): Promise<void> {
   if (rules.length === 0) return;
   const roleIds = [
@@ -51,19 +54,23 @@ export async function validateKbAccessSubjects(
   const userIds = [
     ...new Set(rules.filter((r) => r.subjectKind === 'user').map((r) => r.subjectId)),
   ];
+  const newUserIds = existingUserIds ? userIds.filter((id) => !existingUserIds.has(id)) : userIds;
+  const keptUserIds = existingUserIds ? userIds.filter((id) => existingUserIds.has(id)) : [];
 
-  const [foundRoles, foundDepts, activeUsers] = await Promise.all([
+  const [foundRoles, foundDepts, activeNewUsers, existingRefs] = await Promise.all([
     roleIds.length > 0 && ports.roles.roleRefs
       ? ports.roles.roleRefs(roleIds)
       : Promise.resolve([]),
     deptIds.length > 0 ? ports.org.departmentRefs(deptIds) : Promise.resolve([]),
-    userIds.length > 0 ? ports.users.filterActiveUserIds(userIds) : Promise.resolve([]),
+    newUserIds.length > 0 ? ports.users.filterActiveUserIds(newUserIds) : Promise.resolve([]),
+    keptUserIds.length > 0 ? ports.users.findRefs(keptUserIds) : Promise.resolve([]),
   ]);
 
   if (
     foundRoles.length !== roleIds.length ||
     foundDepts.length !== deptIds.length ||
-    activeUsers.length !== userIds.length
+    activeNewUsers.length !== newUserIds.length ||
+    existingRefs.length !== keptUserIds.length
   ) {
     throw new DomainException(
       ErrorCode.KB_ACCESS_SUBJECT_INVALID,

@@ -120,6 +120,7 @@ describe('ResourceBookingsService', () => {
       txRunner as never,
       events as never,
       cfRegistry as never,
+      { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) } as never,
     );
   });
 

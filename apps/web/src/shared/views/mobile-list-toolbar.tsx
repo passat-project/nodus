@@ -217,7 +217,9 @@ export function MobileListToolbar<T>({
                 type="button"
                 data-compact-btn=""
                 onClick={() => {
-                  if (workspace) workspace.resetAll();
+                  if (chips.named?.resetFieldId)
+                    toolbar.setFilter(chips.named.resetFieldId, undefined);
+                  else if (workspace) workspace.resetAll();
                   else toolbar.resetAll();
                 }}
                 aria-label={`${ui.filters.reset}: ${chips.named.label}`}

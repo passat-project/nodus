@@ -109,6 +109,8 @@ describe('ListToolbar: чипы активных фильтров (#559)', () =>
 
     fireEvent.click(screen.getByRole('button', { name: 'Сбросить: +2' }));
     expect(screen.queryByText('+2')).toBeNull();
+    expect(screen.queryByText('Статус: Активен')).toBeNull();
+    expect(screen.queryByText('Роль: ГИП')).toBeNull();
     expect(screen.getByText('Портфели: Нежин-Недра')).toBeTruthy();
   });
 });

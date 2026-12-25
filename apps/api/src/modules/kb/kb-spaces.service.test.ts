@@ -49,7 +49,11 @@ describe('KbSpacesService, KbProjectLinksService и KbSpacesMapper', () => {
   const manageable = { canRead: true, canEdit: true, canManage: true, readOnlyReason: null };
 
   function buildFixture(
-    overrides: { repo?: Record<string, unknown>; access?: Record<string, unknown> } = {},
+    overrides: {
+      repo?: Record<string, unknown>;
+      access?: Record<string, unknown>;
+      users?: Record<string, unknown>;
+    } = {},
   ) {
     const row = makeSpaceRow();
     const repo = {
@@ -88,6 +92,7 @@ describe('KbSpacesService, KbProjectLinksService и KbSpacesMapper', () => {
           ids.map((id) => ({ id, displayName: `Сотрудник ${id.slice(-4)}`, avatarUrl: null })),
         ),
       filterActiveUserIds: vi.fn().mockImplementation(async (ids: string[]) => [...ids]),
+      ...overrides.users,
     };
     const projects = {
       refsFor: vi

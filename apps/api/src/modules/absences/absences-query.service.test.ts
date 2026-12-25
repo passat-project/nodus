@@ -98,6 +98,7 @@ describe('AbsencesQueryService (#1097)', () => {
       activeUsersOnly: false,
     });
 
+    const FORMER_UUID = '00000000-0000-4000-8000-000000000999';
     await service.list(
       {
         from: '2026-12-01',
@@ -105,7 +106,9 @@ describe('AbsencesQueryService (#1097)', () => {
         filterTree: {
           kind: 'group',
           logic: 'and',
-          items: [{ kind: 'rule', field: 'user', op: 'in', value: [{ kind: 'user', id: ANNA }] }],
+          items: [
+            { kind: 'rule', field: 'user', op: 'in', value: [{ kind: 'user', id: FORMER_UUID }] },
+          ],
         },
       },
       ACTOR,
@@ -114,7 +117,7 @@ describe('AbsencesQueryService (#1097)', () => {
       userId: undefined,
       excludeStatus: 'rejected',
       activeUsersOnly: true,
-      includeUserIds: [ANNA],
+      includeUserIds: [FORMER_UUID],
     });
   });
 

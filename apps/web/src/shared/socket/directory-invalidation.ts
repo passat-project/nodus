@@ -69,6 +69,10 @@ export function pushDirectoryKeys(batcher: KeyBatcher, type: string): boolean {
     // текущие значки отсутствий (W9-21) и условия веток старта маршрута (#1808 Р9).
     batcher.push(absencesKeys.scope(), 'list');
     batcher.push(absencesKeys.current(), 'list');
+    if (type === DIRECTORY_EVENTS.USER_ACTIVATED || type === DIRECTORY_EVENTS.USER_DEACTIVATED) {
+      // Увольнение/восстановление меняет состав записей графика отсутствий без F5 (#1873).
+      batcher.push(absencesKeys.windows(), 'list');
+    }
     batcher.push(workflowKeys.resolveCreationAll(), 'list');
   }
   if (isUserEvent) {

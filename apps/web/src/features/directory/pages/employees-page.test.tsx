@@ -68,12 +68,17 @@ vi.mock('../api/directory-api.js', () => ({
 vi.mock('../api/department-actions-api.js', () => ({
   useReorderDepartments: () => ({ mutate: vi.fn() }),
 }));
-vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
-  EMPLOYEE_BUILTIN_PRESETS: [],
-  EMPLOYEE_DEFAULT_VISIBLE_FIELDS: ['department', 'position', 'manager', 'status'],
-  useEmployeeFilterDefs: () => [],
-  employeeSearchText: () => '',
-}));
+vi.mock('../../../shared/views/employee-filter-fields.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../shared/views/employee-filter-fields.js')>();
+  return {
+    ...actual,
+    EMPLOYEE_BUILTIN_PRESETS: [],
+    EMPLOYEE_DEFAULT_VISIBLE_FIELDS: ['department', 'position', 'manager', 'status'],
+    useEmployeeFilterDefs: () => [],
+    employeeSearchText: () => '',
+  };
+});
 vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   useFilterWorkspace: () => ({
     query: '',

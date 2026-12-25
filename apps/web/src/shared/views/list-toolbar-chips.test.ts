@@ -134,6 +134,7 @@ describe('resolveToolbarChips (#1873)', () => {
       maxConditionChips: 2,
     });
     expect(onlySlice.named?.label).toBe(filtersStrings.panel.builtinRecent14d);
+    expect(onlySlice.named?.resetFieldId).toBe(CLOSED_SLICE_FIELD_ID);
 
     const withExtra = resolveToolbarChips({
       toolbar: { filters: { [CLOSED_SLICE_FIELD_ID]: '14', department: 'd1' } },

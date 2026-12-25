@@ -78,19 +78,23 @@ function assertAbsenceTreeFields(tree: FilterGroup, tolerateUnknownCustomFields:
   }
 }
 
-/** Извлекает UUID конкретных сотрудников из позитивных (`eq`/`in`) правил поля `user` (#1873). */
+/** Строгий шаблон UUID — отсекает произвольные строки до передачи в Prisma `@db.Uuid` (#1873). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Извлекает валидные UUID конкретных сотрудников из позитивных (`eq`/`in`) правил поля `user` (#1873). */
 export function extractExplicitPositiveUserIds(
   trees: ReadonlyArray<FilterGroup | null | undefined>,
 ): string[] {
   const ids = new Set<string>();
   const collectValue = (val: unknown) => {
-    if (typeof val === 'string' && val.length > 0) {
+    if (typeof val === 'string' && UUID_RE.test(val)) {
       ids.add(val);
     } else if (
       val &&
       typeof val === 'object' &&
       (val as { kind?: unknown }).kind === 'user' &&
-      typeof (val as { id?: unknown }).id === 'string'
+      typeof (val as { id?: unknown }).id === 'string' &&
+      UUID_RE.test((val as { id: string }).id)
     ) {
       ids.add((val as { id: string }).id);
     }

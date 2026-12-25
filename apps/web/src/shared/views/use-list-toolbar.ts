@@ -87,9 +87,12 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
   const [query, setQuery] = useState('');
 
   const update = useCallback(
-    (next: StoredView) => {
-      setStored(next);
-      save(storageKey, next);
+    (updater: (prev: StoredView) => StoredView) => {
+      setStored((prev) => {
+        const next = updater(prev);
+        save(storageKey, next);
+        return next;
+      });
     },
     [storageKey],
   );
@@ -97,67 +100,72 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
   const setFilter = useCallback(
     (id: string, value: FilterState[string]) => {
       setActivePresetId(null);
-      const filters = { ...stored.filters };
-      if (!isActiveFilter(value)) {
-        delete filters[id];
-      } else {
-        filters[id] = value;
-      }
-      update({ ...stored, filters });
+      update((prev) => {
+        const filters = { ...prev.filters };
+        if (!isActiveFilter(value)) {
+          delete filters[id];
+        } else {
+          filters[id] = value;
+        }
+        return { ...prev, filters };
+      });
     },
-    [stored, update],
+    [update],
   );
 
   /** Применить состояние целиком без привязки к пресету. */
   const setFilters = useCallback(
     (state: FilterState) => {
       setActivePresetId(null);
-      update({ ...stored, filters: { ...state } });
+      update((prev) => ({ ...prev, filters: { ...state } }));
     },
-    [stored, update],
+    [update],
   );
 
   /** Применить встроенный или сохранённый пресет с запоминанием его id для чипа названия (#1873). */
   const applyPreset = useCallback(
     (id: string, state: FilterState) => {
       setActivePresetId(id);
-      update({ ...stored, filters: { ...state } });
+      update((prev) => ({ ...prev, filters: { ...state } }));
     },
-    [stored, update],
+    [update],
   );
 
   const resetAll = useCallback(() => {
     setActivePresetId(null);
-    update({ ...stored, filters: {} });
-  }, [stored, update]);
+    update((prev) => ({ ...prev, filters: {} }));
+  }, [update]);
 
   const savePreset = useCallback(
     (name: string) => {
-      const preset: FilterPreset = { id: crypto.randomUUID(), name, state: stored.filters };
-      setActivePresetId(preset.id);
-      update({ ...stored, presets: [...stored.presets, preset] });
+      const id = crypto.randomUUID();
+      setActivePresetId(id);
+      update((prev) => ({
+        ...prev,
+        presets: [...prev.presets, { id, name, state: prev.filters }],
+      }));
     },
-    [stored, update],
+    [update],
   );
 
   const deletePreset = useCallback(
     (id: string) => {
       setActivePresetId((prev) => (prev === id ? null : prev));
-      update({
-        ...stored,
-        presets: stored.presets.filter((p) => p.id !== id),
-        pinnedId: stored.pinnedId === id ? undefined : stored.pinnedId,
-      });
+      update((prev) => ({
+        ...prev,
+        presets: prev.presets.filter((p) => p.id !== id),
+        pinnedId: prev.pinnedId === id ? undefined : prev.pinnedId,
+      }));
     },
-    [stored, update],
+    [update],
   );
 
   /** «Скрепка»: единственный закреплённый пресет; повторный клик — открепить. */
   const togglePin = useCallback(
     (id: string) => {
-      update({ ...stored, pinnedId: stored.pinnedId === id ? undefined : id });
+      update((prev) => ({ ...prev, pinnedId: prev.pinnedId === id ? undefined : id }));
     },
-    [stored, update],
+    [update],
   );
 
   return useMemo(

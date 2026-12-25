@@ -15,6 +15,8 @@ export interface NamedFilterChip {
   title: string;
   /** Сложное дерево (И/ИЛИ) — клик по чипу открывает расширенный конструктор. */
   isComplex: boolean;
+  /** Если задано — крестик снимает только это поле (напр. `closedSlice`), не затирая скрытый тип и extBridge. */
+  resetFieldId?: string;
 }
 
 /** Единичный чип ручного условия фильтра (`Поле: Значение`). */
@@ -98,6 +100,7 @@ export function resolveToolbarChips<T>(params: {
             label: filtersStrings.panel.builtinRecent14d,
             title: filtersStrings.panel.builtinRecent14d,
             isComplex: false,
+            resetFieldId: CLOSED_SLICE_FIELD_ID,
           },
           complexAnonymous: false,
           conditions: [],
@@ -220,7 +223,8 @@ export function DesktopToolbarChips<T>({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              if (workspace) workspace.resetAll();
+              if (chips.named?.resetFieldId) toolbar.setFilter(chips.named.resetFieldId, undefined);
+              else if (workspace) workspace.resetAll();
               else toolbar.resetAll();
             }}
             aria-label={`${ui.filters.reset}: ${chips.named.label}`}
@@ -283,7 +287,9 @@ export function DesktopToolbarChips<T>({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              for (const c of chips.overflow) toolbar.setFilter(c.id, undefined);
+              const next = { ...toolbar.filters };
+              for (const c of chips.overflow) delete next[c.id];
+              toolbar.setFilters(next);
             }}
             aria-label={`${ui.filters.reset}: +${chips.overflow.length}`}
             className={RESET_BTN_CLASS}

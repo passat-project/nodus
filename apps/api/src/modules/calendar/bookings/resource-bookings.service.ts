@@ -76,10 +76,10 @@ export class ResourceBookingsService {
     private readonly events: EventBus,
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
+    @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Optional() private readonly reminders?: CalendarRemindersService,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
-    @Optional() @Inject(USER_PROFILE_READER) private readonly users?: UserProfileReader,
   ) {}
 
   /** Список бронирований в окне `[from, to]` (ограничение ширины окна `maxWindowDays`). */

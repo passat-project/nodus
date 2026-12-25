@@ -74,7 +74,9 @@ export function MobileJournalTools<T>({
               aria-label={`${ui.filters.reset}: ${chips.named.label}`}
               className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
               onClick={() => {
-                if (workspace) workspace.resetAll();
+                if (chips.named?.resetFieldId)
+                  toolbar.setFilter(chips.named.resetFieldId, undefined);
+                else if (workspace) workspace.resetAll();
                 else toolbar.resetAll();
               }}
             >

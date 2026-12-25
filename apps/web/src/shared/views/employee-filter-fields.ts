@@ -33,6 +33,31 @@ export const EMPLOYEE_BUILTIN_PRESETS: FilterPreset[] = [
   { id: 'all', name: ui.employees.presetAll, state: {} },
 ];
 
+/** Возвращает `status`, если активен только простой фильтр статуса (без `viewId` и сложных правил),
+ *  чтобы `EmployeesPage` фильтровал `useUsersList` на клиенте без двойного постраничного запроса (#1873). */
+export function resolveEmployeeListSlice<T extends { status: string }>(
+  items: readonly T[],
+  toolbar: {
+    filters: Record<string, unknown>;
+    serverFilter: { filterTree?: unknown; viewId?: string };
+    hasComplexTree: boolean;
+  },
+): { serverFilterActive: boolean; listItems: readonly T[] } {
+  const keys = Object.keys(toolbar.filters).filter((k) => toolbar.filters[k] !== undefined);
+  const clientStatus =
+    !toolbar.serverFilter.viewId &&
+    !toolbar.hasComplexTree &&
+    keys.length === 1 &&
+    keys[0] === 'status' &&
+    typeof toolbar.filters.status === 'string'
+      ? toolbar.filters.status
+      : null;
+  const serverFilterActive =
+    !clientStatus && Boolean(toolbar.serverFilter.filterTree || toolbar.serverFilter.viewId);
+  const listItems = clientStatus ? items.filter((u) => u.status === clientStatus) : items;
+  return { serverFilterActive, listItems };
+}
+
 /** Поисковая строка сотрудника: имя + должность + отдел + почта. */
 export const employeeSearchText = (u: UserListItem) =>
   `${u.displayName} ${u.positionName ?? ''} ${u.departmentName ?? ''} ${u.email}`;

@@ -94,15 +94,19 @@ export function SubjectPickerResults({
       </div>
     );
   }
-  // Без DIRECTORY_READ скрываем сохранённые в LRU org-токены отделов, руководителей и ролей.
-  const visibleRecent = canSeeOrg
-    ? recent
-    : recent.filter(
-        (entry) =>
-          entry.token.kind !== 'department' &&
-          entry.token.kind !== 'department_head' &&
-          entry.token.kind !== 'role',
-      );
+  // В режиме `users_only` (напр. «История отсутствий») оставляем только конкретных людей;
+  // без DIRECTORY_READ скрываем сохранённые в LRU org-токены отделов, руководителей и ролей (#1873).
+  const visibleRecent =
+    mode === 'users_only'
+      ? recent.filter((entry) => entry.token.kind === 'user')
+      : canSeeOrg
+        ? recent
+        : recent.filter(
+            (entry) =>
+              entry.token.kind !== 'department' &&
+              entry.token.kind !== 'department_head' &&
+              entry.token.kind !== 'role',
+          );
 
   if (query) {
     return (

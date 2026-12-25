@@ -7,6 +7,7 @@ import {
   type Absence,
   type AbsenceType,
   type AbsenceViewerScope,
+  type FilterGroup,
   type RoleMembers,
   type UserListItem,
 } from '@nodus/contracts';
@@ -44,22 +45,28 @@ const NO_ABSENCES: Absence[] = [];
 /** Стабильная пустая карта состава ролей для предотвращения лишних пересчётов на каждом рендере. */
 const EMPTY_ROLE_MEMBERS: ReadonlyMap<string, RoleMembers> = new Map();
 
-/** Извлекает UUID конкретных сотрудников, явно выбранных в позитивном фильтре «Сотрудник» (#1873). */
-function extractPositiveUserFilterIds(value: FilterValue): Set<string> {
+/** Извлекает UUID сотрудников из позитивного фильтра «Сотрудник» и `filterTree` (вкл. `advancedTree`, #1873). */
+function extractPositiveUserFilterIds(value: FilterValue, tree?: FilterGroup | null): Set<string> {
   const ids = new Set<string>();
   const addFrom = (item: unknown) => {
     if (typeof item === 'string' && item.length > 0) ids.add(item);
     else if (isActorToken(item) && item.kind === 'user') ids.add(item.id);
   };
-  if (typeof value === 'string') {
-    ids.add(value);
-  } else if (Array.isArray(value)) {
-    for (const item of value) addFrom(item);
-  } else if (isFilterConditionValue(value) && (value.op === 'eq' || value.op === 'in')) {
-    if (Array.isArray(value.value)) {
-      for (const item of value.value) addFrom(item);
-    } else {
-      addFrom(value.value);
+  const collect = (raw: unknown) => {
+    if (Array.isArray(raw)) raw.forEach(addFrom);
+    else addFrom(raw);
+  };
+  if (isFilterConditionValue(value)) {
+    if (value.op === 'eq' || value.op === 'in') collect(value.value);
+  } else if (value !== undefined) {
+    collect(value);
+  }
+  if (tree) {
+    for (const item of tree.items) {
+      const rules = item.kind === 'rule' ? [item] : item.items;
+      for (const r of rules) {
+        if (r.field === 'user' && (r.op === 'eq' || r.op === 'in')) collect(r.value);
+      }
     }
   }
   return ids;
@@ -102,8 +109,8 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
       : 'exclude';
   const includeDeactivated = deactivatedMode !== 'exclude';
   const explicitUserIds = useMemo(
-    () => extractPositiveUserFilterIds(toolbar.filters.user),
-    [toolbar.filters.user],
+    () => extractPositiveUserFilterIds(toolbar.filters.user, toolbar.serverFilter.filterTree),
+    [toolbar.filters.user, toolbar.serverFilter.filterTree],
   );
   const windowQuery = useAbsencesWindow(timeline.from, timeline.to, {
     filterTree: toolbar.serverFilter.filterTree,
@@ -112,11 +119,11 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
   });
   const absences = windowQuery.data?.items ?? NO_ABSENCES;
   // Счётчик дней отпуска считается за год, даже когда открыт месяц;
-  // в масштабе «Год» это тот же запрос, что у графика (общий кэш).
+  // при явном выборе уволенного включаем его годовые отпуска для подсчёта `used/planned` (#1873).
   const year = periodOf('year', view.anchor);
   const yearQuery = useAbsencesWindow(year.from, year.to, {
     enabled: view.plan,
-    includeDeactivated,
+    includeDeactivated: includeDeactivated || explicitUserIds.size > 0,
   });
   const yearAbsences = yearQuery.data?.items;
   const scopeQuery = useAbsenceScope();

@@ -99,7 +99,11 @@ export class KbSpacesService {
     const spaceAccess = await this.access.resolveSpaceAccess(existing, actor, { fresh: true });
     this.access.assertSpaceManageable(spaceAccess);
 
-    if (input.curatorId) await assertKbUserExists(this.users, input.curatorId);
+    // Проверку активности куратора выполняем только при смене куратора —
+    // увольнение прежнего куратора не должно блокировать переименование базы (#1873).
+    if (input.curatorId && input.curatorId !== existing.curatorId) {
+      await assertKbUserExists(this.users, input.curatorId);
+    }
 
     const updated = await this.txRunner.run(async (tx) => {
       const row = await this.repository.update(tx, spaceId, {
@@ -149,11 +153,14 @@ export class KbSpacesService {
     assertValidKbAccessModes(input.readMode, input.editMode);
 
     const rules = deduplicateKbAccessRules(input.rules);
-    await validateKbAccessSubjects(rules, {
-      roles: this.roles,
-      org: this.org,
-      users: this.users,
-    });
+    const existingUserIds = new Set(
+      existing.accessRules.filter((r) => r.subjectKind === 'user').map((r) => r.subjectId),
+    );
+    await validateKbAccessSubjects(
+      rules,
+      { roles: this.roles, org: this.org, users: this.users },
+      existingUserIds,
+    );
 
     const updated = await this.txRunner.run(async (tx) => {
       const locked = await this.repository.lockSpace(tx, spaceId);

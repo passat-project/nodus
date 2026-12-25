@@ -13,6 +13,7 @@ import type {
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { absencesKeys } from '../../../shared/absences/absences-keys.js';
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -226,11 +227,7 @@ export function useDeactivateUser(id: string) {
       queryClient.setQueryData(cardKey, card);
       toast.success(ui.employees.deactivateDone);
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
-      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
-    },
+    onSettled: () => invalidateUserLifecycleCaches(queryClient),
   });
 }
 
@@ -257,12 +254,16 @@ export function useActivateUser(id: string) {
       queryClient.setQueryData(cardKey, card);
       toast.success(ui.employees.activateDone);
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
-      void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
-      void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
-    },
+    onSettled: () => invalidateUserLifecycleCaches(queryClient),
   });
+}
+
+/** Инвалидирует кэши справочника, ролей, графика отсутствий и старта маршрутов после смены статуса (#1873). */
+function invalidateUserLifecycleCaches(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+  void queryClient.invalidateQueries({ queryKey: rolesKeys.all });
+  void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+  void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
 }
 
 /** Создание должности вида — мутация администратора (#441, #768). Ошибки

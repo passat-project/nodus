@@ -257,14 +257,14 @@ export function assertCreateBookingAccess(input: {
   }
 }
 
-/** Проверяет активность сотрудника, на которого оформляется бронь ресурса (#1873). */
+/** Проверяет активность сотрудника, на которого оформляется бронь ресурса (fail-closed, #1873). */
 export async function assertActiveBookingHolder(
-  users: UserProfileReader | undefined,
+  users: UserProfileReader,
   holderUserId: string,
   actorId: string,
   tx: TransactionClient,
 ): Promise<void> {
-  if (!users || holderUserId === actorId) return;
+  if (holderUserId === actorId) return;
   const active = await users.filterActiveUserIds([holderUserId], tx);
   if (!active.includes(holderUserId)) {
     throw new DomainException(
