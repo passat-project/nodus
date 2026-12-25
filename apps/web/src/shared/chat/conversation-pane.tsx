@@ -33,7 +33,7 @@ import type { OpenAnchorDecision } from './open-anchor.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
-import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { FeedLoadingPlaceholder, FeedWindowBlocks } from './feed-window-blocks.js';
 import { useFeedEnterMotion } from './use-feed-enter-motion.js';
 import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
@@ -529,12 +529,12 @@ function ConversationFeed({
                   (selection.selectionActive || box.active) && 'select-none',
                 )}
               >
-                {/* Р.12: скелетоны-полоски УБРАТЫ (первое открытие после
-                    перезагрузки: три серые полосы выглядели артефактом
-                    «ховеров», с нижним якорем — у самого низа); лента при
-                    загрузке ПУСТА, контент проявляется feed-reveal (160мс),
-                    модель Telegram. */}
-                {isLoading ? null : items.length === 0 ? (
+                {/* Р.12: скелетоны-полоски УБРАТЫ; 0px-узел FeedLoadingPlaceholder
+                    гасит отложенный MutationObserver-прыжок примитива на маунте (#1868),
+                    оставляя ленту визуально пустой до feed-reveal (160мс). */}
+                {isLoading ? (
+                  <FeedLoadingPlaceholder />
+                ) : items.length === 0 ? (
                   <div className="flex h-full items-center justify-center">
                     <Empty>
                       <EmptyTitle>{emptyLabel}</EmptyTitle>

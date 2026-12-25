@@ -98,7 +98,7 @@ export function tailMessageIdOf(
   return ids && ids.length > 0 ? (ids[ids.length - 1] ?? tail.key) : tail.key;
 }
 
-/** Решает, нужно ли прижать ленту к низу и сохранять ли прижим после подавления (#1844). */
+/** Решает, нужно ли прижать ленту к низу и сохранять ли прижим после подавления (#1844, #1868). */
 export function resolvePinBottomState(params: {
   heldShift: number | null;
   pinBottomEnabled: boolean;
@@ -107,12 +107,17 @@ export function resolvePinBottomState(params: {
   sameTailMessage: boolean;
   tailMounted: boolean;
   suppressed: boolean;
+  /** Первичная посадка на первых появившихся блоках (холодный вход без якоря открытия):
+   *  прижимает ленту на дно до отрисовки даже при неактивном окне (#1868). */
+  isInitialMount?: boolean;
 }): { pin: boolean; preservePin: boolean } {
   const allowPin =
     params.heldShift === null &&
     params.pinBottomEnabled &&
     params.wasPinnedAtBottom &&
-    (params.canAutoFollow || (params.sameTailMessage && params.tailMounted));
+    ((Boolean(params.isInitialMount) && params.tailMounted) ||
+      params.canAutoFollow ||
+      (params.sameTailMessage && params.tailMounted));
   return { pin: allowPin && !params.suppressed, preservePin: allowPin && params.suppressed };
 }
 
