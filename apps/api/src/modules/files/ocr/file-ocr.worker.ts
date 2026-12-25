@@ -39,20 +39,17 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(FileOcrWorker.name);
   }
 
-  onModuleInit(): void {
+  async onModuleInit(): Promise<void> {
     // Без доступного OCR-провайдера (или в CLI-процессе) воркер не поднимаем:
     // иначе он выгребал бы и терял задачи, поставленные бэкфиллом (#1264).
     if (isWorkersDisabled() || (this.ocr && !this.ocr.isAvailable())) {
       return;
     }
-    // Зачищаем осиротевшие временные файлы `nodus-api-ocr-*` после возможных OOM/SIGKILL (#1899).
-    void cleanupOrphanedOcrTempFiles(0)
-      .then((removed) => {
-        if (removed > 0) {
-          this.logger.warn({ removed }, 'Очищены осиротевшие temp-файлы потокового OCR при старте');
-        }
-      })
-      .catch(() => undefined);
+    // Зачищаем осиротевшие временные файлы `nodus-api-ocr-*` СТРОГО ДО старта воркера (без гонки с первой задачей, #1899).
+    const removed = await cleanupOrphanedOcrTempFiles(0).catch(() => 0);
+    if (removed > 0) {
+      this.logger.warn({ removed }, 'Очищены осиротевшие temp-файлы потокового OCR при старте');
+    }
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(

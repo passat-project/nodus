@@ -99,6 +99,21 @@ async function filterReadyJobs<T extends { jobId: string }>(
   return ready;
 }
 
+/** Проверяет, не достигла ли очередь `search-embed` порога `maxQueueDepth` (защита Redis от OOM, #1861). */
+async function isQueueDepthExceeded(
+  queue: Queue<SearchEmbedJobData>,
+  maxQueueDepth: number,
+  label: string,
+): Promise<boolean> {
+  const c = await queue.getJobCounts('wait', 'prioritized', 'active', 'delayed');
+  const depth = (c.wait ?? 0) + (c.prioritized ?? 0) + (c.active ?? 0) + (c.delayed ?? 0);
+  if (depth < maxQueueDepth) return false;
+  console.warn(
+    `search:embed-backfill: достигнут лимит очереди Redis (${depth} >= ${maxQueueDepth}) — ${label} (#1861).`,
+  );
+  return true;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
@@ -223,14 +238,7 @@ async function main(): Promise<void> {
       cursorId = last.source_id;
 
       if (queue) {
-        const counts = await queue.getJobCounts('wait', 'prioritized');
-        const depth = (counts.wait ?? 0) + (counts.prioritized ?? 0);
-        if (depth >= maxQueueDepth) {
-          console.warn(
-            `search:embed-backfill: достигнут лимит очереди Redis (${depth} >= ${maxQueueDepth}) — остановка без переполнения (#1861).`,
-          );
-          break;
-        }
+        if (await isQueueDepthExceeded(queue, maxQueueDepth, 'остановка без переполнения')) break;
         const ready = await filterReadyJobs(
           queue,
           rows.map((row) => ({
@@ -262,16 +270,8 @@ async function main(): Promise<void> {
     if ((!sourceType || sourceType === 'message') && remainingBudget > 0) {
       let convCursor = '00000000-0000-0000-0000-000000000000';
       while (conversationsFound < remainingBudget) {
-        if (queue) {
-          const counts = await queue.getJobCounts('wait', 'prioritized', 'delayed');
-          const depth = (counts.wait ?? 0) + (counts.prioritized ?? 0) + (counts.delayed ?? 0);
-          if (depth >= maxQueueDepth) {
-            console.log(
-              `search:embed-backfill: очередь search-embed достигла порога ${depth}/${maxQueueDepth} — бэкфилл бесед остановлен (защита Redis от OOM, #1861)`,
-            );
-            break;
-          }
-        }
+        if (queue && (await isQueueDepthExceeded(queue, maxQueueDepth, 'бэкфилл бесед остановлен')))
+          break;
         const take = Math.min(batchSize, remainingBudget - conversationsFound);
         const { rows } = await pool.query<ConversationCandidateRow>(
           `

@@ -372,7 +372,6 @@ def iter_pdf_pages(
             finally:
                 if pil_img is not None:
                     pil_img.close()
-                    page_obj.close()
 
     return total_pages, _PdfPageIterator(doc, _gen())
 

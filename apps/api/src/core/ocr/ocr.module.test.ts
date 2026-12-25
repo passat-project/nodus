@@ -48,9 +48,23 @@ describe('OcrModule и OCR_* env (#1246)', () => {
       OCR_BASE_URL: 'http://ocr:9008',
       OCR_AUTH_TOKEN: 'secret-ocr-token-16plus',
     };
-    const parsed = validateEnv(baseEnv);
+    const parsed = validateEnv({
+      ...baseEnv,
+      OCR_MAX_FILE_BYTES: '524288000',
+      OCR_MAX_IN_MEMORY_FILE_BYTES: '125829120',
+      OCR_STREAM_THRESHOLD_BYTES: '52428800',
+      OCR_AUTO_BACKFILL_ENABLED: 'true',
+      SEARCH_EMBED_MAX_BACKFILL_QUEUE: '15000',
+      SEARCH_EMBED_AUTO_BACKFILL_ENABLED: 'true',
+    });
     expect(parsed.OCR_ENABLED).toBe(true);
     expect(parsed.OCR_BASE_URL).toBe('http://ocr:9008');
+    expect(parsed.OCR_MAX_FILE_BYTES).toBe(524_288_000);
+    expect(parsed.OCR_MAX_IN_MEMORY_FILE_BYTES).toBe(125_829_120);
+    expect(parsed.OCR_STREAM_THRESHOLD_BYTES).toBe(52_428_800);
+    expect(parsed.OCR_AUTO_BACKFILL_ENABLED).toBe(true);
+    expect(parsed.SEARCH_EMBED_MAX_BACKFILL_QUEUE).toBe(15_000);
+    expect(parsed.SEARCH_EMBED_AUTO_BACKFILL_ENABLED).toBe(true);
 
     expect(() => validateEnv({ ...baseEnv, OCR_AUTH_TOKEN: '' })).toThrow(/OCR_AUTH_TOKEN/);
     expect(() => validateEnv({ ...baseEnv, OCR_BASE_URL: 'ftp://ocr:9008' })).toThrow();

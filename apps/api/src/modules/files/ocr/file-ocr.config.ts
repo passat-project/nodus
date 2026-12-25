@@ -83,11 +83,14 @@ export function getFileOcrConfig(env: NodeJS.ProcessEnv = process.env): FileOcrC
     maxPages: parseIntClamped(env.OCR_MAX_PAGES, 100, 1, 500),
     maxFileBytes,
     maxInMemoryFileBytes,
-    streamThresholdBytes: parseIntClamped(
-      env.OCR_STREAM_THRESHOLD_BYTES,
-      50 * 1024 * 1024,
-      1_048_576,
-      200 * 1024 * 1024,
+    streamThresholdBytes: Math.min(
+      maxInMemoryFileBytes,
+      parseIntClamped(
+        env.OCR_STREAM_THRESHOLD_BYTES,
+        50 * 1024 * 1024,
+        1_048_576,
+        200 * 1024 * 1024,
+      ),
     ),
     chunkSize: parseIntClamped(env.OCR_CHUNK_SIZE, 6, 1, 20),
     fastTrackPages: parseIntClamped(env.OCR_FAST_TRACK_PAGES, 2, 1, 10),
