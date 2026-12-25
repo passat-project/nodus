@@ -31,6 +31,8 @@ const START_CHUNK: { name: string; tags: '$initial'[]; includeDependenciesRecurs
 // Версия портала (#1038): define __PORTAL_VERSION__ + /version.json в корне
 // dev и dist — по файлу открытая вкладка детектит редеплой (фича portal-update).
 import { portalVersionAssets } from './vite-portal-version.js';
+// Автономный dev-вход песочницы live-stack (/#1886, строго serve + loopback).
+import { sandboxLoginAssets } from './vite-sandbox-login.js';
 
 // API и WebSocket проксируются на того же origin:
 // dev — прокси Vite, preview (e2e в CI) — тот же прокси, docker — прокси nginx (infra/nginx/web.conf).
@@ -99,7 +101,13 @@ export default defineConfig(({ command, mode }) => {
     // VITE_*-флаги (VITE_API_MOCK) лежат в корневом .env рядом с docker-переменными.
     envDir: '../../',
     define,
-    plugins: [tailwindcss(), react(), pdfjsWasmAssets(), portalVersionAssets()],
+    plugins: [
+      tailwindcss(),
+      react(),
+      pdfjsWasmAssets(),
+      portalVersionAssets(),
+      sandboxLoginAssets(apiTarget),
+    ],
     build: {
       rolldownOptions: { output: { codeSplitting: { groups: [START_CHUNK] } } },
     },
@@ -116,7 +124,12 @@ export default defineConfig(({ command, mode }) => {
         // vite-pdfjs-wasm.ts / vite-portal-version.ts — плагины в корне
         // пакета, вне src/**: без явного include не попадают в lcov, и CI
         // diff-coverage считает их 0% при живом тесте (PR #624).
-        include: ['src/**/*.{ts,tsx}', 'vite-pdfjs-wasm.ts', 'vite-portal-version.ts'],
+        include: [
+          'src/**/*.{ts,tsx}',
+          'vite-pdfjs-wasm.ts',
+          'vite-portal-version.ts',
+          'vite-sandbox-login.ts',
+        ],
         exclude: [
           'src/**/*.test.{ts,tsx}',
           'src/**/*.d.ts',
