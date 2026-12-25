@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
 
@@ -6,27 +6,35 @@ import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
  * Навигация по ветке подзадач и связей внутри одной карточки задачи:
  * хранит корень, стек переходов назад и состояние открытия панели ветки.
  * Побочный эффект `replaceTopCard` вынесен наружу из updater'а `setState`
- * (чистота StrictMode + защита от двойного быстрого клика «Назад», #1879).
+ * (чистота StrictMode), а синхронные `historyRef` + `currentIdRef` защищают
+ * историю от дублей и гонок при быстрых двойных кликах до коммита роутера (#1879).
  */
 export function useTaskBranchNav(taskId: string) {
   const replaceTopCard = useReplaceTopCard();
   const [rootId] = useState(taskId);
   const [history, setHistory] = useState<string[]>([]);
   const historyRef = useRef<string[]>([]);
+  const currentIdRef = useRef<string>(taskId);
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchMounted, setBranchMounted] = useState(false);
 
+  useEffect(() => {
+    currentIdRef.current = taskId;
+  }, [taskId]);
+
   const navigateInCard = useCallback(
     (id: string) => {
-      if (id === taskId) return;
-      const next = [...historyRef.current, taskId];
+      const current = currentIdRef.current;
+      if (id === current) return;
+      const next = [...historyRef.current, current];
       historyRef.current = next;
+      currentIdRef.current = id;
       setHistory(next);
       setBranchMounted(true);
       setBranchOpen(true);
       replaceTopCard({ kind: 'task', id });
     },
-    [taskId, replaceTopCard],
+    [replaceTopCard],
   );
 
   const navigateBack = useCallback(() => {
@@ -35,6 +43,7 @@ export function useTaskBranchNav(taskId: string) {
     if (!target) return;
     const next = current.slice(0, -1);
     historyRef.current = next;
+    currentIdRef.current = target;
     setHistory(next);
     replaceTopCard({ kind: 'task', id: target });
   }, [replaceTopCard]);

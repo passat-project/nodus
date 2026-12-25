@@ -275,6 +275,17 @@ describe('TaskCard — левая панель подзадач не закры�
       // Переход к подзадаче из блока «Подзадачи» в теле карточки открывает панель ветки.
       fireEvent.click(screen.getByRole('button', { name: 'открыть-подзадачу-из-тела' }));
       expect(h.replaceTopCard).toHaveBeenLastCalledWith({ kind: 'task', id: 'task-2' });
+
+      // Имитация keepPreviousData: taskId уже 'task-2', но useTaskDetail ещё отдаёт старый task-1.
+      const prevTask2 = h.tasks['task-2'];
+      h.tasks['task-2'] = h.tasks['task-1'];
+      rerender(<TaskCard taskId="task-2" />);
+      // На старых данных панели не перемонтируются преждевременно; черновик сбрасывается ровно по приходу task-2.
+      expect((screen.getByLabelText('Черновик данных') as HTMLInputElement).value).toBe(
+        'несохранённое поле',
+      );
+
+      h.tasks['task-2'] = prevTask2;
       rerender(<TaskCard taskId="task-2" />);
 
       // Черновики тела/чата сброшены, а панель ветки открыта и хранит корень task-1.

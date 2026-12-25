@@ -75,4 +75,24 @@ describe('useTaskBranchNav', () => {
     expect(h.replaceTopCard).toHaveBeenNthCalledWith(4, { kind: 'task', id: 't-1' });
     expect(result.current.history).toEqual([]);
   });
+
+  it('не дублирует запись в истории при быстром двойном клике по одной подзадаче до коммита роутера (#1879)', () => {
+    const { result, rerender } = renderHook(({ id }) => useTaskBranchNav(id), {
+      initialProps: { id: 't-1' },
+    });
+
+    act(() => {
+      result.current.navigateInCard('t-2');
+      result.current.navigateInCard('t-2');
+    });
+    expect(h.replaceTopCard).toHaveBeenCalledTimes(1);
+    expect(result.current.history).toEqual(['t-1']);
+
+    rerender({ id: 't-2' });
+    act(() => {
+      result.current.navigateBack();
+    });
+    expect(h.replaceTopCard).toHaveBeenLastCalledWith({ kind: 'task', id: 't-1' });
+    expect(result.current.history).toEqual([]);
+  });
 });

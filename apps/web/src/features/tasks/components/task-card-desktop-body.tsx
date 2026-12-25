@@ -26,11 +26,11 @@ import { TaskCardSideTabs } from './task-card-side-tabs.js';
 
 /** Правая десктопная часть карточки задачи (панель данных, вкладки, «О задаче»).
  *  Отделена от `CardBranchSlot` (#1879): при переходе по подзадачам правые панели
- *  перемонтируются по `key={taskId}` (сброс черновиков W16-06), а левая панель
- *  ветки остаётся смонтированной без закрытия и моргания. */
+ *  перемонтируются по `key={task.id}` (синхронно с приходом новых данных при
+ *  `keepPreviousData`, сброс черновиков W16-06), а левая панель ветки остаётся
+ *  смонтированной без закрытия и моргания. */
 export interface TaskCardDesktopBodyProps {
   task: TaskDetail;
-  taskId: string;
   layout: ReturnType<typeof useTaskCardLayout>;
   dataRef: RefObject<HTMLDivElement | null>;
   dataW: number;
@@ -77,7 +77,6 @@ export interface TaskCardDesktopBodyProps {
 /** Отрисовывает панель реквизитов, правые вкладки и выдвижной блок «О задаче». */
 export function TaskCardDesktopBody({
   task,
-  taskId,
   layout,
   dataRef,
   dataW,
@@ -137,7 +136,7 @@ export function TaskCardDesktopBody({
           />
         ) : null}
         <TaskCardDataPanel
-          key={taskId}
+          key={task.id}
           task={task}
           layout={layout}
           onOpenSubtask={onNavigateInCard}
@@ -162,7 +161,7 @@ export function TaskCardDesktopBody({
 
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <TaskCardSideTabs
-          key={taskId}
+          key={task.id}
           task={task}
           host={tabHost}
           sourceTabs={sourceTabs}

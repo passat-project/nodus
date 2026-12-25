@@ -158,7 +158,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
     }
     return (
       <MobileTaskCard
-        key={taskId}
+        key={task.id}
         task={task}
         taskId={taskId}
         rootId={branchNav.rootId}
@@ -225,7 +225,6 @@ export function TaskCard({ taskId }: { taskId: string }) {
           ) : (
             <TaskCardDesktopBody
               task={task}
-              taskId={taskId}
               layout={layout}
               dataRef={dataRef}
               dataW={dataW}
