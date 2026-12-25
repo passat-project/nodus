@@ -31,6 +31,9 @@ import { directoryMeta } from './meta/directory.meta.js';
 const findInput = z.object({
   query: z.string().trim().min(1).max(128),
   departmentId: z.uuid().optional(),
+  /** Фильтр статуса сотрудника (#1873): по умолчанию возвращаются только действующие (`active`);
+   *  передай `deactivated`, `invited` или `all`, только если пользователь явно ищет уволенных/приглашённых. */
+  status: z.enum(['active', 'deactivated', 'invited', 'all']).optional(),
   /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
   cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(10),
@@ -41,7 +44,7 @@ export const directoryFindUsersTool = defineTool({
   id: 'directory.find_users',
   title: 'Сотрудники: поиск',
   description:
-    'Поиск сотрудников по имени или почте. Отдаёт ФИО, должность, подразделение, почту и id для directory.get_user.',
+    'Поиск действующих сотрудников по имени или почте (уволенных/приглашённых — только при явном status). Отдаёт ФИО, должность, подразделение, почту и id для directory.get_user.',
   keywords: [
     'сотрудник',
     'сотрудники',
@@ -67,6 +70,11 @@ export const directoryFindUsersTool = defineTool({
       search: input.query,
       limit: String(input.limit),
       ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+      ...(input.status === 'all'
+        ? { includeInactive: 'true' }
+        : input.status
+          ? { status: input.status }
+          : {}),
       ...(input.cursor ? { cursor: input.cursor } : {}),
     },
   }),

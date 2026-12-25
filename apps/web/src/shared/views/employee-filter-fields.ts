@@ -1,13 +1,19 @@
 import { useMemo } from 'react';
 import type { CustomFieldValues, UserListItem } from '@nodus/contracts';
-import { listSystemFieldLabel, matchesWithLayout, ui } from '@nodus/contracts';
+import {
+  BUILTIN_EMPLOYEE_ACTIVE_ID,
+  listSystemFieldLabel,
+  matchesWithLayout,
+  ui,
+} from '@nodus/contracts';
 
 import { useDepartmentsList } from '../api/departments-list.js';
 import { usePositions } from '../api/positions.js';
 import { useUsersList } from '../api/users-list.js';
 import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf } from '../custom-fields/queries.js';
-import type { FilterFieldDef, FilterOption } from './list-filters.js';
+import { isFilterConditionValue, type FilterFieldDef, type FilterOption } from './list-filters.js';
+import type { FilterPreset } from './use-list-toolbar.js';
 
 /** Базовые видимые поля быстрого поповера Сотрудников по умолчанию (#1319). */
 export const EMPLOYEE_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
@@ -15,6 +21,16 @@ export const EMPLOYEE_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
   'position',
   'manager',
   'status',
+];
+
+/** Встроенные пресеты панели фильтра «Сотрудники» (#1873): по умолчанию закреплён
+ *  пресет «Работающие» (`status = active`); снятие чипа или выбор «Все сотрудники»
+ *  честно переводит поле «Статус» в «Все» и показывает всех сотрудников. */
+export const EMPLOYEE_BUILTIN_PRESETS: FilterPreset[] = [
+  { id: BUILTIN_EMPLOYEE_ACTIVE_ID, name: ui.employees.presetActive, state: { status: 'active' } },
+  { id: 'invited', name: ui.employees.presetInvited, state: { status: 'invited' } },
+  { id: 'deactivated', name: ui.employees.presetDeactivated, state: { status: 'deactivated' } },
+  { id: 'all', name: ui.employees.presetAll, state: {} },
 ];
 
 /** Поисковая строка сотрудника: имя + должность + отдел + почта. */
@@ -119,7 +135,17 @@ export function useEmployeeFilterDefs(
           { value: 'invited', label: ui.employees.statusInvited },
           { value: 'deactivated', label: ui.employees.statusDeactivated },
         ],
-        match: (u, v) => u.status === v,
+        match: (u, v) => {
+          if (isFilterConditionValue(v)) {
+            if (v.op === 'not_empty') return true;
+            if (v.op === 'empty') return false;
+            if (v.op === 'ne') return u.status !== v.value;
+            if (v.op === 'in' && Array.isArray(v.value)) return v.value.includes(u.status);
+            if (v.op === 'not_in' && Array.isArray(v.value)) return !v.value.includes(u.status);
+            return u.status === v.value;
+          }
+          return u.status === v;
+        },
       },
       {
         id: 'fullName',

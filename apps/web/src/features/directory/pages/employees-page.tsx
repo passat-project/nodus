@@ -13,6 +13,7 @@ import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
+  EMPLOYEE_BUILTIN_PRESETS,
   EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   employeeSearchText,
   useEmployeeFilterDefs,
@@ -94,20 +95,24 @@ export function EmployeesPage() {
     viewKey: 'directory.employees',
     entity: 'employee',
     defs: filterDefs,
+    builtinPresets: EMPLOYEE_BUILTIN_PRESETS,
     defaultVisibleFields: EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   });
   const serverFilterActive = Boolean(
     toolbar.serverFilter.filterTree || toolbar.serverFilter.viewId,
   );
   const filteredUsersQuery = useFilteredUsersList(
-    { filterTree: toolbar.serverFilter.filterTree, viewId: toolbar.serverFilter.viewId },
+    {
+      filterTree: toolbar.serverFilter.filterTree,
+      viewId: toolbar.serverFilter.viewId,
+      // Статусом управляет поле `status` (дефолт — «Работающие»); снятие фильтра («Все») отдаёт всех (#1873).
+      includeInactive: true,
+    },
     { enabled: tab === 'list' && serverFilterActive },
   );
   const items = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
-  const listItems = useMemo(
-    () => (serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items),
-    [filteredUsersQuery.data, items, serverFilterActive],
-  );
+  // Дефолт «Работающие» шлёт `status = active`; без фильтра («Все») показываем всех (#1873).
+  const listItems = serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items;
   const listQueryState = {
     isLoading: usersQuery.isLoading || (serverFilterActive && filteredUsersQuery.isLoading),
     isError: serverFilterActive ? filteredUsersQuery.isError : usersQuery.isError,

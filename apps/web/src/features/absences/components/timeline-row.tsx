@@ -4,6 +4,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { formatAbsencePeriodSteps } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { applyDrag, type DragEdge } from '../../../shared/ui/timeline/drag-math.js';
@@ -156,6 +157,7 @@ export const TimelineRowView = memo(function TimelineRowView({
             {withoutPatronymic(user.displayName)}
           </span>
         </button>
+        <UserDeactivatedBadge status={user.status} className="relative" />
         <AbsenceBadge userId={user.id} className="relative" />
         {/* Счётчик только там, где отпуск есть: «0/0» у всех подряд — шум. */}
         {vacation && vacation.planned > 0 ? (

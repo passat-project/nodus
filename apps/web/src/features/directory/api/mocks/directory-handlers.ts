@@ -25,22 +25,14 @@ import { demoRoles } from '../../../../shared/mocks/data/roles.js';
 import { demoRefsForValues } from '../../../../shared/mocks/data/custom-fields-refs.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { departmentHandlers } from './department-handlers.js';
-import { filterMockUsersByTree } from './directory-filter-mock.js';
+import { filterMockUsersByQuery } from './directory-filter-mock.js';
 import {
   applyEmployeeFieldsPatch,
   invalidCustomFieldResponse,
 } from './directory-mock-custom-fields.js';
 import { invitationHandlers } from './invitation-handlers.js';
 
-/**
- * MSW-слой справочника (ADR-0001): контракты — источник формы ответов.
- * Дерево отделов и их CRUD — `department-handlers.ts` (общий concept-state
- * `departmentState`/`userState`); фильтр людей по отделу — управленческая
- * принадлежность (семантика listUsersQuerySchema.departmentId, #84/#1060);
- * юридический каталог в фильтре не участвует. Создание/правка справочников
- * живут в локальном сторе на время сессии (concept-state), zod-валидация тел —
- * схемами contracts.
- */
+/** MSW-слой справочника (ADR-0001): контракты — источник формы ответов, concept-state на сессию. */
 let departmentState = demoDepartments;
 let positionState = demoPositions;
 let userState = demoUserListItems;
@@ -173,17 +165,12 @@ export const directoryHandlers = [
       if (department)
         items = items.filter((u) => departmentOfUser(u, department.kind) === department.id);
     }
-    // Фильтры контракта honoured как на сервере (#723): иначе уволенный из
-    // демо-справочника всплывал в пикерах, которые просят `status=active`, и в
-    // поиске по ФИО отвечал кто угодно.
-    if (query.success && query.data.status) {
-      items = items.filter((u) => u.status === query.data.status);
-    }
-    if (query.success && query.data.search) {
-      const needle = query.data.search.toLowerCase();
-      items = items.filter((u) => `${u.displayName} ${u.email}`.toLowerCase().includes(needle));
-    }
-    items = filterMockUsersByTree(items, url.searchParams.get('filterTree'), getMockActor().id);
+    items = filterMockUsersByQuery(
+      items,
+      query.success ? query.data : undefined,
+      url.searchParams.get('filterTree'),
+      getMockActor().id,
+    );
     return HttpResponse.json({ items, nextCursor: null });
   }),
   // Подразделения (#84, #946): дерево и CRUD — отдельный модуль моков,

@@ -142,12 +142,14 @@ export const absencesHandlers = [
       from: params.get('from') ?? undefined,
       to: params.get('to') ?? undefined,
       userId: params.get('userId') ?? undefined,
+      includeDeactivated: params.get('includeDeactivated') ?? undefined,
     });
     if (!query.success) return invalid();
     const scope = mockAbsenceScope();
-    const items = mockAbsencesInWindow(query.data.from, query.data.to, query.data.userId).map(
-      (record) => toMockAbsenceDto(record, scope),
-    );
+    const allowDeactivated = Boolean(query.data.userId) || query.data.includeDeactivated === true;
+    const items = mockAbsencesInWindow(query.data.from, query.data.to, query.data.userId)
+      .filter((record) => allowDeactivated || mockIsActiveUser(record.userId))
+      .map((record) => toMockAbsenceDto(record, scope));
     return HttpResponse.json({ items, nextCursor: null } satisfies AbsenceList);
   }),
 

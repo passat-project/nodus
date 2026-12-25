@@ -76,6 +76,14 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
   // не применяются следующему вошедшему на общем компьютере.
   const storageKey = listFiltersStorageKey(getCurrentUserId(), viewKey);
   const [stored, setStored] = useState(() => initialListView(viewKey, builtinPresets));
+  const [activePresetId, setActivePresetId] = useState<string | null>(() => {
+    const initial = load(storageKey);
+    const hasPinned =
+      Boolean(initial.pinnedId) &&
+      (builtinPresets.some((p) => p.id === initial.pinnedId) ||
+        initial.presets.some((p) => p.id === initial.pinnedId));
+    return hasPinned ? (initial.pinnedId ?? null) : null;
+  });
   const [query, setQuery] = useState('');
 
   const update = useCallback(
@@ -88,6 +96,7 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
 
   const setFilter = useCallback(
     (id: string, value: FilterState[string]) => {
+      setActivePresetId(null);
       const filters = { ...stored.filters };
       if (!isActiveFilter(value)) {
         delete filters[id];
@@ -99,17 +108,33 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
     [stored, update],
   );
 
-  /** Применить состояние целиком (клик по пресету в панели). */
+  /** Применить состояние целиком без привязки к пресету. */
   const setFilters = useCallback(
-    (state: FilterState) => update({ ...stored, filters: { ...state } }),
+    (state: FilterState) => {
+      setActivePresetId(null);
+      update({ ...stored, filters: { ...state } });
+    },
     [stored, update],
   );
 
-  const resetAll = useCallback(() => update({ ...stored, filters: {} }), [stored, update]);
+  /** Применить встроенный или сохранённый пресет с запоминанием его id для чипа названия (#1873). */
+  const applyPreset = useCallback(
+    (id: string, state: FilterState) => {
+      setActivePresetId(id);
+      update({ ...stored, filters: { ...state } });
+    },
+    [stored, update],
+  );
+
+  const resetAll = useCallback(() => {
+    setActivePresetId(null);
+    update({ ...stored, filters: {} });
+  }, [stored, update]);
 
   const savePreset = useCallback(
     (name: string) => {
       const preset: FilterPreset = { id: crypto.randomUUID(), name, state: stored.filters };
+      setActivePresetId(preset.id);
       update({ ...stored, presets: [...stored.presets, preset] });
     },
     [stored, update],
@@ -117,6 +142,7 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
 
   const deletePreset = useCallback(
     (id: string) => {
+      setActivePresetId((prev) => (prev === id ? null : prev));
       update({
         ...stored,
         presets: stored.presets.filter((p) => p.id !== id),
@@ -141,8 +167,10 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
       filters: stored.filters,
       setFilter,
       setFilters,
+      applyPreset,
       resetAll,
       presets: stored.presets,
+      activePresetId,
       pinnedId: stored.pinnedId,
       savePreset,
       deletePreset,
@@ -152,9 +180,11 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
       query,
       stored.filters,
       stored.presets,
+      activePresetId,
       stored.pinnedId,
       setFilter,
       setFilters,
+      applyPreset,
       resetAll,
       savePreset,
       deletePreset,
@@ -163,7 +193,10 @@ export function useListToolbar(viewKey: string, builtinPresets: FilterPreset[] =
   );
 }
 
-export type ListToolbarState = ReturnType<typeof useListToolbar>;
+type ListToolbarResult = ReturnType<typeof useListToolbar>;
+/** Тип состояния тулбара: `applyPreset` и `activePresetId` опциональны для совместимости с `FilterWorkspaceState` и моками. */
+export type ListToolbarState = Omit<ListToolbarResult, 'applyPreset' | 'activePresetId'> &
+  Partial<Pick<ListToolbarResult, 'applyPreset' | 'activePresetId'>>;
 
 /** Отфильтрованный список потребителя (memo): без фильтра — копия исходного. */
 export function useFilteredList<T>(items: readonly T[], filter?: ActiveListFilter<T>): T[] {

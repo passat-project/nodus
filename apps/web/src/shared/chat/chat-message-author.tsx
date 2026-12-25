@@ -5,6 +5,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { shortPersonName } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
+import { isDeactivatedUser, UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 import { insertMentionIntoComposer } from './composer-insert-registry.js';
 
 /**
@@ -39,7 +40,8 @@ export function AuthorMentionButton({
   className?: string;
 }): ReactElement {
   const focusId = useContext(MentionTargetContext);
-  if (!focusId) {
+  // Уволенного автора нельзя упоминать — клик не вставляет @упоминание в композер (#1873).
+  if (!focusId || isDeactivatedUser(message.author)) {
     return <span className={className}>{shortPersonName(message.author.displayName)}</span>;
   }
   return (
@@ -82,6 +84,7 @@ export function AuthorNameRow({
       )}
     >
       <AuthorMentionButton message={message} className="truncate" />
+      <UserDeactivatedBadge user={message.author} />
       {nameSuffix}
     </span>
   );

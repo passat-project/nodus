@@ -78,6 +78,40 @@ function assertAbsenceTreeFields(tree: FilterGroup, tolerateUnknownCustomFields:
   }
 }
 
+/** Извлекает UUID конкретных сотрудников из позитивных (`eq`/`in`) правил поля `user` (#1873). */
+export function extractExplicitPositiveUserIds(
+  trees: ReadonlyArray<FilterGroup | null | undefined>,
+): string[] {
+  const ids = new Set<string>();
+  const collectValue = (val: unknown) => {
+    if (typeof val === 'string' && val.length > 0) {
+      ids.add(val);
+    } else if (
+      val &&
+      typeof val === 'object' &&
+      (val as { kind?: unknown }).kind === 'user' &&
+      typeof (val as { id?: unknown }).id === 'string'
+    ) {
+      ids.add((val as { id: string }).id);
+    }
+  };
+  for (const tree of trees) {
+    if (!tree) continue;
+    for (const item of tree.items) {
+      const rules = item.kind === 'rule' ? [item] : item.items;
+      for (const rule of rules) {
+        if (rule.field !== 'user' || (rule.op !== 'eq' && rule.op !== 'in')) continue;
+        if (Array.isArray(rule.value)) {
+          for (const entry of rule.value) collectValue(entry);
+        } else {
+          collectValue(rule.value);
+        }
+      }
+    }
+  }
+  return [...ids];
+}
+
 /**
  * Пост-масочная фильтрация списка отсутствий (Контур Б, I-F4):
  * вызывается строго ПОСЛЕ `publicAbsenceType` и маскировки приватных полей DTO.
@@ -86,14 +120,21 @@ export async function filterMaskedAbsences(input: {
   items: readonly Absence[];
   actor: AuthUser;
   viewId?: string;
+  /** Уже разрешённое дерево сохранённого вида (избегает повторного чтения `savedViews`). */
+  resolvedViewTree?: FilterGroup | null;
   filterTree?: FilterGroup;
   savedViews?: SavedViewReader;
   actorResolver?: FilterActorResolver;
   org?: OrgStructureReader;
 }): Promise<Absence[]> {
-  const { items, actor, viewId, filterTree, savedViews, actorResolver, org } = input;
+  const { items, actor, viewId, resolvedViewTree, filterTree, savedViews, actorResolver, org } =
+    input;
   const viewTree: FilterGroup | null =
-    viewId && savedViews ? await savedViews.resolveFilterTree(viewId, 'absence', actor) : null;
+    resolvedViewTree !== undefined
+      ? resolvedViewTree
+      : viewId && savedViews
+        ? await savedViews.resolveFilterTree(viewId, 'absence', actor)
+        : null;
   if (viewTree) assertAbsenceTreeFields(viewTree, true);
   if (filterTree) assertAbsenceTreeFields(filterTree, false);
 

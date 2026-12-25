@@ -87,6 +87,7 @@ describe('KbSpacesService, KbProjectLinksService и KbSpacesMapper', () => {
         .mockImplementation(async (ids: string[]) =>
           ids.map((id) => ({ id, displayName: `Сотрудник ${id.slice(-4)}`, avatarUrl: null })),
         ),
+      filterActiveUserIds: vi.fn().mockImplementation(async (ids: string[]) => [...ids]),
     };
     const projects = {
       refsFor: vi

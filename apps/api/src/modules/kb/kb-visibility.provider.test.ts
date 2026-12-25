@@ -32,7 +32,7 @@ describe('kb-space-access.helper и KbVisibilityProvider', () => {
     const roles = { roleRefs: vi.fn().mockResolvedValue([{ id: roleId, name: 'Роль' }]) };
     const org = { departmentRefs: vi.fn().mockResolvedValue([]) };
     const users = {
-      findRefs: vi.fn().mockResolvedValue([{ id: regularId, displayName: 'Сотрудник' }]),
+      filterActiveUserIds: vi.fn().mockResolvedValue([regularId]),
     };
 
     await expect(
@@ -52,7 +52,17 @@ describe('kb-space-access.helper и KbVisibilityProvider', () => {
       }),
     ).rejects.toMatchObject({ code: ErrorCode.KB_ACCESS_SUBJECT_INVALID });
 
-    users.findRefs.mockResolvedValueOnce([]);
+    // Уволенный сотрудник отклоняется в правилах доступа и при назначении куратором (#1873).
+    users.filterActiveUserIds.mockResolvedValueOnce([]);
+    await expect(
+      validateKbAccessSubjects(deduped, {
+        roles: roles as never,
+        org: org as never,
+        users: users as never,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.KB_ACCESS_SUBJECT_INVALID });
+
+    users.filterActiveUserIds.mockResolvedValueOnce([]);
     await expect(assertKbUserExists(users as never, regularId)).rejects.toMatchObject({
       code: ErrorCode.KB_ACCESS_SUBJECT_INVALID,
     });

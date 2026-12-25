@@ -12,6 +12,7 @@ import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 
 const ACTION_VIEW: Record<
   AbsenceHistoryAction,
@@ -152,6 +153,7 @@ export function AbsenceHistoryEntryRow({
           >
             {employee}
           </span>
+          <UserDeactivatedBadge user={entry.employee} />
           {snapshot && TypeIcon ? (
             <span
               className={cn(

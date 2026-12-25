@@ -32,7 +32,7 @@ export function deduplicateKbAccessRules(
   return unique;
 }
 
-/** Проверяет существование всех ролей, подразделений и сотрудников в правилах доступа. */
+/** Проверяет существование ролей/подразделений и активность сотрудников в правилах доступа (#1873). */
 export async function validateKbAccessSubjects(
   rules: readonly KbSpaceAccessRuleInput[],
   ports: {
@@ -52,22 +52,22 @@ export async function validateKbAccessSubjects(
     ...new Set(rules.filter((r) => r.subjectKind === 'user').map((r) => r.subjectId)),
   ];
 
-  const [foundRoles, foundDepts, foundUsers] = await Promise.all([
+  const [foundRoles, foundDepts, activeUsers] = await Promise.all([
     roleIds.length > 0 && ports.roles.roleRefs
       ? ports.roles.roleRefs(roleIds)
       : Promise.resolve([]),
     deptIds.length > 0 ? ports.org.departmentRefs(deptIds) : Promise.resolve([]),
-    userIds.length > 0 ? ports.users.findRefs(userIds) : Promise.resolve([]),
+    userIds.length > 0 ? ports.users.filterActiveUserIds(userIds) : Promise.resolve([]),
   ]);
 
   if (
     foundRoles.length !== roleIds.length ||
     foundDepts.length !== deptIds.length ||
-    foundUsers.length !== userIds.length
+    activeUsers.length !== userIds.length
   ) {
     throw new DomainException(
       ErrorCode.KB_ACCESS_SUBJECT_INVALID,
-      'One or more access subjects do not exist',
+      'One or more access subjects do not exist or are inactive',
     );
   }
 }
@@ -85,11 +85,14 @@ export function assertValidKbAccessModes(
   }
 }
 
-/** Проверяет существование сотрудника (куратора базы знаний) в каталоге пользователей. */
+/** Проверяет, что куратор базы знаний существует и является действующим сотрудником (#1873). */
 export async function assertKbUserExists(users: UserProfileReader, userId: string): Promise<void> {
-  const found = await users.findRefs([userId]);
-  if (found.length === 0) {
-    throw new DomainException(ErrorCode.KB_ACCESS_SUBJECT_INVALID, 'Curator user does not exist');
+  const active = await users.filterActiveUserIds([userId]);
+  if (active.length === 0) {
+    throw new DomainException(
+      ErrorCode.KB_ACCESS_SUBJECT_INVALID,
+      'Curator user does not exist or is inactive',
+    );
   }
 }
 

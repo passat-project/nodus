@@ -33,7 +33,7 @@ vi.mock('../auth-store.js', () => ({
     }),
 }));
 vi.mock('../api/users-list.js', () => ({
-  useActiveUsersList: () => ({ data: { items: mocks.users } }),
+  useUsersList: () => ({ data: { items: mocks.users } }),
 }));
 vi.mock('../api/departments-list.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../api/departments-list.js')>();

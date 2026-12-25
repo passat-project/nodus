@@ -147,6 +147,12 @@ export const listUsersQuerySchema = cursorQuerySchema.extend({
   /** Фильтр по управленческому подразделению — семантика панели подразделения (#84). */
   departmentId: z.uuid().optional(),
   status: userStatusSchema.optional(),
+  /** Включить неактивных сотрудников (уволенных и приглашённых): без флага, явного `status`
+   *  и правила по `status` в `filterTree`/`viewId` сервер возвращает только `active` (#1873). */
+  includeInactive: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .transform((v) => v === true || v === 'true')
+    .optional(),
   /** Универсальное дерево условий фильтрации и/или сохранённый фильтр (#1319). */
   filterTree: filterTreeQueryParam.optional(),
   viewId: z.uuid().optional(),

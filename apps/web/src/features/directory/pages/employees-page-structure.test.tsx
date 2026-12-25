@@ -79,6 +79,7 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   }),
 }));
 vi.mock('../../../shared/views/employee-filter-fields.js', () => ({
+  EMPLOYEE_BUILTIN_PRESETS: [],
   EMPLOYEE_DEFAULT_VISIBLE_FIELDS: [],
   useEmployeeFilterDefs: () => [],
   employeeSearchText: () => '',

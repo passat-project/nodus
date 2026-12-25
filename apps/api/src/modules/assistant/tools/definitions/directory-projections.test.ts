@@ -51,6 +51,16 @@ describe('directory.find_users / get_user: сотрудники (#892)', () => {
       path: '/directory/users',
       query: { search: 'Иван', limit: '10' },
     });
+    expect(
+      directoryFindUsersTool.build!({ query: 'Иван', status: 'deactivated', limit: 10 }),
+    ).toEqual({
+      path: '/directory/users',
+      query: { search: 'Иван', limit: '10', status: 'deactivated' },
+    });
+    expect(directoryFindUsersTool.build!({ query: 'Иван', status: 'all', limit: 10 })).toEqual({
+      path: '/directory/users',
+      query: { search: 'Иван', limit: '10', includeInactive: 'true' },
+    });
   });
 
   it('карточка: контакты, город/кабинет, статус и id оргструктуры с подсказкой', () => {

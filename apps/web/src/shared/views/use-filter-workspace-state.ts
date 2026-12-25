@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BUILTIN_TASK_RECENT_14D_ID,
   effectiveFilterTree,
   systemBuiltinDefaultForViewKey,
   type FilterGroup,
@@ -7,11 +8,7 @@ import {
   type SavedView,
 } from '@nodus/contracts';
 
-import {
-  CLOSED_SLICE_FIELD_ID,
-  filterTreeToFilterState,
-  isComplexFilterTree,
-} from './filter-tree-codec.js';
+import { filterTreeToFilterState, isComplexFilterTree } from './filter-tree-codec.js';
 import {
   computeInitialFilterState,
   resolveBuiltinFilterState,
@@ -278,7 +275,9 @@ export function useFilterWorkspaceState({
       restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
       setActiveViewId(null);
-      if (id === CLOSED_SLICE_FIELD_ID && !isActiveFilter(value)) setActiveBuiltinId(null);
+      setActiveBuiltinId((prev) =>
+        prev === BUILTIN_TASK_RECENT_14D_ID && isActiveFilter(value) ? prev : null,
+      );
       setAdvancedTree(null);
       setFiltersState((prev) => {
         const next = { ...prev };

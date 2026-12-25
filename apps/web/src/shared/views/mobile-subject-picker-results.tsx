@@ -12,6 +12,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { AbsenceBadge } from '../absences/absence-badge.js';
 import type { DepartmentOption } from '../api/departments-list.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../ui/user-deactivated-badge.js';
 import type { RecentSubjectEntry } from '../ui/subject-picker/subject-recent.js';
 import { SubjectStructureTree } from '../ui/subject-picker/subject-structure-tree.js';
 import { actorTokenChipText } from './list-filters.js';
@@ -26,6 +27,8 @@ export interface MobileSubjectPickerResultsProps {
   canSeeOrg: boolean;
   users: readonly UserListItem[];
   filteredUsers: readonly UserListItem[];
+  /** Найденные по поисковому запросу уволенные сотрудники (внизу результатов, #1873). */
+  filteredDeactivatedUsers?: readonly UserListItem[];
   filteredDepts: readonly DepartmentOption[];
   filteredRoles: readonly Role[];
   deptNodes: readonly DepartmentNode[];
@@ -47,6 +50,7 @@ export function MobileSubjectPickerResults({
   canSeeOrg,
   users,
   filteredUsers,
+  filteredDeactivatedUsers = [],
   filteredDepts,
   filteredRoles,
   deptNodes,
@@ -125,7 +129,25 @@ export function MobileSubjectPickerResults({
               );
             })
           : null}
-        {filteredUsers.length === 0 && filteredDepts.length === 0 && filteredRoles.length === 0 ? (
+        {filteredDeactivatedUsers.length > 0 ? (
+          <>
+            <div className="px-3.5 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+              {s.deactivatedHeading}
+            </div>
+            {filteredDeactivatedUsers.map((u) => (
+              <MobilePersonRow
+                key={u.id}
+                user={u}
+                selected={selectedKeys.has(`user:${u.id}`)}
+                onClick={() => onToggle({ kind: 'user', id: u.id }, u.displayName)}
+              />
+            ))}
+          </>
+        ) : null}
+        {filteredUsers.length === 0 &&
+        filteredDeactivatedUsers.length === 0 &&
+        filteredDepts.length === 0 &&
+        filteredRoles.length === 0 ? (
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">{s.emptySearch}</p>
         ) : null}
       </>
@@ -260,9 +282,18 @@ function MobilePersonRow({
         className="size-7 shrink-0"
       />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-foreground">
+        <div
+          className={cn(
+            'flex items-center gap-1.5',
+            user.status === 'deactivated' ? 'text-muted-foreground' : 'text-foreground',
+          )}
+        >
           <span className="truncate">{user.displayName}</span>
-          <AbsenceBadge userId={user.id} />
+          {user.status === 'deactivated' ? (
+            <UserDeactivatedBadge status={user.status} />
+          ) : (
+            <AbsenceBadge userId={user.id} />
+          )}
         </div>
         {user.positionName ? (
           <div className="truncate text-xs text-muted-foreground">{user.positionName}</div>

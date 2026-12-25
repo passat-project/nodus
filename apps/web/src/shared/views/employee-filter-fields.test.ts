@@ -4,7 +4,7 @@ import { renderHook } from '@testing-library/react';
 import type { UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { useEmployeeFilterDefs } from './employee-filter-fields.js';
+import { EMPLOYEE_BUILTIN_PRESETS, useEmployeeFilterDefs } from './employee-filter-fields.js';
 
 /**
  * Реестр фильтров журнала сотрудников (#768, вердикт 17.11.2026): отдел,
@@ -116,6 +116,21 @@ describe('useEmployeeFilterDefs (#768)', () => {
     expect(status.match(items[0]!, 'active')).toBe(true);
     expect(status.match(items[1]!, 'active')).toBe(false);
     expect(status.match(items[1]!, 'deactivated')).toBe(true);
+    expect(status.match(items[1]!, { __cond: true, op: 'not_empty' })).toBe(true);
+    expect(status.match(items[0]!, { __cond: true, op: 'empty' })).toBe(false);
+    expect(status.match(items[0]!, { __cond: true, op: 'ne', value: 'deactivated' })).toBe(true);
+    expect(
+      status.match(items[1]!, { __cond: true, op: 'in', value: ['deactivated', 'invited'] }),
+    ).toBe(true);
+    expect(status.match(items[1]!, { __cond: true, op: 'not_in', value: ['deactivated'] })).toBe(
+      false,
+    );
+    expect(EMPLOYEE_BUILTIN_PRESETS.map((p) => p.id)).toEqual([
+      'active',
+      'invited',
+      'deactivated',
+      'all',
+    ]);
   });
 
   it('отдел фильтрует по ID и имени отдела', () => {

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { ConditionPredicate } from '../workflows/condition-query.js';
 import {
+  BUILTIN_EMPLOYEE_ACTIVE_ID,
+  BUILTIN_EMPLOYEE_ACTIVE_TREE,
   BUILTIN_TASK_RECENT_14D_ID,
   BUILTIN_TASK_RECENT_14D_TREE,
   FILTER_LIMITS,
@@ -177,8 +179,10 @@ describe('filter-compat: предикаты, системные дефолты �
     for (const vk of taskViewKeys) {
       expect(systemBuiltinDefaultForViewKey(vk)).toBe(BUILTIN_TASK_RECENT_14D_ID);
     }
+    expect(systemBuiltinDefaultForViewKey('directory.employees')).toBe(BUILTIN_EMPLOYEE_ACTIVE_ID);
     expect(systemBuiltinDefaultForViewKey('letters.list')).toBeNull();
     expect(builtinFilterTreeById(BUILTIN_TASK_RECENT_14D_ID)).toBe(BUILTIN_TASK_RECENT_14D_TREE);
+    expect(builtinFilterTreeById(BUILTIN_EMPLOYEE_ACTIVE_ID)).toBe(BUILTIN_EMPLOYEE_ACTIVE_TREE);
     expect(builtinFilterTreeById('unknown_preset')).toBeNull();
     expect(isValidBuiltinFilterId('letter', 'overdue')).toBe(true);
     expect(isValidBuiltinFilterId('folder', 'anything')).toBe(false);

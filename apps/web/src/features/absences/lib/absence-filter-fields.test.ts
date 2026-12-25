@@ -119,7 +119,9 @@ describe('absence-filter-fields: расширенные условия и все
       'department',
       'absenceType',
       'absenceStatus',
+      'deactivated',
     ]);
+    expect(defOf('deactivated').placeholder).toBe('Скрыты');
     expect(ABSENCE_EXCLUDE_FROM_SERVER_TREE.has('presence')).toBe(true);
     expect(ABSENCE_FIELD_KEY_MAP.absenceType).toBe('type');
     expect(ABSENCE_REVERSE_KEY_MAP.status).toBe('absenceStatus');
@@ -317,5 +319,15 @@ describe('absence-filter-fields: расширенные условия и все
     expect(defOf('dateFrom').match(subjects[0]!, { from: '2026-01-01' })).toBe(true);
     expect(defOf('dateTo').match(subNoDept, { to: '2026-12-31' })).toBe(false);
     expect(defOf('presence').match(subNoDept, 'unknown')).toBe(true);
+    expect(ABSENCE_EXCLUDE_FROM_SERVER_TREE.has('deactivated')).toBe(true);
+    expect(ABSENCE_FILTER_PRESETS.some((p) => p.id === 'with-deactivated')).toBe(true);
+    const deactDef = defOf('deactivated');
+    const deactivatedSub = {
+      user: { ...users[0]!, status: 'deactivated' as const },
+      absences: [],
+    };
+    expect(deactDef.match(subjects[0]!, 'include')).toBe(true);
+    expect(deactDef.match(subjects[0]!, 'only')).toBe(false);
+    expect(deactDef.match(deactivatedSub, 'only')).toBe(true);
   });
 });

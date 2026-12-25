@@ -2,6 +2,7 @@ import { useQueries } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import {
   Permission,
+  isActorToken,
   ui,
   type Absence,
   type AbsenceType,
@@ -14,7 +15,12 @@ import { useDepartmentsList } from '../../../shared/api/departments-list.js';
 import { fetchRoleMembers, roleMembersKey } from '../../../shared/api/role-admin.js';
 import { useUsersList } from '../../../shared/api/users-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { applyListFilters, type FilterState } from '../../../shared/views/list-filters.js';
+import {
+  applyListFilters,
+  isFilterConditionValue,
+  type FilterState,
+  type FilterValue,
+} from '../../../shared/views/list-filters.js';
 import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
 import { useAbsenceScope, useAbsencesWindow } from '../api/absences-api.js';
 import { collectActiveRoleIds } from './absence-actor-match.js';
@@ -38,22 +44,47 @@ const NO_ABSENCES: Absence[] = [];
 /** Стабильная пустая карта состава ролей для предотвращения лишних пересчётов на каждом рендере. */
 const EMPTY_ROLE_MEMBERS: ReadonlyMap<string, RoleMembers> = new Map();
 
+/** Извлекает UUID конкретных сотрудников, явно выбранных в позитивном фильтре «Сотрудник» (#1873). */
+function extractPositiveUserFilterIds(value: FilterValue): Set<string> {
+  const ids = new Set<string>();
+  const addFrom = (item: unknown) => {
+    if (typeof item === 'string' && item.length > 0) ids.add(item);
+    else if (isActorToken(item) && item.kind === 'user') ids.add(item.id);
+  };
+  if (typeof value === 'string') {
+    ids.add(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) addFrom(item);
+  } else if (isFilterConditionValue(value) && (value.op === 'eq' || value.op === 'in')) {
+    if (Array.isArray(value.value)) {
+      for (const item of value.value) addFrom(item);
+    } else {
+      addFrom(value.value);
+    }
+  }
+  return ids;
+}
+
 /**
  * Данные графика отсутствий и всё, что из них выводится (#1097): сотрудники
  * и подразделения, записи за окно шкалы, область ведения зрителя, фильтры
- * строки инструментов и готовые группы строк. Фильтр по сотруднику смотрит
- * на ВСЕ его записи окна («у кого есть больничный»), а рисуются только
- * записи, прошедшие сужение (причина, статус, режим «График отпусков»).
+ * строки инструментов и готовые группы строк. По умолчанию уволенные и
+ * приглашённые скрыты; уволенные показываются только при выборе фильтра
+ * «Уволенные» или при явном выборе уволенного по фамилии в фильтре «Сотрудник» (#1873).
  */
 export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, today: string) {
   const me = useAuthStore((state) => state.user);
-  // Берём полный список сотрудников, чтобы в прошлых периодах не исчезали уволенные с отсутствиями.
+  // Полный справочник нужен для отображения имён/статусов, когда уволенных включили фильтром.
   const usersQuery = useUsersList();
   const allUsers = usersQuery.data?.items ?? NO_USERS;
+  const activeUsers = useMemo(
+    () => allUsers.filter((user) => user.status === 'active'),
+    [allUsers],
+  );
   const departments = useDepartmentsList();
   const filterDefs = useMemo(
-    () => absenceFilterDefs(allUsers, departments),
-    [allUsers, departments],
+    () => absenceFilterDefs(activeUsers, departments),
+    [activeUsers, departments],
   );
   const toolbar = useFilterWorkspace({
     viewKey: 'absences.timeline',
@@ -65,25 +96,60 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     fieldKeyMap: ABSENCE_FIELD_KEY_MAP,
     reverseKeyMap: ABSENCE_REVERSE_KEY_MAP,
   });
+  const deactivatedMode =
+    toolbar.filters.deactivated === 'include' || toolbar.filters.deactivated === 'only'
+      ? toolbar.filters.deactivated
+      : 'exclude';
+  const includeDeactivated = deactivatedMode !== 'exclude';
+  const explicitUserIds = useMemo(
+    () => extractPositiveUserFilterIds(toolbar.filters.user),
+    [toolbar.filters.user],
+  );
   const windowQuery = useAbsencesWindow(timeline.from, timeline.to, {
     filterTree: toolbar.serverFilter.filterTree,
     viewId: toolbar.serverFilter.viewId,
+    includeDeactivated,
   });
   const absences = windowQuery.data?.items ?? NO_ABSENCES;
   // Счётчик дней отпуска считается за год, даже когда открыт месяц;
   // в масштабе «Год» это тот же запрос, что у графика (общий кэш).
   const year = periodOf('year', view.anchor);
-  const yearQuery = useAbsencesWindow(year.from, year.to, { enabled: view.plan });
+  const yearQuery = useAbsencesWindow(year.from, year.to, {
+    enabled: view.plan,
+    includeDeactivated,
+  });
   const yearAbsences = yearQuery.data?.items;
   const scopeQuery = useAbsenceScope();
 
   const visibleUsers = useMemo(() => {
+    // Приглашённых на графике нет никогда; уволенные попадают только при включённом фильтре
+    // «Уволенные» (с записями в окне) или при явном выборе уволенного по фамилии (#1873).
+    if (deactivatedMode === 'exclude') {
+      if (explicitUserIds.size === 0) return activeUsers;
+      return allUsers.filter(
+        (user) =>
+          user.status === 'active' ||
+          (user.status === 'deactivated' && explicitUserIds.has(user.id)),
+      );
+    }
     const withAbsences = new Set(absences.map((item) => item.userId));
     if (view.plan && yearAbsences) {
       for (const item of yearAbsences) withAbsences.add(item.userId);
     }
-    return allUsers.filter((user) => user.status === 'active' || withAbsences.has(user.id));
-  }, [allUsers, absences, view.plan, yearAbsences]);
+    if (deactivatedMode === 'only') {
+      return allUsers.filter(
+        (user) =>
+          user.status === 'deactivated' &&
+          (withAbsences.has(user.id) || explicitUserIds.has(user.id)),
+      );
+    }
+    return allUsers.filter(
+      (user) =>
+        user.status === 'active' ||
+        (user.status === 'deactivated' &&
+          (withAbsences.has(user.id) || explicitUserIds.has(user.id))),
+    );
+  }, [activeUsers, allUsers, absences, deactivatedMode, explicitUserIds, view.plan, yearAbsences]);
 
   const scope = useMemo<AbsenceViewerScope>(
     () => ({

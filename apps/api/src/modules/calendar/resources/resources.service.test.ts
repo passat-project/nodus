@@ -79,7 +79,7 @@ describe('ResourcesService', () => {
     runRetryable: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj)),
   };
   const events = { emit: vi.fn() };
-  const users = { findRefs: vi.fn() };
+  const users = { findRefs: vi.fn(), filterActiveUserIds: vi.fn() };
   let service: ResourcesService;
 
   beforeEach(() => {
@@ -96,6 +96,7 @@ describe('ResourcesService', () => {
     repo.findMaxActiveSlotIndex.mockResolvedValue(2);
     repo.countActiveNowByResource.mockResolvedValue(new Map([[RES_ID, 1]]));
     users.findRefs.mockResolvedValue([{ id: OWNER_ID, displayName: 'Водитель', avatarUrl: null }]);
+    users.filterActiveUserIds.mockImplementation(async (ids: string[]) => [...ids]);
     events.emit.mockResolvedValue(undefined);
     service = new ResourcesService(
       repo as never,
@@ -272,5 +273,31 @@ describe('ResourcesService', () => {
       expect.any(Object),
     );
     expect(archived.status).toBe('archived');
+  });
+
+  it('create и update отклоняют уволенного или неактивного ответственного ownerUserId (#1873)', async () => {
+    typesRepo.findById.mockResolvedValue(makeType());
+    users.filterActiveUserIds.mockResolvedValueOnce([]);
+    await expect(
+      service.create(makeUser(), {
+        typeId: TYPE_ID,
+        name: 'Прибор',
+        ownerUserId: OWNER_ID,
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { field: 'ownerUserId', reason: 'inactive' },
+    });
+
+    const newOwner = '00000000-0000-4000-8000-000000000099';
+    repo.findById.mockResolvedValue(makeResourceRow({ ownerUserId: OWNER_ID }));
+    repo.lockByIdsForUpdate.mockResolvedValue([makeResourceRow({ ownerUserId: OWNER_ID })]);
+    users.filterActiveUserIds.mockResolvedValueOnce([]);
+    await expect(
+      service.update(makeUser(), RES_ID, { ownerUserId: newOwner }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { field: 'ownerUserId', reason: 'inactive' },
+    });
   });
 });

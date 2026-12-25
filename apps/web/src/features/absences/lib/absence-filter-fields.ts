@@ -25,19 +25,21 @@ import {
 } from './absence-actor-match.js';
 import { departmentScope, type AbsenceSubject } from './timeline-rows.js';
 
-/** Поля графика по умолчанию в панели быстрого фильтра (#1319). */
+/** Поля графика по умолчанию в панели быстрого фильтра (#1319, #1873). */
 export const ABSENCE_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
   'user',
   'department',
   'absenceType',
   'absenceStatus',
+  'deactivated',
 ];
 
-/** Поля профиля/наличия, которые применяются клиентом и не уходят в `GET /absences?filterTree`. */
+/** Поля профиля/наличия, которые применяются клиентом (или отдельным query-флагом) и не уходят в `GET /absences?filterTree`. */
 export const ABSENCE_EXCLUDE_FROM_SERVER_TREE: ReadonlySet<string> = new Set([
   'position',
   'manager',
   'presence',
+  'deactivated',
 ]);
 
 /** Маппинг UI-ключей графика отсутствий на ключи `ABSENCE_EVAL_SPEC` сервера. */
@@ -223,6 +225,22 @@ export function absenceFilterDefs(
         return true;
       },
     },
+    {
+      id: 'deactivated',
+      label: ui.absences.filterDeactivated,
+      type: 'select',
+      defaultVisible: true,
+      simpleOnly: true,
+      placeholder: ui.absences.deactivatedHidden,
+      options: [
+        { value: 'include', label: ui.absences.deactivatedInclude },
+        { value: 'only', label: ui.absences.deactivatedOnly },
+      ],
+      match: ({ user }, value) => {
+        if (value === 'only') return user.status === 'deactivated';
+        return true;
+      },
+    },
   ];
 }
 
@@ -233,6 +251,11 @@ export const ABSENCE_FILTER_PRESETS: FilterPreset[] = [
   { id: 'sick', name: ui.absences.presetSick, state: { absenceType: 'sick' } },
   { id: 'trips', name: ui.absences.presetTrips, state: { absenceType: 'business_trip' } },
   { id: 'no-vacation', name: ui.absences.presetNoVacation, state: { presence: 'no-vacation' } },
+  {
+    id: 'with-deactivated',
+    name: ui.absences.presetWithDeactivated,
+    state: { deactivated: 'include' },
+  },
 ];
 
 /**

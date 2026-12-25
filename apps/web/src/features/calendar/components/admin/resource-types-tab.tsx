@@ -48,6 +48,7 @@ export function ResourceTypesTab() {
         type: 'select',
         defaultVisible: true,
         simpleOnly: true,
+        placeholder: t.statusActive,
         options: [
           { value: 'all', label: t.showArchived },
           { value: 'archived', label: t.statusArchived },
@@ -55,7 +56,7 @@ export function ResourceTypesTab() {
         match: () => true,
       },
     ],
-    [t.columns.status, t.showArchived, t.statusArchived],
+    [t.columns.status, t.showArchived, t.statusActive, t.statusArchived],
   );
   const toolbar = useFilterWorkspace({
     viewKey: 'calendar.resource-types',

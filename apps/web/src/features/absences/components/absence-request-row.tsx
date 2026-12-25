@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { AbsenceTypeLabel } from './absence-dialog-fields.js';
 import {
   AbsenceRequestRowActions,
@@ -89,6 +90,7 @@ export function AbsenceRequestRow({
                 <span className="text-sm font-semibold break-words text-foreground">
                   {withoutPatronymic(employee.displayName)}
                 </span>
+                <UserDeactivatedBadge user={employee} />
               </span>
             ) : null}
 

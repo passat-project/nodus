@@ -1,9 +1,14 @@
 import { useMemo } from 'react';
 import { Bell, Files, MessageSquare } from 'lucide-react';
-import { ui, type StorageUserRow } from '@nodus/contracts';
+import { ui, type StorageUserRow, type UserStatus } from '@nodus/contracts';
 
+import { useUsersList } from '../../../shared/api/users-list.js';
 import { formatDateTimeShort, formatStorageBytes } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import {
+  isDeactivatedUser,
+  UserDeactivatedBadge,
+} from '../../../shared/ui/user-deactivated-badge.js';
 import { DataTable, type DataTableField } from '../../../shared/views/data-table.js';
 
 const strings = ui.portalSettings.storage;
@@ -12,6 +17,7 @@ export const STORAGE_USERS_VIEW_KEY = 'settings.storage.users';
 /** Колонки таблицы «По сотрудникам» (#1238). */
 export function buildStorageUserColumns(
   onOpenUserFiles: (user: StorageUserRow, directOnly: boolean) => void,
+  statusByUserId?: ReadonlyMap<string, UserStatus>,
 ): DataTableField<StorageUserRow>[] {
   return [
     {
@@ -32,11 +38,14 @@ export function buildStorageUserColumns(
             decorative
           />
           <div className="min-w-0">
-            <div
-              className="truncate text-body-xs font-medium text-foreground"
-              title={row.displayName}
-            >
-              {row.displayName}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                className="truncate text-body-xs font-medium text-foreground"
+                title={row.displayName}
+              >
+                {row.displayName}
+              </span>
+              <UserDeactivatedBadge status={statusByUserId?.get(row.userId)} />
             </div>
             {row.departmentName ? (
               <div className="truncate text-label-xs text-muted-foreground">
@@ -197,7 +206,15 @@ export function StorageUsersView({
   onOpenUserFiles: (user: StorageUserRow, directOnly: boolean) => void;
   onNotifyUser: (target: { userId: string; displayName: string }) => void;
 }) {
-  const columns = useMemo(() => buildStorageUserColumns(onOpenUserFiles), [onOpenUserFiles]);
+  const usersQuery = useUsersList();
+  const statusByUserId = useMemo(
+    () => new Map((usersQuery.data?.items ?? []).map((u) => [u.id, u.status] as const)),
+    [usersQuery.data?.items],
+  );
+  const columns = useMemo(
+    () => buildStorageUserColumns(onOpenUserFiles, statusByUserId),
+    [onOpenUserFiles, statusByUserId],
+  );
 
   return (
     <div className="min-h-0 flex-1">
@@ -229,13 +246,18 @@ export function StorageUsersView({
             label: strings.actions.showDirectFiles,
             onSelect: () => onOpenUserFiles(row, true),
           },
-          {
-            id: 'notify',
-            icon: <Bell className="size-4" strokeWidth={1.75} />,
-            label: strings.actions.notifyUser,
-            separatorBefore: true,
-            onSelect: () => onNotifyUser({ userId: row.userId, displayName: row.displayName }),
-          },
+          ...(isDeactivatedUser(statusByUserId.get(row.userId))
+            ? []
+            : [
+                {
+                  id: 'notify',
+                  icon: <Bell className="size-4" strokeWidth={1.75} />,
+                  label: strings.actions.notifyUser,
+                  separatorBefore: true,
+                  onSelect: () =>
+                    onNotifyUser({ userId: row.userId, displayName: row.displayName }),
+                },
+              ]),
         ]}
       />
     </div>
