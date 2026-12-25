@@ -251,7 +251,7 @@ export class ResourceBookingNotificationsHandler {
     const ownerIds = nonEmptyUnique([payload.resourceOwnerId, payload.linkedResourceOwnerId]);
 
     if (eventType === RESOURCE_EVENTS.BOOKING_CREATED) {
-      if (payload.status === 'pending') {
+      if (payload.status === 'pending' || payload.approvalRequested) {
         const approvalRecipients = await this.resolveApprovalRecipients(ownerIds, payload);
         const approvalPreview =
           buildReasonPreview(payload, 'Запрос на согласование') ||
@@ -274,7 +274,7 @@ export class ResourceBookingNotificationsHandler {
     }
 
     if (eventType === RESOURCE_EVENTS.BOOKING_UPDATED) {
-      if (payload.approvalRequested && payload.status === 'pending') {
+      if (payload.approvalRequested) {
         const approvalRecipients = await this.resolveApprovalRecipients(ownerIds, payload);
         const approvalPreview =
           buildReasonPreview(payload, 'Запрос на согласование') ||
@@ -286,6 +286,12 @@ export class ResourceBookingNotificationsHandler {
       const updatedPreview = buildReasonPreview(payload, 'Бронирование изменено');
       for (const ownerId of ownerIds) {
         addNotice(ownerId, 'resource.booking_assigned_owner', updatedPreview);
+      }
+      if (payload.removedLinkedResourceOwnerIds?.length) {
+        const detachedPreview = buildReasonPreview(payload, 'Связанный ресурс снят с бронирования');
+        for (const removedOwnerId of nonEmptyUnique(payload.removedLinkedResourceOwnerIds)) {
+          addNotice(removedOwnerId, 'resource.booking_assigned_owner', detachedPreview);
+        }
       }
       return [...out.values()];
     }

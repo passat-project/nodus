@@ -13,7 +13,11 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
-import type { ResolvedOccurrence } from './meeting-occurrence.helper.js';
+import {
+  parseMeetingResources,
+  parseRecurrenceRule,
+  type ResolvedOccurrence,
+} from './meeting-occurrence.helper.js';
 import type { CalendarEventWithRelations, MeetingsRepository } from './meetings.repository.js';
 
 /** Проверяет, затрагивает ли правка серии приватную мастер-запись или приватные исключения. */
@@ -32,32 +36,64 @@ export function hasPrivateVisibilityInScope(
   );
 }
 
-/** Склеивает текущее состояние вхождения с `patch` и валидирует итоговое тело встречи. */
+/** Склеивает базовое состояние (мастер-событие для `all`/`following`, вхождение для `this`) с `patch`. */
 export function parseMergedMeetingBody(
   current: ResolvedOccurrence,
   organizerId: string,
   patch: Omit<UpdateMeetingBody, 'occurrenceStart' | 'scope' | 'conflictPolicy'>,
   single: boolean,
+  masterEvent?: CalendarEventWithRelations,
 ): CreateMeetingBody {
+  const useMaster = !single && Boolean(masterEvent);
+  const baseTitle = useMaster ? masterEvent!.title : current.title;
+  const baseDescription = useMaster ? masterEvent!.description : current.description;
+  const baseAllDay = useMaster ? masterEvent!.allDay : current.allDay;
+  const baseRecurrence = single
+    ? null
+    : useMaster
+      ? parseRecurrenceRule(masterEvent!.recurrenceJson)
+      : current.recurrence;
+  const baseIsCompany = useMaster ? masterEvent!.isCompanyEvent : current.isCompanyEvent;
+  const baseVisibility = (useMaster ? masterEvent!.visibility : current.visibility) as
+    'default' | 'private';
+  const baseReminders = useMaster ? masterEvent!.reminderMinutes : current.reminderMinutes;
+  const baseResources = useMaster
+    ? parseMeetingResources(masterEvent!.resourcesJson)
+    : current.resources;
+  const baseAttendees = (useMaster ? masterEvent!.attendees : current.attendees)
+    .filter((a) => a.userId !== organizerId)
+    .map((a) => a.userId);
+  const preserveCompanyRsvp =
+    (patch.isCompanyEvent ?? baseIsCompany) === true && patch.attendeeIds === undefined;
+
   const parsed = createMeetingBodySchema.safeParse({
-    title: current.title,
-    description: current.description,
+    title: baseTitle,
+    description: baseDescription,
     startsAt: current.startsAt,
     endsAt: current.endsAt,
-    allDay: current.allDay,
-    recurrence: single ? null : current.recurrence,
-    isCompanyEvent: current.isCompanyEvent,
-    visibility: current.visibility,
-    reminderMinutes: current.reminderMinutes,
-    attendeeIds: current.attendees.filter((a) => a.userId !== organizerId).map((a) => a.userId),
-    resources: current.resources,
+    allDay: baseAllDay,
+    recurrence: baseRecurrence,
+    isCompanyEvent: baseIsCompany,
+    visibility: baseVisibility,
+    reminderMinutes: baseReminders,
+    attendeeIds: preserveCompanyRsvp ? [] : baseAttendees,
+    resources: baseResources,
     ...patch,
     ...(single ? { recurrence: null } : {}),
   });
   if (!parsed.success) {
     throw new DomainException(ErrorCode.VALIDATION_FAILED, ui.calendar.meetings.invalidForm);
   }
-  return parsed.data;
+  return preserveCompanyRsvp ? { ...parsed.data, attendeeIds: baseAttendees } : parsed.data;
+}
+
+/** Сравнивает два набора ресурсов встречи на предмет необходимости перебронирования. */
+export function sameMeetingResources(
+  a: readonly CreateMeetingBody['resources'][number][],
+  b: readonly CreateMeetingBody['resources'][number][],
+): boolean {
+  if (a.length !== b.length) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Формирует поля исключения одиночного вхождения (`scope: 'this'`) для upsert. */

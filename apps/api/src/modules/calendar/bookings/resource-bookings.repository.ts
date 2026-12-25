@@ -67,6 +67,16 @@ export class ResourceBookingsRepository {
     return this.db(tx).resourceBooking.findUnique({ where: { id }, include: BOOKING_INCLUDE });
   }
 
+  /** Пакетная загрузка броней по списку ID со связями (для серий `any_in_type`). */
+  async findByIds(ids: readonly string[], tx?: TransactionClient): Promise<BookingWithRelations[]> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return [];
+    return this.db(tx).resourceBooking.findMany({
+      where: { id: { in: unique } },
+      include: BOOKING_INCLUDE,
+    });
+  }
+
   /**
    * Поиск активных (`pending`/`confirmed`) броней по набору ресурсов, пересекающих `[startsAt, endsAt)`.
    * Используется как внутри `FOR UPDATE`-транзакции для подбора `slot_index`, так и для расчёта `conflicts`.
@@ -114,6 +124,7 @@ export class ResourceBookingsRepository {
           select: {
             holderUserId: true,
             createdById: true,
+            hideDetails: true,
             resource: {
               select: {
                 ownerUserId: true,
@@ -232,6 +243,19 @@ export class ResourceBookingsRepository {
     await tx.resourceBooking.updateMany({
       where: { id: { in: [...ids] } },
       data: { status: 'cancelled' },
+    });
+  }
+
+  /** Синхронизирует `hide_details` на всех дочерних бронях (включая отменённые) при смене приватности родителя. */
+  async syncChildrenHideDetails(
+    parentIds: readonly string[],
+    hideDetails: boolean,
+    tx: TransactionClient,
+  ): Promise<void> {
+    if (parentIds.length === 0) return;
+    await tx.resourceBooking.updateMany({
+      where: { linkedParentBookingId: { in: [...parentIds] } },
+      data: { hideDetails },
     });
   }
 

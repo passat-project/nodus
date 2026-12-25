@@ -11,13 +11,18 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { MeetingChatPort } from '../../chat/ports/meeting-chat.port.js';
 import { resolveTargetOccurrence } from './meeting-occurrence.helper.js';
 import type { MeetingsRepository } from './meetings.repository.js';
-import { buildMeetingCardUrl, formatMeetingChatWhen } from './meetings-write.helpers.js';
+import {
+  buildMeetingCardUrl,
+  formatMeetingChatWhen,
+  serializationRetryError,
+} from './meetings-write.helpers.js';
 
 /**
  * «Обсудить в чате» (`POST /calendar/events/:id/chat`):
  * - запрещает открытие чата для отменённых вхождений и отказавшихся (`declined`) участников;
- * - сериализует создание общего чата серии по корню (`lockEventForUpdate(rootId)`) с привязкой
- *   `conversation_id` ДО отправки вводного сообщения (защита от TOCTOU-дублей и утечки в Web Push).
+ * - сериализует создание общего чата серии через `lockEventsForUpdate([currentRootId, event.id])`
+ *   с перепроверкой `fresh`/`seriesRootId` (ретрай при смене корня) и привязкой `conversation_id`
+ *   ДО отправки вводного сообщения (защита от TOCTOU-дублей и утечки в Web Push).
  */
 export async function openMeetingSeriesChat(
   deps: {
@@ -52,30 +57,77 @@ export async function openMeetingSeriesChat(
     throw new DomainException(ErrorCode.CALENDAR_EVENT_NOT_FOUND, ui.calendar.meetings.missing);
   }
 
-  const rootId = event.seriesRootId ?? event.id;
+  const ex = event.exceptions.find(
+    (item) => item.occurrenceStart.toISOString() === occ.occurrenceStart,
+  );
+  // Запрещаем открывать/создавать общий чат серии из приватного или суженного по составу исключения дня.
+  const isRestrictedOccurrence = Boolean(
+    ex &&
+    ((ex.overrideVisibility === 'private' && event.visibility !== 'private') ||
+      (ex.overrideAttendeesSet &&
+        event.attendees.some(
+          (a) => a.userId !== event.organizerId && !ex.overrideAttendeeIds.includes(a.userId),
+        ))),
+  );
+  if (isRestrictedOccurrence) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Общий чат серии недоступен для приватного или ограниченного по составу вхождения',
+    );
+  }
+
+  let currentRootId = event.seriesRootId ?? event.id;
   const existingConversationId =
     event.conversationId ??
     (await deps.repo.findSeriesConversationId(event.id, event.seriesRootId));
-  // Состав общего чата серии собираем строго по активным участникам мастер-события (без разовых гостей дня).
+  // Состав, заголовок и вводное сообщение общего чата серии строим строго по мастер-событию.
   const activeMemberIds = [
     event.organizerId,
     ...event.attendees.filter((a) => a.rsvpStatus !== 'declined').map((a) => a.userId),
   ];
-  const introText = `${ui.calendar.meetings.chatIntro(occ.title, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
+  const masterTitle = event.title;
+  const introText = `${ui.calendar.meetings.chatIntro(masterTitle, formatMeetingChatWhen(occ))}\n${buildMeetingCardUrl(event.id, occ.occurrenceStart)}`;
+
+  const runClaim = <T>(fn: Parameters<TransactionRunner['run']>[0]): Promise<T> =>
+    typeof deps.txRunner.runRetryable === 'function'
+      ? (deps.txRunner.runRetryable(fn, { attempts: 4 }) as Promise<T>)
+      : (deps.txRunner.run(fn) as Promise<T>);
 
   return deps.meetingChat.openOrCreateMeetingGroup({
     existingConversationId,
     actorId: user.id,
     allowAutoJoinActor: isMasterMember,
-    title: occ.title,
+    title: masterTitle,
     memberIds: activeMemberIds,
     introText,
     claimSeriesConversation: (createdId) =>
-      deps.txRunner.run(async (tx) => {
-        await deps.repo.lockEventForUpdate(rootId, tx);
-        const winner = await deps.repo.findSeriesConversationId(event.id, event.seriesRootId, tx);
+      runClaim(async (tx) => {
+        if (typeof deps.repo.lockEventsForUpdate === 'function') {
+          await deps.repo.lockEventsForUpdate([currentRootId, event.id], tx);
+        } else {
+          await deps.repo.lockEventForUpdate(currentRootId, tx);
+        }
+        const fresh = await deps.repo.findById(event.id, tx);
+        const stillMasterMember = Boolean(
+          fresh &&
+          !fresh.cancelledAt &&
+          (fresh.organizerId === user.id ||
+            fresh.attendees.some((a) => a.userId === user.id && a.rsvpStatus !== 'declined')),
+        );
+        if (!fresh || !stillMasterMember) {
+          throw new DomainException(
+            ErrorCode.CALENDAR_EVENT_NOT_FOUND,
+            ui.calendar.meetings.missing,
+          );
+        }
+        const actualRootId = fresh.seriesRootId ?? fresh.id;
+        if (actualRootId !== currentRootId) {
+          currentRootId = actualRootId;
+          throw serializationRetryError();
+        }
+        const winner = await deps.repo.findSeriesConversationId(fresh.id, fresh.seriesRootId, tx);
         if (winner) return { conversationId: winner, claimed: false };
-        await deps.repo.attachSeriesConversation(event.id, event.seriesRootId, createdId, tx);
+        await deps.repo.attachSeriesConversation(fresh.id, fresh.seriesRootId, createdId, tx);
         return { conversationId: createdId, claimed: true };
       }),
   });

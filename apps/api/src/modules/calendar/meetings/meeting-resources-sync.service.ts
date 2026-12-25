@@ -4,7 +4,6 @@ import {
   ErrorCode,
   ui,
   type AuthUser,
-  type MeetingInterval,
   type MeetingResourceInput,
   type ResourceAccessActor,
 } from '@nodus/contracts';
@@ -18,7 +17,6 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { BookingAvailabilityService } from '../bookings/booking-availability.service.js';
-import { assertRequiredFormSlots } from '../bookings/booking-conflict.helpers.js';
 import { resolveInitialBookingStatus } from '../bookings/booking-events.helper.js';
 import {
   groupBusyByResource,
@@ -28,7 +26,7 @@ import {
   type PickedSlot,
 } from '../bookings/booking-slot-picker.helper.js';
 import { ResourceBookingsRepository } from '../bookings/resource-bookings.repository.js';
-import { CalendarAccessService, parseResourceTypeForm } from '../calendar-access.service.js';
+import { CalendarAccessService } from '../calendar-access.service.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository, type LockedResourceRow } from '../resources/resources.repository.js';
 import {
@@ -37,13 +35,25 @@ import {
   finalizeMeetingBookingsTx,
   type DetachedMeetingBooking,
 } from './meeting-resources-detach.helper.js';
+import {
+  detachLinkedResourceFromMeetingsTx,
+  meetingResourceInputKey,
+  prepareMeetingResourceInputsTx,
+  type MeetingBookingOccurrenceInput,
+  type MeetingResourceReserveResult,
+} from './meeting-resources-linked.helper.js';
 import { MeetingsRepository } from './meetings.repository.js';
 
-/** Результат бронирования одного ресурса встречи на набор вхождений. */
-export interface MeetingResourceReserveResult {
-  /** Карта `occurrenceStartIso -> skippedResourceIds[]` (заполняется при `conflictPolicy: 'skip'`). */
-  skippedByOccurrence: Map<string, string[]>;
-}
+export type { MeetingBookingOccurrenceInput, MeetingResourceReserveResult };
+
+type ResolvedCandidates = Awaited<ReturnType<BookingAvailabilityService['resolveCandidates']>>;
+type CreatedBookingBucket = {
+  firstParentId: string;
+  pendingParentIds: string[];
+  count: number;
+  type: ResolvedCandidates['type'];
+  linkedType: ResolvedCandidates['linkedType'];
+};
 
 /**
  * Сервис атомарной синхронизации «Встреча ↔ Мульти-ресурсы (#470/#471)»:
@@ -81,7 +91,11 @@ export class MeetingResourcesSyncService {
         for (const child of b.linkedChildBookings) ids.add(child.resourceId);
       }
     }
+    const seenInputs = new Set<string>();
     for (const item of inputs) {
+      const dedupKey = `${item.resourceId}:${Boolean(item.withLinked)}:${item.linkedResourceId ?? ''}`;
+      if (seenInputs.has(dedupKey)) continue;
+      seenInputs.add(dedupKey);
       ids.add(item.resourceId);
       if (item.linkedResourceId) ids.add(item.linkedResourceId);
       try {
@@ -131,63 +145,31 @@ export class MeetingResourcesSyncService {
       title: string;
       visibility: 'default' | 'private';
       repeating: boolean;
-      occurrences: ReadonlyArray<{ occurrenceStart: string; period: MeetingInterval }>;
+      occurrences: ReadonlyArray<MeetingBookingOccurrenceInput>;
       resources: readonly MeetingResourceInput[];
       conflictPolicy: 'fail' | 'skip';
       lockedMap: ReadonlyMap<string, LockedResourceRow>;
     },
   ): Promise<MeetingResourceReserveResult> {
     const skippedByOccurrence = new Map<string, string[]>();
-    if (input.resources.length === 0 || input.occurrences.length === 0) {
-      return { skippedByOccurrence };
-    }
+    if (input.occurrences.length === 0) return { skippedByOccurrence };
 
-    // Собираем и валидируем все ресурсы, их связанные типы и кастомные поля формы.
-    const preparedItems = [];
-    const allCandidateIds = new Set<string>();
-    for (const item of input.resources) {
-      const resolved = await this.availability.resolveCandidates(
-        { mode: 'resource', resourceId: item.resourceId },
-        item.withLinked,
-        item.linkedResourceId,
-        tx,
-      );
-      const viewer = this.access.viewerFor(resolved.type.accessJson, input.actor);
-      const needLinked = Boolean(item.withLinked && resolved.type.linkedResourceTypeId);
-      const linkedViewer = resolved.linkedType
-        ? this.access.viewerFor(resolved.linkedType.accessJson, input.actor)
-        : null;
-      if (
-        !viewer.canBook ||
-        resolved.primaryIds.length === 0 ||
-        (needLinked && (!linkedViewer?.canBook || resolved.linkedIds.length === 0)) ||
-        (!needLinked && resolved.type.linkedResourceTypeId && !resolved.type.linkedResourceOptional)
-      ) {
-        throw new DomainException(
-          ErrorCode.RESOURCE_UNAVAILABLE,
-          ui.calendar.meetings.resourceUnavailable,
-        );
+    // Собираем уникальный набор ресурсов с учётом per-occurrence переопределений исключений.
+    const uniqueInputs = new Map<string, MeetingResourceInput>();
+    for (const occ of input.occurrences) {
+      const occRes = occ.resources ?? input.resources;
+      for (const item of occRes) {
+        const key = meetingResourceInputKey(item);
+        if (!uniqueInputs.has(key)) uniqueInputs.set(key, item);
       }
-      const preparedFields = await this.cfRegistry.prepareCreate(
-        {
-          target: { kind: 'resource_type', id: resolved.type.id },
-          input: item.customFields ?? {},
-          authorId: input.user.id,
-          actor: input.user,
-        },
-        tx,
-      );
-      assertRequiredFormSlots(parseResourceTypeForm(resolved.type.formJson), preparedFields);
-      for (const id of [...resolved.primaryIds, ...resolved.linkedIds]) allCandidateIds.add(id);
-      preparedItems.push({
-        item,
-        resolved,
-        viewer,
-        linkedViewer,
-        needLinked,
-        preparedFields,
-      });
     }
+    if (uniqueInputs.size === 0) return { skippedByOccurrence };
+
+    const { preparedByKey, allCandidateIds } = await prepareMeetingResourceInputsTx(
+      { availability: this.availability, access: this.access, cfRegistry: this.cfRegistry },
+      tx,
+      { user: input.user, actor: input.actor, uniqueInputs },
+    );
 
     const minStart = new Date(
       Math.min(...input.occurrences.map((o) => Date.parse(o.period.startsAt))),
@@ -201,27 +183,24 @@ export class MeetingResourcesSyncService {
       tx,
     );
     const busyByRes = groupBusyByResource(busyRows);
-    const bookingTitle =
-      input.visibility === 'private' ? ui.calendar.meetings.privatePlaceholder : input.title.trim();
-    const hideDetails = input.visibility === 'private';
 
     const parentRows: Prisma.ResourceBookingCreateManyInput[] = [];
     const childRows: Prisma.ResourceBookingCreateManyInput[] = [];
-    const createdByResource: Array<{
-      firstParentId: string;
-      count: number;
-      type: (typeof preparedItems)[number]['resolved']['type'];
-      linkedType: (typeof preparedItems)[number]['resolved']['linkedType'];
-    }> = [];
+    const createdByKey = new Map<string, CreatedBookingBucket>();
 
-    for (const entry of preparedItems) {
-      const lockIds = [...new Set([...entry.resolved.primaryIds, ...entry.resolved.linkedIds])];
-      let firstParentId = '';
-      let count = 0;
+    for (const occ of input.occurrences) {
+      const occRes = occ.resources ?? input.resources;
+      const occVis = occ.visibility ?? input.visibility;
+      const occTitle = occ.title ?? input.title;
+      const hideDetails = occVis === 'private';
+      const bookingTitle = hideDetails ? ui.calendar.meetings.privatePlaceholder : occTitle.trim();
+      const occStart = new Date(occ.period.startsAt);
+      const occEnd = new Date(occ.period.endsAt);
 
-      for (const occ of input.occurrences) {
-        const occStart = new Date(occ.period.startsAt);
-        const occEnd = new Date(occ.period.endsAt);
+      for (const item of occRes) {
+        const key = meetingResourceInputKey(item);
+        const entry = preparedByKey.get(key)!;
+        const lockIds = [...new Set([...entry.resolved.primaryIds, ...entry.resolved.linkedIds])];
         const usedByRes = usedSlotsForInterval(busyByRes, lockIds, occStart, occEnd);
         const { primary, linked }: { primary: PickedSlot | null; linked: PickedSlot | null } =
           pickFreeResourcePair({
@@ -262,8 +241,19 @@ export class MeetingResourcesSyncService {
         if (linked) recordBusySlot(busyByRes, linked.id, occStart, occEnd, linked.slot);
 
         const parentId = randomUUID();
-        if (!firstParentId) firstParentId = parentId;
-        count += 1;
+        const existingBucket = createdByKey.get(key);
+        if (existingBucket) {
+          existingBucket.count += 1;
+          if (status === 'pending') existingBucket.pendingParentIds.push(parentId);
+        } else {
+          createdByKey.set(key, {
+            firstParentId: parentId,
+            pendingParentIds: status === 'pending' ? [parentId] : [],
+            count: 1,
+            type: entry.resolved.type,
+            linkedType: entry.resolved.linkedType,
+          });
+        }
         const pair = buildMeetingBookingRows({
           parentId,
           eventId: input.eventId,
@@ -282,15 +272,6 @@ export class MeetingResourcesSyncService {
         parentRows.push(pair.parent);
         if (pair.child) childRows.push(pair.child);
       }
-
-      if (firstParentId) {
-        createdByResource.push({
-          firstParentId,
-          count,
-          type: entry.resolved.type,
-          linkedType: entry.resolved.linkedType,
-        });
-      }
     }
 
     await this.bookingsRepo.createManyBookings(parentRows, tx);
@@ -306,7 +287,7 @@ export class MeetingResourcesSyncService {
         reminders: this.reminders,
       },
       tx,
-      { actorId: input.user.id, parentRows, createdByResource },
+      { actorId: input.user.id, parentRows, createdByResource: [...createdByKey.values()] },
     );
 
     return { skippedByOccurrence };
@@ -331,5 +312,26 @@ export class MeetingResourcesSyncService {
     reason: string | null,
   ): Promise<void> {
     await detachMeetingBookingsTx(this.meetingsRepo, this.events, tx, bookings, actorId, reason);
+  }
+
+  /** Снимает архивированный опциональный связанный ресурс со встреч и уведомляет UI. */
+  async handleLinkedResourceDetachedTx(
+    tx: TransactionClient,
+    archivedLinkedResourceId: string,
+    bookings: ReadonlyArray<{
+      eventId: string | null;
+      resourceId: string;
+      eventOccurrenceStart?: Date | null;
+      startsAt: Date;
+    }>,
+    actorId: string,
+    eventsAlreadyLocked = false,
+  ): Promise<void> {
+    await detachLinkedResourceFromMeetingsTx(this.meetingsRepo, this.events, tx, {
+      archivedLinkedResourceId,
+      bookings,
+      actorId,
+      eventsAlreadyLocked,
+    });
   }
 }

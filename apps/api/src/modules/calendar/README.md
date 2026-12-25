@@ -16,7 +16,8 @@
 ## Модель данных и целостность (`apps/api/prisma/models/calendar.prisma`)
 
 - Таблицы: `resource_types`, `resources`, `resource_booking_series`, `resource_bookings` (с `event_id` и `event_occurrence_start`), `calendar_events`, `calendar_event_attendees`, `calendar_event_exceptions`, `calendar_reminders`.
-- **Повторения и напоминания (#471):** модель Master + Exceptions (`this | following | all`, `FOR UPDATE` для `override_rsvp_json`), 4-шаговый протокол локов `resources → calendar_events → resource_bookings` против deadlock, надёжные напоминания в `calendar_reminders` + минутный BullMQ sweeper (`FOR UPDATE SKIP LOCKED`, `UNIQUE(idempotency_key)`), включая `resource.booking_return_due` за 24 ч для броней ≥ 2 дней.
+- **Повторения и напоминания (#471):** модель Master + Exceptions (`this | following | all`, `FOR UPDATE` для `override_rsvp_json`), 6-шаговый порядок блокировок `cfRegistry → resource_types_graph_advisory → resource_types (FOR UPDATE / FOR SHARE) → resources → calendar_events → resource_bookings` против deadlock, надёжные напоминания в `calendar_reminders` + минутный BullMQ sweeper (`FOR UPDATE SKIP LOCKED`, `UNIQUE(idempotency_key)`, авто-отмена просроченных строк без отправки, перерегистрация scheduler-ов на `ready`), включая `resource.booking_return_due` за 24 ч для броней ≥ 2 дней.
+- **Целостность архива и связанных типов:** `CHECK ((status = 'archived') = (archived_at IS NOT NULL))` на `resources`; редактирование архивных ресурсов/типов запрещено (`409 CONFLICT`); архивация типа запрещена при активных входящих ссылках `linked_resource_type_id` (`409 RESOURCE_TYPE_IN_USE`).
 - **Виджет Главной (`dashboard/calendar-dashboard.provider.ts`):** источник `calendar` для `calendar_today` (до 5 ближайших встреч и срочных броней на сегодня + счётчики).
 - **Счётчики и очереди действий (`counters/calendar-counters.service.ts`, #1495):** `GET /calendar/counters` (4-уровневые `UnreadBuckets` для рейки/вкладок/шапок по порогам `COUNTER_THRESHOLDS`: 1 рабочий день `workdayDeadlineCutoff` и 24 ч застоя заявок `staleThresholdCutoff` + флаг `canReviewRequests`), `GET /calendar/invitations` (1 ближайшая строка на повторяющуюся серию, без прошедших и «Событий компании») и `GET /resources/approval-requests` (фильтрация по `CalendarAccessService.canDecide`, без лишних запросов к `resource_bookings` у сотрудников без прав согласования).
 - **Защита от двойного бронирования:** расширение `btree_gist` и ограничение `resource_bookings_no_overlap_excl` (`EXCLUDE USING gist` по `(resource_id, slot_index, tstzrange(starts_at, COALESCE(ends_at, 'infinity'), '[)')) WHERE status IN ('pending', 'confirmed')`).
@@ -31,6 +32,6 @@
 
 ## Права и лимиты
 
-- Глобальные права каталога (`Permission`): `calendar.manage_all` (полное управление типами, ресурсами, согласованиями и не-личными встречами) и `calendar.company_events` (публикация и редактирование общих «Событий компании»).
+- Глобальные права каталога (`Permission`): `workflow.manage` (настройка типов ресурсов в Автоматизации), `calendar.manage_all` (полное управление ресурсами, согласованиями и не-личными встречами) и `calendar.company_events` (публикация и редактирование общих «Событий компании»).
 - Права по типам: `book` (создание/редактирование/отмена своих броней) и `manageResources` (ведение паспортов ресурсов без доступа к «Автоматизации»).
 - Лимиты: типов ≤ 100, ресурсов ≤ 500, единиц в пуле `1..50`, окно запроса броней ≤ 400 дней, горизонт повторения ≤ 180 дней и ≤ 100 записей.

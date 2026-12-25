@@ -169,6 +169,8 @@ export type MeetingChatBody = z.infer<typeof meetingChatBodySchema>;
 export const meetingBusySchema = meetingIntervalSchema.extend({
   opaqueBusy: z.literal(true),
   id: z.uuid().optional(),
+  occurrenceStart: target.occurrenceStart.optional(),
+  repeating: z.boolean().optional(),
   canAdminCancel: z.literal(true).optional(),
 });
 export const meetingSummarySchema = meetingIntervalSchema.extend({

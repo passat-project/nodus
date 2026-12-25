@@ -7,7 +7,6 @@ import { ResourceTypesRepository } from './resource-types.repository.js';
 const TYPE_A = '00000000-0000-4000-8000-000000000011';
 const TYPE_B = '00000000-0000-4000-8000-000000000012';
 const FIELD_1 = '00000000-0000-4000-8000-0000000000f1';
-const FIELD_2 = '00000000-0000-4000-8000-0000000000f2';
 const USER_ID = '00000000-0000-4000-8000-000000000001';
 
 const makeUser = (): AuthUser => ({
@@ -78,22 +77,19 @@ describe('ResourceTypesRepository', () => {
     expect(await repo.countBookingsWithField(FIELD_1)).toBe(0);
 
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: TYPE_A }]),
+      $executeRaw: vi.fn().mockResolvedValue(0),
       resourceType: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            id: TYPE_A,
-            formJson: { fields: [{ fieldId: FIELD_1, state: 'required' }] },
-          },
-          {
-            id: TYPE_B,
-            formJson: { fields: [{ fieldId: FIELD_2, state: 'optional' }] },
-          },
-        ]),
-        update: vi.fn().mockResolvedValue({ id: TYPE_A }),
+        findFirst: vi.fn().mockResolvedValueOnce({ id: TYPE_B }),
       },
     };
     const touched = await repo.removeFieldFromForms(FIELD_1, [TYPE_A, TYPE_B], tx as never);
     expect(touched).toEqual([TYPE_A]);
-    expect(tx.resourceType.update).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(await repo.removeFieldFromForms(FIELD_1, [], tx as never)).toEqual([]);
+    await repo.lockGraphAdvisory(tx as never);
+    await repo.lockByIdsForUpdate([TYPE_A], tx as never);
+    await repo.lockByIdsForShare([TYPE_A], tx as never);
+    expect(await repo.hasActiveReferencingTypes(TYPE_A, tx as never)).toBe(true);
   });
 });

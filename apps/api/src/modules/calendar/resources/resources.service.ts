@@ -19,13 +19,15 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
-import { repackIntervals } from '../bookings/booking-conflict.helpers.js';
 import { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.service.js';
+import { serializationRetryError } from '../meetings/meetings-write.helpers.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import {
   cancelAndEmitResourceArchiveBookings,
+  collectArchiveResourceLockIds,
   mapResourceToDto,
+  repackResourceCapacityTx,
 } from './resources-archive.helper.js';
 import { ResourcesRepository } from './resources.repository.js';
 
@@ -88,10 +90,13 @@ export class ResourcesService {
     };
   }
 
-  /** Создание ресурса (проверяет `manageResources` типа и `allowQuantityPool`). */
+  /** Создание ресурса (проверяет `manageResources` типа и `allowQuantityPool` под `FOR SHARE`). */
   async create(user: AuthUser, body: CreateResourceBody): Promise<Resource> {
     const actor = await this.access.resolveActor(user);
     const created = await this.txRunner.run(async (tx) => {
+      if (typeof this.typesRepo.lockByIdsForShare === 'function') {
+        await this.typesRepo.lockByIdsForShare([body.typeId], tx);
+      }
       const type = await this.typesRepo.findById(body.typeId, tx);
       if (!type || type.archivedAt !== null) {
         throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден или архивирован');
@@ -154,18 +159,30 @@ export class ResourcesService {
     return mapResourceToDto(created, owner, 0, true);
   }
 
-  /** Редактирование ресурса (включая переупаковку слотов при уменьшении `quantity`, Р3). */
+  /** Редактирование ресурса (запрещено для архивных; порядок локов `resource_types (FOR SHARE) → resources`). */
   async update(user: AuthUser, id: string, body: UpdateResourceBody): Promise<Resource> {
     const actor = await this.access.resolveActor(user);
     const [updated, activeNow] = await this.txRunner.runRetryable(async (tx) => {
+      const preExisting = await this.repo.findById(id, tx);
+      if (!preExisting) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
+      if (typeof this.typesRepo.lockByIdsForShare === 'function') {
+        await this.typesRepo.lockByIdsForShare([preExisting.typeId], tx);
+      }
       const locked = await this.repo.lockByIdsForUpdate([id], tx);
       if (locked.length === 0) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
       const type = await this.typesRepo.findById(existing.typeId, tx);
       if (!type) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+      // Права проверяем ДО архивного состояния (403 вместо 409-оракула скрытого архивного типа).
       if (!this.access.viewerFor(type.accessJson, actor).canManageResources) {
         throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на редактирование этого ресурса');
+      }
+      if (existing.status === 'archived' || existing.archivedAt !== null) {
+        throw new DomainException(ErrorCode.CONFLICT, 'Архивный ресурс нельзя редактировать');
+      }
+      if (type.archivedAt !== null) {
+        throw new DomainException(ErrorCode.CONFLICT, 'Нельзя редактировать ресурс архивного типа');
       }
 
       if (body.quantity !== undefined) {
@@ -176,37 +193,7 @@ export class ResourcesService {
           );
         }
         if (body.quantity < existing.quantity) {
-          const now = new Date();
-          const activeFuture = await this.repo.findActiveFutureBookings(id, now, tx);
-          const { requiredLanes, assignments } = repackIntervals(activeFuture);
-          if (requiredLanes > body.quantity) {
-            throw new DomainException(
-              ErrorCode.RESOURCE_CAPACITY_IN_USE,
-              'Нельзя уменьшить количество: в пике одновременно занято больше единиц',
-              { requiredLanes, requestedQuantity: body.quantity },
-            );
-          }
-          // Прошлые завершившиеся брони (`endsAt <= now`), пересекающие длинные/бессрочные
-          // текущие выдачи, выводим на слоты выше текущего максимума (`maxSlot + 1`),
-          // чтобы не столкнуться ни с активными, ни с более ранними прошлыми бронями в `EXCLUDE USING gist`.
-          const maxSlot = await this.repo.findMaxActiveSlotIndex(id, tx);
-          const pastOffset = Math.max(maxSlot + 1, body.quantity);
-          const pastAssignments: Array<{ id: string; slotIndex: number }> = [];
-          if (activeFuture.length > 0) {
-            const minFutureStart = activeFuture[0]!.startsAt;
-            const pastOverlapping = await this.repo.findOverlappingPastBookings(
-              id,
-              minFutureStart,
-              now,
-              tx,
-            );
-            for (const past of pastOverlapping) {
-              if (past.slotIndex < body.quantity) {
-                pastAssignments.push({ id: past.id, slotIndex: pastOffset + past.slotIndex });
-              }
-            }
-          }
-          await this.repo.applySlotRepack([...pastAssignments, ...assignments], tx, maxSlot);
+          await repackResourceCapacityTx(this.repo, tx, id, body.quantity);
         }
       }
 
@@ -255,54 +242,70 @@ export class ResourcesService {
   /** Архивация ресурса (409 при активных/будущих бронях без `cancelFutureBookings: true`). */
   async archive(user: AuthUser, id: string, cancelFutureBookings = false): Promise<Resource> {
     const actor = await this.access.resolveActor(user);
-    const updated = await this.txRunner.runRetryable(async (tx) => {
-      const locked = await this.repo.lockByIdsForUpdate([id], tx);
-      if (locked.length === 0) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
-      const existing = await this.repo.findById(id, tx);
-      if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
-      const type = await this.typesRepo.findById(existing.typeId, tx);
-      if (!type || !this.access.viewerFor(type.accessJson, actor).canManageResources) {
-        throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на архивацию этого ресурса');
-      }
+    const updated = await this.txRunner.runRetryable(
+      async (tx) => {
+        const now = new Date();
+        // Собираем смежные ресурсы (родители и дочерние брони) и блокируем все единым `ORDER BY id ASC FOR UPDATE`.
+        const preFuture = cancelFutureBookings
+          ? await this.repo.findActiveFutureBookings(id, now, tx)
+          : [];
+        const preLockIds = collectArchiveResourceLockIds(id, preFuture);
+        const locked = await this.repo.lockByIdsForUpdate(preLockIds, tx);
+        if (!locked.some((r) => r.id === id)) {
+          throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
+        }
+        const existing = await this.repo.findById(id, tx);
+        if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
+        const type = await this.typesRepo.findById(existing.typeId, tx);
+        if (!type || !this.access.viewerFor(type.accessJson, actor).canManageResources) {
+          throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на архивацию этого ресурса');
+        }
 
-      const activeFuture = await this.repo.findActiveFutureBookings(id, new Date(), tx);
-      if (activeFuture.length > 0 && !cancelFutureBookings) {
-        throw new DomainException(
-          ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS,
-          'У ресурса есть активные или будущие бронирования',
-          { activeCount: activeFuture.length },
-        );
-      }
+        const activeFuture = await this.repo.findActiveFutureBookings(id, now, tx);
+        if (activeFuture.length > 0 && !cancelFutureBookings) {
+          throw new DomainException(
+            ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS,
+            'У ресурса есть активные или будущие бронирования',
+            { activeCount: activeFuture.length },
+          );
+        }
 
-      if (activeFuture.length > 0) {
-        await cancelAndEmitResourceArchiveBookings({
-          repo: this.repo,
-          events: this.events,
+        if (activeFuture.length > 0) {
+          const preSet = new Set(preLockIds);
+          const actualLockIds = collectArchiveResourceLockIds(id, activeFuture);
+          if (actualLockIds.some((rid) => !preSet.has(rid))) {
+            throw serializationRetryError();
+          }
+          await cancelAndEmitResourceArchiveBookings({
+            repo: this.repo,
+            events: this.events,
+            tx,
+            existing,
+            activeFuture,
+            actorId: user.id,
+            meetingResourcesSync: this.meetingResourcesSync,
+            reminders: this.reminders,
+          });
+        }
+
+        const row = await this.repo.update(id, { status: 'archived', archivedAt: now }, tx);
+        const affectsApproval =
+          type.requiresApproval && (Boolean(existing.ownerUserId) || activeFuture.length > 0);
+        await this.events.emit(
           tx,
-          existing,
-          activeFuture,
-          actorId: user.id,
-          meetingResourcesSync: this.meetingResourcesSync,
-          reminders: this.reminders,
-        });
-      }
-
-      const row = await this.repo.update(id, { status: 'archived', archivedAt: new Date() }, tx);
-      const affectsApproval =
-        type.requiresApproval && (Boolean(existing.ownerUserId) || activeFuture.length > 0);
-      await this.events.emit(
-        tx,
-        RESOURCE_EVENTS.CHANGED,
-        {
-          resourceId: row.id,
-          typeId: row.typeId,
-          change: 'archived',
-          ...(affectsApproval ? { affectsApproval: true } : {}),
-        },
-        { actorId: user.id, aggregateType: 'resource', aggregateId: row.id },
-      );
-      return row;
-    });
+          RESOURCE_EVENTS.CHANGED,
+          {
+            resourceId: row.id,
+            typeId: row.typeId,
+            change: 'archived',
+            ...(affectsApproval ? { affectsApproval: true } : {}),
+          },
+          { actorId: user.id, aggregateType: 'resource', aggregateId: row.id },
+        );
+        return row;
+      },
+      { attempts: 4 },
+    );
 
     const owner = updated.ownerUserId
       ? ((await this.users.findRefs([updated.ownerUserId]))[0] ?? null)

@@ -187,7 +187,9 @@ NotificationPriority>` не даст собрать код без строки.
   `resource.booking_cancelled` (источник `sourceType: 'resource_booking'`,
   `sourceId: bookingId`). Выпускает 4 вида уведомлений: `resource.booking_approval_requested`
   (приоритет **high** — ответственному, либо `approvalManagerUserIds` при отсутствии
-  `ownerUserId`), `resource.booking_assigned_owner` (**medium** — ответственному и водителю),
+  `ownerUserId` / пересечении правомочных для связанных контуров с fallback на
+  `calendar.manage_all`; поддерживается также при переходе в `pending` на `booking_updated`
+  и для серий `any_in_type`), `resource.booking_assigned_owner` (**medium** — ответственному, водителю и снятому/заменённому владельцу связанного ресурса `removedLinkedResourceOwnerIds` при `booking_updated`),
   `resource.booking_decision` (**medium** — держателю о подтверждении/отклонении с причиной)
   и `resource.booking_cancelled_by_other` (**high** — держателю/ответственному при отмене
   другим пользователем). При `hideDetails: true` тема бронирования не попадает в превью;

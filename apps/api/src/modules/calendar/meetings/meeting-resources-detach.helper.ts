@@ -7,7 +7,10 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import { buildBookingCreatedPayload } from '../bookings/booking-slot-picker.helper.js';
 import type { ResourceBookingsRepository } from '../bookings/resource-bookings.repository.js';
 import type { CalendarAccessService } from '../calendar-access.service.js';
-import { resolvePendingApprovalManagers } from '../bookings/booking-events.helper.js';
+import {
+  resolveApprovalManagersForBookingIds,
+  type ApprovalTypeMeta,
+} from '../bookings/booking-approval.helper.js';
 import type { BookingReturnReminderInput } from '../reminders/calendar-reminders.service.js';
 import type { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { activeChildOf, type BookingWithRelations } from '../bookings/booking-include.js';
@@ -15,17 +18,13 @@ import type { ResourcesRepository } from '../resources/resources.repository.js';
 import type { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
 import type { MeetingsRepository } from './meetings.repository.js';
 
-/** При связи броней со встречами блокирует `resources → calendar_events` в каноническом порядке (Р3). */
+/** Блокирует `resources` и связанные `calendar_events` в каноническом порядке `resources → calendar_events` (Р3). */
 export async function lockResourcesAndMeetingEventsTx(
   tx: TransactionClient,
   targets: readonly BookingWithRelations[],
   resourcesRepo: ResourcesRepository,
   meetingResourcesSync?: MeetingResourcesSyncService,
-): Promise<void> {
-  const eventIds = [
-    ...new Set(targets.map((t) => t.eventId).filter((eid): eid is string => Boolean(eid))),
-  ];
-  if (eventIds.length === 0) return;
+): Promise<{ resourceIds: Set<string>; eventIds: Set<string> }> {
   const resIds = [
     ...new Set(
       targets.flatMap((t) => {
@@ -34,8 +33,16 @@ export async function lockResourcesAndMeetingEventsTx(
       }),
     ),
   ];
-  await resourcesRepo.lockByIdsForUpdate(resIds, tx);
-  await meetingResourcesSync?.lockMeetingEventsForBookingsTx(tx, eventIds);
+  const eventIds = [
+    ...new Set(targets.map((t) => t.eventId).filter((eid): eid is string => Boolean(eid))),
+  ];
+  if (resIds.length > 0) {
+    await resourcesRepo.lockByIdsForUpdate(resIds, tx);
+  }
+  if (eventIds.length > 0) {
+    await meetingResourcesSync?.lockMeetingEventsForBookingsTx(tx, eventIds);
+  }
+  return { resourceIds: new Set(resIds), eventIds: new Set(eventIds) };
 }
 
 /** Отменяет `booking_return_due` и отцепляет от встреч отменённые/отклонённые брони в одной tx. */
@@ -179,9 +186,10 @@ export async function finalizeMeetingBookingsTx(
     parentRows: readonly Prisma.ResourceBookingCreateManyInput[];
     createdByResource: ReadonlyArray<{
       firstParentId: string;
+      pendingParentIds?: readonly string[];
       count: number;
-      type: Parameters<typeof resolvePendingApprovalManagers>[0]['type'];
-      linkedType: Parameters<typeof resolvePendingApprovalManagers>[0]['linkedType'];
+      type: ApprovalTypeMeta;
+      linkedType: ApprovalTypeMeta | null;
     }>;
   },
 ): Promise<void> {
@@ -203,8 +211,12 @@ export async function finalizeMeetingBookingsTx(
   for (const item of input.createdByResource) {
     const first = await deps.bookingsRepo.findById(item.firstParentId, tx);
     if (!first) continue;
-    const managers = await resolvePendingApprovalManagers({
-      first,
+    const pendingIds = item.pendingParentIds ?? (first.status === 'pending' ? [first.id] : []);
+    const managers = await resolveApprovalManagersForBookingIds({
+      pendingIds,
+      firstRow: first,
+      firstRowId: item.firstParentId,
+      bookingsRepo: deps.bookingsRepo,
       type: item.type,
       linkedType: item.linkedType,
       access: deps.access,
@@ -216,6 +228,7 @@ export async function finalizeMeetingBookingsTx(
       buildBookingCreatedPayload(first, {
         seriesId: null,
         occurrencesCount: item.count,
+        approvalRequested: pendingIds.length > 0,
         approvalManagerUserIds: managers,
       }),
       { actorId: input.actorId, aggregateType: 'resource_booking', aggregateId: first.id },

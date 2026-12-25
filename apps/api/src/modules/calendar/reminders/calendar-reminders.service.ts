@@ -215,7 +215,7 @@ export class CalendarRemindersService {
           continue;
         }
         if (row.kind === 'meeting_reminder') {
-          const valid = validateMeetingReminderRow(row, eventMap.get(row.entity_id));
+          const valid = validateMeetingReminderRow(row, eventMap.get(row.entity_id), now);
           if (!valid) {
             cancelledIds.push(row.id);
             continue;
@@ -232,7 +232,12 @@ export class CalendarRemindersService {
           continue;
         }
         if (row.kind === 'booking_return_due') {
-          const ok = await this.dispatchBookingReturnDue(tx, row, bookingMap.get(row.entity_id));
+          const ok = await this.dispatchBookingReturnDue(
+            tx,
+            row,
+            bookingMap.get(row.entity_id),
+            now,
+          );
           if (ok) sentIds.push(row.id);
           else cancelledIds.push(row.id);
           continue;
@@ -299,11 +304,13 @@ export class CalendarRemindersService {
     row: LockedCalendarReminderRow,
     booking:
       Awaited<ReturnType<CalendarRemindersRepository['findBookingsByIds']>>[number] | undefined,
+    now: Date,
   ): Promise<boolean> {
     if (
       !booking ||
       booking.status !== 'confirmed' ||
       !booking.endsAt ||
+      booking.endsAt.getTime() <= now.getTime() ||
       booking.holderUserId !== row.user_id ||
       booking.endsAt.getTime() !== row.occurrence_start.getTime()
     ) {

@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { isFieldFormSlot } from '@nodus/contracts';
 
 import {
   countJsonbMultiValuesSql,
@@ -44,6 +43,44 @@ export class ResourceTypesRepository {
   /** Поиск типа ресурса по ID. */
   async findById(id: string, tx?: TransactionClient): Promise<PrismaResourceType | null> {
     return this.db(tx).resourceType.findUnique({ where: { id } });
+  }
+
+  /** Транзакционная advisory-блокировка графа связей `linked_resource_type_id` (защита от циклов). */
+  async lockGraphAdvisory(tx: TransactionClient): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nodus:resource_types_graph'))`;
+  }
+
+  /** Захватывает типы ресурсов `FOR UPDATE` в каноническом порядке `ORDER BY id ASC`. */
+  async lockByIdsForUpdate(ids: readonly string[], tx: TransactionClient): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    await tx.$queryRaw`
+      SELECT "id" FROM "resource_types"
+       WHERE "id" = ANY(${unique}::uuid[])
+       ORDER BY "id" ASC
+         FOR UPDATE
+    `;
+  }
+
+  /** Захватывает типы ресурсов `FOR SHARE` в каноническом порядке `ORDER BY id ASC`. */
+  async lockByIdsForShare(ids: readonly string[], tx: TransactionClient): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    await tx.$queryRaw`
+      SELECT "id" FROM "resource_types"
+       WHERE "id" = ANY(${unique}::uuid[])
+       ORDER BY "id" ASC
+         FOR SHARE
+    `;
+  }
+
+  /** Есть ли активные типы ресурсов, ссылающиеся на `typeId` через `linked_resource_type_id`. */
+  async hasActiveReferencingTypes(typeId: string, tx?: TransactionClient): Promise<boolean> {
+    const found = await this.db(tx).resourceType.findFirst({
+      where: { archivedAt: null, linkedResourceTypeId: typeId },
+      select: { id: true },
+    });
+    return found !== null;
   }
 
   /** Подсчёт неархивных типов ресурсов для контроля лимита каталога. */
@@ -133,30 +170,48 @@ export class ResourceTypesRepository {
   }
 
   /**
-   * Удаляет слоты атрибута `fieldId` из `form_json` затронутых типов ресурсов.
-   * Возвращает список ID типов, чья форма действительно изменилась.
+   * Атомарно удаляет слоты атрибута `fieldId` из `form_json` затронутых типов ресурсов
+   * под `ORDER BY id ASC FOR UPDATE`, сохраняя порядок и не-полевые элементы (`IS DISTINCT FROM`).
    */
   async removeFieldFromForms(
     fieldId: string,
     targetIds: readonly string[] | null,
     tx: TransactionClient,
   ): Promise<string[]> {
-    const types = await tx.resourceType.findMany({
-      where: targetIds ? { id: { in: [...targetIds] } } : undefined,
-      select: { id: true, formJson: true },
-    });
-    const touchedIds: string[] = [];
-    for (const type of types) {
-      const raw = type.formJson as { fields?: unknown[] } | null;
-      const fields = Array.isArray(raw?.fields) ? raw.fields : [];
-      const nextFields = fields.filter((el) => !(isFieldFormSlot(el) && el.fieldId === fieldId));
-      if (nextFields.length === fields.length) continue;
-      await tx.resourceType.update({
-        where: { id: type.id },
-        data: { formJson: { fields: nextFields } as unknown as Prisma.InputJsonValue },
-      });
-      touchedIds.push(type.id);
-    }
-    return touchedIds;
+    if (targetIds && targetIds.length === 0) return [];
+    const targetFilter = targetIds ? [...new Set(targetIds)] : null;
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      WITH locked AS (
+        SELECT "id"
+          FROM "resource_types"
+         WHERE (${targetFilter}::uuid[] IS NULL OR "id" = ANY(${targetFilter}::uuid[]))
+           AND EXISTS (
+             SELECT 1
+               FROM jsonb_array_elements(COALESCE("form_json"->'fields', '[]'::jsonb)) AS e
+              WHERE e->>'fieldId' = ${fieldId}::text
+           )
+         ORDER BY "id" ASC
+           FOR UPDATE
+      )
+      UPDATE "resource_types" AS rt
+         SET "form_json" = jsonb_set(
+               COALESCE(rt."form_json", '{"fields":[]}'::jsonb),
+               '{fields}',
+               COALESCE(
+                 (
+                   SELECT jsonb_agg(e ORDER BY ord)
+                     FROM jsonb_array_elements(COALESCE(rt."form_json"->'fields', '[]'::jsonb))
+                          WITH ORDINALITY AS elem(e, ord)
+                    WHERE (e->>'fieldId') IS DISTINCT FROM ${fieldId}::text
+                 ),
+                 '[]'::jsonb
+               )
+             ),
+             "updated_at" = NOW()
+        FROM locked
+       WHERE rt."id" = locked."id"
+      RETURNING rt."id"
+    `;
+    return rows.map((r) => r.id);
   }
 }
