@@ -264,14 +264,18 @@ function ConversationFeed({
   const rawItems = data?.items;
   const items = useMemo(() => rawItems ?? [], [rawItems]);
   const selection = useFeedSelection(scope, items, me?.id);
+  // Замораживаем решение об якоре на маунте (#1611, #1868): при недостижимом
+  // `position` в `ConversationOpen` проп `open` пересчитывается на каждом рендере
+  // и переход `unreadCount: 0 → 1` на живой ленте не должен монтировать свежий
+  // `UnreadAnchor` или сбрасывать `userScrolledAwayRef` в `useFeedPositionMemory`.
+  const [mountOpen] = useState(() => open);
   // Якорь открытия: пока не встал — авто-догон выключен (иначе примитив
   // дёрнул бы ленту в конец на первых данных). Снимается двойным rAF после
-  // якоря — после MutationObserver-прохода примитива; дальше модальный
-  // autoScroll: догон включается только фактом «пользователь у низа».
-  const [anchoring, setAnchoring] = useState(open.anchoring);
-  // Замораживаем на маунте рядом с `anchoring`, чтобы пересчёт `ready` в `ConversationOpen`
-  // на живой ленте не сбрасывал `userScrolledAwayRef` в `useFeedPositionMemory` (#1611).
-  const [ignoreInitialOffset] = useState(() => open.anchoring && !open.position && !open.jump);
+  // якоря; дальше модальный autoScroll: догон включается только фактом «пользователь у низа».
+  const [anchoring, setAnchoring] = useState(mountOpen.anchoring);
+  const [ignoreInitialOffset] = useState(
+    () => mountOpen.anchoring && !mountOpen.position && !mountOpen.jump,
+  );
   const releaseAnchor = useCallback(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => setAnchoring(false)));
   }, []);
@@ -488,23 +492,23 @@ function ConversationFeed({
               (#880). Сам якорь одноразовый (settled) и ждёт !isFetching.
               С запомненным местом (#1135) ленту ведёт ОДИН якорь — места:
               непрочитанные не якорят, их считает стрелка. */}
-          {open.position ? (
+          {mountOpen.position ? (
             <FeedPositionAnchor
-              position={open.position}
+              position={mountOpen.position}
               items={items}
               isLoading={isLoading}
               viewportRef={viewportRef}
               feedWindow={windowApi}
               onRestored={releaseAnchor}
             />
-          ) : open.anchoring ? (
+          ) : mountOpen.anchoring ? (
             <UnreadAnchor
               items={items}
               isLoading={isLoading}
               isFetching={isFetching}
               anchorSeq={openReadSeq}
               meId={me?.id}
-              jump={open.jump}
+              jump={mountOpen.jump}
               viewportRef={viewportRef}
               feedWindow={windowApi}
               onAnchored={releaseAnchor}
@@ -517,7 +521,7 @@ function ConversationFeed({
             itemCount={items.length}
             containerRef={viewportRef}
             feedWindow={windowApi}
-            paused={anchoring && open.jump !== null}
+            paused={anchoring && mountOpen.jump !== null}
           />
           {/* Браузерное якорение выключено: геометрию держит окно ленты —
               ровно одна компенсация (#1133). */}
