@@ -12,7 +12,10 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { filterTreeSql } from '../../core/lists/filter-tree-sql.js';
-import { filterTreeHasCustomField } from '../../core/ports/filter-tree-eval.port.js';
+import {
+  filterTreeHasCustomField,
+  filterTreeHasField,
+} from '../../core/ports/filter-tree-eval.port.js';
 import {
   EMPTY_RESOLVED_ACTORS,
   type FilterActorResolver,
@@ -63,16 +66,19 @@ export function organizationDepsOf(
   return { users, org, departments, avatarUrlOf, registry, savedViews, actorResolver, projects };
 }
 
-/** Страница сотрудников с фильтрами: поиск (с автосменой раскладки), подразделение, статус, filterTree/viewId. */
+/** Страница сотрудников с фильтрами: поиск (с автосменой раскладки), подразделение, статус, filterTree/viewId.
+ *  По умолчанию возвращает только действующих (`status = 'active'`), если клиент явно не указал
+ *  `status`, `includeInactive=true` или правило по полю `status` в `filterTree`/`viewId` (#1873). */
 export async function listUsersOf(
   query: ListUsersQuery,
   deps: OrganizationDeps,
   actor?: AuthUser,
 ): Promise<Paginated<UserListItem>> {
   let extraFilter: Prisma.Sql | undefined;
+  let viewTree: FilterGroup | null = null;
   if (query.viewId || query.filterTree) {
     const now = new Date();
-    const viewTree: FilterGroup | null =
+    viewTree =
       query.viewId && deps.savedViews && actor
         ? await deps.savedViews.resolveFilterTree(query.viewId, 'employee', actor)
         : null;
@@ -108,13 +114,19 @@ export async function listUsersOf(
       extraFilter = parts.length === 1 ? parts[0] : Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
     }
   }
+  const hasExplicitStatus =
+    Boolean(query.status) ||
+    query.includeInactive === true ||
+    filterTreeHasField(viewTree, 'status') ||
+    filterTreeHasField(query.filterTree, 'status');
+  const effectiveStatus = query.status ?? (hasExplicitStatus ? undefined : 'active');
   /** Загружает и маппит одну страницу сотрудников по переданной строке поиска. */
   const runPage = async (effectiveSearch: string): Promise<Paginated<UserListItem>> => {
     const page = await deps.users.findPage(
       {
         search: effectiveSearch || undefined,
         departmentId: query.departmentId,
-        status: query.status,
+        status: effectiveStatus,
         ...(extraFilter ? { extraFilter } : {}),
       },
       query.cursor,
@@ -131,7 +143,7 @@ export async function listUsersOf(
       {
         search: originalQuery,
         departmentId: query.departmentId,
-        status: query.status,
+        status: effectiveStatus,
         ...(extraFilter ? { extraFilter } : {}),
       },
       undefined,

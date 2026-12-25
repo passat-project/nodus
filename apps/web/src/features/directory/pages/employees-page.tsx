@@ -13,8 +13,10 @@ import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
+  EMPLOYEE_BUILTIN_PRESETS,
   EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   employeeSearchText,
+  resolveEmployeeListSlice,
   useEmployeeFilterDefs,
 } from '../../../shared/views/employee-filter-fields.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
@@ -94,34 +96,29 @@ export function EmployeesPage() {
     viewKey: 'directory.employees',
     entity: 'employee',
     defs: filterDefs,
+    builtinPresets: EMPLOYEE_BUILTIN_PRESETS,
     defaultVisibleFields: EMPLOYEE_DEFAULT_VISIBLE_FIELDS,
   });
-  const serverFilterActive = Boolean(
-    toolbar.serverFilter.filterTree || toolbar.serverFilter.viewId,
-  );
+  const items = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
+  const { serverFilterActive, listItems: clientItems } = resolveEmployeeListSlice(items, toolbar);
   const filteredUsersQuery = useFilteredUsersList(
-    { filterTree: toolbar.serverFilter.filterTree, viewId: toolbar.serverFilter.viewId },
+    {
+      filterTree: toolbar.serverFilter.filterTree,
+      viewId: toolbar.serverFilter.viewId,
+      includeInactive: true,
+    },
     { enabled: tab === 'list' && serverFilterActive },
   );
-  const items = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
-  const listItems = useMemo(
-    () => (serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : items),
-    [filteredUsersQuery.data, items, serverFilterActive],
-  );
+  const listItems = serverFilterActive ? (filteredUsersQuery.data?.items ?? []) : clientItems;
   const listQueryState = {
     isLoading: usersQuery.isLoading || (serverFilterActive && filteredUsersQuery.isLoading),
     isError: serverFilterActive ? filteredUsersQuery.isError : usersQuery.isError,
-    onRetry: () => {
-      void (serverFilterActive ? filteredUsersQuery.refetch() : usersQuery.refetch());
-    },
+    onRetry: () => void (serverFilterActive ? filteredUsersQuery.refetch() : usersQuery.refetch()),
   };
   const structureError = tree.isError || usersQuery.isError;
-  // Счётчик шапки — штат, а не длина выдачи (#723): уволенные остаются в
-  // журнале (их карточки открываются из упоминаний и истории), но не в числе.
   const staffCount = useMemo(() => activeStaffCount(items), [items]);
   const meItem = useMemo(() => items.find((user) => user.id === me?.id), [items, me]);
   const filter = useMemo<ActiveListFilter<UserListItem>>(
-    // Основные и кастомные условия применяет сервер через `filterTree`/`viewId` (#1319).
     () => ({
       defs: [],
       state: toolbar.filters,

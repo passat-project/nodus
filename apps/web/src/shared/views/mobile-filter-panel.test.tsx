@@ -136,9 +136,9 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 5000 }));
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
-    expect(screen.getByText('Стадия: В работе')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Стадия` }));
-    expect(screen.queryByText('Стадия: В работе')).toBeNull();
+    expect(screen.getByText('В работе')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: В работе` }));
+    expect(screen.queryByText('В работе')).toBeNull();
   });
 
   it('рендерит строку поиска с очисткой, кнопкой фильтра и шторкой drill-down', async () => {

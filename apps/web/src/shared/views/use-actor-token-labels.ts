@@ -22,12 +22,15 @@ const FALLBACK_QUERY_CLIENT = new QueryClient();
 /** Предохранитель страниц справочника пользователей (идентичен `users-list.ts`). */
 const USERS_MAX_PAGES = 50;
 
-/** Загружает весь справочник сотрудников постранично для общего кэша `['directory', 'users']`. */
+/** Загружает весь справочник сотрудников постранично (включая уволенных) для единого кэша `['directory', 'users']` (#1873). */
 async function fetchAllUsersForLabels(): Promise<Paginated<UserListItem>> {
   const items: UserListItem[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < USERS_MAX_PAGES; page += 1) {
-    const params = new URLSearchParams({ limit: String(PAGINATION_MAX_LIMIT) });
+    const params = new URLSearchParams({
+      limit: String(PAGINATION_MAX_LIMIT),
+      includeInactive: 'true',
+    });
     if (cursor) params.set('cursor', cursor);
     const result = await api<Paginated<UserListItem>>(`/directory/users?${params}`);
     items.push(...result.items);

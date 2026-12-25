@@ -23,6 +23,7 @@ import { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.
 import { serializationRetryError } from '../meetings/meetings-write.helpers.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
+import { assertActiveResourceOwner } from './resource-owner-check.helper.js';
 import {
   cancelAndEmitResourceArchiveBookings,
   collectArchiveResourceLockIds,
@@ -121,6 +122,7 @@ export class ResourcesService {
           { limit: RESOURCE_LIMITS.maxResources },
         );
       }
+      if (body.ownerUserId) await assertActiveResourceOwner(this.users, body.ownerUserId, tx);
       const row = await this.repo.create(
         {
           id: randomUUID(),
@@ -195,6 +197,10 @@ export class ResourcesService {
         if (body.quantity < existing.quantity) {
           await repackResourceCapacityTx(this.repo, tx, id, body.quantity);
         }
+      }
+
+      if (body.ownerUserId && body.ownerUserId !== existing.ownerUserId) {
+        await assertActiveResourceOwner(this.users, body.ownerUserId, tx);
       }
 
       const row = await this.repo.update(

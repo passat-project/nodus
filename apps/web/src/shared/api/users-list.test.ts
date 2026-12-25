@@ -48,6 +48,16 @@ describe('fetchAllUsers', () => {
     await fetchAllUsers();
     expect(vi.mocked(api).mock.calls.length).toBeLessThanOrEqual(50);
   });
+
+  it('передаёт includeInactive=true только при явном флаге (#1873)', async () => {
+    vi.mocked(api).mockResolvedValue({ items: [user('a')], nextCursor: null });
+    await fetchAllUsers({ includeInactive: true });
+    expect(String(vi.mocked(api).mock.calls[0]?.[0])).toContain('includeInactive=true');
+
+    vi.mocked(api).mockClear();
+    await fetchAllUsers();
+    expect(String(vi.mocked(api).mock.calls[0]?.[0])).not.toContain('includeInactive');
+  });
 });
 
 describe('usersKeys', () => {

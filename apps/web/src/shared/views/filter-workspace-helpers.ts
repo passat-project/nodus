@@ -73,8 +73,8 @@ export function computeInitialFilterState(
     if (v) return filterTreeToFilterState(effectiveFilterTree(v), reverseKeyMap);
   }
   const sysBuiltin = systemBuiltinDefaultForViewKey(viewKey);
-  if (sysBuiltin === BUILTIN_TASK_RECENT_14D_ID && !cachedInitial) {
-    return { [CLOSED_SLICE_FIELD_ID]: '14' };
+  if (sysBuiltin && !cachedInitial) {
+    return resolveBuiltinFilterState(sysBuiltin, builtinPresets, reverseKeyMap);
   }
   return {};
 }

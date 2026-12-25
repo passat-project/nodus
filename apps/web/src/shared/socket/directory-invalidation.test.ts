@@ -62,6 +62,7 @@ describe('pushDirectoryKeys (#1589, W9-14, W9-21)', () => {
         [['directory', 'departments'], 'list'],
         [absencesKeys.scope(), 'list'],
         [absencesKeys.current(), 'list'],
+        [absencesKeys.windows(), 'list'],
         [workflowKeys.resolveCreationAll(), 'list'],
         [['calendar', 'birthdays'], 'list'],
         [['chat', 'conversations'], 'list'],

@@ -5,6 +5,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 
 export interface MobileAbsenceEntry {
   user: UserListItem;
@@ -58,7 +59,17 @@ export function MobileAbsenceCard({
             className="size-8 shrink-0"
           />
           <span className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium text-foreground">{user.displayName}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={cn(
+                  'truncate text-sm font-medium',
+                  user.status === 'deactivated' ? 'text-muted-foreground' : 'text-foreground',
+                )}
+              >
+                {user.displayName}
+              </span>
+              <UserDeactivatedBadge status={user.status} />
+            </span>
             {user.positionName ? (
               <span className="truncate text-xs text-muted-foreground">{user.positionName}</span>
             ) : null}

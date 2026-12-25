@@ -78,6 +78,11 @@ export const employeesStrings = {
   statusActive: 'Работает',
   statusDeactivated: 'Уволен',
   statusInvited: 'Приглашён',
+  /** Встроенные пресеты панели фильтра сотрудников (#1873). */
+  presetActive: 'Работающие',
+  presetInvited: 'Приглашённые',
+  presetDeactivated: 'Уволенные',
+  presetAll: 'Все сотрудники',
   tabProfile: 'Профиль',
   tabChat: 'Чат',
   tabTasks: 'Задачи',

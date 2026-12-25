@@ -73,11 +73,52 @@ describe('AbsencesQueryService (#1097)', () => {
     expect(repo.findWindow).toHaveBeenCalledWith('2026-12-01', '2026-12-31', {
       userId: ANNA,
       excludeStatus: 'rejected',
+      activeUsersOnly: false,
     });
     expect(result.nextCursor).toBeNull();
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.substitute?.id).toBe(SUB);
     expect(profiles.findRefs).toHaveBeenCalledWith([SUB], undefined);
+  });
+
+  it('list без userId и includeDeactivated скрывает уволенных, а явный флаг или user-токен включает их (#1873)', async () => {
+    repo.findWindow.mockResolvedValue([]);
+
+    await service.list({ from: '2026-12-01', to: '2026-12-31' }, ACTOR);
+    expect(repo.findWindow).toHaveBeenLastCalledWith('2026-12-01', '2026-12-31', {
+      userId: undefined,
+      excludeStatus: 'rejected',
+      activeUsersOnly: true,
+    });
+
+    await service.list({ from: '2026-12-01', to: '2026-12-31', includeDeactivated: true }, ACTOR);
+    expect(repo.findWindow).toHaveBeenLastCalledWith('2026-12-01', '2026-12-31', {
+      userId: undefined,
+      excludeStatus: 'rejected',
+      activeUsersOnly: false,
+    });
+
+    const FORMER_UUID = '00000000-0000-4000-8000-000000000999';
+    await service.list(
+      {
+        from: '2026-12-01',
+        to: '2026-12-31',
+        filterTree: {
+          kind: 'group',
+          logic: 'and',
+          items: [
+            { kind: 'rule', field: 'user', op: 'in', value: [{ kind: 'user', id: FORMER_UUID }] },
+          ],
+        },
+      },
+      ACTOR,
+    );
+    expect(repo.findWindow).toHaveBeenLastCalledWith('2026-12-01', '2026-12-31', {
+      userId: undefined,
+      excludeStatus: 'rejected',
+      activeUsersOnly: true,
+      includeUserIds: [FORMER_UUID],
+    });
   });
 
   it('list без записей не ходит за именами', async () => {
