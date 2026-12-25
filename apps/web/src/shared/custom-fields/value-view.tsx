@@ -200,9 +200,9 @@ export function CustomFieldValueView({
       return (
         <span
           className={cn(line, definition.type === 'long_text' && 'whitespace-pre-line')}
-          // Компактная ячейка таблицы обрезает строку — подсказка раскрывает
-          // полное значение (атрибутные колонки #632).
-          title={compact ? String(value) : undefined}
+          // Полный текст при наведении: в таблицах (compact) и для обрезанных
+          // многоточием однострочных атрибутов в 2-колоночной карточке (#632, #1895).
+          title={compact || definition.type === 'text' ? String(value) : undefined}
         >
           {String(value)}
         </span>
