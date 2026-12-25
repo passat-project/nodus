@@ -10,6 +10,7 @@ import {
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { applyReadEvent, applySentMessage } from './ws-apply.js';
+import { mergeStaleConversationItem } from './ws-apply-conversations.js';
 import {
   applyBufferedReadsToMessage,
   pruneRemovedReader,
@@ -198,5 +199,21 @@ describe('буферизация чужой квитанции на время s
     );
     expect(notResurrected[0]?.readBy).toEqual([]);
     expect(notResurrected[0]?.readAt).toBeNull();
+  });
+
+  it('mergeStaleConversationItem распаковывает обёртку byProjectNode ({ conversation, node }) (#1880)', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = chatKeys.byProjectNode('p-1', 'n-1');
+    const cachedConv = {
+      ...makeConv(),
+      lastMessage: makeMsg({ id: 'm-5', seq: 5, readAt: '2026-12-25T11:46:02Z' }),
+    };
+    qc.setQueryData(key, { conversation: cachedConv, node: { id: 'n-1' } });
+    const staleIncoming = {
+      ...makeConv(),
+      lastMessage: makeMsg({ id: 'm-5', seq: 5, readAt: null }),
+    };
+    const merged = mergeStaleConversationItem(qc, key, staleIncoming);
+    expect(merged.lastMessage?.readAt).toBe('2026-12-25T11:46:02Z');
   });
 });

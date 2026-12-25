@@ -279,6 +279,10 @@ export const chatMessageReadPayloadSchema = z.object({
    *  применять остаток при частичном прочтении (`upToSeq < lastSeq`), если кэш
    *  не знает сообщений новее `lastSeq`. */
   lastSeq: z.number().int().min(0).optional(),
+  /** Служебное поле адресации для gateway (#1880): автор последнего корневого
+   *  сообщения при переходе `0 -> 1` чужих прочтений (доставка в `user:{id}`
+   *  вне `conv:{id}`). Вырезается шлюзом до отправки клиентам. */
+  notifyAuthorId: z.uuid().optional(),
 });
 export type ChatMessageReadPayload = z.infer<typeof chatMessageReadPayloadSchema>;
 

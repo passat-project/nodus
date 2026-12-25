@@ -339,7 +339,7 @@ export async function routeEnvelope(
     return;
   }
   if (envelope.type === 'chat.message_read') {
-    routeChatMessageRead(io, envelope, payload, conversationId);
+    await routeChatMessageRead(io, store, envelope, payload, conversationId);
     return;
   }
   // Избранное (#171), прослушивание голосовых (#1172) и личные настройки

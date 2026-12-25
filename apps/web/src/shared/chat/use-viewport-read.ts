@@ -235,24 +235,18 @@ export function useFeedViewportRead(
   );
   // #1880: отслеживаем снятие модального слоя (например, закрытие `AttachSendDialog`)
   // и появление нового сообщения в открытой беседе (сброс 750-мс троттла `emitTyping`).
-  const prevCoveredScopeRef = useRef<{
-    conversationId: string;
-    threadRootId: string | null;
-    covered: boolean;
-  }>({ conversationId, threadRootId, covered });
-  const prevMaxSeqRef = useRef<{
-    conversationId: string;
-    threadRootId: string | null;
-    maxSeq: number;
-  }>({ conversationId, threadRootId, maxSeq: 0 });
+  // Отдельный ref `pendingUncoverReadRef` переживает StrictMode и быстрые ререндеры `rows`
+  // в 16-мс окне до срабатывания `requestAnimationFrame` (снимается строго внутри rAF).
+  const prevCoveredScopeRef = useRef({ conversationId, threadRootId, covered });
+  const pendingUncoverReadRef = useRef(false);
+  const prevMaxSeqRef = useRef({ conversationId, threadRootId, maxSeq: 0 });
 
   useEffect(() => {
     const prevCovered = prevCoveredScopeRef.current;
-    const justUncoveredSameScope =
-      prevCovered.conversationId === conversationId &&
-      prevCovered.threadRootId === threadRootId &&
-      prevCovered.covered &&
-      !covered;
+    const sameScope =
+      prevCovered.conversationId === conversationId && prevCovered.threadRootId === threadRootId;
+    if (!sameScope || covered) pendingUncoverReadRef.current = false;
+    else if (prevCovered.covered && !covered) pendingUncoverReadRef.current = true;
     prevCoveredScopeRef.current = { conversationId, threadRootId, covered };
 
     let maxRowSeq = 0;
@@ -336,10 +330,11 @@ export function useFeedViewportRead(
     // погасить висящие десктоп-попапы; иначе — через 350 мс.
     let pushFrame = 0;
     const immediateOnMount =
-      isPushImmediateReadActive(pushTarget) || (justUncoveredSameScope && isUserActive());
+      isPushImmediateReadActive(pushTarget) || (pendingUncoverReadRef.current && isUserActive());
     if (immediateOnMount) {
       pushFrame = requestAnimationFrame(() => {
         pushFrame = 0;
+        pendingUncoverReadRef.current = false;
         recompute(true, true);
       });
     }

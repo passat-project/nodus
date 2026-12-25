@@ -224,35 +224,38 @@ describe('useFeedViewportRead: набор текста и окончание FLI
     expect(readCalls()).toEqual([12]);
   });
 
-  it('закрытие модального слоя (AttachSendDialog) немедленно шлёт квитанцию без 350+500 мс задержки (#1880)', () => {
+  function RowsHarness({ rows }: { rows: ChatMessage[] }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useFeedViewportRead(CONV, ref, rows);
+    return (
+      <div
+        ref={(el) => {
+          ref.current = el;
+          setRect(el, 400, 400, 400);
+        }}
+      >
+        {rows.map((r, i) => (
+          <div key={r.id} data-message-id={r.id} ref={(el) => setRect(el, 300 + i * 40)}>
+            {r.text}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const wrapRows = (qc: QueryClient, rows: ChatMessage[]) => (
+    <QueryClientProvider client={qc}>
+      <SurfaceVisibilityProvider visible>
+        <RowsHarness rows={rows} />
+      </SurfaceVisibilityProvider>
+    </QueryClientProvider>
+  );
+
+  it('закрытие модального слоя (AttachSendDialog) немедленно шлёт квитанцию даже при обновлении rows до тика rAF (#1880)', () => {
     const modal = document.createElement('div');
     const releaseModal = registerModalLayer(modal);
-
-    function Harness() {
-      const ref = useRef<HTMLDivElement>(null);
-      useFeedViewportRead(CONV, ref, [sampleMessage]);
-      return (
-        <div
-          ref={(el) => {
-            ref.current = el;
-            setRect(el, 400, 400, 400);
-          }}
-        >
-          <div data-message-id="m-flip" ref={(el) => setRect(el, 380)}>
-            привет
-          </div>
-        </div>
-      );
-    }
-
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <SurfaceVisibilityProvider visible>
-          <Harness />
-        </SurfaceVisibilityProvider>
-      </QueryClientProvider>,
-    );
+    const view = render(wrapRows(qc, [sampleMessage]));
 
     // Пока модалка открыта, квитанция не уходит.
     act(() => {
@@ -260,14 +263,20 @@ describe('useFeedViewportRead: набор текста и окончание FLI
     });
     expect(readCalls()).toEqual([]);
 
-    // Закрываем модалку: квитанция должна уйти на первом rAF (< 50 мс), без ожидания 350+500 мс.
+    // Закрываем модалку и до тика rAF (< 16 мс) обновляем rows (например, пришло эхо отправленного файла):
+    // флаг `pendingUncoverReadRef` обязан пережить cleanup предыдущего rAF и сразу послать квитанцию.
     act(() => {
       releaseModal();
+    });
+    const msg13: ChatMessage = { ...sampleMessage, id: 'm-13', seq: 13, clientMessageId: 'c-13' };
+    act(() => {
+      vi.advanceTimersByTime(5);
+      view.rerender(wrapRows(qc, [sampleMessage, msg13]));
     });
     act(() => {
       vi.advanceTimersByTime(50);
     });
-    expect(readCalls()).toEqual([12]);
+    expect(readCalls()).toEqual([13]);
   });
 
   it('приход нового сообщения сбрасывает 750-мс троттл emitTyping, и notifyLocalReadActivity сразу шлёт квитанцию (#1880)', async () => {
@@ -276,33 +285,8 @@ describe('useFeedViewportRead: набор текста и окончание FLI
       .mockResolvedValueOnce({ upToSeq: 12, lastSeq: 12, unreadCount: 0 } as never)
       .mockResolvedValueOnce({ upToSeq: 13, lastSeq: 13, unreadCount: 0 } as never);
 
-    function Harness({ rows }: { rows: ChatMessage[] }) {
-      const ref = useRef<HTMLDivElement>(null);
-      useFeedViewportRead(CONV, ref, rows);
-      return (
-        <div
-          ref={(el) => {
-            ref.current = el;
-            setRect(el, 400, 400, 400);
-          }}
-        >
-          {rows.map((r, i) => (
-            <div key={r.id} data-message-id={r.id} ref={(el) => setRect(el, 300 + i * 40)}>
-              {r.text}
-            </div>
-          ))}
-        </div>
-      );
-    }
-
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <SurfaceVisibilityProvider visible>
-          <Harness rows={[sampleMessage]} />
-        </SurfaceVisibilityProvider>
-      </QueryClientProvider>,
-    );
+    const view = render(wrapRows(qc, [sampleMessage]));
 
     await act(async () => {
       emitTyping(CONV);
@@ -312,13 +296,7 @@ describe('useFeedViewportRead: набор текста и окончание FLI
     // Через 100 мс (< 750 мс троттла) прилетает новое сообщение seq=13.
     act(() => {
       vi.advanceTimersByTime(100);
-      view.rerender(
-        <QueryClientProvider client={qc}>
-          <SurfaceVisibilityProvider visible>
-            <Harness rows={[sampleMessage, msg13]} />
-          </SurfaceVisibilityProvider>
-        </QueryClientProvider>,
-      );
+      view.rerender(wrapRows(qc, [sampleMessage, msg13]));
     });
 
     // Следующий символ в композере сразу пробивает сброшенный троттл и шлёт POST /read(13).
@@ -331,13 +309,7 @@ describe('useFeedViewportRead: набор текста и окончание FLI
     const msg14: ChatMessage = { ...sampleMessage, id: 'm-14', seq: 14, clientMessageId: 'c-14' };
     vi.mocked(api).mockResolvedValueOnce({ upToSeq: 14, lastSeq: 14, unreadCount: 0 } as never);
     act(() => {
-      view.rerender(
-        <QueryClientProvider client={qc}>
-          <SurfaceVisibilityProvider visible>
-            <Harness rows={[sampleMessage, msg13, msg14]} />
-          </SurfaceVisibilityProvider>
-        </QueryClientProvider>,
-      );
+      view.rerender(wrapRows(qc, [sampleMessage, msg13, msg14]));
     });
     await act(async () => {
       notifyLocalReadActivity(CONV);

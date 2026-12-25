@@ -8,6 +8,9 @@ import type { UserRef } from '@nodus/contracts';
  */
 export interface MembershipStore {
   isMember(userId: string, conversationId: string): Promise<boolean>;
+  /** Точечная проверка членства на выделенном fanout-пуле (не делит `joinPool`
+   *  клиентских `conv:join`, W1-12) — для адресных событий `chat.message_read` (#1880). */
+  isMemberForFanout?(userId: string, conversationId: string): Promise<boolean>;
   /** Участники беседы — user-комнаты для событий, меняющих список бесед. */
   memberIds(conversationId: string): Promise<string[]>;
   /** Профиль для presence-entries (кэш TTL). */
@@ -85,6 +88,14 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
 
   async isMember(userId: string, conversationId: string): Promise<boolean> {
     const { rows } = await this.joinPool.query(
+      'SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2 LIMIT 1',
+      [conversationId, userId],
+    );
+    return rows.length > 0;
+  }
+
+  async isMemberForFanout(userId: string, conversationId: string): Promise<boolean> {
+    const { rows } = await this.pool.query(
       'SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2 LIMIT 1',
       [conversationId, userId],
     );

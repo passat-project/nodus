@@ -200,13 +200,18 @@ export function useProjectNodeConversation(
   nodeId: string | null,
   enabled = true,
 ) {
+  const qc = useQueryClient();
   const chatEnabled = useModuleEnabled('chat', 'chat');
+  const key = chatKeys.byProjectNode(projectId, nodeId ?? '');
   return useQuery({
-    queryKey: chatKeys.byProjectNode(projectId, nodeId ?? ''),
-    queryFn: () =>
-      api<ProjectNodeConversationResult>(
+    queryKey: key,
+    queryFn: async () => {
+      const res = await api<ProjectNodeConversationResult>(
         `/chat/conversations/by-project/${projectId}/nodes/${nodeId}`,
-      ),
+      );
+      if (!res.conversation) return res;
+      return { ...res, conversation: mergeStaleConversationItem(qc, key, res.conversation) };
+    },
     enabled: chatEnabled && enabled && projectId.length > 0 && Boolean(nodeId),
   });
 }

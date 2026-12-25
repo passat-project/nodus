@@ -12,6 +12,7 @@ import { chatKeys } from './chat-keys.js';
 import {
   cachedConversation,
   conversationRowKeys,
+  extractSingleRow,
   isProjectConversationsKey,
 } from './conversation-rows.js';
 import { isMessageDeleted, keepRolledBackLastMessage } from './deleted-messages-state.js';
@@ -303,14 +304,14 @@ export function mergeStaleConversationPage(
   return items.some((item, i) => item !== incoming.items[i]) ? { ...incoming, items } : incoming;
 }
 
-/** Защита одиночного запроса беседы (`by-task`, `by-letter`, `by-project`, `:id`, `direct`)
+/** Защита одиночного запроса беседы (`by-task`, `by-letter`, `by-project`, `byProjectNode`, `:id`, `direct`)
  *  от отката более свежего `lastMessage` / `readAt` из кэша (#1880). */
 export function mergeStaleConversationItem(
   queryClient: QueryClient,
   queryKey: readonly unknown[],
   incoming: ConversationListItem,
 ): ConversationListItem {
-  const direct = queryClient.getQueryData<ConversationListItem | null>(queryKey) ?? undefined;
+  const direct = extractSingleRow(queryClient.getQueryData(queryKey));
   const cached = direct ?? cachedConversation(queryClient, incoming.id);
   return mergeStaleConversationRow(cached, incoming);
 }

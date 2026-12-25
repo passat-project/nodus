@@ -98,4 +98,16 @@ describe('PgMembershipStore', () => {
     expect(map2.size).toBe(2);
     await store.close();
   });
+
+  it('isMemberForFanout проверяет членство через fanout-пул, не трогая joinPool (#1880)', async () => {
+    const store = new PgMembershipStore('postgres://user:pass@127.0.0.1:5432/nodus');
+    const joinPool = hoisted.poolInstances.at(-2)!;
+    const fanoutPool = hoisted.poolInstances.at(-1)!;
+    fanoutPool.query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
+
+    expect(await store.isMemberForFanout('u1', 'c1')).toBe(true);
+    expect(fanoutPool.query).toHaveBeenCalledTimes(1);
+    expect(joinPool.query).not.toHaveBeenCalled();
+    await store.close();
+  });
 });

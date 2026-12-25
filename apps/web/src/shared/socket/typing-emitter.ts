@@ -46,17 +46,25 @@ export function resetLocalTypingThrottle(
   lastLocalAt.delete(typingKey(conversationId, threadRootId));
 }
 
+/** Вычищает протухшие отметки локального троттла и фиксирует текущее время для ключа. */
+function markLocalTypingTimestamp(key: string, now: number): void {
+  for (const [staleKey, at] of lastLocalAt) {
+    if (now - at >= LOCAL_TYPING_THROTTLE_MS) lastLocalAt.delete(staleKey);
+  }
+  lastLocalAt.set(key, now);
+}
+
 /**
  * Немедленный локальный сигнал осознанного действия в открытой беседе/треде
- * без отправки WS `chat.typing` (#1880): отправка сообщения, стикера или файла
- * сразу пересчитывает видимые квитанции прочтения через `useFeedViewportRead`.
+ * без отправки WS `chat.typing` (#1880): отправка сообщения, стикера, файла
+ * или пересылки сразу пересчитывает видимые квитанции через `useFeedViewportRead`.
  */
 export function notifyLocalReadActivity(
   conversationId: string,
   threadRootId?: string | null,
 ): void {
   const key = typingKey(conversationId, threadRootId);
-  lastLocalAt.set(key, Date.now());
+  markLocalTypingTimestamp(key, Date.now());
   markComposerInteraction();
   const normalizedRoot = threadRootId ?? null;
   for (const listener of [...localTypingListeners]) {
@@ -70,10 +78,7 @@ export function emitTyping(conversationId: string, threadRootId?: string | null)
   // Первый символ сразу будит внимание и даёт датчику прочтения отправить квитанцию,
   // а частые нажатия в окне 750 мс пропускаются без лишних layout-проходов (#1638).
   if (now - (lastLocalAt.get(key) ?? 0) >= LOCAL_TYPING_THROTTLE_MS) {
-    for (const [staleKey, at] of lastLocalAt) {
-      if (now - at >= LOCAL_TYPING_THROTTLE_MS) lastLocalAt.delete(staleKey);
-    }
-    lastLocalAt.set(key, now);
+    markLocalTypingTimestamp(key, now);
     markComposerInteraction();
     const normalizedRoot = threadRootId ?? null;
     for (const listener of [...localTypingListeners]) {
