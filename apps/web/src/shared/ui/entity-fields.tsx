@@ -102,7 +102,7 @@ export function FieldRow({
   return (
     <div
       className={cn(
-        '-mx-2 flex rounded-md px-2 py-2 transition-colors hover:bg-accent/40',
+        '-mx-2 flex min-w-0 rounded-md px-2 py-2 transition-colors hover:bg-accent/40',
         stacked ? 'flex-col items-stretch gap-1' : 'items-center gap-3',
         !stacked && (stackedBelow ? 'flex-nowrap' : 'flex-wrap'),
         // Узкая панель карточки (порог 21rem контейнера): метка сверху, значение
@@ -150,12 +150,13 @@ export function FieldRow({
       </span>
       <span
         className={cn(
-          'flex min-h-8 items-center gap-2 text-sm',
+          'flex min-h-8 max-w-full items-center gap-2 text-sm',
           // Узкая колонка данных (карточка, панель): значение ужимается само,
           // а не распирает колонку и не включает горизонтальную прокрутку
-          // (#948). На нормальной ширине минимум 10rem держит перенос
-          // значения под метку.
-          stacked ? 'w-full' : 'min-w-[10rem] flex-1',
+          // (#948, #1895). На нормальной ширине минимум 10rem держит перенос
+          // значения под метку, а max-w-full не даёт длинному значению вылезти
+          // поверх соседней колонки в 2-колоночной сетке.
+          stacked ? 'w-full min-w-0' : 'min-w-[10rem] flex-1',
           !stacked && !stackedBelow && '@max-[21rem]:w-full',
           // Employee-профиль (#814): своя ступень — ниже 22rem stacked, поэтому
           // правило 21rem не срабатывает раньше явного порога.
