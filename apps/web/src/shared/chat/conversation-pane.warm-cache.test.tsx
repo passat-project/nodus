@@ -32,6 +32,8 @@ const BLOCK_H = 60;
 const DIVIDER_H = 34;
 const VIEWPORT_H = 600;
 const VIEWPORT_TOP = 100;
+/** 50 серий (> tailRange ≈ 26): w6 гарантированно вне стартового хвоста. */
+const TOTAL = 50;
 
 /** Сообщение беседы от разных авторов для тестов тёплого stale-кэша (#1868). */
 const msg = (seq: number): ChatMessage => ({
@@ -59,8 +61,8 @@ const msg = (seq: number): ChatMessage => ({
   createdAt: '2026-12-25T09:00:00Z',
 });
 
-const PAGE_100: Paginated<ChatMessage> = {
-  items: Array.from({ length: 100 }, (_, i) => msg(i + 1)),
+const PAGE: Paginated<ChatMessage> = {
+  items: Array.from({ length: TOTAL }, (_, i) => msg(i + 1)),
   nextCursor: 'cursor-older',
 };
 
@@ -80,7 +82,7 @@ const makeConv = (myLastReadSeq: number, unreadCount: number): ConversationListI
     letter: null,
     membersPreview: [],
     membersCount: 10,
-    lastMessage: PAGE_100.items[99]!,
+    lastMessage: PAGE.items[TOTAL - 1]!,
     lastActivityAt: '2026-12-25T09:00:00Z',
     unreadCount,
     unread: { urgent: 0, important: 0, normal: unreadCount, quiet: 0 },
@@ -90,7 +92,7 @@ const makeConv = (myLastReadSeq: number, unreadCount: number): ConversationListI
     snoozed: false,
   }) as unknown as ConversationListItem;
 
-/** Геометрия вьюпорта `MessageScroller` в jsdom с честным clamping `scrollTop`. */
+/** Быстрая геометрия вьюпорта `MessageScroller` в jsdom с clamping `scrollTop`. */
 function installGeometry(): void {
   const scrollTops = new WeakMap<Element, number>();
   const measure = (vp: Element) => {
@@ -111,7 +113,8 @@ function installGeometry(): void {
         y += BLOCK_H;
       } else if (child.getAttribute('data-slot') === 'message-run-group') {
         const start = y;
-        for (const part of child.querySelectorAll<HTMLElement>('[data-feed-block]')) {
+        for (const part of Array.from(child.children) as HTMLElement[]) {
+          if (!part.hasAttribute('data-feed-block')) continue;
           const divider = part.querySelector('[data-divider-for]');
           const h = BLOCK_H + (divider ? DIVIDER_H : 0);
           boxes.set(part, { top: y, height: h });
@@ -146,17 +149,13 @@ function installGeometry(): void {
   Object.defineProperty(Element.prototype, 'scrollTop', {
     configurable: true,
     get(this: Element) {
-      const max = Math.max(
-        0,
-        (this as HTMLElement).scrollHeight - (this as HTMLElement).clientHeight,
-      );
+      if (this.getAttribute('data-slot') !== 'message-scroller-viewport') return 0;
+      const max = Math.max(0, measure(this).total - VIEWPORT_H);
       return Math.min(scrollTops.get(this) ?? 0, max);
     },
     set(this: Element, value: number) {
-      const max = Math.max(
-        0,
-        (this as HTMLElement).scrollHeight - (this as HTMLElement).clientHeight,
-      );
+      if (this.getAttribute('data-slot') !== 'message-scroller-viewport') return;
+      const max = Math.max(0, measure(this).total - VIEWPORT_H);
       scrollTops.set(this, Math.min(Math.max(0, value), max));
     },
   });
@@ -178,20 +177,30 @@ function installGeometry(): void {
         width: 400,
       } as DOMRect;
     }
-    const vp = this.closest('[data-slot="message-scroller-viewport"]');
-    const box = vp ? measure(vp).boxes.get(this) : undefined;
-    if (vp && box) {
-      const top = VIEWPORT_TOP + box.top - (vp as HTMLElement).scrollTop;
-      return {
-        top,
-        bottom: top + box.height,
-        height: box.height,
-        left: 0,
-        right: 400,
-        width: 400,
-      } as DOMRect;
+    if (
+      !this.hasAttribute('data-feed-block') &&
+      !this.hasAttribute('data-divider-for') &&
+      !this.hasAttribute('data-message-id') &&
+      !this.hasAttribute('data-feed-spacer') &&
+      this.getAttribute('data-slot') !== 'message-run-group'
+    ) {
+      return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
     }
-    return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
+    const vp = this.closest('[data-slot="message-scroller-viewport"]');
+    if (!vp) return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
+    const measured = measure(vp);
+    const box = measured.boxes.get(this);
+    if (!box) return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
+    const st = Math.min(scrollTops.get(vp) ?? 0, Math.max(0, measured.total - VIEWPORT_H));
+    const top = VIEWPORT_TOP + box.top - st;
+    return {
+      top,
+      bottom: top + box.height,
+      height: box.height,
+      left: 0,
+      right: 400,
+      width: 400,
+    } as DOMRect;
   });
 }
 
@@ -214,7 +223,7 @@ afterEach(() => {
 
 describe('ConversationPane — тёплый stale-кэш и фоновый рефеч (#1868)', () => {
   it('прочитанный чат из тёплого stale-кэша: прокрутка вверх во время isFetching не сбрасывается вниз после ответа рефеча', async () => {
-    const conv = makeConv(100, 0);
+    const conv = makeConv(TOTAL, 0);
     let resolveRefetch!: (page: Paginated<ChatMessage>) => void;
     const refetchPromise = new Promise<Paginated<ChatMessage>>((resolve) => {
       resolveRefetch = resolve;
@@ -228,7 +237,7 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
     client.setQueryData(chatKeys.conversations(), { items: [conv], nextCursor: null });
-    client.setQueryData(chatKeys.messages(CONV), PAGE_100);
+    client.setQueryData(chatKeys.messages(CONV), PAGE);
 
     render(
       <QueryClientProvider client={client}>
@@ -238,31 +247,34 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(document.querySelector('[data-message-id="w100"]')).not.toBeNull());
+    await waitFor(
+      () => expect(document.querySelector(`[data-message-id="w${TOTAL}"]`)).not.toBeNull(),
+      { timeout: 5000 },
+    );
     const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
     expect(vp.scrollTop).toBe(vp.scrollHeight - vp.clientHeight);
 
     // Пользователь прокрутил ленту вверх ДО завершения фонового рефеча.
     act(() => {
-      vp.scrollTop = 1200;
+      vp.scrollTop = 900;
       vp.dispatchEvent(new Event('scroll'));
     });
 
     // Фоновый рефеч завершается — позиция читателя обязана сохраниться, без отброса в дно.
     await act(async () => {
-      resolveRefetch(PAGE_100);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      resolveRefetch(PAGE);
+      await new Promise((resolve) => setTimeout(resolve, 60));
     });
-    expect(vp.scrollTop).toBe(1200);
+    expect(vp.scrollTop).toBe(900);
   });
 
-  it('тёплый stale-кэш с 80 непрочитанными (w21 вне tailRange): после фонового рефеча встаёт на плашку', async () => {
-    const conv = makeConv(20, 80);
+  it('тёплый stale-кэш с 45 непрочитанными (w6 вне tailRange): после фонового рефеча встаёт на плашку', async () => {
+    const conv = makeConv(5, 45);
     vi.mocked(api).mockImplementation(async (path: unknown) => {
       const url = String(path);
       if (url.includes('/messages')) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        return PAGE_100;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return PAGE;
       }
       if (url === '/chat/conversations') return { items: [conv], nextCursor: null };
       return { items: [], nextCursor: null };
@@ -271,7 +283,7 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
     client.setQueryData(chatKeys.conversations(), { items: [conv], nextCursor: null });
     client.setQueryData(chatKeys.messages(CONV), {
-      items: PAGE_100.items.slice(0, 80),
+      items: PAGE.items.slice(0, 40),
       nextCursor: 'cursor-older',
     });
 
@@ -283,13 +295,15 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(document.querySelector('[data-divider-for="w21"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull(), {
+      timeout: 5000,
+    });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await new Promise((resolve) => setTimeout(resolve, 60));
     });
 
     const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
-    expect(document.querySelector('[data-divider-for="w21"]')).not.toBeNull();
-    expect(vp.scrollTop).toBeLessThan(vp.scrollHeight - vp.clientHeight - 2000);
+    expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull();
+    expect(vp.scrollTop).toBeLessThan(vp.scrollHeight - vp.clientHeight - 1500);
   });
 });
