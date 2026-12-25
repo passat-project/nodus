@@ -7,6 +7,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useTaskBranch } from '../api/tasks-api.js';
+import { isTempId } from '../lib/temp-records.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { TaskBranchInlineAdd, TaskBranchRelationsTab } from './task-branch-parts.js';
@@ -75,6 +76,13 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
     if (!title) return;
     setDraft('');
     setAddingTo(null);
+    // Разворачиваем свёрнутого родителя, чтобы новая подзадача сразу была видна (#1892).
+    setCollapsed((prev) => {
+      if (!prev.has(parentId)) return prev;
+      const next = new Set(prev);
+      next.delete(parentId);
+      return next;
+    });
     // #432 (Р10): строка подзадачи — быстрый вход единого окна создания.
     quick.run({ title, parentId });
   }
@@ -83,6 +91,7 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
     const hasChildren = node.children.length > 0;
     const isCollapsed = collapsed.has(node.id);
     const isCurrent = node.id === currentId;
+    const pending = isTempId(node.id);
     const mobileRow = Boolean(fixedTab);
     return (
       <div key={node.id}>
@@ -139,10 +148,12 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
           ) : (
             <button
               type="button"
+              disabled={pending}
               onClick={() => openTask(node.id)}
               className={cn(
                 'flex min-w-0 flex-1 items-center gap-2 text-left text-sm',
                 mobileRow && 'min-h-10',
+                pending && 'cursor-default opacity-70',
               )}
               title={node.title}
             >
@@ -156,13 +167,13 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
               />
               <span className="min-w-0 flex-1 truncate">{node.title}</span>
               <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                {node.number}
+                {pending ? '…' : node.number}
               </span>
             </button>
           )}
-          {node.hidden ? (
+          {node.hidden || pending ? (
             // Пустышка той же ширины, что «+» (p-0.5 + size-3.5): колонка
-            // номеров не съезжает у скрытого узла (приёмка #343).
+            // номеров не съезжает у скрытого и ещё сохраняемого узла (#343, #1892).
             <span aria-hidden className="shrink-0 p-0.5">
               <span className="block size-3.5" />
             </span>
@@ -269,19 +280,17 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
         </div>
       )}
       {tab === 'subtasks' ? (
-        <>
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            {branch ? (
-              renderNode(branch.root, 0)
-            ) : (
-              <div className="flex flex-col gap-2 p-1">
-                <Skeleton className="h-6 w-full" />
-                <Skeleton className="h-6 w-4/5" />
-                <Skeleton className="h-6 w-3/5" />
-              </div>
-            )}
-          </div>
-        </>
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {branch ? (
+            renderNode(branch.root, 0)
+          ) : (
+            <div className="flex flex-col gap-2 p-1">
+              <Skeleton className="h-6 w-full" />
+              <Skeleton className="h-6 w-4/5" />
+              <Skeleton className="h-6 w-3/5" />
+            </div>
+          )}
+        </div>
       ) : (
         <TaskBranchRelationsTab currentId={currentId} onNavigate={onNavigate} />
       )}
