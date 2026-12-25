@@ -153,13 +153,17 @@ export class KbSpacesService {
     assertValidKbAccessModes(input.readMode, input.editMode);
 
     const rules = deduplicateKbAccessRules(input.rules);
-    const existingUserIds = new Set(
-      existing.accessRules.filter((r) => r.subjectKind === 'user').map((r) => r.subjectId),
-    );
+    const existingUserLevels = new Map<string, 'read' | 'edit'>();
+    for (const r of existing.accessRules) {
+      if (r.subjectKind !== 'user') continue;
+      if (existingUserLevels.get(r.subjectId) !== 'edit') {
+        existingUserLevels.set(r.subjectId, r.level as 'read' | 'edit');
+      }
+    }
     await validateKbAccessSubjects(
       rules,
       { roles: this.roles, org: this.org, users: this.users },
-      existingUserIds,
+      existingUserLevels,
     );
 
     const updated = await this.txRunner.run(async (tx) => {

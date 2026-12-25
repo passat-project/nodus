@@ -32,9 +32,10 @@ export function deduplicateKbAccessRules(
   return unique;
 }
 
-/** Проверяет существование ролей/подразделений и активность новых сотрудников в правилах доступа (#1873).
- *  Уже присутствующих в матрице `existingUserIds` проверяем только на существование (`findRefs`),
- *  чтобы увольнение прежнего участника не блокировало редактирование остальных прав доступа. */
+/** Проверяет существование ролей/подразделений и активность сотрудников при добавлении или повышении прав (#1873).
+ *  Для уже существующих участников матрицы (`existingUserLevels`), чей уровень доступа не повышается
+ *  (`read→read`, `edit→edit`, `edit→read`), проверяется только существование (`findRefs`), чтобы
+ *  увольнение прежнего участника не блокировало правку остальных правил; эскалация `read→edit` требует `active`. */
 export async function validateKbAccessSubjects(
   rules: readonly KbSpaceAccessRuleInput[],
   ports: {
@@ -42,7 +43,7 @@ export async function validateKbAccessSubjects(
     org: OrgStructureReader;
     users: UserProfileReader;
   },
-  existingUserIds?: ReadonlySet<string>,
+  existingUserLevels?: ReadonlyMap<string, 'read' | 'edit'>,
 ): Promise<void> {
   if (rules.length === 0) return;
   const roleIds = [
@@ -51,25 +52,37 @@ export async function validateKbAccessSubjects(
   const deptIds = [
     ...new Set(rules.filter((r) => r.subjectKind === 'department').map((r) => r.subjectId)),
   ];
-  const userIds = [
-    ...new Set(rules.filter((r) => r.subjectKind === 'user').map((r) => r.subjectId)),
-  ];
-  const newUserIds = existingUserIds ? userIds.filter((id) => !existingUserIds.has(id)) : userIds;
-  const keptUserIds = existingUserIds ? userIds.filter((id) => existingUserIds.has(id)) : [];
+  const requestedUserLevels = new Map<string, 'read' | 'edit'>();
+  for (const r of rules) {
+    if (r.subjectKind !== 'user') continue;
+    const prev = requestedUserLevels.get(r.subjectId);
+    if (prev !== 'edit') requestedUserLevels.set(r.subjectId, r.level);
+  }
+  const activeRequiredIds: string[] = [];
+  const keptUserIds: string[] = [];
+  for (const [id, requestedLevel] of requestedUserLevels) {
+    const existingLevel = existingUserLevels?.get(id);
+    const isUnchangedOrDowngraded =
+      existingLevel !== undefined && (existingLevel === 'edit' || requestedLevel === 'read');
+    if (isUnchangedOrDowngraded) keptUserIds.push(id);
+    else activeRequiredIds.push(id);
+  }
 
-  const [foundRoles, foundDepts, activeNewUsers, existingRefs] = await Promise.all([
+  const [foundRoles, foundDepts, activeUsers, existingRefs] = await Promise.all([
     roleIds.length > 0 && ports.roles.roleRefs
       ? ports.roles.roleRefs(roleIds)
       : Promise.resolve([]),
     deptIds.length > 0 ? ports.org.departmentRefs(deptIds) : Promise.resolve([]),
-    newUserIds.length > 0 ? ports.users.filterActiveUserIds(newUserIds) : Promise.resolve([]),
+    activeRequiredIds.length > 0
+      ? ports.users.filterActiveUserIds(activeRequiredIds)
+      : Promise.resolve([]),
     keptUserIds.length > 0 ? ports.users.findRefs(keptUserIds) : Promise.resolve([]),
   ]);
 
   if (
     foundRoles.length !== roleIds.length ||
     foundDepts.length !== deptIds.length ||
-    activeNewUsers.length !== newUserIds.length ||
+    activeUsers.length !== activeRequiredIds.length ||
     existingRefs.length !== keptUserIds.length
   ) {
     throw new DomainException(
