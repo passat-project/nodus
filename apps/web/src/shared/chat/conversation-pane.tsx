@@ -497,19 +497,19 @@ function ConversationFeed({
               feedWindow={windowApi}
               onRestored={releaseAnchor}
             />
-          ) : (
+          ) : open.anchoring ? (
             <UnreadAnchor
               items={items}
               isLoading={isLoading}
               isFetching={isFetching}
-              anchorSeq={open.anchoring ? openReadSeq : null}
+              anchorSeq={openReadSeq}
               meId={me?.id}
-              jump={open.anchoring ? open.jump : null}
+              jump={open.jump}
               viewportRef={viewportRef}
               feedWindow={windowApi}
               onAnchored={releaseAnchor}
             />
-          )}
+          ) : null}
           <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
           <JumpResponder
             conversationId={conversationId}

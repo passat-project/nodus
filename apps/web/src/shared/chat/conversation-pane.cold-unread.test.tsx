@@ -152,7 +152,11 @@ function installFeedGeometry(): void {
   Object.defineProperty(Element.prototype, 'scrollTop', {
     configurable: true,
     get(this: Element) {
-      return scrollTops.get(this) ?? 0;
+      const max = Math.max(
+        0,
+        (this as HTMLElement).scrollHeight - (this as HTMLElement).clientHeight,
+      );
+      return Math.min(scrollTops.get(this) ?? 0, max);
     },
     set(this: Element, value: number) {
       const max = Math.max(
