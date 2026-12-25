@@ -18,6 +18,7 @@ import {
   buildBiPeriodClauseSql,
   resolvePeriodDateField,
 } from './bi-query-context-filters.js';
+import { multiUnnestAlias } from './bi-query-multi-split.js';
 import {
   buildBiFilterClausesSql,
   buildDateBucketSql,
@@ -44,7 +45,7 @@ export function buildDimSql(
   dateBucket?: BiDateBucket,
 ): { keyExpr: Prisma.Sql; labelExpr: Prisma.Sql } {
   if (field.multiSelectJsonExpr) {
-    const col = Prisma.raw(`"_ms_${safeAlias(field.key)}".val`);
+    const col = Prisma.raw(`${multiUnnestAlias(field.key)}.val`);
     return {
       keyExpr: col,
       labelExpr: field.labelForKeyExpr ? field.labelForKeyExpr(col) : col,
@@ -57,8 +58,10 @@ export function buildDimSql(
 }
 
 /**
- * Строит `LEFT JOIN LATERAL jsonb_array_elements_text(...) ON TRUE` для множественных полей (`settings.multiple`).
- * Использование `LEFT JOIN` сохраняет записи с пустым массивом в группе «Не указано» (#1897).
+ * Строит `LEFT JOIN LATERAL` с одновременным подсчётом `COUNT(*) OVER()::int AS cnt`
+ * для множественных полей (`settings.multiple`).
+ * `LEFT JOIN` сохраняет записи с пустым массивом в «Не указано», а `.cnt` используется
+ * в `buildMultiSumDivisorSql` без повторного коррелированного SubPlan (#1897).
  * Ограничение: не более одного `multienum`-разворачивания на запрос (защита от декартова взрыва).
  */
 export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
@@ -67,9 +70,9 @@ export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
   for (const f of fields) {
     if (!f.multiSelectJsonExpr || seen.has(f.key)) continue;
     seen.add(f.key);
-    const alias = Prisma.raw(`"_ms_${safeAlias(f.key)}"`);
+    const alias = Prisma.raw(multiUnnestAlias(f.key));
     joins.push(
-      Prisma.sql`LEFT JOIN LATERAL jsonb_array_elements_text(${f.multiSelectJsonExpr}) AS ${alias}(val) ON TRUE`,
+      Prisma.sql`LEFT JOIN LATERAL (SELECT elem AS val, COUNT(*) OVER()::int AS cnt FROM jsonb_array_elements_text(${f.multiSelectJsonExpr}) AS elem) AS ${alias} ON TRUE`,
     );
   }
   if (joins.length > 1) {
@@ -331,8 +334,4 @@ export async function executeBiDrilldown(
       total: Number(rows[0]?._total ?? items.length),
     };
   });
-}
-
-function safeAlias(key: string): string {
-  return key.replace(/[^a-zA-Z0-9_]/g, '_');
 }

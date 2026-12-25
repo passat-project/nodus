@@ -61,6 +61,11 @@ export function referencedProjectCfKeys(
   return fallback;
 }
 
+/** Возвращает безопасный SQL-алиас таблицы для `LEFT JOIN LATERAL` множественного поля. */
+export function multiUnnestAlias(key: string): string {
+  return `"_ms_${key.replace(/[^a-zA-Z0-9_]/g, '_')}"`;
+}
+
 /** Возвращает первое множественное поле среди осей группировки (`groupBy`/`seriesBy`), если оно есть. */
 export function pickUnnestMultiField(
   fields: readonly (ResolvedBiField | null | undefined)[],
@@ -71,7 +76,8 @@ export function pickUnnestMultiField(
 /**
  * Вычисляет SQL-делитель для равномерного распределения `SUM` по выбранным элементам
  * множественного поля (`unnestField` из `groupBy`/`seriesBy` и/или активные фильтры
- * `filters.projectId` / `filters.customFilters`), исключая двойное деление одного поля (#1897).
+ * `filters.customFilters` / `filters.projectId`), исключая двойное деление одного поля (#1897).
+ * Для `unnestField` переиспользует колонку `.cnt` из `LEFT JOIN LATERAL`, избегая повторного SubPlan.
  */
 export function buildMultiSumDivisorSql(
   unnestField: { key: string; multiSelectJsonExpr?: Prisma.Sql } | undefined,
@@ -84,27 +90,11 @@ export function buildMultiSumDivisorSql(
 
   if (unnestField?.multiSelectJsonExpr) {
     appliedKeys.add(unnestField.key);
-    divisors.push(Prisma.sql`GREATEST(jsonb_array_length(${unnestField.multiSelectJsonExpr}), 1)`);
+    const cntCol = Prisma.raw(`${multiUnnestAlias(unnestField.key)}.cnt`);
+    divisors.push(Prisma.sql`COALESCE(${cntCol}, 1)`);
   }
 
-  if (filters?.projectId) {
-    const pidLower = filters.projectId.toLowerCase();
-    const hiddenSet = new Set((spec.hiddenProjectIds ?? []).map((id) => id.toLowerCase()));
-    if (!hiddenSet.has(pidLower)) {
-      for (const cfKey of referencedProjectCfKeys(bq, spec)) {
-        if (appliedKeys.has(cfKey)) continue;
-        const cfField = resolveBiField(cfKey, spec);
-        if (!cfField.multiSelectJsonExpr) continue;
-        appliedKeys.add(cfKey);
-        // Делим только записи, реально сматчившиеся по этому множественному полю (не по `t.project_id`).
-        divisors.push(
-          Prisma.sql`(CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cfField.multiSelectJsonExpr}) AS elem WHERE elem = ${filters.projectId}) THEN GREATEST(jsonb_array_length(${cfField.multiSelectJsonExpr}), 1) ELSE 1 END)`,
-        );
-        break;
-      }
-    }
-  }
-
+  // `customFilters` обрабатываем до `projectId`, т. к. задаёт безусловный матч по конкретному полю.
   if (filters?.customFilters) {
     for (const [key, val] of Object.entries(filters.customFilters)) {
       if (val === '__empty__' || appliedKeys.has(key)) continue;
@@ -115,6 +105,27 @@ export function buildMultiSumDivisorSql(
         divisors.push(Prisma.sql`GREATEST(jsonb_array_length(${resolved.multiSelectJsonExpr}), 1)`);
       } catch {
         // Неприменимое к сущности поле пропускаем.
+      }
+    }
+  }
+
+  if (filters?.projectId) {
+    const pidLower = filters.projectId.toLowerCase();
+    const hiddenSet = new Set((spec.hiddenProjectIds ?? []).map((id) => id.toLowerCase()));
+    if (!hiddenSet.has(pidLower)) {
+      const whenBranches: Prisma.Sql[] = [];
+      for (const cfKey of referencedProjectCfKeys(bq, spec)) {
+        if (appliedKeys.has(cfKey)) continue;
+        const cfField = resolveBiField(cfKey, spec);
+        if (!cfField.multiSelectJsonExpr) continue;
+        appliedKeys.add(cfKey);
+        whenBranches.push(
+          Prisma.sql`WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cfField.multiSelectJsonExpr}) AS elem WHERE elem = ${filters.projectId}) THEN GREATEST(jsonb_array_length(${cfField.multiSelectJsonExpr}), 1)`,
+        );
+      }
+      if (whenBranches.length > 0) {
+        // Один `CASE WHEN ... ELSE 1 END` на все множественные `cf.*(project)` поля (без пропуска 2-го+ и без двойного деления).
+        divisors.push(Prisma.sql`(CASE ${Prisma.join(whenBranches, ' ')} ELSE 1 END)`);
       }
     }
   }

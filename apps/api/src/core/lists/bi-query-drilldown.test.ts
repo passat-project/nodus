@@ -130,7 +130,9 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
     expect(capturedSql).toHaveLength(1);
     const dataSql = capturedSql[0]?.sql ?? '';
     expect(dataSql).toContain('COUNT(*) OVER()::int AS "_total"');
-    expect(dataSql).toContain('LEFT JOIN LATERAL jsonb_array_elements_text');
+    expect(dataSql).toContain(
+      'LEFT JOIN LATERAL (SELECT elem AS val, COUNT(*) OVER()::int AS cnt FROM jsonb_array_elements_text(',
+    );
     expect(dataSql).toContain('SELECT DISTINCT ON (');
     expect(dataSql).toContain('ORDER BY sub.ord DESC NULLS LAST');
   });

@@ -62,7 +62,8 @@ export async function loadProjectAndFolderMeta(
   const [fields, kinds] = await Promise.all([
     prisma.fieldDefinition.findMany({
       select: { id: true, name: true, type: true, settings: true },
-      take: 200,
+      orderBy: { sortOrder: 'asc' },
+      take: 1000,
     }),
     prisma.nodeKind.findMany({
       where: { archivedAt: null },

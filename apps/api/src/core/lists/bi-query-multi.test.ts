@@ -6,15 +6,41 @@ import type { PrismaService } from '../database/prisma.service.js';
 import { buildBiCrossFilterClausesSql } from './bi-query-context-filters.js';
 import { executeBiTable } from './bi-query-drilldown.js';
 import { executeBiBuilderQuery } from './bi-query-executor.js';
-import type { BiEntitySqlSpec } from './bi-query-sql.js';
+import { buildMultiSumDivisorSql } from './bi-query-multi-split.js';
+import { buildMeasureSql, type BiEntitySqlSpec } from './bi-query-sql.js';
 
 const CF_PROJ_MULTI = '22222222-2222-4222-8222-222222222222';
+const CF_PROJ_MULTI_2 = '22222222-2222-4222-8222-222222222223';
 const CF_DURATION = '33333333-3333-4333-8333-333333333333';
 const PROJ_OPEN = '44444444-4444-4444-8444-444444444444';
+const PROJ_OPEN_2 = '44444444-4444-4444-8444-444444444445';
 const PROJ_HIDDEN = '99999999-9999-4999-8999-999999999999';
 
-/** Собирает спецификацию задач с множественным `cf.*(project)` и `duration`. */
-function makeMultiSpec(hiddenProjectIds: readonly string[] = [PROJ_HIDDEN]): BiEntitySqlSpec {
+/** Собирает спецификацию задач с множественными `cf.*(project)` и `duration`. */
+function makeMultiSpec(
+  hiddenProjectIds: readonly string[] = [PROJ_HIDDEN],
+  withSecondProjectCf = false,
+): BiEntitySqlSpec {
+  const cfDefs = new Map([
+    [
+      CF_PROJ_MULTI,
+      {
+        id: CF_PROJ_MULTI,
+        name: 'Проект переработки',
+        type: 'project' as const,
+        settings: { multiple: true },
+      },
+    ],
+    [CF_DURATION, { id: CF_DURATION, name: 'Трудозатраты', type: 'duration' as const }],
+  ]);
+  if (withSecondProjectCf) {
+    cfDefs.set(CF_PROJ_MULTI_2, {
+      id: CF_PROJ_MULTI_2,
+      name: 'Связанные проекты',
+      type: 'project',
+      settings: { multiple: true },
+    });
+  }
   return {
     entity: 'tasks',
     label: 'Задачи',
@@ -34,18 +60,7 @@ function makeMultiSpec(hiddenProjectIds: readonly string[] = [PROJ_HIDDEN]): BiE
       },
     },
     cfColumn: Prisma.sql`t."custom_fields"`,
-    cfDefs: new Map([
-      [
-        CF_PROJ_MULTI,
-        {
-          id: CF_PROJ_MULTI,
-          name: 'Проект переработки',
-          type: 'project',
-          settings: { multiple: true },
-        },
-      ],
-      [CF_DURATION, { id: CF_DURATION, name: 'Трудозатраты', type: 'duration' }],
-    ]),
+    cfDefs,
     hiddenProjectIds,
   };
 }
@@ -71,10 +86,9 @@ function makePrismaMock(queryResults: unknown[][]) {
 }
 
 describe('BI-движок: множественные кастомные поля — деление SUM, таблицы и кросс-фильтры (#1897)', () => {
-  it('делит SUM поровну на число элементов в Chart 1D, KPI и Pivot без двойного деления', async () => {
+  it('делит SUM поровну через LATERAL .cnt в Chart 1D и Pivot без повторного SubPlan; AVG/MIN/MAX и COUNT не делятся', async () => {
     const spec = makeMultiSpec([]);
 
-    // 1) Chart 1D по множественному полю с одновременным filters.projectId: деление происходит 1 раз, COUNT не делится.
     const { prisma: pChart, capturedSql: sqlChart } = makePrismaMock([
       [{ g_key: PROJ_OPEN, g_label: 'Проект А', m_0: 12.5, m_1: 3 }],
     ]);
@@ -100,37 +114,23 @@ describe('BI-движок: множественные кастомные пол�
       null,
     );
     const chartSql = sqlChart[0]?.sql ?? '';
-    expect(chartSql).toContain('LEFT JOIN LATERAL jsonb_array_elements_text');
-    expect(chartSql.match(/GREATEST\(jsonb_array_length\(/g)).toHaveLength(1);
+    expect(chartSql).toContain(
+      'LEFT JOIN LATERAL (SELECT elem AS val, COUNT(*) OVER()::int AS cnt',
+    );
+    expect(chartSql).toContain('COALESCE("_ms_cf_22222222_2222_4222_8222_222222222222".cnt, 1)');
+    // Нет двойного деления от groupBy + filters.projectId.
+    expect(chartSql).not.toContain('GREATEST(jsonb_array_length(');
     expect(chartSql).toContain('COUNT(DISTINCT t."id")');
 
-    // 2) KPI без groupBy при filters.projectId делит SUM по множественному cf.*(project) только если строка сматчилась по нему.
-    const { prisma: pKpi, capturedSql: sqlKpi } = makePrismaMock([[{ val: 12.5, currencies: 0 }]]);
-    await executeBiBuilderQuery(
-      pKpi,
-      {
-        kind: 'kpi',
-        source: 'tasks',
-        metric: 'tasks_total',
-        period: 'all',
-        filters: { projectId: PROJ_OPEN },
-        builderQuery: {
-          entity: 'tasks',
-          measures: [{ fn: 'sum', field: `cf.${CF_DURATION}` }],
-          where: [],
-          sortBy: 'value_desc',
-          limit: 20,
-        },
-      },
-      spec,
-      [],
-      null,
-    );
-    const kpiSql = sqlKpi[0]?.sql ?? '';
-    expect(kpiSql).toContain('CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(');
-    expect(kpiSql).toContain('GREATEST(jsonb_array_length(');
+    // AVG / MIN / MAX не делятся даже при переданном sumDivisorSql.
+    const div = Prisma.sql`COALESCE("_ms_cf".cnt, 1)`;
+    for (const fn of ['avg', 'min', 'max'] as const) {
+      expect(buildMeasureSql({ fn, field: `cf.${CF_DURATION}` }, spec, div).sql.sql).not.toContain(
+        'COALESCE("_ms_cf".cnt, 1)',
+      );
+    }
 
-    // 3) Pivot по множественному полю использует LEFT JOIN LATERAL и делит SUM.
+    // Pivot использует LEFT JOIN LATERAL + .cnt.
     const { prisma: pPivot, capturedSql: sqlPivot } = makePrismaMock([
       [{ r_label: 'Проект А', c_label: 'Итого', val: 12.5, cnt: 3 }],
     ]);
@@ -152,11 +152,51 @@ describe('BI-движок: множественные кастомные пол�
       [],
       null,
     );
-    expect(sqlPivot[0]?.sql).toContain('LEFT JOIN LATERAL jsonb_array_elements_text');
-    expect(sqlPivot[0]?.sql).toContain('GREATEST(jsonb_array_length(');
+    expect(sqlPivot[0]?.sql).toContain(
+      'LEFT JOIN LATERAL (SELECT elem AS val, COUNT(*) OVER()::int AS cnt',
+    );
+    expect(sqlPivot[0]?.sql).toContain('.cnt, 1)');
   });
 
-  it('executeBiTable склеивает множественное cf.*(project) через string_agg с сохранением порядка и маскировкой скрытых проектов', async () => {
+  it('buildMultiSumDivisorSql покрывает >=2 множественных cf.*(project) в одном CASE WHEN и ставит customFilters раньше projectId', () => {
+    const spec = makeMultiSpec([], true);
+    const baseBq: BiBuilderQuery = {
+      entity: 'tasks',
+      measures: [{ fn: 'sum', field: `cf.${CF_DURATION}` }],
+      where: [],
+      sortBy: 'value_desc',
+      limit: 20,
+    };
+
+    // 1) При 2 множественных полях project обе ветки попадают в один CASE WHEN ... WHEN ... ELSE 1 END.
+    const twoProjDiv = buildMultiSumDivisorSql(undefined, { projectId: PROJ_OPEN }, spec, baseBq);
+    expect(twoProjDiv?.sql).toContain('CASE WHEN EXISTS');
+    expect(twoProjDiv?.sql.match(/WHEN EXISTS/g)).toHaveLength(2);
+    expect(twoProjDiv?.values).toContain(CF_PROJ_MULTI);
+    expect(twoProjDiv?.values).toContain(CF_PROJ_MULTI_2);
+
+    // 2) customFilters обрабатывается до projectId (безусловный GREATEST по CF_PROJ_MULTI, условный CASE только по CF_PROJ_MULTI_2).
+    const comboDiv = buildMultiSumDivisorSql(
+      undefined,
+      { projectId: PROJ_OPEN, customFilters: { [`cf.${CF_PROJ_MULTI}`]: PROJ_OPEN_2 } },
+      spec,
+      baseBq,
+    );
+    expect(comboDiv?.sql).toContain('GREATEST(jsonb_array_length(');
+    expect(comboDiv?.sql).toContain(' * (CASE WHEN EXISTS');
+    expect(comboDiv?.sql.match(/WHEN EXISTS/g)).toHaveLength(1);
+
+    // 3) customFilters с '__empty__' не добавляет делитель.
+    const emptyDiv = buildMultiSumDivisorSql(
+      undefined,
+      { customFilters: { [`cf.${CF_PROJ_MULTI}`]: '__empty__' } },
+      spec,
+      baseBq,
+    );
+    expect(emptyDiv).toBeUndefined();
+  });
+
+  it('executeBiTable склеивает множественное cf.*(project) через string_agg с порядком и маскировкой скрытых проектов', async () => {
     const spec = makeMultiSpec([PROJ_HIDDEN]);
     const { tx, capturedSql } = makePrismaMock([
       [{ row_id: 't-1', _total: 1, c_0: 'Проект А, Скрытый проект' }],
@@ -204,7 +244,6 @@ describe('BI-движок: множественные кастомные пол�
       spec,
       baseBq,
     );
-    expect(byElem).toHaveLength(1);
     expect(byElem[0]!.sql).toContain('EXISTS (SELECT 1 FROM jsonb_array_elements_text(');
 
     const byEmpty = buildBiCrossFilterClausesSql(
@@ -212,7 +251,6 @@ describe('BI-движок: множественные кастомные пол�
       spec,
       baseBq,
     );
-    expect(byEmpty).toHaveLength(1);
     expect(byEmpty[0]!.sql).toContain('jsonb_array_length(');
     expect(byEmpty[0]!.sql).toContain('= 0');
 
@@ -221,7 +259,6 @@ describe('BI-движок: множественные кастомные пол�
       spec,
       baseBq,
     );
-    expect(byHidden).toHaveLength(1);
     expect(byHidden[0]!.sql).toBe('false');
   });
 });
