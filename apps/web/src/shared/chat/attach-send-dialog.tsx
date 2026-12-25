@@ -322,6 +322,7 @@ export function AttachSendDialogHost() {
               mentionOpenRef.current = open;
             }}
             registerFocusOwner={false}
+            emitTypingEnabled={false}
             showBubbleMenu={!toolbarOpen}
             className="min-h-14"
           />

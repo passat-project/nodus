@@ -66,9 +66,16 @@ export function dispatchMessageReadInvalidation({
     const prepared = prepareForeignReadEvent(queryClient, payload as never);
     if (prepared) {
       readCoalescer.enqueue(prepared);
-    } else {
-      push(batcher, conversationId, 'messages');
-      push(batcher, conversationId, 'states');
+    } else if (conversationId) {
+      // #1880: при адресной доставке автору закрытой беседы (`notifyAuthorId`) кэша
+      // ленты нет — `patchConversationReadAt` уже обновил двойную галочку в списке,
+      // лишние инвалидации `messages` и `states` не нужны.
+      if (hasCachedMessages(queryClient, conversationId)) {
+        push(batcher, conversationId, 'messages');
+      }
+      if (payload.threadRootId != null) {
+        push(batcher, conversationId, 'states');
+      }
     }
   }
   // Своё прочтение беседы письма гасит индикатор «Новое в чате» в журнале (#465).

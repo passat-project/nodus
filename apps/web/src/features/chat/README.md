@@ -75,7 +75,14 @@ SVG постоянна — появление второй галки не дё�
 без рефетча: `chat.message_read` патчит `lastMessage.readAt` в
 `chatKeys.conversations()` и `chatKeys.scoped(chats|entities)`
 (`shared/chat/ws-apply-conversations.ts`; полная инвалидация списка на каждую
-квитанцию — «шторм квитанций» #123). Своё прочтение с ДРУГОГО устройства
+квитанцию — «шторм квитанций» #123). При переключении из чата и возврате в
+него `useConversationMessages` и `useThreadStates` всегда сверяются с сервером
+фоном (`refetchOnMount: 'always'`, #1880), а `reapplyRecentReadsSince` защищает
+`readBy`/`readAt` в ленте и треде от отката запоздалым `GET /messages` (аналогично
+`mergeStaleConversationItem`/`fetchSafeConversationPage` в одиночных и проектных
+запросах бесед). В модальном окне отправки файлов (`AttachSendDialog`) `emitTyping`
+выключен, а после закрытия/отправки окна видимые сообщения прочитываются
+немедленно (сразу гася десктоп-попапы этой беседы). Своё прочтение с ДРУГОГО устройства
 (#771) не молчит: `applyOwnReadEvent` двигает `myLastReadSeq`, применяет
 точный `unreadCount` из события (`chat.message_read`) только к копии без
 сообщений новее watermark, правит сводку и гасит попапы/тосты до seq.

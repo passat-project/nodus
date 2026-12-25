@@ -34,6 +34,36 @@ export function subscribeLocalTyping(listener: LocalTypingListener): () => void 
   };
 }
 
+/**
+ * Сбрасывает локальный 750-мс троттл триггера прочтения для беседы/треда (#1880):
+ * вызывается при появлении нового сообщения в открытой ленте, чтобы следующий
+ * символ ответа сразу отправил квитанцию без ожидания остатка окна.
+ */
+export function resetLocalTypingThrottle(
+  conversationId: string,
+  threadRootId?: string | null,
+): void {
+  lastLocalAt.delete(typingKey(conversationId, threadRootId));
+}
+
+/**
+ * Немедленный локальный сигнал осознанного действия в открытой беседе/треде
+ * без отправки WS `chat.typing` (#1880): отправка сообщения, стикера или файла
+ * сразу пересчитывает видимые квитанции прочтения через `useFeedViewportRead`.
+ */
+export function notifyLocalReadActivity(
+  conversationId: string,
+  threadRootId?: string | null,
+): void {
+  const key = typingKey(conversationId, threadRootId);
+  lastLocalAt.set(key, Date.now());
+  markComposerInteraction();
+  const normalizedRoot = threadRootId ?? null;
+  for (const listener of [...localTypingListeners]) {
+    listener(conversationId, normalizedRoot);
+  }
+}
+
 export function emitTyping(conversationId: string, threadRootId?: string | null): void {
   const key = typingKey(conversationId, threadRootId);
   const now = Date.now();

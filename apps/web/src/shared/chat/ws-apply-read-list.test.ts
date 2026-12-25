@@ -11,6 +11,7 @@ import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { applyReadEvent, applySentMessage } from './ws-apply.js';
 import {
+  mergeStaleConversationItem,
   mergeStaleConversationPage,
   patchConversationLastMessage,
 } from './ws-apply-conversations.js';
@@ -329,5 +330,13 @@ describe('applyReadEvent — галки в списке бесед (#799)', () =
       ?.items[0];
     expect(updated?.unreadCount).toBe(1);
     expect(updated?.unread?.urgent).toBe(1);
+  });
+
+  it('mergeStaleConversationItem защищает одиночный запрос беседы от отката readAt (#1880)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = chatKeys.conversation(CONV);
+    client.setQueryData(key, conversation(msg({ author: ME_REF, seq: 5, readAt: READ_AT })));
+    const fresh = conversation(msg({ author: ME_REF, seq: 5, readAt: null }));
+    expect(mergeStaleConversationItem(client, key, fresh).lastMessage?.readAt).toBe(READ_AT);
   });
 });

@@ -145,16 +145,13 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     vi.useRealTimers();
   });
 
-  it('message_read без кэша для патча: лента + состояния, список НЕ трогает', () => {
+  it('message_read без кэша ленты (закрытый чат, #1880): не плодит рефетчей messages/states', () => {
     vi.useFakeTimers();
     const { client, invalidateQueries } = fakeQueryClient();
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(envelope('chat.message_read', { conversationId: CONV, userId: 'reader-1' }));
     flushWindows();
-    // Шторм квитанций (#124): список бесед на чужие read больше не инвалидируется.
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat', 'threadStates', CONV] });
-    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'conversations'] });
+    expect(invalidateQueries).not.toHaveBeenCalled();
     invalidator.dispose();
     vi.useRealTimers();
   });

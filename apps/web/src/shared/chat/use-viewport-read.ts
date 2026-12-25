@@ -13,7 +13,7 @@ import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { syncOwnRead } from '../socket/read-sync.js';
-import { subscribeLocalTyping } from '../socket/typing-emitter.js';
+import { resetLocalTypingThrottle, subscribeLocalTyping } from '../socket/typing-emitter.js';
 import { wsDebugLog } from '../socket/ws-debug.js';
 import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
@@ -233,8 +233,43 @@ export function useFeedViewportRead(
     covered,
     enabled,
   );
+  // #1880: отслеживаем снятие модального слоя (например, закрытие `AttachSendDialog`)
+  // и появление нового сообщения в открытой беседе (сброс 750-мс троттла `emitTyping`).
+  const prevCoveredScopeRef = useRef<{
+    conversationId: string;
+    threadRootId: string | null;
+    covered: boolean;
+  }>({ conversationId, threadRootId, covered });
+  const prevMaxSeqRef = useRef<{
+    conversationId: string;
+    threadRootId: string | null;
+    maxSeq: number;
+  }>({ conversationId, threadRootId, maxSeq: 0 });
 
   useEffect(() => {
+    const prevCovered = prevCoveredScopeRef.current;
+    const justUncoveredSameScope =
+      prevCovered.conversationId === conversationId &&
+      prevCovered.threadRootId === threadRootId &&
+      prevCovered.covered &&
+      !covered;
+    prevCoveredScopeRef.current = { conversationId, threadRootId, covered };
+
+    let maxRowSeq = 0;
+    for (const row of rows) {
+      if (row.seq > maxRowSeq) maxRowSeq = row.seq;
+    }
+    const prevMax = prevMaxSeqRef.current;
+    if (
+      prevMax.conversationId === conversationId &&
+      prevMax.threadRootId === threadRootId &&
+      maxRowSeq > prevMax.maxSeq &&
+      prevMax.maxSeq > 0
+    ) {
+      resetLocalTypingThrottle(conversationId, threadRootId);
+    }
+    prevMaxSeqRef.current = { conversationId, threadRootId, maxSeq: maxRowSeq };
+
     const container = containerRef.current;
     const scheduler = schedulerRef.current;
     if (!enabled || !conversationId || !container || !scheduler || !surfaceVisible || covered)
@@ -295,10 +330,14 @@ export function useFeedViewportRead(
         observer.observe(el);
       }
     }
-    // Первичная квитанция (#254 зомби-бейдж, #1638, #1844): после клика по пушу
-    // прочитываем видимые сообщения немедленно (без 350+500 мс ожидания), иначе — через 350 мс.
+    // Первичная квитанция (#254 зомби-бейдж, #1638, #1844, #1880): после клика по пушу
+    // или сразу после закрытия модалки (`AttachSendDialog`) поверх этой же беседы
+    // прочитываем видимые сообщения немедленно (без 350+500 мс ожидания), чтобы сразу
+    // погасить висящие десктоп-попапы; иначе — через 350 мс.
     let pushFrame = 0;
-    if (isPushImmediateReadActive(pushTarget)) {
+    const immediateOnMount =
+      isPushImmediateReadActive(pushTarget) || (justUncoveredSameScope && isUserActive());
+    if (immediateOnMount) {
       pushFrame = requestAnimationFrame(() => {
         pushFrame = 0;
         recompute(true, true);

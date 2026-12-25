@@ -28,6 +28,7 @@ import { rejoinConversation } from '../socket/socket-client.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import { fetchSafeConversationPage, mergeStaleConversationItem } from './ws-apply-conversations.js';
 
 /** Интервал fallback-опроса пространства проекта (в мок-режиме поллинг выключен). */
 function spacePoll(connected: boolean): number | false {
@@ -35,20 +36,30 @@ function spacePoll(connected: boolean): number | false {
   return connected ? 60_000 : 25_000;
 }
 
+/** Загружает одиночную беседу с защитой от отката `lastMessage`/`readAt` (#1880); при 404 возвращает `null`. */
+async function fetchConversationOrNull(
+  queryClient: ReturnType<typeof useQueryClient>,
+  queryKey: readonly unknown[],
+  url: string,
+): Promise<ConversationListItem | null> {
+  try {
+    return mergeStaleConversationItem(queryClient, queryKey, await api<ConversationListItem>(url));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
 /** Общий чат проекта (`project_chat`, Срез 1 под #685 и вкладка «Общий чат» #456). */
 export function useProjectChatConversation(projectId: string, enabled = true) {
+  const queryClient = useQueryClient();
   const chatEnabled = useModuleEnabled('chat', 'chat');
   const socketConnected = useSocketStatusStore((s) => s.connected);
+  const key = chatKeys.byProjectChat(projectId);
   return useQuery({
-    queryKey: chatKeys.byProjectChat(projectId),
-    queryFn: async () => {
-      try {
-        return await api<ConversationListItem>(`/chat/conversations/by-project/${projectId}/chat`);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) return null;
-        throw err;
-      }
-    },
+    queryKey: key,
+    queryFn: () =>
+      fetchConversationOrNull(queryClient, key, `/chat/conversations/by-project/${projectId}/chat`),
     enabled: chatEnabled && enabled && projectId.length > 0,
     refetchInterval: spacePoll(socketConnected),
     refetchIntervalInBackground: false,
@@ -57,17 +68,12 @@ export function useProjectChatConversation(projectId: string, enabled = true) {
 
 /** Одиночная беседа по id (для панели `ОБСУЖДЕНИЕ` в «Ленте», вкл. `readOnly`). */
 export function useConversationById(id: string | null, enabled = true) {
+  const queryClient = useQueryClient();
   const chatEnabled = useModuleEnabled('chat', 'chat');
+  const key = chatKeys.conversation(id ?? '');
   return useQuery({
-    queryKey: chatKeys.conversation(id ?? ''),
-    queryFn: async () => {
-      try {
-        return await api<ConversationListItem>(`/chat/conversations/${id}`);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) return null;
-        throw err;
-      }
-    },
+    queryKey: key,
+    queryFn: () => fetchConversationOrNull(queryClient, key, `/chat/conversations/${id}`),
     enabled: chatEnabled && enabled && Boolean(id),
   });
 }
@@ -121,26 +127,30 @@ export function useProjectSpaceConversations(
   kind: 'task' | 'letter',
   opts: { search?: string; includeClosed?: boolean; unreadOnly?: boolean; enabled?: boolean } = {},
 ) {
+  const queryClient = useQueryClient();
   const chatEnabled = useModuleEnabled('chat', 'chat');
   const socketConnected = useSocketStatusStore((s) => s.connected);
   const query = opts.search?.trim() ?? '';
   const includeClosed = opts.includeClosed ?? false;
   const unreadOnly = opts.unreadOnly ?? false;
+  const key = chatKeys.projectConversations(
+    projectId,
+    kind,
+    query || undefined,
+    includeClosed,
+    unreadOnly,
+  );
   return useInfiniteQuery({
-    queryKey: chatKeys.projectConversations(
-      projectId,
-      kind,
-      query || undefined,
-      includeClosed,
-      unreadOnly,
-    ),
+    queryKey: key,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ kind });
       if (query) params.set('search', query);
       if (includeClosed) params.set('includeClosed', 'true');
       if (unreadOnly) params.set('unreadOnly', 'true');
       if (pageParam) params.set('cursor', pageParam);
-      return api<Paginated<ConversationListItem>>(
+      return fetchSafeConversationPage(
+        queryClient,
+        key,
         `/chat/projects/${projectId}/conversations?${params.toString()}`,
       );
     },

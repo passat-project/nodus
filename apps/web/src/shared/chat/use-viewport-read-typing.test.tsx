@@ -11,8 +11,13 @@ import {
   resetAttentionForTests,
   setSystemActive,
 } from '../attention/attention-store.js';
+import { registerModalLayer, resetModalLayersForTests } from '../attention/modal-layers.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
-import { emitTyping } from '../socket/typing-emitter.js';
+import {
+  emitTyping,
+  notifyLocalReadActivity,
+  resetLocalTypingThrottle,
+} from '../socket/typing-emitter.js';
 import { animateFeedAppend } from './feed-enter-motion.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 
@@ -89,11 +94,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api).mockResolvedValue({ upToSeq: 12, lastSeq: 12, unreadCount: 0 } as never);
   globalThis.IntersectionObserver = SilentIntersectionObserver as never;
+  resetLocalTypingThrottle(CONV);
   resetAttentionForTests();
 });
 
 afterEach(() => {
   cleanup();
+  resetModalLayersForTests();
   resetAttentionForTests();
   vi.useRealTimers();
 });
@@ -215,5 +222,126 @@ describe('useFeedViewportRead: набор текста и окончание FLI
       vi.advanceTimersByTime(600);
     });
     expect(readCalls()).toEqual([12]);
+  });
+
+  it('закрытие модального слоя (AttachSendDialog) немедленно шлёт квитанцию без 350+500 мс задержки (#1880)', () => {
+    const modal = document.createElement('div');
+    const releaseModal = registerModalLayer(modal);
+
+    function Harness() {
+      const ref = useRef<HTMLDivElement>(null);
+      useFeedViewportRead(CONV, ref, [sampleMessage]);
+      return (
+        <div
+          ref={(el) => {
+            ref.current = el;
+            setRect(el, 400, 400, 400);
+          }}
+        >
+          <div data-message-id="m-flip" ref={(el) => setRect(el, 380)}>
+            привет
+          </div>
+        </div>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <SurfaceVisibilityProvider visible>
+          <Harness />
+        </SurfaceVisibilityProvider>
+      </QueryClientProvider>,
+    );
+
+    // Пока модалка открыта, квитанция не уходит.
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(readCalls()).toEqual([]);
+
+    // Закрываем модалку: квитанция должна уйти на первом rAF (< 50 мс), без ожидания 350+500 мс.
+    act(() => {
+      releaseModal();
+    });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(readCalls()).toEqual([12]);
+  });
+
+  it('приход нового сообщения сбрасывает 750-мс троттл emitTyping, и notifyLocalReadActivity сразу шлёт квитанцию (#1880)', async () => {
+    const msg13: ChatMessage = { ...sampleMessage, id: 'm-13', seq: 13, clientMessageId: 'c-13' };
+    vi.mocked(api)
+      .mockResolvedValueOnce({ upToSeq: 12, lastSeq: 12, unreadCount: 0 } as never)
+      .mockResolvedValueOnce({ upToSeq: 13, lastSeq: 13, unreadCount: 0 } as never);
+
+    function Harness({ rows }: { rows: ChatMessage[] }) {
+      const ref = useRef<HTMLDivElement>(null);
+      useFeedViewportRead(CONV, ref, rows);
+      return (
+        <div
+          ref={(el) => {
+            ref.current = el;
+            setRect(el, 400, 400, 400);
+          }}
+        >
+          {rows.map((r, i) => (
+            <div key={r.id} data-message-id={r.id} ref={(el) => setRect(el, 300 + i * 40)}>
+              {r.text}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <SurfaceVisibilityProvider visible>
+          <Harness rows={[sampleMessage]} />
+        </SurfaceVisibilityProvider>
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      emitTyping(CONV);
+    });
+    expect(readCalls()).toEqual([12]);
+
+    // Через 100 мс (< 750 мс троттла) прилетает новое сообщение seq=13.
+    act(() => {
+      vi.advanceTimersByTime(100);
+      view.rerender(
+        <QueryClientProvider client={qc}>
+          <SurfaceVisibilityProvider visible>
+            <Harness rows={[sampleMessage, msg13]} />
+          </SurfaceVisibilityProvider>
+        </QueryClientProvider>,
+      );
+    });
+
+    // Следующий символ в композере сразу пробивает сброшенный троттл и шлёт POST /read(13).
+    await act(async () => {
+      emitTyping(CONV);
+    });
+    expect(readCalls()).toEqual([12, 13]);
+
+    // Отдельно проверим notifyLocalReadActivity на новом сообщении seq=14.
+    const msg14: ChatMessage = { ...sampleMessage, id: 'm-14', seq: 14, clientMessageId: 'c-14' };
+    vi.mocked(api).mockResolvedValueOnce({ upToSeq: 14, lastSeq: 14, unreadCount: 0 } as never);
+    act(() => {
+      view.rerender(
+        <QueryClientProvider client={qc}>
+          <SurfaceVisibilityProvider visible>
+            <Harness rows={[sampleMessage, msg13, msg14]} />
+          </SurfaceVisibilityProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => {
+      notifyLocalReadActivity(CONV);
+    });
+    expect(readCalls()).toEqual([12, 13, 14]);
   });
 });

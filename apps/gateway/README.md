@@ -88,7 +88,11 @@ WebSocket-gateway портала (I1: отдельный процесс): Socket
 
 Роутинг событий: беседа → `conv:{id}`; `message_sent/edited/deleted` → плюс
 user-комнаты участников (список бесед); `message_read` → `conv:{id}` +
-`user:{reader}`; `conversation_created/member_added` → user-комнаты затронутых.
+`user:{reader}` + (при первом чужом прочтении последнего корневого сообщения,
+#1880) `user:{notifyAuthorId}` через `.except(conv:{id})`, чтобы двойная
+галочка в списке чатов обновлялась у автора вне открытой беседы без шторма в
+больших чатах (служебное поле `notifyAuthorId` вырезается до отправки клиентам);
+`conversation_created/member_added` → user-комнаты затронутых.
 **`chat.typing` (раунд 2 #104, модель Telegram; раунд 3 — трэды)**: помимо
 комнаты беседы — user-комнаты остальных участников (SELECT members,
 механизм message_sent) — индикатор живёт и в СПИСКЕ чатов; автор из

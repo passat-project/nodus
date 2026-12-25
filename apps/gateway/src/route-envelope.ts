@@ -26,6 +26,7 @@ import type { MembershipStore } from './membership.ts';
 import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeKbEvent } from './route-kb-event.ts';
 import { routeCrmAndSettingsBroadcast } from './route-envelope-broadcast.ts';
+import { routeChatMessageRead } from './route-chat-read.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
 import {
   emitToUserRooms as emitToUsers,
@@ -338,22 +339,7 @@ export async function routeEnvelope(
     return;
   }
   if (envelope.type === 'chat.message_read') {
-    const readerRoom = typeof payload.userId === 'string' ? userRoom(payload.userId) : null;
-    if (conversationId) {
-      // #771: unreadCount — личный остаток читателя, другим участникам он не
-      // нужен (галочки читают upToSeq); комнату читателя исключаем через except,
-      // чтобы он получил событие ровно один раз — из user-комнаты с unreadCount.
-      const sharedPayload = { ...payload };
-      delete sharedPayload.unreadCount;
-      delete sharedPayload.unread;
-      const target = readerRoom
-        ? io.to(convRoom(conversationId)).except(readerRoom)
-        : io.to(convRoom(conversationId));
-      target.emit(envelope.type, { ...envelope, payload: sharedPayload });
-    }
-    if (readerRoom) {
-      io.to(readerRoom).emit(envelope.type, envelope);
-    }
+    routeChatMessageRead(io, envelope, payload, conversationId);
     return;
   }
   // Избранное (#171), прослушивание голосовых (#1172) и личные настройки

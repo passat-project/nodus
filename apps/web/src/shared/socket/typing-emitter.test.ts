@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { emitTyping } from './typing-emitter.js';
+import {
+  emitTyping,
+  notifyLocalReadActivity,
+  resetLocalTypingThrottle,
+  subscribeLocalTyping,
+} from './typing-emitter.js';
 
 vi.mock('./socket-client.js', () => ({
   getChatSocket: vi.fn(),
@@ -50,5 +55,39 @@ describe('emitTyping', () => {
     socketMock.mockReturnValue({ connected: false, emit });
     emitTyping('conv-x');
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('resetLocalTypingThrottle сбрасывает 750-мс локальный троттл прочтения (#1880)', () => {
+    const emit = vi.fn();
+    socketMock.mockReturnValue({ connected: true, emit });
+    const listener = vi.fn();
+    const unsub = subscribeLocalTyping(listener);
+    try {
+      emitTyping('conv-reset');
+      expect(listener).toHaveBeenCalledTimes(1);
+      // В пределах 750 мс повторный вызов троттлится.
+      emitTyping('conv-reset');
+      expect(listener).toHaveBeenCalledTimes(1);
+      // После сброса (приход нового сообщения) следующий ввод срабатывает немедленно.
+      resetLocalTypingThrottle('conv-reset');
+      emitTyping('conv-reset');
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsub();
+    }
+  });
+
+  it('notifyLocalReadActivity будит локальных подписчиков без отправки WS chat.typing (#1880)', () => {
+    const emit = vi.fn();
+    socketMock.mockReturnValue({ connected: true, emit });
+    const listener = vi.fn();
+    const unsub = subscribeLocalTyping(listener);
+    try {
+      notifyLocalReadActivity('conv-submit');
+      expect(listener).toHaveBeenCalledWith('conv-submit', null);
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      unsub();
+    }
   });
 });

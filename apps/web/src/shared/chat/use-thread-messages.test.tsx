@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Paginated } from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
-import { useThreadMessages } from './chat-queries.js';
+import { useConversationMessages, useThreadMessages } from './chat-queries.js';
 import { api } from '../api-client.js';
+import { useAuthStore } from '../auth-store.js';
+import { patchMessagesReadBy } from './ws-apply-read-by.js';
 
 vi.mock('../api-client.js', () => ({ api: vi.fn() }));
 
@@ -100,5 +102,79 @@ describe('useThreadMessages: открытие окна всегда сверяе
     });
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
     second.unmount();
+  });
+});
+
+describe('useConversationMessages: возврат в беседу и защита readBy от гонки (#1880)', () => {
+  afterEach(() => {
+    vi.mocked(api).mockReset();
+    useAuthStore.setState({ user: null });
+  });
+
+  it('СВЕЖИЙ кэш основной ленты (моложе staleTime) всегда сверяется с сервером при возврате в чат', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 30_000, retry: false } },
+    });
+    const stale: ChatMessage = { ...msg('m1', 1), threadRootId: null };
+    const reader = { id: 'u2', displayName: 'Собеседник', avatarUrl: null };
+    const fresh: ChatMessage = {
+      ...stale,
+      readAt: '2026-12-25T11:46:00Z',
+      readBy: [reader],
+    };
+    // Имитация: пользователь только что вышел из чата и вернулся через 15 с (< 30 с staleTime).
+    client.setQueryData(chatKeys.messages(CONV), page([stale]));
+    vi.mocked(api).mockResolvedValue(page([fresh]));
+
+    const { result } = renderHook(() => useConversationMessages(CONV), {
+      wrapper: wrapper(client),
+    });
+
+    await waitFor(() => {
+      expect(result.current.data?.items[0]?.readBy.map((u) => u.id)).toEqual(['u2']);
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it('квитанция, пришедшая по WS во время полёта GET /messages, не откатывается устаревшим ответом', async () => {
+    useAuthStore.setState({
+      user: { id: 'u1', displayName: 'Автор', email: 'u1@nodus.by', permissions: [] },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 30_000, retry: false } },
+    });
+    const baseMsg: ChatMessage = { ...msg('m1', 1), threadRootId: null };
+    client.setQueryData(chatKeys.messages(CONV), page([baseMsg]));
+
+    let resolveFetch!: (value: Paginated<ChatMessage>) => void;
+    vi.mocked(api).mockReturnValue(
+      new Promise<Paginated<ChatMessage>>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+
+    const { result } = renderHook(() => useConversationMessages(CONV), {
+      wrapper: wrapper(client),
+    });
+
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+
+    // Пока GET /messages в полёте, приходит WS-квитанция прочтения.
+    const reader = { id: 'u2', displayName: 'Читатель', avatarUrl: null };
+    patchMessagesReadBy(
+      client,
+      CONV,
+      { userId: 'u2', upToSeq: 1, readAt: '2026-12-25T11:46:05Z', threadRootId: null },
+      'u1',
+      reader,
+      false,
+    );
+
+    // Приходит устаревший HTTP-ответ без этой квитанции.
+    resolveFetch(page([baseMsg]));
+
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(result.current.data?.items[0]?.readBy.map((u) => u.id)).toEqual(['u2']);
+    expect(result.current.data?.items[0]?.readAt).toBe('2026-12-25T11:46:05Z');
   });
 });
