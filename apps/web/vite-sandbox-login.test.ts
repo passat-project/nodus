@@ -69,6 +69,10 @@ describe('vite-sandbox-login: хелперы безопасности (#1886)', 
       '/tasks?q=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82',
     );
     expect(sanitizeSandboxNext('//evil.example/steal')).toBe('/home');
+    expect(sanitizeSandboxNext('/.//evil.example')).toBe('/home');
+    expect(sanitizeSandboxNext('/..//evil.example')).toBe('/home');
+    expect(sanitizeSandboxNext('/a/..//evil.example')).toBe('/home');
+    expect(sanitizeSandboxNext('/%2e//evil.example')).toBe('/home');
     expect(sanitizeSandboxNext('/\t/evil.example')).toBe('/home');
     expect(sanitizeSandboxNext('/\x0b/test')).toBe('/home');
     expect(sanitizeSandboxNext('https://evil.example')).toBe('/home');

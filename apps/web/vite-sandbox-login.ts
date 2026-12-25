@@ -50,7 +50,11 @@ export function sanitizeSandboxNext(raw: string | null): string {
   if (CONTROL_CHARS_RE.test(raw)) return '/home';
   try {
     const parsed = new URL(raw, 'http://sandbox.local');
-    if (parsed.origin !== 'http://sandbox.local' || !parsed.pathname.startsWith('/')) {
+    if (
+      parsed.origin !== 'http://sandbox.local' ||
+      !parsed.pathname.startsWith('/') ||
+      parsed.pathname.startsWith('//')
+    ) {
       return '/home';
     }
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
