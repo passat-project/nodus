@@ -22,10 +22,9 @@ import { ResourceTypesRepository } from '../resource-types/resource-types.reposi
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import {
   collectRemovedOwnersAfterUpdate,
-  hasUnlockedBookingTargets,
-  lockAndValidateUpdateTypeTx,
   resolveApprovalManagersForBookingIds,
 } from './booking-approval.helper.js';
+import { hasUnlockedBookingTargets, lockAndValidateUpdateTypeTx } from './booking-lock.helper.js';
 import { applyPlannedUpdates } from './booking-batch-update.helper.js';
 import {
   assertRequiredFormSlots,

@@ -20,7 +20,7 @@ import { MeetingResourcesSyncService } from '../meetings/meeting-resources-sync.
 import { serializationRetryError } from '../meetings/meetings-write.helpers.js';
 import { CalendarRemindersService } from '../reminders/calendar-reminders.service.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
-import { hasUnlockedBookingTargets, lockSingleBookingTx } from './booking-approval.helper.js';
+import { hasUnlockedBookingTargets, lockSingleBookingTx } from './booking-lock.helper.js';
 import {
   assertCanManageTargets,
   buildBookingCancelledPayload,

@@ -207,6 +207,7 @@ export async function cancelAndEmitResourceArchiveBookings(input: {
       existing.id,
       optionalEventBookings,
       actorId,
+      true,
     );
   }
 

@@ -202,6 +202,13 @@ export async function applyMasterOrSingleUpdateTx(
   if (needResyncResources) {
     await deps.resourceSync.releaseForEventTx(tx, event.id, () => true);
   }
+  if (
+    attendeesShrank &&
+    event.seriesRootId === null &&
+    typeof deps.repo.detachSeriesChildren === 'function'
+  ) {
+    await deps.repo.detachSeriesChildren(event.id, tx);
+  }
   await deps.repo.updateEvent(
     event.id,
     {

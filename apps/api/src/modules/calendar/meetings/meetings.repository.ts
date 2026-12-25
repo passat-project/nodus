@@ -204,10 +204,7 @@ export class MeetingsRepository {
     overrideRsvpJson: Prisma.InputJsonValue,
     tx: TransactionClient,
   ): Promise<void> {
-    await tx.calendarEventException.update({
-      where: { id },
-      data: { overrideRsvpJson },
-    });
+    await tx.calendarEventException.update({ where: { id }, data: { overrideRsvpJson } });
   }
 
   /** Одним SQL удаляет ключ `userId` из `override_rsvp_json` всех исключений серии (без N+1). */
@@ -218,10 +215,8 @@ export class MeetingsRepository {
   ): Promise<void> {
     await tx.$executeRaw`
       UPDATE "calendar_event_exceptions"
-         SET "override_rsvp_json" = "override_rsvp_json" - ${userId},
-             "updated_at" = CURRENT_TIMESTAMP
-       WHERE "event_id" = ${eventId}::uuid
-         AND "override_rsvp_json" ? ${userId}
+         SET "override_rsvp_json" = "override_rsvp_json" - ${userId}, "updated_at" = CURRENT_TIMESTAMP
+       WHERE "event_id" = ${eventId}::uuid AND "override_rsvp_json" ? ${userId}
     `;
   }
 
@@ -244,9 +239,7 @@ export class MeetingsRepository {
     occurrenceStart: Date,
     tx: TransactionClient,
   ): Promise<void> {
-    await tx.calendarEventException.deleteMany({
-      where: { eventId, occurrenceStart },
-    });
+    await tx.calendarEventException.deleteMany({ where: { eventId, occurrenceStart } });
   }
 
   /** Удаляет исключения серии начиная с `sinceOccurrenceStart` (или все, если не задано). */
@@ -292,6 +285,24 @@ export class MeetingsRepository {
       where: { OR: [{ id: rootId }, { seriesRootId: rootId }] },
       data: { conversationId },
     });
+  }
+
+  /** Отсоединяет хвосты серии (`series_root_id = rootEventId`) на нового корня при сужении состава корня. */
+  async detachSeriesChildren(rootEventId: string, tx: TransactionClient): Promise<void> {
+    const children = await tx.calendarEvent.findMany({
+      where: { seriesRootId: rootEventId },
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    if (children.length === 0) return;
+    const [newRoot, ...rest] = children;
+    await tx.calendarEvent.updateMany({ where: { id: newRoot!.id }, data: { seriesRootId: null } });
+    if (rest.length > 0) {
+      await tx.calendarEvent.updateMany({
+        where: { id: { in: rest.map((c) => c.id) } },
+        data: { seriesRootId: newRoot!.id },
+      });
+    }
   }
 
   /** Узкая ограниченная выборка броней для сетки/карточки/виджета (без тяжёлых JOIN-ов). */

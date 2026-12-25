@@ -13,7 +13,10 @@ import {
   type UpdateResourceTypeBody,
 } from '@nodus/contracts';
 
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import type {
@@ -63,6 +66,22 @@ export class ResourceTypesService {
     actor: ResourceAccessActor,
   ): ResourceType {
     return mapResourceTypeToDto(row, resourcesCount, this.access.viewerFor(row.accessJson, actor));
+  }
+
+  /** Публикует доменное событие изменения типа ресурса в рамках текущей транзакции. */
+  private emitChanged(
+    tx: TransactionClient,
+    typeId: string,
+    change: 'created' | 'updated' | 'archived' | 'restored',
+    actorId: string,
+    affectsApproval: boolean,
+  ): Promise<void> {
+    return this.events.emit(
+      tx,
+      RESOURCE_EVENTS.TYPE_CHANGED,
+      { typeId, change, ...(affectsApproval ? { affectsApproval: true } : {}) },
+      { actorId, aggregateType: 'resource_type', aggregateId: typeId },
+    );
   }
 
   /** Список типов ресурсов (архивные доступны только `WORKFLOW_MANAGE`/`calendar.manage_all`). */
@@ -143,16 +162,7 @@ export class ResourceTypesService {
       if (fieldIds.length > 0) {
         await this.cfRegistry.syncPlaceBindings({ kind: 'resource_type', id }, fieldIds, [], tx);
       }
-      await this.events.emit(
-        tx,
-        RESOURCE_EVENTS.TYPE_CHANGED,
-        {
-          typeId: row.id,
-          change: 'created',
-          ...(row.requiresApproval ? { affectsApproval: true } : {}),
-        },
-        { actorId: user.id, aggregateType: 'resource_type', aggregateId: row.id },
-      );
+      await this.emitChanged(tx, row.id, 'created', user.id, row.requiresApproval);
       return row;
     });
     return this.toDto(created, 0, actor);
@@ -228,16 +238,7 @@ export class ResourceTypesService {
         (body.requiresApproval !== undefined &&
           body.requiresApproval !== existing.requiresApproval) ||
         (body.access !== undefined && (existing.requiresApproval || row.requiresApproval));
-      await this.events.emit(
-        tx,
-        RESOURCE_EVENTS.TYPE_CHANGED,
-        {
-          typeId: id,
-          change: 'updated',
-          ...(affectsApproval ? { affectsApproval: true } : {}),
-        },
-        { actorId: user.id, aggregateType: 'resource_type', aggregateId: id },
-      );
+      await this.emitChanged(tx, id, 'updated', user.id, affectsApproval);
       const countMap = await this.repo.countActiveResourcesByType(tx);
       return [row, countMap] as const;
     });
@@ -273,28 +274,22 @@ export class ResourceTypesService {
         );
       }
       const row = await this.repo.update(id, { archivedAt: new Date() }, tx);
-      await this.events.emit(
-        tx,
-        RESOURCE_EVENTS.TYPE_CHANGED,
-        {
-          typeId: id,
-          change: 'archived',
-          ...(existing.requiresApproval ? { affectsApproval: true } : {}),
-        },
-        { actorId: user.id, aggregateType: 'resource_type', aggregateId: id },
-      );
+      await this.emitChanged(tx, id, 'archived', user.id, existing.requiresApproval);
       return row;
     });
     return this.toDto(updated, 0, actor);
   }
 
-  /** Восстановление типа ресурса из архива (перехватывает коллизию активного имени). */
+  /** Восстановление типа ресурса из архива (проверяет актуальность связанного типа и коллизию имени). */
   async restore(user: AuthUser, id: string): Promise<ResourceType> {
     const actor = await this.access.resolveActor(user);
     const updated = await this.txRunner.run(async (tx) => {
       await lockResourceTypesTx(this.repo, tx, [id], true);
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+      if (existing.linkedResourceTypeId) {
+        await assertValidLinkedResourceType(this.repo, id, existing.linkedResourceTypeId, tx);
+      }
       let row: PrismaResourceType;
       try {
         row = await this.repo.update(id, { archivedAt: null }, tx);
@@ -307,16 +302,7 @@ export class ResourceTypesService {
         }
         throw err;
       }
-      await this.events.emit(
-        tx,
-        RESOURCE_EVENTS.TYPE_CHANGED,
-        {
-          typeId: id,
-          change: 'restored',
-          ...(existing.requiresApproval ? { affectsApproval: true } : {}),
-        },
-        { actorId: user.id, aggregateType: 'resource_type', aggregateId: id },
-      );
+      await this.emitChanged(tx, id, 'restored', user.id, existing.requiresApproval);
       return row;
     });
     return this.toDto(updated, 0, actor);

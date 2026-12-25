@@ -94,7 +94,11 @@ export class MeetingResourcesSyncService {
         for (const child of b.linkedChildBookings) ids.add(child.resourceId);
       }
     }
+    const seenInputs = new Set<string>();
     for (const item of inputs) {
+      const dedupKey = `${item.resourceId}:${Boolean(item.withLinked)}:${item.linkedResourceId ?? ''}`;
+      if (seenInputs.has(dedupKey)) continue;
+      seenInputs.add(dedupKey);
       ids.add(item.resourceId);
       if (item.linkedResourceId) ids.add(item.linkedResourceId);
       try {
@@ -332,11 +336,13 @@ export class MeetingResourcesSyncService {
       startsAt: Date;
     }>,
     actorId: string,
+    eventsAlreadyLocked = false,
   ): Promise<void> {
     await detachLinkedResourceFromMeetingsTx(this.meetingsRepo, this.events, tx, {
       archivedLinkedResourceId,
       bookings,
       actorId,
+      eventsAlreadyLocked,
     });
   }
 }

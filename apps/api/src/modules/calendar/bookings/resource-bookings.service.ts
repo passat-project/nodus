@@ -41,10 +41,8 @@ import {
   bookingConflictException,
   isExclusionViolation,
 } from './booking-conflict.helpers.js';
-import {
-  extractCreateConflictContext,
-  resolveApprovalManagersForBookingIds,
-} from './booking-approval.helper.js';
+import { resolveApprovalManagersForBookingIds } from './booking-approval.helper.js';
+import { extractCreateConflictContext } from './booking-lock.helper.js';
 import { planCreateOccurrences } from './booking-create-plan.helper.js';
 import { assertCreateBookingAccess } from './booking-events.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';

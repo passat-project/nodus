@@ -6,6 +6,7 @@ import {
   applyExceptionsToBookingOccurrences,
   detachLinkedResourceFromMeetingsTx,
 } from './meeting-resources-linked.helper.js';
+import { applyMasterOrSingleUpdateTx } from './meeting-update-series.helper.js';
 import { parseMergedMeetingBody } from './meeting-update.helpers.js';
 
 const U_ORG = '00000000-0000-4000-8000-000000000001';
@@ -16,33 +17,52 @@ const RES_A = '00000000-0000-4000-8000-000000000201';
 const RES_B = '00000000-0000-4000-8000-000000000202';
 const RES_DRV = '00000000-0000-4000-8000-000000000203';
 const orgUser: AuthUser = { id: U_ORG, email: 'org@t', displayName: 'Орг', permissions: [] };
+const T0 = '2026-12-26T09:00:00.000Z';
+const T1 = '2026-12-26T10:00:00.000Z';
+
+const resRef = (resourceId: string, linkedResourceId: string | null = null) => ({
+  resourceId,
+  withLinked: linkedResourceId !== null,
+  linkedResourceId,
+  customFields: {},
+});
+
+/** Базовая фабрика записи события встречи для unit-тестов. */
+function mkEvent<T extends Record<string, unknown>>(patch: T) {
+  return {
+    id: EV_ID,
+    organizerId: U_ORG,
+    title: 'Еженедельная планёрка',
+    description: null as string | null,
+    startsAt: new Date(T0),
+    endsAt: new Date(T1),
+    allDay: false,
+    timezone: 'Europe/Minsk',
+    recurrenceJson: null as unknown,
+    recurrenceUntil: null as Date | null,
+    seriesRootId: null as string | null,
+    conversationId: null as string | null,
+    isCompanyEvent: false,
+    visibility: 'default',
+    reminderMinutes: [15] as number[],
+    resourcesJson: [] as unknown[],
+    cancelledAt: null as Date | null,
+    attendees: [] as Array<Record<string, unknown>>,
+    exceptions: [] as Array<Record<string, unknown>>,
+    ...patch,
+  };
+}
 
 describe('Meetings Wave 10B regressions', () => {
   it('openMeetingSeriesChat запрещает приватное/суженное исключение и строит чат по мастер-заголовку', async () => {
-    const occStart = new Date('2026-12-26T09:00:00.000Z');
-    const baseEvent = {
-      id: EV_ID,
-      organizerId: U_ORG,
-      title: 'Еженедельная планёрка',
-      description: null,
-      startsAt: occStart,
-      endsAt: new Date('2026-12-26T10:00:00.000Z'),
-      allDay: false,
-      timezone: 'Europe/Minsk',
+    const occStart = new Date(T0);
+    const baseEvent = mkEvent({
       recurrenceJson: { frequency: 'weekly', interval: 1 },
-      recurrenceUntil: null,
-      seriesRootId: null,
-      conversationId: null,
-      isCompanyEvent: false,
-      visibility: 'default',
-      reminderMinutes: [15],
-      resourcesJson: [],
-      cancelledAt: null,
-      attendees: [
-        { userId: U_ORG, rsvpStatus: 'accepted', rsvpComment: null },
-        { userId: U_A, rsvpStatus: 'accepted', rsvpComment: null },
-        { userId: U_B, rsvpStatus: 'accepted', rsvpComment: null },
-      ],
+      attendees: [U_ORG, U_A, U_B].map((userId) => ({
+        userId,
+        rsvpStatus: 'accepted',
+        rsvpComment: null,
+      })),
       exceptions: [
         {
           id: 'ex-1',
@@ -66,7 +86,7 @@ describe('Meetings Wave 10B regressions', () => {
           detachedResourceIds: [],
         },
       ],
-    };
+    });
 
     const meetingChat = { openOrCreateMeetingGroup: vi.fn() };
     await expect(
@@ -119,29 +139,19 @@ describe('Meetings Wave 10B regressions', () => {
       rsvpComment: null,
       respondedAt: null,
     }));
-    const masterEvent = {
-      id: EV_ID,
-      organizerId: U_ORG,
+    const masterEvent = mkEvent({
       title: 'Общее собрание',
       description: 'База',
-      startsAt: new Date('2026-12-26T09:00:00.000Z'),
-      endsAt: new Date('2026-12-26T10:00:00.000Z'),
-      allDay: false,
-      recurrenceJson: null,
       isCompanyEvent: true,
-      visibility: 'default',
-      reminderMinutes: [15],
-      resourcesJson: [
-        { resourceId: RES_A, withLinked: false, linkedResourceId: null, customFields: {} },
-      ],
+      resourcesJson: [resRef(RES_A)],
       attendees: manyAttendees,
-    };
+    });
     const merged = parseMergedMeetingBody(
       {
         title: 'Разовый заголовок',
         description: 'Разовое описание',
-        startsAt: '2026-12-26T09:00:00.000Z',
-        endsAt: '2026-12-26T10:00:00.000Z',
+        startsAt: T0,
+        endsAt: T1,
         allDay: false,
         recurrence: null,
         isCompanyEvent: true,
@@ -176,20 +186,11 @@ describe('Meetings Wave 10B regressions', () => {
           overrideEndsAt: null,
           overrideTitle: 'Личное',
           overrideVisibility: 'private',
-          overrideResourcesJson: [
-            { resourceId: RES_A, withLinked: false, linkedResourceId: null, customFields: {} },
-            { resourceId: RES_B, withLinked: false, linkedResourceId: null, customFields: {} },
-          ],
+          overrideResourcesJson: [resRef(RES_A), resRef(RES_B)],
           detachedResourceIds: [RES_A],
         },
       ] as never,
-      {
-        title: 'Серия',
-        visibility: 'default',
-        resources: [
-          { resourceId: RES_A, withLinked: false, linkedResourceId: null, customFields: {} },
-        ],
-      },
+      { title: 'Серия', visibility: 'default', resources: [resRef(RES_A)] },
     );
     expect(out[1]).toMatchObject({
       visibility: 'private',
@@ -207,9 +208,7 @@ describe('Meetings Wave 10B regressions', () => {
           organizerId: U_ORG,
           isCompanyEvent: false,
           cancelledAt: null,
-          resourcesJson: [
-            { resourceId: RES_A, withLinked: true, linkedResourceId: RES_DRV, customFields: {} },
-          ],
+          resourcesJson: [resRef(RES_A, RES_DRV)],
           attendees: [{ userId: U_ORG }],
           exceptions: [],
         }),
@@ -226,11 +225,7 @@ describe('Meetings Wave 10B regressions', () => {
     );
     expect(updateEvent).toHaveBeenCalledWith(
       EV_ID,
-      {
-        resourcesJson: [
-          { resourceId: RES_A, withLinked: false, linkedResourceId: null, customFields: {} },
-        ],
-      },
+      { resourcesJson: [resRef(RES_A)] },
       expect.anything(),
     );
     expect(emitDetach).toHaveBeenCalledWith(
@@ -251,5 +246,66 @@ describe('Meetings Wave 10B regressions', () => {
     });
     expect(busy.occurrenceStart).toBe(occ1);
     expect(busy.repeating).toBe(true);
+  });
+
+  it('applyMasterOrSingleUpdateTx отсоединяет хвосты серии при сужении состава корня', async () => {
+    const detachSeriesChildren = vi.fn().mockResolvedValue(undefined);
+    const updateEvent = vi.fn().mockResolvedValue(undefined);
+    await applyMasterOrSingleUpdateTx(
+      {
+        repo: {
+          updateEvent,
+          detachSeriesChildren,
+          replaceAttendees: vi.fn().mockResolvedValue(undefined),
+          deleteExceptions: vi.fn().mockResolvedValue(undefined),
+          clearExceptionRsvps: vi.fn().mockResolvedValue(undefined),
+        } as never,
+        resourceSync: { releaseForEventTx: vi.fn(), reserveForOccurrencesTx: vi.fn() } as never,
+        reminders: { syncForEventTx: vi.fn().mockResolvedValue(undefined) } as never,
+      },
+      {} as never,
+      {
+        user: orgUser,
+        actor: { userId: U_ORG, roleIds: [], departmentId: null, canManageAll: false },
+        event: mkEvent({
+          title: 'Серия',
+          conversationId: 'conv-1',
+          reminderMinutes: [],
+          attendees: [U_ORG, U_A].map((userId) => ({
+            userId,
+            rsvpStatus: 'accepted',
+            rsvpComment: null,
+            respondedAt: null,
+          })),
+        }) as never,
+        nextBody: {
+          title: 'Серия',
+          description: null,
+          startsAt: T0,
+          endsAt: T1,
+          allDay: false,
+          recurrence: null,
+          isCompanyEvent: false,
+          visibility: 'default',
+          reminderMinutes: [],
+          attendeeIds: [],
+          resources: [],
+        },
+        nextAttendeeIds: [],
+        timeOrRuleChanged: false,
+        currentStartsAt: T0,
+        patchStartsAtDefined: false,
+        patchEndsAtDefined: false,
+        initialFocusOcc: undefined,
+        conflictPolicy: 'fail',
+        lockedMap: new Map(),
+      },
+    );
+    expect(updateEvent).toHaveBeenCalledWith(
+      EV_ID,
+      expect.objectContaining({ conversationId: null, seriesRootId: null }),
+      expect.anything(),
+    );
+    expect(detachSeriesChildren).toHaveBeenCalledWith(EV_ID, expect.anything());
   });
 });

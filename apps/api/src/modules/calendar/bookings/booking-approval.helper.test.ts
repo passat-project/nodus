@@ -3,11 +3,11 @@ import { DEFAULT_RESOURCE_TYPE_ACCESS, ErrorCode } from '@nodus/contracts';
 
 import {
   collectRemovedOwnersAfterUpdate,
-  hasUnlockedBookingTargets,
   resolveApprovalManagersForBookingIds,
   resolvePendingApprovalManagers,
   resolvePendingApprovalManagersForMany,
 } from './booking-approval.helper.js';
+import { hasUnlockedBookingTargets } from './booking-lock.helper.js';
 import { resolveUpdateStatusAndLinkedAccess } from './booking-batch-update.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';
 
@@ -85,77 +85,62 @@ describe('booking-approval.helper & booking-batch-update regressions', () => {
       },
     };
     const item = makeBookingRow({ status: 'confirmed', linkedChildBookings: [child] });
-    const itemRow = { id: RES_CAR, quantity: 1, status: 'available', owner_user_id: U_OWNER_1 };
+    const itemRow = {
+      id: RES_CAR,
+      type_id: '00000000-0000-4000-8000-000000000011',
+      name: 'Авто 1',
+      quantity: 1,
+      status: 'available',
+      owner_user_id: U_OWNER_1,
+    };
+    const mkActor = (userId: string) => ({
+      userId,
+      departmentId: null,
+      departmentIds: [],
+      roleIds: [],
+      canManageAll: false,
+    });
+    const baseArgs = {
+      activeChild: child as never,
+      itemRow,
+      resChanged: false,
+      timeChanged: false,
+      linkedAction: { kind: 'cancel' as const, childId: B_CHILD },
+      linkedIntent: { mode: 'remove' as const, linkedType: null, linkedViewer: null },
+      targetViewer: { canBook: true, canManageResources: false },
+      access: access as never,
+      lockedMap: new Map([[RES_CAR, itemRow]]),
+    };
 
     // Чужой локальный владелец без manageResources не может снять водителя (withLinked: false).
     expect(() =>
       resolveUpdateStatusAndLinkedAccess({
+        ...baseArgs,
         item: item as never,
-        activeChild: child as never,
-        itemRow,
-        resChanged: false,
-        timeChanged: false,
-        linkedAction: { kind: 'cancel', childId: B_CHILD },
-        linkedIntent: { mode: 'remove', linkedType: null, linkedViewer: null },
         targetType: { requiresApproval: true },
-        targetViewer: { canBook: true, canManageResources: false },
-        actor: {
-          userId: U_OWNER_1,
-          departmentId: null,
-          departmentIds: [],
-          roleIds: [],
-          canManageAll: false,
-        },
-        access: access as never,
-        lockedMap: new Map([[RES_CAR, itemRow]]),
+        actor: mkActor(U_OWNER_1),
       }),
     ).toThrow(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
 
     // Держатель снимает водителя с подтверждённой брони авто с requiresApproval → сброс в pending + notifyApproval.
-    const resReset = resolveUpdateStatusAndLinkedAccess({
-      item: item as never,
-      activeChild: child as never,
-      itemRow,
-      resChanged: false,
-      timeChanged: false,
-      linkedAction: { kind: 'cancel', childId: B_CHILD },
-      linkedIntent: { mode: 'remove', linkedType: null, linkedViewer: null },
-      targetType: { requiresApproval: true },
-      targetViewer: { canBook: true, canManageResources: false },
-      actor: {
-        userId: U_HOLDER,
-        departmentId: null,
-        departmentIds: [],
-        roleIds: [],
-        canManageAll: false,
-      },
-      access: access as never,
-      lockedMap: new Map([[RES_CAR, itemRow]]),
-    });
-    expect(resReset).toEqual({ nextStatus: 'pending', resetDecision: true, notifyApproval: true });
+    expect(
+      resolveUpdateStatusAndLinkedAccess({
+        ...baseArgs,
+        item: item as never,
+        targetType: { requiresApproval: true },
+        actor: mkActor(U_HOLDER),
+      }),
+    ).toEqual({ nextStatus: 'pending', resetDecision: true, notifyApproval: true });
 
     // Снятие водителя (единственного с requiresApproval) с pending-брони переводит её в confirmed.
-    const resConfirm = resolveUpdateStatusAndLinkedAccess({
-      item: makeBookingRow({ status: 'pending', linkedChildBookings: [child] }) as never,
-      activeChild: child as never,
-      itemRow,
-      resChanged: false,
-      timeChanged: false,
-      linkedAction: { kind: 'cancel', childId: B_CHILD },
-      linkedIntent: { mode: 'remove', linkedType: null, linkedViewer: null },
-      targetType: { requiresApproval: false },
-      targetViewer: { canBook: true, canManageResources: false },
-      actor: {
-        userId: U_HOLDER,
-        departmentId: null,
-        departmentIds: [],
-        roleIds: [],
-        canManageAll: false,
-      },
-      access: access as never,
-      lockedMap: new Map([[RES_CAR, itemRow]]),
-    });
-    expect(resConfirm).toEqual({
+    expect(
+      resolveUpdateStatusAndLinkedAccess({
+        ...baseArgs,
+        item: makeBookingRow({ status: 'pending', linkedChildBookings: [child] }) as never,
+        targetType: { requiresApproval: false },
+        actor: mkActor(U_HOLDER),
+      }),
+    ).toEqual({
       nextStatus: 'confirmed',
       resetDecision: false,
       notifyApproval: false,
@@ -230,6 +215,8 @@ describe('booking-approval.helper & booking-batch-update regressions', () => {
       tx: {} as never,
     });
     expect(managers).toEqual([U_OWNER_1, U_OWNER_2]);
+    // Вся серия проверяет активность владельцев ровно одним батчевым вызовом (O(1) SQL).
+    expect(access.filterActiveUserIds).toHaveBeenCalledTimes(1);
 
     const bookingsRepo = {
       findById: vi.fn(),

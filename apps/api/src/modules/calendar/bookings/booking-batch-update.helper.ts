@@ -268,13 +268,11 @@ export async function applyPlannedUpdates(input: {
   await bookingsRepo.batchUpdateBookings(parentRows, tx);
   if (childRows.length > 0) await bookingsRepo.batchUpdateBookings(childRows, tx);
   if (newChildren.length > 0) await bookingsRepo.createManyBookings(newChildren, tx);
-  if (
-    body.hideDetails !== undefined &&
-    typeof bookingsRepo.syncChildrenHideDetails === 'function'
-  ) {
+  // Исторические/отменённые дочерние копии скрываем монотонно (только при включении hideDetails: true).
+  if (body.hideDetails === true && typeof bookingsRepo.syncChildrenHideDetails === 'function') {
     await bookingsRepo.syncChildrenHideDetails(
       planned.map((p) => p.item.id),
-      body.hideDetails,
+      true,
       tx,
     );
   }

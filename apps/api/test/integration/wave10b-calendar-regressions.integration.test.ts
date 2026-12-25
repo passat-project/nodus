@@ -29,71 +29,64 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
 
   beforeAll(async () => {
     ctx = await setupCalendarFixture();
-    const openAccess = {
-      book: { mode: 'all' as const },
-      manageResources: { mode: 'restricted' as const, roleIds: [], departmentIds: [], userIds: [] },
+    const baseType = {
+      defaultScale: 'day' as const,
+      allowOpenEnded: false,
+      allowQuantityPool: false,
+      linkedResourceTypeId: null as string | null,
+      linkedResourceOptional: true,
+      access: {
+        book: { mode: 'all' as const },
+        manageResources: {
+          mode: 'restricted' as const,
+          roleIds: [],
+          departmentIds: [],
+          userIds: [],
+        },
+      },
     };
     const drvType = await ctx.createType({
+      ...baseType,
       name: runTag('Водители10B'),
       icon: 'User',
       color: 'amber',
-      defaultScale: 'day',
-      allowOpenEnded: false,
-      allowQuantityPool: false,
       requiresApproval: false,
-      linkedResourceTypeId: null,
-      linkedResourceOptional: true,
-      access: openAccess,
     });
     driverTypeId = drvType.id;
-
     const carType = await ctx.createType({
+      ...baseType,
       name: runTag('Авто10B'),
       icon: 'Car',
       color: 'blue',
-      defaultScale: 'day',
-      allowOpenEnded: false,
-      allowQuantityPool: false,
       requiresApproval: true,
       linkedResourceTypeId: driverTypeId,
-      linkedResourceOptional: true,
-      access: openAccess,
     });
     carTypeId = carType.id;
-
     const roomType = await ctx.createType({
+      ...baseType,
       name: runTag('Залы10B'),
       icon: 'DoorOpen',
       color: 'indigo',
-      defaultScale: 'day',
-      allowOpenEnded: false,
-      allowQuantityPool: false,
       requiresApproval: false,
-      linkedResourceTypeId: null,
-      linkedResourceOptional: true,
-      access: openAccess,
     });
     roomTypeId = roomType.id;
 
-    const drv = await ctx.createResource(ctx.admin, {
-      typeId: driverTypeId,
-      name: runTag('Водитель'),
-      ownerUserId: ctx.driver.id,
-    });
-    driverResId = drv.id;
-
-    const car = await ctx.createResource(ctx.admin, {
-      typeId: carTypeId,
-      name: runTag('Авто'),
-      ownerUserId: ctx.admin.id,
-    });
-    carResId = car.id;
-
-    const room = await ctx.createResource(ctx.admin, {
-      typeId: roomTypeId,
-      name: runTag('Зал'),
-    });
-    roomResId = room.id;
+    driverResId = (
+      await ctx.createResource(ctx.admin, {
+        typeId: driverTypeId,
+        name: runTag('Водитель'),
+        ownerUserId: ctx.driver.id,
+      })
+    ).id;
+    carResId = (
+      await ctx.createResource(ctx.admin, {
+        typeId: carTypeId,
+        name: runTag('Авто'),
+        ownerUserId: ctx.admin.id,
+      })
+    ).id;
+    roomResId = (await ctx.createResource(ctx.admin, { typeId: roomTypeId, name: runTag('Зал') }))
+      .id;
   }, 60_000);
 
   afterAll(async () => {
@@ -123,41 +116,51 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
     const bookingId = created.booking.id;
     const childId = created.booking.linkedChildBooking!.id;
 
-    // Администратор подтверждает бронь (confirmed).
+    // Администратор подтверждает бронь (confirmed), затем держатель снимает водителя → pending.
     const approve = await ctx.fx.api(ctx.admin, 'POST', `/resources/bookings/${bookingId}/decide`, {
       body: { decision: 'approve' },
     });
     expect(approve.status).toBe(200);
-    const approveBody = (await approve.json()) as { status: string };
-    expect(approveBody.status).toBe('confirmed');
+    expect(((await approve.json()) as { status: string }).status).toBe('confirmed');
 
-    // Держатель снимает водителя: статус подтверждённой брони авто с requiresApproval сбрасывается в pending.
     const detach = await ctx.fx.api(ctx.user, 'PATCH', `/resources/bookings/${bookingId}`, {
       body: { withLinked: false },
     });
     expect(detach.status).toBe(200);
-    const detachBody = (await detach.json()) as { status: string };
-    expect(detachBody.status).toBe('pending');
+    expect(((await detach.json()) as { status: string }).status).toBe('pending');
 
-    // Держатель включает hideDetails=true на родителе — отменённая дочерняя бронь также скрывается для постороннего.
-    const hide = await ctx.fx.api(ctx.user, 'PATCH', `/resources/bookings/${bookingId}`, {
-      body: { hideDetails: true },
-    });
-    expect(hide.status).toBe(200);
-
-    const otherView = await ctx.fx.api(
-      ctx.aho,
-      'GET',
-      `/resources/bookings?from=2031-03-10T00:00:00.000Z&to=2031-03-11T00:00:00.000Z&includeCancelled=true`,
-    );
-    expect(otherView.status).toBe(200);
-    const otherBody = (await otherView.json()) as {
-      items: Array<{ id: string; detailsHidden: boolean; title: string | null }>;
+    const readOtherChild = async () => {
+      const res = await ctx.fx.api(
+        ctx.aho,
+        'GET',
+        '/resources/bookings?from=2031-03-10T00:00:00.000Z&to=2031-03-11T00:00:00.000Z&includeCancelled=true',
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        items: Array<{ id: string; detailsHidden: boolean; title: string | null }>;
+      };
+      return body.items.find((b) => b.id === childId);
     };
-    const childDto = otherBody.items.find((b) => b.id === childId);
-    expect(childDto).toBeDefined();
-    expect(childDto!.detailsHidden).toBe(true);
-    expect(childDto!.title).toBeNull();
+
+    // Держатель включает hideDetails=true — отменённая дочерняя бронь также скрывается для постороннего.
+    expect(
+      (
+        await ctx.fx.api(ctx.user, 'PATCH', `/resources/bookings/${bookingId}`, {
+          body: { hideDetails: true },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await readOtherChild()).toMatchObject({ detailsHidden: true, title: null });
+
+    // Повторное снятие hideDetails=false НЕ раскрывает старый приватный снимок отменённой дочерней брони.
+    expect(
+      (
+        await ctx.fx.api(ctx.user, 'PATCH', `/resources/bookings/${bookingId}`, {
+          body: { title: 'Обычный рейс', hideDetails: false },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await readOtherChild()).toMatchObject({ detailsHidden: true, title: null });
   });
 
   it('PATCH scope=all сохраняет hideDetails приватного вхождения и редактирует событие компании с >30 RSVP', async () => {
@@ -328,8 +331,7 @@ describe('Calendar & Resources Wave 10B PostgreSQL regressions', () => {
       where: { id: roomTypeId },
       select: { formJson: true },
     });
-    const fields = (refreshed.formJson as { fields: Array<Record<string, unknown>> }).fields;
-    expect(fields).toEqual([
+    expect((refreshed.formJson as { fields: Array<Record<string, unknown>> }).fields).toEqual([
       { kind: 'heading', id: 'h-1', text: 'Раздел' },
       { fieldId: keepFieldId, state: 'optional' },
     ]);

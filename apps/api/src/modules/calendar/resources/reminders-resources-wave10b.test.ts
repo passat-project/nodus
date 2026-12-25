@@ -31,6 +31,7 @@ describe('Reminders & Resources Wave 10B regressions', () => {
           occurrence_start: pastStart,
           user_id: U_ORG,
           due_at: new Date('2026-12-20T08:45:00.000Z'),
+          idempotency_key: 'k1',
         },
         {
           id: EV_ID,
@@ -120,12 +121,25 @@ describe('Reminders & Resources Wave 10B regressions', () => {
         }),
         lockByIdsForUpdate: vi.fn().mockResolvedValue([{ id: RES_A }]),
       } as never,
-      { lockByIdsForShare: vi.fn(), findById: vi.fn() } as never,
-      { resolveActor: vi.fn().mockResolvedValue({ userId: U_ORG, canManageAll: true }) } as never,
+      {
+        lockByIdsForShare: vi.fn(),
+        findById: vi.fn().mockResolvedValue({ id: TYPE_A, archivedAt: null, accessJson: {} }),
+      } as never,
+      {
+        resolveActor: vi.fn().mockResolvedValue({ userId: U_ORG, canManageAll: true }),
+        viewerFor: vi
+          .fn()
+          .mockReturnValueOnce({ canBook: false, canManageResources: false })
+          .mockReturnValue({ canBook: true, canManageResources: true }),
+      } as never,
       txRunner as never,
       { emit: vi.fn() } as never,
       { findRefs: vi.fn() } as never,
     );
+    // Права проверяются ДО 409 CONFLICT архива (403 для постороннего).
+    await expect(resSvc.update(orgUser, RES_A, { status: 'available' })).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
     await expect(resSvc.update(orgUser, RES_A, { status: 'available' })).rejects.toMatchObject({
       code: ErrorCode.CONFLICT,
     });
@@ -137,7 +151,19 @@ describe('Reminders & Resources Wave 10B regressions', () => {
         findById: vi
           .fn()
           .mockResolvedValueOnce({ id: TYPE_A, code: null, archivedAt: new Date() })
-          .mockResolvedValueOnce({ id: TYPE_A, code: null, archivedAt: null }),
+          .mockResolvedValueOnce({ id: TYPE_A, code: null, archivedAt: null })
+          .mockResolvedValueOnce({
+            id: TYPE_A,
+            code: null,
+            archivedAt: new Date(),
+            linkedResourceTypeId: '00000000-0000-4000-8000-000000000302',
+          })
+          .mockResolvedValueOnce({
+            id: '00000000-0000-4000-8000-000000000302',
+            code: null,
+            archivedAt: new Date(),
+            linkedResourceTypeId: null,
+          }),
         hasActiveResources: vi.fn().mockResolvedValue(false),
         hasActiveReferencingTypes: vi.fn().mockResolvedValue(true),
       } as never,
@@ -151,6 +177,9 @@ describe('Reminders & Resources Wave 10B regressions', () => {
     });
     await expect(typeSvc.archive(orgUser, TYPE_A)).rejects.toMatchObject({
       code: ErrorCode.RESOURCE_TYPE_IN_USE,
+    });
+    await expect(typeSvc.restore(orgUser, TYPE_A)).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
     });
   });
 

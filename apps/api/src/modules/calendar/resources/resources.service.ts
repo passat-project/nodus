@@ -172,16 +172,17 @@ export class ResourcesService {
       if (locked.length === 0) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
       const existing = await this.repo.findById(id, tx);
       if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Ресурс не найден');
+      const type = await this.typesRepo.findById(existing.typeId, tx);
+      if (!type) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+      // Права проверяем ДО архивного состояния (403 вместо 409-оракула скрытого архивного типа).
+      if (!this.access.viewerFor(type.accessJson, actor).canManageResources) {
+        throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на редактирование этого ресурса');
+      }
       if (existing.status === 'archived' || existing.archivedAt !== null) {
         throw new DomainException(ErrorCode.CONFLICT, 'Архивный ресурс нельзя редактировать');
       }
-      const type = await this.typesRepo.findById(existing.typeId, tx);
-      if (!type) throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
       if (type.archivedAt !== null) {
         throw new DomainException(ErrorCode.CONFLICT, 'Нельзя редактировать ресурс архивного типа');
-      }
-      if (!this.access.viewerFor(type.accessJson, actor).canManageResources) {
-        throw new DomainException(ErrorCode.FORBIDDEN, 'Нет прав на редактирование этого ресурса');
       }
 
       if (body.quantity !== undefined) {

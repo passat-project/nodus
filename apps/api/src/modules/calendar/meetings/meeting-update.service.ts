@@ -85,8 +85,9 @@ export class MeetingUpdateService {
           : [];
       const nextResourcesHint = [
         ...(patch.resources ??
-          preCurrent?.resources ??
-          parseMeetingResources(preEvent.resourcesJson)),
+          (scope !== 'this'
+            ? [...parseMeetingResources(preEvent.resourcesJson), ...(preCurrent?.resources ?? [])]
+            : (preCurrent?.resources ?? parseMeetingResources(preEvent.resourcesJson)))),
         ...preExceptionResources,
       ];
       const initialLockIds = await this.resourceSync.collectLockResourceIds(
@@ -111,7 +112,10 @@ export class MeetingUpdateService {
           ? event.exceptions.flatMap((ex) => parseMeetingResources(ex.overrideResourcesJson))
           : [];
       const actualLockIds = await this.resourceSync.collectLockResourceIds(tx, id, [
-        ...(patch.resources ?? current.resources),
+        ...(patch.resources ??
+          (scope !== 'this'
+            ? [...parseMeetingResources(event.resourcesJson), ...current.resources]
+            : current.resources)),
         ...actualExceptionResources,
       ]);
       if (hasNewUnlockedId(new Set(initialLockIds), actualLockIds)) {

@@ -170,6 +170,7 @@ export async function detachLinkedResourceFromMeetingsTx(
       startsAt: Date;
     }>;
     actorId: string;
+    eventsAlreadyLocked?: boolean;
   },
 ): Promise<void> {
   const byEvent = new Map<string, Set<string>>();
@@ -182,7 +183,9 @@ export async function detachLinkedResourceFromMeetingsTx(
   if (byEvent.size === 0) return;
 
   const sortedEventIds = [...byEvent.keys()].sort();
-  await meetingsRepo.lockEventsForUpdate(sortedEventIds, tx);
+  if (!input.eventsAlreadyLocked) {
+    await meetingsRepo.lockEventsForUpdate(sortedEventIds, tx);
+  }
 
   const stripLinked = (
     raw: unknown,
