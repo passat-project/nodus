@@ -1,10 +1,9 @@
-import { CornerDownRight, Flag, Mail, MessageSquare } from 'lucide-react';
 import { memo, useMemo, type ReactNode } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
-import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
+import { isCustomFieldValueFilled } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatMinutes } from '../../lib/format.js';
+import { useAuthStore } from '../../auth-store.js';
 import { isDashOnly } from '../../custom-fields/formula/formula-preview.js';
 import { useCommentsCount } from '../../tasks/comments-live.js';
 import {
@@ -14,27 +13,24 @@ import {
   attributeValue,
 } from '../../views/attribute-fields.js';
 import type { FieldDef } from '../../views/use-view-fields.js';
-import { PersonAvatar } from '../person-avatar.js';
-import { DeadlineChip } from '../deadline-chip.js';
 import { identityTone } from '../identity-tone.js';
 import { TaskTypeIcon } from '../task-type-icon.js';
 import { BoardCardAction } from './board-card-action.js';
+import { BoardCardPeopleCluster } from './board-card-people.js';
+import { BoardCardChecklistBar, BoardCardCounters, BoardCardTopRow } from './board-card-top.js';
+import { SubtaskParentTrigger, useBoardCardHighlightRole } from './board-parent-highlight.js';
 import { stageTone } from './stage-tone.js';
 
-/** Карточка задачи канбан-доски (общая оболочка борда, второй потребитель —
- *  проектная доска): node-панель; отображаемые поля настраиваются шестерёнкой
- *  вида — карточка получает предикат видимости из реестра потребителя.
- *  Презентационная: открытие (клик, rect источника для shared-element) и
- *  префетч подключает фича через onOpen/onHover.
- *  overlay — призрак DragOverlay во время переноса (активный узел: свечение).
- *  placeholder — слот переносимой карточки (пунктир, без свечения).
- *  fields — реестр вида: блоки с определением атрибута (#632) рисуются
- *  значением по грамматике типа; пустое значение блок не показывает.
- *  Плотность (#730): колонка узкая (~208px), поэтому паддинги и зазоры
- *  сжаты, название — максимум две строки, а исполнитель, срок и приоритет
- *  живут в ОДНОЙ мета-строке внизу (счётчик обсуждения и время — там же
- *  прижаты вправо). Второстепенное не занимает отдельную строку: «Без срока»
- *  в плотном режиме не печатается, приоритет — только высокий/срочный. */
+/**
+ * Карточка задачи канбан-доски (общая оболочка для раздела «Задачи» и проектной доски):
+ * - в шапке: слева тихий номер `№1042` (`11px`) и значок источника, справа крупный флажок приоритета
+ *   и компактный чип крайнего срока;
+ * - над шапкой у подзадач: интерактивная плашка `↳ ПОДЗАДАЧА · №`, которая по наведению мягко приглушает
+ *   чужие карточки и подсвечивает родителя движущейся градиентной тенью (`card-parent-shadow-wave`),
+ *   а по клику открывает карточку родителя в слайдере;
+ * - внизу: прогресс чек-листа, счётчики файлов/чата/времени и единая строка ролей
+ *   (`Постановщик › Ответственный`, соисполнители на тихой подложке и наблюдатели в рамке с глазиком).
+ */
 function BoardTaskCardInner({
   task,
   parentNumber,
@@ -69,217 +65,232 @@ function BoardTaskCardInner({
   /** Главная кнопка прямо сейчас выполняется (защита от двойного клика). */
   primaryActionPending?: boolean;
 }) {
-  // Приоритет — только когда он что-то меняет в поведении: «обычный» и
-  // «низкий» на узкой карточке не занимают места (как в превью ссылки).
+  const viewerId = useAuthStore((s) => s.user?.id);
+  const highlightRole = useBoardCardHighlightRole(overlay ? null : task.id);
+
+  const isTargetParent = highlightRole === 'parent';
+  const isSourceChild = highlightRole === 'child';
+
+  const resolvedParentNumber = parentNumber ?? task.parentNumber ?? undefined;
   const priority = task.priority === 'high' || task.priority === 'urgent' ? task.priority : null;
-  /** Показывать ли иконку источника (для ручных задач значка нет, #1426). */
   const showSource =
     isVisible('source') && (task.source === 'letter' || task.source === 'chat_message');
-  /** Показывать ли верхнюю строку карточки: только для номера или иконки
-   *  источника — значок типа живёт перед названием и строку не раздувает (#1426). */
-  const showTopRow = isVisible('number') || showSource;
-  // Мета-строка рисуется, только если в ней есть что показать: пустая строка
-  // съедала бы зазор карточки (при включённом «Сроке» без срока).
-  const showMeta =
-    (isVisible('assignee') && task.assignee !== null) ||
-    (isVisible('deadline') && task.deadline !== null) ||
-    (isVisible('priority') && priority !== null) ||
-    isVisible('comments') ||
-    (isVisible('spent') && task.spentMinutes > 0);
-  // Живой счётчик (#252): +1 сразу по сообщению, точное значение — событием.
+  const showDeadline = isVisible('deadline') && task.deadline !== null;
+  const showPriority = isVisible('priority') && priority !== null;
+  const showTopRow = isVisible('number') || showSource || showDeadline || showPriority;
+
   const commentsCount = useCommentsCount(task);
-  // Атрибуты карточки (#632): включённые шестерёнкой и непустые.
+  const attachmentsCount = task.attachmentsCount ?? 0;
+  const coexecutors = task.participants ?? [];
+  const observers = task.observers ?? [];
+
+  const showCreator = isVisible('creator') && Boolean(task.creator);
+  const showAssignee = isVisible('assignee') && Boolean(task.assignee);
+  const showCoexecutors = isVisible('coexecutors') && coexecutors.length > 0;
+  const showObservers = isVisible('observers') && observers.length > 0;
+  const hasPeople = showCreator || showAssignee || showCoexecutors || showObservers;
+
+  const showChecklist = isVisible('checklist') && task.checklistTotal > 0;
+  const showAttachments = isVisible('attachments') && attachmentsCount > 0;
+  const showComments = isVisible('comments') && commentsCount > 0;
+  const showSpent = isVisible('spent') && task.spentMinutes > 0;
+  const hasCounters = showAttachments || showComments || showSpent;
+
+  const countersAbovePeople = showChecklist || (showCoexecutors && showObservers && hasCounters);
+  const showMetaRow = hasPeople || (!countersAbovePeople && hasCounters);
+
   const attributes = (fields ?? []).filter(
     (field) => field.attribute !== undefined && isVisible(field.id),
   );
   const refs = useMemo(() => attributeRefs(task), [task]);
-
   const primary = !overlay && onRunPrimaryAction ? (task.primaryAction ?? null) : null;
+
+  const countersNode = hasCounters ? (
+    <BoardCardCounters
+      attachmentsCount={attachmentsCount}
+      commentsCount={commentsCount}
+      spentMinutes={task.spentMinutes}
+      showAttachments={showAttachments}
+      showComments={showComments}
+      showSpent={showSpent}
+    />
+  ) : null;
 
   return (
     <div
       data-board-card=""
-      role="button"
-      tabIndex={0}
-      onPointerEnter={() => onHover?.(task)}
-      onClick={(e) => onOpen(task, e.currentTarget.getBoundingClientRect())}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpen(task, e.currentTarget.getBoundingClientRect());
-        }
-      }}
+      data-board-card-id={!overlay ? task.id : undefined}
+      data-parent-highlighted={isTargetParent ? 'true' : undefined}
+      data-subtask-source={isSourceChild ? 'true' : undefined}
       className={cn(
-        'node-card relative flex w-full cursor-pointer flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring',
-        overlay && 'cursor-grabbing border-input shadow-[0_0_12px_var(--glow)] hover:border-input',
-        placeholder && 'border-dashed opacity-60 hover:border-input',
+        'relative isolate w-full transition-opacity duration-300 ease-out',
+        isTargetParent && 'z-10',
       )}
     >
-      {isVisible('type') ? (
-        /* 4px literal (как мини-бейджи): 0.125rem = 2.5px — дробная толщина
-           на полу-пиксельных позициях карточек растриризуется то в 3, то в 4
-           физических пикселя (масштаб 125%), полоса «прыгает» по толщине;
-           4px цел на 100/125/150/200% (§403, замечание владельца 04.11). */
+      {isTargetParent ? <span aria-hidden className="card-parent-shadow-wave" /> : null}
+
+      <div
+        role="button"
+        tabIndex={0}
+        onPointerEnter={() => onHover?.(task)}
+        onClick={(e) => onOpen(task, e.currentTarget.getBoundingClientRect())}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpen(task, e.currentTarget.getBoundingClientRect());
+          }
+        }}
+        className={cn(
+          'node-card group/bcard relative z-10 flex w-full cursor-pointer flex-col gap-1.5 overflow-hidden !border-0 p-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+          isVisible('type') &&
+            '!bg-[linear-gradient(to_bottom,transparent_0,transparent_3px,var(--surface-raised)_3px)]',
+          overlay && 'cursor-grabbing shadow-[0_0_12px_var(--glow)]',
+          placeholder && 'opacity-60',
+        )}
+      >
         <span
           aria-hidden
-          className={cn('absolute inset-x-0 top-0 h-[4px]', stageTone[task.type.color].dot)}
-        />
-      ) : null}
-      {isVisible('parent') && parentNumber !== undefined ? (
-        <span className="flex items-center gap-1 text-label-xs font-medium tracking-wide text-muted-foreground uppercase">
-          <CornerDownRight className="size-3 shrink-0" />
-          <span className="truncate">
-            {ui.tasks.subtaskOf} · {parentNumber}
-          </span>
-        </span>
-      ) : null}
-      {showTopRow ? (
-        <span data-card-top="" className="flex items-center justify-between gap-1.5">
-          {isVisible('number') ? (
-            <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
-              № {task.number}
-            </span>
-          ) : (
-            <span />
-          )}
-          {showSource ? (
-            <span className="flex shrink-0 items-center gap-1">
-              {task.source === 'letter' ? (
-                <Mail className="size-3 text-info/70" aria-label={ui.tasks.fromLetter} />
-              ) : null}
-              {task.source === 'chat_message' ? (
-                <MessageSquare className="size-3 text-info/70" aria-label={ui.tasks.fromChat} />
-              ) : null}
-            </span>
-          ) : null}
-        </span>
-      ) : null}
-      {/* Заголовок карточки: цветной значок типа перед названием (как в списках,
-          #1426) выровнен по 20px-высоте первой строки `--text-body-xs--line-height`. */}
-      <span
-        data-card-title=""
-        className="flex min-w-0 items-start gap-1.5 text-body-xs font-medium"
-      >
-        {isVisible('type') ? <TaskTypeIcon type={task.type} className="h-[20px]" /> : null}
-        <span className="min-w-0 line-clamp-2">{task.title}</span>
-      </span>
-      {showStageBadge ? (
-        <span
-          data-card-stage-badge=""
           className={cn(
-            'inline-flex w-fit max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium',
-            stageTone[task.stage.color].chip,
+            'pointer-events-none absolute inset-0 z-[5] rounded-[inherit] border border-[var(--card-border)] transition-colors group-hover/bcard:border-[var(--card-border-hover)]',
+            overlay && '!border-input',
+            placeholder && '!border-dashed !border-border group-hover/bcard:!border-input',
           )}
-        >
-          <span
-            aria-hidden
-            className={cn('size-1.5 shrink-0 rounded-full', stageTone[task.stage.color].dot)}
-          />
-          <span className="truncate leading-none pt-px">{task.stage.name}</span>
-        </span>
-      ) : null}
-      {isVisible('project') && task.project ? (
-        <span className="flex min-w-0 items-center gap-1 text-label-sm text-info/80">
-          <span
-            aria-hidden
-            className={`size-[0.3rem] shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
-          />
-          <span className="truncate">{task.project.name}</span>
-        </span>
-      ) : null}
-      {/* Атрибуты (#632): «Название: значение» одной строкой; значение —
-          компактно и без ссылок (карточка — кнопка: вложенные кнопки и <a>
-          запрещены), длинный текст обрезается многоточием. */}
-      {attributes.map((field) => {
-        const definition = field.attribute;
-        if (!definition) return null;
-        const rawValue = attributeValue(task, definition);
-        // Легаси-прочерк трактуем как пустое значение единообразно со списками (#1426).
-        const value = isDashOnly(rawValue) ? undefined : rawValue;
-        const formula = attributeFormula(task, definition);
-        // Ошибка формулы видна и без значения (бейдж «!»).
-        if (!isCustomFieldValueFilled(value) && !formula?.error) return null;
-        return (
-          <span
-            key={field.id}
-            data-card-field={field.id}
-            className="flex min-w-0 items-baseline gap-1 text-label-sm"
-          >
-            <span className="shrink-0 text-muted-foreground">{field.label}</span>
-            <span className="min-w-0 text-foreground/90 line-clamp-1">
-              {attributeRenderCell(definition, value, refs, {
-                interactive: false,
-                formula,
-              })}
-            </span>
-          </span>
-        );
-      })}
-      {showMeta ? (
-        /* Мета-строка (#730): исполнитель · срок · приоритет слева, счётчик
-           обсуждения и затраченное время — справа. ОДНА строка: карточка
-           узкая, каждая лишняя строка съедает карточку в колонке на 6+ мест. */
-        <span
-          data-card-meta=""
-          className="flex min-w-0 items-center gap-1.5 text-label-sm text-muted-foreground"
-        >
-          {isVisible('assignee') && task.assignee ? (
-            <PersonAvatar
-              name={task.assignee.displayName}
-              avatarUrl={task.assignee.avatarUrl}
-              decorative
-              className="size-5 shrink-0"
-            />
-          ) : null}
-          {isVisible('deadline') ? (
-            <DeadlineChip compact deadline={task.deadline} state={task.stage.systemState} />
-          ) : null}
-          {isVisible('priority') && priority ? (
-            <span
-              role="img"
-              className={cn(
-                'inline-flex shrink-0 items-center',
-                priority === 'urgent' ? 'text-danger' : 'text-warning',
-              )}
-              title={ui.tasks.priority[priority]}
-              aria-label={ui.tasks.priority[priority]}
-            >
-              <Flag className="size-3.5" strokeWidth={2} />
-            </span>
-          ) : null}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            {isVisible('comments') ? (
-              <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                <MessageSquare className="size-3.5" />
-                {commentsCount}
-              </span>
-            ) : null}
-            {isVisible('spent') && task.spentMinutes > 0 ? (
-              <span className="font-mono tabular-nums">{formatMinutes(task.spentMinutes)}</span>
-            ) : null}
-          </span>
-        </span>
-      ) : null}
-      {primary ? (
-        <BoardCardAction
-          taskId={task.id}
-          primary={primary}
-          pending={primaryActionPending}
-          onRun={() => onRunPrimaryAction?.(task)}
-          moreAction={primary.hasMore ? renderMoreActions?.(task) : undefined}
         />
-      ) : null}
+        {isVisible('type') ? (
+          <span
+            aria-hidden
+            className={cn(
+              'pointer-events-none absolute inset-x-0 top-0 z-[6] h-[4px]',
+              stageTone[task.type.color].dot,
+            )}
+          />
+        ) : null}
+
+        {isVisible('parent') && resolvedParentNumber !== undefined ? (
+          <SubtaskParentTrigger
+            taskId={task.id}
+            parentId={task.parentId}
+            parentNumber={resolvedParentNumber}
+            parentTitle={task.parentTitle}
+            parentStageName={task.parentStageName}
+            isSourceChild={isSourceChild}
+            overlay={overlay}
+          />
+        ) : null}
+
+        {showTopRow ? (
+          <BoardCardTopRow
+            task={task}
+            showNumber={isVisible('number')}
+            showSource={showSource}
+            showDeadline={showDeadline}
+            priority={showPriority ? priority : null}
+          />
+        ) : null}
+
+        <span
+          data-card-title=""
+          className="flex min-w-0 items-start gap-1.5 text-body-xs font-medium"
+        >
+          {isVisible('type') ? <TaskTypeIcon type={task.type} className="h-[20px]" /> : null}
+          <span className="line-clamp-2 min-w-0 flex-1">{task.title}</span>
+        </span>
+
+        {showStageBadge ? (
+          <span
+            data-card-stage-badge=""
+            className={cn(
+              'inline-flex min-h-[22px] w-fit max-w-full items-center gap-1.5 rounded border px-1.5 py-[2px] text-[11px] font-medium',
+              stageTone[task.stage.color].chip,
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn('size-1.5 shrink-0 rounded-full', stageTone[task.stage.color].dot)}
+            />
+            <span className="truncate leading-[16px]">{task.stage.name}</span>
+          </span>
+        ) : null}
+
+        {isVisible('project') && task.project ? (
+          <span className="flex min-w-0 items-center gap-1 text-label-sm text-info/80">
+            <span
+              aria-hidden
+              className={cn(
+                'size-[0.3rem] shrink-0 rounded-full',
+                identityTone[task.project.color].dot,
+              )}
+            />
+            <span className="truncate leading-[18px]">{task.project.name}</span>
+          </span>
+        ) : null}
+
+        {attributes.map((field) => {
+          const definition = field.attribute;
+          if (!definition) return null;
+          const rawValue = attributeValue(task, definition);
+          const value = isDashOnly(rawValue) ? undefined : rawValue;
+          const formula = attributeFormula(task, definition);
+          if (!isCustomFieldValueFilled(value) && !formula?.error) return null;
+          return (
+            <span
+              key={field.id}
+              data-card-field={field.id}
+              className="flex min-w-0 items-baseline gap-1 text-label-sm"
+            >
+              <span className="shrink-0 text-muted-foreground">{field.label}</span>
+              <span className="line-clamp-1 min-w-0 text-foreground/90">
+                {attributeRenderCell(definition, value, refs, { interactive: false, formula })}
+              </span>
+            </span>
+          );
+        })}
+
+        {countersAbovePeople ? (
+          <span className="flex min-w-0 items-center gap-2 font-mono text-label-xs text-muted-foreground tabular-nums">
+            {showChecklist ? (
+              <BoardCardChecklistBar done={task.checklistDone} total={task.checklistTotal} />
+            ) : null}
+            {countersNode}
+          </span>
+        ) : null}
+
+        {showMetaRow ? (
+          <span
+            data-card-meta=""
+            className="flex min-w-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 pt-0.5 text-label-sm text-muted-foreground"
+          >
+            <BoardCardPeopleCluster
+              creator={task.creator}
+              assignee={task.assignee}
+              coexecutors={coexecutors}
+              observers={observers}
+              showCreator={showCreator}
+              showAssignee={showAssignee}
+              showCoexecutors={showCoexecutors}
+              showObservers={showObservers}
+              viewerId={viewerId}
+            />
+            {!countersAbovePeople ? countersNode : null}
+          </span>
+        ) : null}
+
+        {primary ? (
+          <BoardCardAction
+            taskId={task.id}
+            primary={primary}
+            pending={primaryActionPending}
+            onRun={() => onRunPrimaryAction?.(task)}
+            moreAction={primary.hasMore ? renderMoreActions?.(task) : undefined}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
 
-/**
- * memo карточки канбана (A6-4, #632): рендер борда (смена состава колонок,
- * drag-состояние, фильтр) перерисовывал ВСЕ карточки, хотя менялись единицы.
- * `onOpen`/`onHover`/`onRunPrimaryAction` в сравнении не участвуют: обработчики
- * вызываются только из события.
- */
+/** Мемоизация карточки канбана (A6-4, #632): перерисовка только при смене собственных данных. */
 export const BoardTaskCard = memo(
   BoardTaskCardInner,
   (prev, next) =>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import {
   typeViewerOf,
@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAliveProcessTypes } from '../../../shared/api/process-types-api.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
@@ -20,6 +21,7 @@ import {
 } from '../../../shared/lib/board/merged-columns.js';
 import { useCommentsTouchedAt } from '../../../shared/tasks/comments-live.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
+import { BoardParentHighlightProvider } from '../../../shared/ui/board/board-parent-highlight.js';
 import { BoardScroller } from '../../../shared/ui/board/board-scroller.js';
 import { KanbanSkeleton } from '../../../shared/ui/board/kanban-skeleton.js';
 import { useKanbanBoard } from '../../../shared/ui/board/use-kanban-board.js';
@@ -190,13 +192,11 @@ export function TaskKanban({
     setCountDelta({});
   }
 
-  // Бесшовная смена доски: пока грузятся новые стадии и первые страницы всех
-  // колонок, удерживаем последний готовый снимок с мягким opacity-60.
+  // Бесшовная смена доски: пока грузятся новые стадии и первые страницы колонок, удерживаем последний снимок.
   const currentSynced = stagesReady && (columns.length === 0 || board.synced);
   const lastSnapshotRef = useRef<BoardSnapshot | null>(null);
-  useEffect(() => {
-    if (!currentSynced) return;
-    lastSnapshotRef.current = {
+  const liveSnap = useMemo<BoardSnapshot>(
+    () => ({
       columns,
       axis,
       items: board.items,
@@ -204,20 +204,14 @@ export function TaskKanban({
       mode,
       isAllTypes,
       typeId: filterTypeId,
-    };
-  }, [currentSynced, columns, axis, board.items, board.cursors, mode, isAllTypes, filterTypeId]);
+    }),
+    [columns, axis, board.items, board.cursors, mode, isAllTypes, filterTypeId],
+  );
+  useEffect(() => {
+    if (currentSynced) lastSnapshotRef.current = liveSnap;
+  }, [currentSynced, liveSnap]);
 
-  const display: BoardSnapshot | null = currentSynced
-    ? {
-        columns,
-        axis,
-        items: board.items,
-        cursors: board.cursors,
-        mode,
-        isAllTypes,
-        typeId: filterTypeId,
-      }
-    : lastSnapshotRef.current;
+  const display: BoardSnapshot | null = currentSynced ? liveSnap : lastSnapshotRef.current;
   const transitioning = !currentSynced && display !== null;
 
   // Серверные срезы (`type`, `scope`) не считаются клиентской фильтрацией,
@@ -231,10 +225,13 @@ export function TaskKanban({
   }, [filter]);
   const visibleItems = useFilteredList(display?.items ?? [], clientFilter);
   const filtering = isFilteringActive(clientFilter) || query !== '';
+  const openCard = useOpenCard();
+  const handleOpenParent = useCallback(
+    (id: string, rect: DOMRect) => openCard({ kind: 'task', id }, rect),
+    [openCard],
+  );
 
-  if (!display) {
-    return <KanbanSkeleton className="pt-0" columns={4} />;
-  }
+  if (!display) return <KanbanSkeleton className="pt-0" columns={4} />;
 
   const dndDisabled = display.isAllTypes || filtering || transitioning || actions.hasActiveOverlay;
   /** Быстрое создание `+` в колонке доступно только для создаваемых вручную типов (#1689). */
@@ -243,7 +240,6 @@ export function TaskKanban({
   const hasAnyCard =
     display.columns.length > 0 &&
     display.columns.some((s) => s.count + (countDelta[s.id] ?? 0) > 0);
-  // Не скрываем пустой стейт во время `transitioning`, чтобы плашка не мерцала при каждом клике в фильтре (#1319).
   const empty = !filtering && !hasAnyCard;
 
   return (
@@ -265,66 +261,60 @@ export function TaskKanban({
         </div>
       ) : null}
 
-      <BoardScroller
-        className={cn(
-          'pt-0 transition-opacity duration-150',
-          transitioning && hasAnyCard && 'pointer-events-none opacity-60',
-        )}
-      >
-        {display.columns.map((stage) => {
-          const rawCards = visibleItems.filter((t) => display.axis.keyOf(t) === stage.id);
-          // Внутри каждой колонки задачи идут по последней активности (свежие
-          // изменения и новые сообщения — сверху). Во время DnD порядок не
-          // пересортировывается, чтобы не мешать перетаскиванию.
-          const cards = board.activeTask
-            ? rawCards
-            : [...rawCards].sort((a, b) => {
-                const ta = Math.max(Date.parse(a.updatedAt) || 0, liveTouchedAt[a.id] ?? 0);
-                const tb = Math.max(Date.parse(b.updatedAt) || 0, liveTouchedAt[b.id] ?? 0);
-                return tb - ta;
-              });
-          const totalCount = stage.count + (countDelta[stage.id] ?? 0);
-          return (
-            <TaskKanbanColumn
-              key={stage.id}
-              stage={stage}
-              cards={cards}
-              filtering={filtering}
-              totalCount={totalCount}
-              hasNext={
-                display.cursors[stage.id] !== null && display.cursors[stage.id] !== undefined
-              }
-              loadingMore={Boolean(board.loadingMore[stage.id])}
-              onLoadMore={board.loadMore}
-              dropDisabled={Boolean(allowedDropColumns && !allowedDropColumns.has(stage.id))}
-              dndDisabled={dndDisabled}
-              isAllTypes={display.isAllTypes}
-              canQuickCreate={canQuickCreate}
-              numberById={board.numberById}
-              isVisible={isVisible}
-              fields={fields}
-              busyTaskId={actions.busyTaskId}
-              onRunPrimaryAction={(t) => void actions.runPrimaryAction(t)}
-              onRunSecondaryAction={(t, item) => void actions.runSecondaryAction(t, item)}
-              onQuickCreate={(singleStageId, title) =>
-                quick.run({
-                  title,
-                  stageId: singleStageId,
-                  ...(display.typeId ? { typeId: display.typeId } : {}),
-                  onCreated: (task) => {
-                    const colKey = display.axis.keyOf(task) ?? stage.id;
-                    board.insertNewTask(colKey, task);
-                    setCountDelta((prev) => ({
-                      ...prev,
-                      [colKey]: (prev[colKey] ?? 0) + 1,
-                    }));
-                  },
-                })
-              }
-            />
-          );
-        })}
-      </BoardScroller>
+      <BoardParentHighlightProvider items={visibleItems} onOpenTask={handleOpenParent}>
+        <BoardScroller
+          className={cn(
+            'pt-0 transition-opacity duration-150',
+            transitioning && hasAnyCard && 'pointer-events-none opacity-60',
+          )}
+        >
+          {display.columns.map((stage) => {
+            const rawCards = visibleItems.filter((t) => display.axis.keyOf(t) === stage.id);
+            const cards = board.activeTask
+              ? rawCards
+              : [...rawCards].sort((a, b) => {
+                  const ta = Math.max(Date.parse(a.updatedAt) || 0, liveTouchedAt[a.id] ?? 0);
+                  const tb = Math.max(Date.parse(b.updatedAt) || 0, liveTouchedAt[b.id] ?? 0);
+                  return tb - ta;
+                });
+            const totalCount = stage.count + (countDelta[stage.id] ?? 0);
+            return (
+              <TaskKanbanColumn
+                key={stage.id}
+                stage={stage}
+                cards={cards}
+                filtering={filtering}
+                totalCount={totalCount}
+                hasNext={display.cursors[stage.id] != null}
+                loadingMore={Boolean(board.loadingMore[stage.id])}
+                onLoadMore={board.loadMore}
+                dropDisabled={Boolean(allowedDropColumns && !allowedDropColumns.has(stage.id))}
+                dndDisabled={dndDisabled}
+                isAllTypes={display.isAllTypes}
+                canQuickCreate={canQuickCreate}
+                numberById={board.numberById}
+                isVisible={isVisible}
+                fields={fields}
+                busyTaskId={actions.busyTaskId}
+                onRunPrimaryAction={(t) => void actions.runPrimaryAction(t)}
+                onRunSecondaryAction={(t, item) => void actions.runSecondaryAction(t, item)}
+                onQuickCreate={(singleStageId, title) =>
+                  quick.run({
+                    title,
+                    stageId: singleStageId,
+                    ...(display.typeId ? { typeId: display.typeId } : {}),
+                    onCreated: (task) => {
+                      const colKey = display.axis.keyOf(task) ?? stage.id;
+                      board.insertNewTask(colKey, task);
+                      setCountDelta((prev) => ({ ...prev, [colKey]: (prev[colKey] ?? 0) + 1 }));
+                    },
+                  })
+                }
+              />
+            );
+          })}
+        </BoardScroller>
+      </BoardParentHighlightProvider>
 
       <DragOverlay>
         {board.activeTask ? (

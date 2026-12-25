@@ -5,6 +5,12 @@ export function taskListInclude(_viewerId?: string) {
   void _viewerId;
   return {
     participants: { orderBy: { createdAt: 'asc' } },
+    parent: { select: { number: true, title: true, stageId: true, deletedAt: true } },
+    _count: {
+      select: {
+        attachments: { where: { detachedAt: null, scope: 'card' } },
+      },
+    },
   } satisfies Prisma.TaskInclude;
 }
 
@@ -50,6 +56,12 @@ export function taskListSelect(_viewerId?: string) {
     createdAt: true,
     updatedAt: true,
     participants: { orderBy: { createdAt: 'asc' } },
+    parent: { select: { number: true, title: true, stageId: true, deletedAt: true } },
+    _count: {
+      select: {
+        attachments: { where: { detachedAt: null, scope: 'card' } },
+      },
+    },
   } satisfies Prisma.TaskSelect;
 }
 

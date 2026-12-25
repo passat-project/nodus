@@ -133,7 +133,12 @@ export function invalidateKanbanColumnsHolding(
   const targets = new Set(taskIds);
   for (const query of queryClient.getQueryCache().findAll({ queryKey: tasksKeys.kanbanAll() })) {
     const page = query.state.data as Paginated<TaskListItem> | undefined;
-    const holds = page?.items?.some((item) => targets.has(item.id)) ?? false;
+    // Матчим как саму задачу, так и её подзадачи на доске (#1901): смена названия
+    // или стадии скрытого/offscreen-родителя сразу обновляет `parentTitle`/`parentStageName`.
+    const holds =
+      page?.items?.some(
+        (item) => targets.has(item.id) || (item.parentId !== null && targets.has(item.parentId)),
+      ) ?? false;
     const stageId = stageIdOfColumnKey(query.queryKey);
     const isTarget = columnMatchesStage(stageId, targetStage);
     const isOverdueBoard =

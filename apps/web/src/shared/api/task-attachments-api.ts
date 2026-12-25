@@ -10,6 +10,7 @@ import {
 import { toast } from 'sonner';
 
 import { ApiError, api, apiUpload } from '../api-client.js';
+import { invalidateKanbanColumnsHolding } from './task-invalidate.js';
 import { tasksKeys } from './tasks-keys.js';
 
 /**
@@ -56,7 +57,8 @@ export function deleteTaskAttachment(taskId: string, attachmentId: string): Prom
   return api<void>(`/tasks/${taskId}/attachments/${attachmentId}`, { method: 'DELETE' });
 }
 
-/** Немедленно дописывает загруженное вложение в кэш `tasksKeys.detail(taskId)` без дублей. */
+/** Немедленно дописывает загруженное вложение в кэш `tasksKeys.detail(taskId)` и обновляет
+ *  колонку канбана, содержащую задачу (счётчик `attachmentsCount`, #1901). */
 export function patchTaskDetailAttachment(
   queryClient: QueryClient,
   taskId: string,
@@ -65,11 +67,14 @@ export function patchTaskDetailAttachment(
   queryClient.setQueryData<TaskDetail>(tasksKeys.detail(taskId), (prev) => {
     if (!prev) return prev;
     if (prev.attachments.some((item) => item.id === attachment.id)) return prev;
+    const nextAttachments = [...prev.attachments, attachment];
     return {
       ...prev,
-      attachments: [...prev.attachments, attachment],
+      attachments: nextAttachments,
+      attachmentsCount: nextAttachments.length,
     };
   });
+  invalidateKanbanColumnsHolding(queryClient, [taskId]);
 }
 
 /** Возвращает человекочитаемое сообщение об ошибке загрузки или удаления файла задачи. */
@@ -95,9 +100,11 @@ export function useDeleteTaskAttachment(taskId: string, onRemoved?: (fileId: str
       await queryClient.cancelQueries({ queryKey: detailKey });
       const previous = queryClient.getQueryData<TaskDetail>(detailKey);
       if (previous) {
+        const nextAttachments = previous.attachments.filter((item) => item.id !== attachmentId);
         queryClient.setQueryData<TaskDetail>(detailKey, {
           ...previous,
-          attachments: previous.attachments.filter((item) => item.id !== attachmentId),
+          attachments: nextAttachments,
+          attachmentsCount: nextAttachments.length,
         });
       }
       return { previous };
@@ -114,6 +121,7 @@ export function useDeleteTaskAttachment(taskId: string, onRemoved?: (fileId: str
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
+      invalidateKanbanColumnsHolding(queryClient, [taskId]);
     },
   });
 }

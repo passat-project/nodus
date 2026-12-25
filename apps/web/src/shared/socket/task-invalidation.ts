@@ -148,13 +148,15 @@ export function pushTaskKeys(
   // уведомление и системная строка приходят своими событиями — без WS-шторма рефетчей.
   if (type === TASK_EVENTS.DEADLINE_SOON) return;
   const taskId = typeof payload.taskId === 'string' ? payload.taskId : null;
-  // Вложения карточки задачи (#495): обновляем только карточку и историю (не дёргаем доску/список).
+  // Вложения карточки задачи (#495, #1901): обновляем карточку, историю и колонки канбана,
+  // содержащие задачу (чтобы счётчик `attachmentsCount` на карточке обновился без F5).
   // При удалении/корзине также перегидрируем ленту чата задачи, чтобы системная строка
   // «Прикрепил файл» без F5 перешла в зачёркнутую заглушку.
   if (type === TASK_EVENTS.ATTACHMENT_ADDED || type === TASK_EVENTS.ATTACHMENT_REMOVED) {
     if (taskId) {
       batcher.push(tasksKeys.detail(taskId), 'feed');
       batcher.push(tasksKeys.history(taskId), 'feed');
+      pushKanbanKeys(batcher, queryClient, type, taskId, payload, NEW_ON_BOARD_EVENTS);
       if (type === TASK_EVENTS.ATTACHMENT_REMOVED) {
         batcher.push(tasksKeys.results(taskId), 'feed');
         const conversationId = findTaskConversationId(queryClient, taskId);
@@ -165,13 +167,14 @@ export function pushTaskKeys(
     }
     return;
   }
-  // Новая версия ONLYOFFICE или восстановление файла из корзины (#495):
-  // обновляем деталь задачи, кэш файла (через батчер с джиттером, без WS-шторма)
-  // и ленту чата задачи для перегидрации системной строки без F5.
+  // Новая версия ONLYOFFICE или восстановление файла из корзины (#495, #1901):
+  // обновляем деталь задачи, колонку канбана (`attachmentsCount`), кэш файла
+  // (через батчер с джиттером, без WS-шторма) и ленту чата задачи.
   if (type === TASK_EVENTS.ATTACHMENT_UPDATED) {
     if (taskId) {
       batcher.push(tasksKeys.detail(taskId), 'feed');
       batcher.push(tasksKeys.results(taskId), 'feed');
+      pushKanbanKeys(batcher, queryClient, type, taskId, payload, NEW_ON_BOARD_EVENTS);
       const conversationId = findTaskConversationId(queryClient, taskId);
       if (conversationId) {
         batcher.push(chatKeys.messages(conversationId), 'feed', { force: true });

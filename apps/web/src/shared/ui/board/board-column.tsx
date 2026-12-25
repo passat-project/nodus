@@ -110,7 +110,7 @@ export function BoardColumn({
       data-stage-color={stage.color}
       aria-label={stage.name}
       className={cn(
-        'board-column-well flex h-full flex-col transition-[background-color,opacity,filter]',
+        'board-column-well flex h-full flex-col !px-0 transition-[background-color,opacity,filter]',
         BOARD_COLUMN_CLASS,
         // Взаимоисключающе: `.board-col-*` в собранном CSS идёт после `.bg-accent/25`
         // с той же специфичностью и перебил бы подсветку drop-зоны при DnD (#1566).
@@ -120,7 +120,7 @@ export function BoardColumn({
     >
       {/* Фиксированная высота шапки (h-7 shrink-0): наличие/отсутствие кнопки «+»
           и скроллбара не сдвигает верхнюю границу первой карточки между колонками. */}
-      <header className="group mb-1 flex h-7 shrink-0 items-center gap-1.5 px-0.5">
+      <header className="group mb-1 flex h-7 shrink-0 items-center gap-1.5 px-[8.5px]">
         {chipOverride ?? (
           <span
             className={cn(
@@ -156,7 +156,8 @@ export function BoardColumn({
       <SortableContext items={cardIds} strategy={liveBoardSortingStrategy}>
         <div
           ref={scrollRef}
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-0.5 pt-0.5 pb-1"
+          data-board-col-scroll=""
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-[8.5px] pt-1.5 pb-2"
         >
           {addingCard && quickAdd ? (
             <input

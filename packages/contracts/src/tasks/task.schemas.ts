@@ -108,9 +108,17 @@ export const taskListItemSchema = z.object({
   assignee: userRefSchema.nullable(),
   /** Соисполнители (TaskParticipant role=coexecutor). */
   participants: z.array(userRefSchema),
+  /** Наблюдатели (TaskParticipant role=observer) для карточек канбана и списков. */
+  observers: z.array(userRefSchema).optional(),
   project: projectRefSchema.nullable(),
   /** Родительская задача (вложенность: граф уровней в списке). */
   parentId: z.uuid().nullable(),
+  /** Номер видимой родительской задачи (чтобы плашка «↳ Подзадача · №» работала и когда родитель вне текущего вида доски). */
+  parentNumber: z.number().int().min(1).nullable().optional(),
+  /** Название видимой родительской задачи для подсказки на канбане, когда сам родитель за кадром. */
+  parentTitle: z.string().nullable().optional(),
+  /** Название текущей стадии родительской задачи для подсказки на канбане. */
+  parentStageName: z.string().nullable().optional(),
   /** Узел структуры проекта (дерево #467, ADR-0030); null — вне структуры
    *  (секция «Без узла»). Меняется только в дереве проекта, не в карточке. */
   nodeId: z.uuid().nullable(),
@@ -120,6 +128,8 @@ export const taskListItemSchema = z.object({
    *  не агрегат поддерева (агрегаты узлов — `ProjectNodeRollup`). */
   plannedMinutes: z.number().int().min(0).nullable(),
   commentsCount: z.number().int().min(0),
+  /** Количество живых файлов карточки (`scope = 'card'`, `detachedAt = null`) для счётчика на канбане. */
+  attachmentsCount: z.number().int().min(0).optional(),
   checklistDone: z.number().int().min(0),
   checklistTotal: z.number().int().min(0),
   source: taskSourceSchema,

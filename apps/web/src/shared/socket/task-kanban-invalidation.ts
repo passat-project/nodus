@@ -100,8 +100,14 @@ export function pushKanbanKeys(
   const projectUpdated = type === TASK_EVENTS.UPDATED && fields.includes('projectId');
   const filterableUpdated = type === TASK_EVENTS.UPDATED && fields.some(isFilterableUpdateField);
   for (const columns of boardsInCache(queryClient).values()) {
+    // Матчим как саму задачу, так и подзадачи, у которых `parentId` затронут событием (#1901):
+    // переименование или смена стадии offscreen-родителя обновляет тултип подзадачи без F5.
     const holds = (c: ColumnInCache) =>
-      trackedIds.size > 0 && (c.page?.items.some((t) => trackedIds.has(t.id)) ?? false);
+      trackedIds.size > 0 &&
+      (c.page?.items.some(
+        (t) => trackedIds.has(t.id) || (t.parentId !== null && trackedIds.has(t.parentId)),
+      ) ??
+        false);
     const onBoard = columns.some(holds);
     for (const column of columns) {
       const mayHide = !onBoard && taskId !== null && Boolean(column.page?.nextCursor);

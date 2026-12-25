@@ -75,12 +75,14 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
     const onRunPrimaryAction = vi.fn();
     const task = taskOf({ primaryAction: primary() });
     render(
-      <BoardTaskCard
-        task={task}
-        isVisible={() => true}
-        onOpen={onOpen}
-        onRunPrimaryAction={onRunPrimaryAction}
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={task}
+          isVisible={() => true}
+          onOpen={onOpen}
+          onRunPrimaryAction={onRunPrimaryAction}
+        />
+      </TooltipProvider>,
     );
 
     // Первый клик переводит кнопку в режим подтверждения, действие ещё не вызвано.
@@ -104,13 +106,15 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
     const onRunPrimaryAction = vi.fn();
     const task = taskOf({ primaryAction: primary({ needsForm: true, name: 'Отклонить' }) });
     render(
-      <BoardTaskCard
-        task={task}
-        isVisible={() => true}
-        showStageBadge
-        onOpen={vi.fn()}
-        onRunPrimaryAction={onRunPrimaryAction}
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={task}
+          isVisible={() => true}
+          showStageBadge
+          onOpen={vi.fn()}
+          onRunPrimaryAction={onRunPrimaryAction}
+        />
+      </TooltipProvider>,
     );
 
     expect(screen.getByText(task.stage.name)).toBeTruthy();
@@ -169,13 +173,15 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
     );
 
     const { rerender } = render(
-      <BoardTaskCard
-        task={taskWithMore}
-        isVisible={() => true}
-        onOpen={onOpen}
-        onRunPrimaryAction={vi.fn()}
-        renderMoreActions={renderMore}
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={taskWithMore}
+          isVisible={() => true}
+          onOpen={onOpen}
+          onRunPrimaryAction={vi.fn()}
+          renderMoreActions={renderMore}
+        />
+      </TooltipProvider>,
     );
     expect(screen.getByRole('button', { name: ui.tasks.moreActions })).toBeTruthy();
 
@@ -186,13 +192,15 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
 
     // Без hasMore правая стрелочка не рендерится.
     rerender(
-      <BoardTaskCard
-        task={taskOf({ primaryAction: primary({ hasMore: false }) })}
-        isVisible={() => true}
-        onOpen={onOpen}
-        onRunPrimaryAction={vi.fn()}
-        renderMoreActions={renderMore}
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={taskOf({ primaryAction: primary({ hasMore: false }) })}
+          isVisible={() => true}
+          onOpen={onOpen}
+          onRunPrimaryAction={vi.fn()}
+          renderMoreActions={renderMore}
+        />
+      </TooltipProvider>,
     );
     expect(screen.queryByRole('button', { name: ui.tasks.moreActions })).toBeNull();
   });

@@ -102,4 +102,106 @@ describe('TaskDtoMapper (closed project masking)', () => {
     expect(projects.refsFor).toHaveBeenCalledWith(actor, ['p-open']);
     expect(items[0]!.nodeId).toBe('n-open');
   });
+
+  it('отдаёт observers, attachmentsCount и данные видимого родителя, но маскирует скрытого и удалённого родителя (#1901)', async () => {
+    const stagesByIds = vi.fn().mockResolvedValue([
+      {
+        id: 'stage-1',
+        workflowId: 'wf-1',
+        code: 'active',
+        name: 'В работе',
+        color: 'info',
+        sortOrder: 1,
+        systemState: 'active',
+        outcome: null,
+        isInitial: false,
+        archivedAt: null,
+      },
+      {
+        id: 'stage-parent-vis',
+        workflowId: 'wf-1',
+        code: 'review',
+        name: 'На утверждении',
+        color: 'warning',
+        sortOrder: 2,
+        systemState: 'review',
+        outcome: null,
+        isInitial: false,
+        archivedAt: null,
+      },
+    ]);
+    const findRefs = vi.fn().mockResolvedValue([
+      { id: 'u-1', displayName: 'Постановщик А.', avatarUrl: null },
+      { id: 'u-2', displayName: 'Исполнитель Б.', avatarUrl: null },
+      { id: 'u-co', displayName: 'Соисполнитель В.', avatarUrl: null },
+      { id: 'u-obs', displayName: 'Наблюдатель Г.', avatarUrl: null },
+    ]);
+    const mapper = new TaskDtoMapper(
+      { findRefs } as never,
+      { typeRefs: vi.fn().mockResolvedValue([]), stagesByIds } as never,
+      { refsFor: vi.fn().mockResolvedValue([]) } as never,
+    );
+
+    const rows = [
+      makeRow({
+        id: 't-vis',
+        projectId: null,
+        parentId: 'p-vis',
+        participants: [
+          { userId: 'u-co', role: 'coexecutor' },
+          { userId: 'u-obs', role: 'observer' },
+        ] as never,
+        parent: {
+          number: 501,
+          title: 'Видимый родитель',
+          stageId: 'stage-parent-vis',
+          deletedAt: null,
+        },
+        _count: { attachments: 3 },
+      } as Partial<TaskListRow>),
+      makeRow({
+        id: 't-hidden',
+        projectId: null,
+        parentId: 'p-secret',
+        parent: {
+          number: 502,
+          title: 'Секретный родитель',
+          stageId: 'stage-parent-secret',
+          deletedAt: null,
+        },
+      } as Partial<TaskListRow>),
+      makeRow({
+        id: 't-deleted',
+        projectId: null,
+        parentId: 'p-deleted',
+        parent: {
+          number: 503,
+          title: 'Удалённый родитель',
+          stageId: 'stage-parent-vis',
+          deletedAt: new Date('2026-12-24T00:00:00.000Z'),
+        },
+      } as Partial<TaskListRow>),
+    ];
+
+    const items = await mapper.toListItems(rows, undefined, actor, new Set(['p-vis', 'p-deleted']));
+
+    // Стадия скрытого родителя не запрашивается в каталоге.
+    expect(stagesByIds).toHaveBeenCalledWith(['stage-1', 'stage-parent-vis']);
+
+    expect(items[0]!.participants.map((u) => u.id)).toEqual(['u-co']);
+    expect(items[0]!.observers?.map((u) => u.id)).toEqual(['u-obs']);
+    expect(items[0]!.attachmentsCount).toBe(3);
+    expect(items[0]!.parentNumber).toBe(501);
+    expect(items[0]!.parentTitle).toBe('Видимый родитель');
+    expect(items[0]!.parentStageName).toBe('На утверждении');
+
+    expect(items[1]!.parentId).toBeNull();
+    expect(items[1]!.parentNumber).toBeNull();
+    expect(items[1]!.parentTitle).toBeNull();
+    expect(items[1]!.parentStageName).toBeNull();
+
+    expect(items[2]!.parentNumber).toBeNull();
+    expect(items[2]!.parentTitle).toBeNull();
+    expect(items[2]!.parentStageName).toBeNull();
+  });
 });

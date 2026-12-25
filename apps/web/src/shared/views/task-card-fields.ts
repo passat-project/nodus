@@ -42,7 +42,7 @@ export function makeTaskCardFields({
     { id: 'type', label: ui.tasks.fieldType, defaultVisible: true },
     { id: 'source', label: ui.tasks.fieldSource, defaultVisible: true },
     { id: 'deadline', label: ui.tasks.deadline, defaultVisible: true },
-    // Приоритет (#730): в мета-строке карточки — флажком у высокого и
+    // Приоритет (#730): в шапке карточки — крупным флажком у высокого и
     // срочного; «обычный»/«низкий» не печатаются (место в узкой колонке).
     { id: 'priority', label: ui.tasks.fieldPriority, defaultVisible: true },
   ];
@@ -50,7 +50,12 @@ export function makeTaskCardFields({
     fields.push({ id: 'project', label: ui.tasks.project, defaultVisible: projectVisible });
   }
   fields.push(
+    { id: 'checklist', label: ui.tasks.checklist, defaultVisible: true },
+    { id: 'attachments', label: ui.tasks.cardAttachments, defaultVisible: true },
+    { id: 'creator', label: ui.tasks.creator, defaultVisible: true },
     { id: 'assignee', label: ui.tasks.assignee, defaultVisible: true },
+    { id: 'coexecutors', label: ui.tasks.participants, defaultVisible: true },
+    { id: 'observers', label: ui.tasks.watchers, defaultVisible: true },
     { id: 'comments', label: ui.tasks.comments, defaultVisible: true },
     { id: 'spent', label: ui.tasks.colSpent, defaultVisible: true },
   );
