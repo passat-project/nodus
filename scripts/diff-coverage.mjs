@@ -16,6 +16,7 @@ function arg(name, fallback) {
 
 const base = arg('base', process.env.BASE_REF ? `origin/${process.env.BASE_REF}` : 'origin/main');
 const threshold = Number(arg('threshold', '80'));
+const unitOnly = process.argv.includes('--unit-only');
 
 let table;
 try {
@@ -24,7 +25,7 @@ try {
     ['diff', '--unified=0', '--no-color', `${base}...HEAD`, '--', '*.ts', '*.tsx'],
     { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 },
   );
-  const { coverage, packages } = collectCoverage();
+  const { coverage, packages } = collectCoverage(process.cwd(), { includeIntegration: !unitOnly });
   const result = computeDiffCoverage({
     changedLines: parseChangedLines(diff),
     coverage,

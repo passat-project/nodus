@@ -154,9 +154,11 @@ function runEslintJson(stepArgs) {
 }
 
 /** Выполняет шаг плана; для точечного ESLint при предупреждении в легаси-файле проверяет `base`, прежде чем гонять полный `pnpm lint`. */
-function runStep(step, base) {
+function runStep(step, base, { includeWorking = false } = {}) {
   const startedAt = Date.now();
-  let exitCode = runCommand(step.cmd, step.args);
+  const effectiveArgs =
+    includeWorking && step.supportsWorkingFlag ? [...step.args, '--working'] : step.args;
+  let exitCode = runCommand(step.cmd, effectiveArgs);
   let note = exitCode === 0 ? 'OK' : `exit ${exitCode}`;
 
   if (exitCode !== 0 && step.escalateWarningsToFullLint) {
@@ -277,7 +279,7 @@ function main() {
       continue;
     }
     console.log(`\n▶ [${step.id}] ${step.label}`);
-    const result = runStep(step, opts.base);
+    const result = runStep(step, opts.base, { includeWorking: !isClean });
     checks.push(result);
     if (result.status !== 'pass') {
       allPassed = false;

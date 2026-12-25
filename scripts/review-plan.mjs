@@ -8,8 +8,8 @@ export { parseDiffContent, parseNumstat } from './lib/review-plan-rules.mjs';
 
 /**
  * Детерминированный диспетчер валидации Nodus (`pnpm review:plan`).
- * По `git diff` (список файлов + контент изменённых строк) определяет уровень риска
- * и точный обязательный состав параллельных субагентов-валидаторов.
+ * По `git diff` (список файлов + контент изменённых строк) определяет уровень риска,
+ * соответствие бюджету размера PR и точный обязательный состав субагентов-валидаторов.
  */
 
 /** Проверяет, является ли файл чисто тестовым (охранные inventory/guard-тесты — исключение). */
@@ -40,6 +40,9 @@ function collectTouchedModules(paths) {
 function computeRiskTier({ needCodeReviewer, productCount, productLines, hasSensitive }) {
   if (!needCodeReviewer) return 'docs-only';
   if (productCount > r.MEGA_MIN_FILES || productLines > r.MEGA_MIN_LINES) return 'mega';
+  if (productCount > r.PR_BUDGET_MAX_FILES || productLines > r.PR_BUDGET_MAX_LINES) {
+    return 'oversized';
+  }
   if (productCount > r.HEAVY_MIN_FILES || productLines > r.HEAVY_MIN_LINES) return 'heavy';
   if (productCount <= r.TRIVIAL_MAX_FILES && productLines <= r.TRIVIAL_MAX_LINES && !hasSensitive) {
     return 'trivial';
@@ -78,15 +81,15 @@ export function buildReviewPlan(entries, contentByFile) {
     }),
   );
 
-  const appsecHits = uniquePaths([
-    ...prAssetsHits,
-    ...productPaths.filter((p) => {
+  const appsecHits = uniquePaths(
+    productPaths.filter((p) => {
       if (r.APPSEC_DIRECT_RE.test(p)) return true;
       if (!hasPatch) return false;
       if (hasMarker(p, r.APPSEC_CONTENT_RE)) return true;
-      return r.SERVER_CODE_RE.test(p) && hasMarker(p, r.APPSEC_SERVER_FETCH_RE);
+      if (r.SERVER_CODE_RE.test(p) && hasMarker(p, r.APPSEC_SERVER_FETCH_RE)) return true;
+      return r.WEB_CODE_RE.test(p) && hasMarker(p, r.APPSEC_WEB_CONTENT_RE);
     }),
-  ]);
+  );
 
   const dataDbHits = uniquePaths(
     productPaths.filter((p) => {
@@ -110,9 +113,11 @@ export function buildReviewPlan(entries, contentByFile) {
   const reviewers = [];
   const skipped = [];
   const register = (name, enabled, reason, sampleFiles = []) => {
-    if (enabled)
+    if (enabled) {
       reviewers.push({ name, reason, sampleFiles: sampleFiles.slice(0, r.MAX_SAMPLE_FILES) });
-    else skipped.push({ name, reason });
+    } else {
+      skipped.push({ name, reason });
+    }
   };
 
   register(
@@ -137,7 +142,7 @@ export function buildReviewPlan(entries, contentByFile) {
     'security-appsec-reviewer',
     appsecHits.length > 0,
     appsecHits.length > 0
-      ? `затронута AppSec-поверхность: raw SQL/файлы/auth/SSRF/конфиги/pr-assets (${appsecHits.length} ф.)`
+      ? `затронута AppSec-поверхность: raw SQL/файлы/auth/SSRF/XSS/конфиги (${appsecHits.length} ф.)`
       : 'AppSec-поверхность не затронута',
     appsecHits,
   );
@@ -175,11 +180,17 @@ export function buildReviewPlan(entries, contentByFile) {
     productLines,
     hasSensitive: accessHits.length > 0 || appsecHits.length > 0 || dataDbHits.length > 0,
   });
+  const exceedsPrBudget =
+    productEntries.length > r.PR_BUDGET_MAX_FILES || productLines > r.PR_BUDGET_MAX_LINES;
   const guideUpdated = paths.some((p) => p.startsWith('docs/guide/'));
   const userFacingTouched = paths.some(
     (p) => !isTestOnlyFile(p) && /^apps\/(?:web\/src\/features|desktop\/src)\//.test(p),
   );
   const uiSnapshotsRequired = paths.some((p) => !isTestOnlyFile(p) && r.UI_VISUAL_RE.test(p));
+  const sharedPrimitiveTouched = productPaths.some((p) => r.SHARED_UI_PRIMITIVE_RE.test(p));
+  const pointerEventsOverlayRisk =
+    hasPatch && frontendHits.some((p) => hasMarker(p, r.POINTER_OVERLAY_RE));
+  const remountKeyRisk = hasPatch && frontendHits.some((p) => hasMarker(p, r.REMOUNT_KEY_RE));
 
   return {
     summary: {
@@ -190,6 +201,7 @@ export function buildReviewPlan(entries, contentByFile) {
       totalLines: additions + deletions,
       productLines,
       riskTier,
+      exceedsPrBudget,
       recommendIntermediateGate: riskTier === 'mega',
     },
     reviewers,
@@ -199,6 +211,9 @@ export function buildReviewPlan(entries, contentByFile) {
       prAssetsTouched: prAssetsHits.length > 0,
       guideCheckRequired: userFacingTouched && !guideUpdated,
       lockfileTouched: paths.some((p) => p === 'pnpm-lock.yaml' || p === 'pnpm-workspace.yaml'),
+      sharedPrimitiveTouched,
+      pointerEventsOverlayRisk,
+      remountKeyRisk,
       touchedModules: collectTouchedModules(paths),
     },
   };
@@ -212,9 +227,9 @@ export function formatReviewPlanText(plan, meta) {
     `Объём: ${summary.fileCount} ф. (продуктовых: ${summary.productFileCount}), +${summary.additions}/-${summary.deletions} строк | Риск: ${summary.riskTier.toUpperCase()}`,
     '',
   ];
-  if (summary.recommendIntermediateGate) {
+  if (summary.exceedsPrBudget) {
     lines.push(
-      '[!] MEGA-ДИФФ (> 40 файлов или > 2000 строк): рекомендуется послойный промежуточный гейт до финальной сборки.',
+      `[!] ПРЕВЫШЕН БЮДЖЕТ РАЗМЕРА PR (> ${r.PR_BUDGET_MAX_FILES} прод-файлов или > ${r.PR_BUDGET_MAX_LINES} прод-строк): разбей работу на последовательные PR по слоям/подзадачам (исключение — только с согласия владельца; при > ${r.MEGA_MIN_FILES} ф. / > ${r.MEGA_MIN_LINES} строк обязателен промежуточный послойный гейт).`,
       '',
     );
   }
@@ -233,37 +248,14 @@ export function formatReviewPlanText(plan, meta) {
     lines.push('', 'Пропущены (поверхность не затронута):');
     for (const s of skipped) lines.push(`  - ${s.name} — ${s.reason}`);
   }
-  const notes = [];
-  if (reminders.uiSnapshotsRequired)
-    notes.push('UI веба затронут → приложи эталонные кадры light+dark в issue.');
-  if (reminders.prAssetsTouched) {
-    notes.push(
-      'Затронуты docs/pr-assets/ → проверь, что на скриншотах только синтетические данные без реальных ФИО и фото сотрудников (репо публичный).',
-    );
-  }
-  if (reminders.guideCheckRequired) {
-    notes.push(
-      'docs/guide/ не обновлён → проверь, изменилось ли видимое поведение (пропуск = блокер).',
-    );
-  }
-  if (reminders.lockfileTouched) {
-    notes.push(
-      'Затронут lockfile/workspace → security-appsec-reviewer обязан прогнать pnpm audit --prod и сверить ignoreGhsas.',
-    );
-  }
-  const missingReadme = reminders.touchedModules.filter((m) => !m.readmeUpdated);
-  if (missingReadme.length > 0) {
-    notes.push(
-      `Проверь актуальность README модулей: ${missingReadme.map((m) => m.dir).join(', ')}.`,
-    );
-  }
+  const notes = r.buildReminderNotes(reminders);
   if (notes.length > 0) {
     lines.push('', 'Контрольные напоминания DoD:');
     for (const n of notes) lines.push(`  * ${n}`);
   }
   lines.push(
     '',
-    'Правило ревалидации: после фикса блокеров ВСЕГДА вызывать новым invoke_subagent с нулевым контекстом (send_message в старую сессию запрещён). Стоп-кран на 3-й волне.',
+    'Правило ревалидации: повторный вызов ТОЛЬКО при блокерах/подтверждённых security-дырах (на «существенное» и «механику» повтор запрещён), и ВСЕГДА новым invoke_subagent с нулевым контекстом (send_message в старую сессию запрещён). Стоп-кран на 3-й волне.',
   );
   return lines.join('\n');
 }

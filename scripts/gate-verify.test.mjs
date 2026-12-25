@@ -32,13 +32,51 @@ test('web-only правка гоняет build/bundle:check ДО тяжёлог�
   assert.ok(typecheck.args.includes('--filter=@nodus/web'));
   assert.equal(typecheck.args.includes('--filter=@nodus/api'), false);
   const coverage = plan.steps.find((s) => s.id === 'test:coverage');
-  assert.ok(coverage.args.includes('--concurrency=1'));
+  assert.equal(coverage.cmd, 'node');
+  assert.ok(coverage.args.includes('scripts/scoped-coverage.mjs'));
+  assert.ok(coverage.args.includes('--filter=@nodus/web'));
+
+  const fullPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx'], { full: true });
+  const fullCoverage = fullPlan.steps.find((s) => s.id === 'test:coverage');
+  assert.ok(fullCoverage.args.includes('--concurrency=1'));
 
   const fastPlan = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx'], { fast: true });
   assert.deepEqual(
     fastPlan.steps.map((s) => s.id),
     ['format:check', 'lint', 'typecheck', 'build', 'bundle:check'],
   );
+});
+
+test('правка только unit-теста гоняет scoped-тесты без пустого diff-coverage', () => {
+  const plan = buildGatePlan(['apps/web/src/features/tasks/task-card.test.tsx']);
+  const ids = plan.steps.map((s) => s.id);
+  assert.ok(ids.includes('test:coverage'));
+  assert.equal(ids.includes('diff-coverage'), false);
+});
+
+test('правки глобальных конфигов, пакетных конфигов и общих библиотек эскалируют в полный turbo test:coverage (#1884)', () => {
+  const cases = [
+    'pnpm-lock.yaml',
+    'tsconfig.base.json',
+    'packages/contracts/src/tasks/task.schema.ts',
+    'packages/formula-engine/src/evaluate.ts',
+    'packages/ui/src/components/button.tsx',
+    'apps/web/vite.config.ts',
+    'apps/api/vitest.config.ts',
+    'apps/api/tsconfig.json',
+    'apps/api/package.json',
+  ];
+  for (const file of cases) {
+    const plan = buildGatePlan([file]);
+    const cov = plan.steps.find((s) => s.id === 'test:coverage');
+    assert.ok(cov, `ожидался шаг test:coverage для ${file}`);
+    assert.equal(cov.cmd, 'pnpm', `${file} должен эскалировать в полный turbo test:coverage`);
+    assert.ok(cov.args.includes('test:coverage'), `${file}: turbo test:coverage`);
+  }
+  const diffCov = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx']).steps.find(
+    (s) => s.id === 'diff-coverage',
+  );
+  assert.ok(diffCov.args.includes('--unit-only'));
 });
 
 test('isOnlyLegacyMaxLinesWarnings пропускает только легаси max-lines-warn из base без полного pnpm lint', () => {

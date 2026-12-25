@@ -14,7 +14,13 @@ import {
   pickPrettierTargets,
   planChangedTests,
 } from './lib/changed-checks.mjs';
+import {
+  buildReverseImportGraph,
+  collectPackageFiles,
+  findAffectedTests,
+} from './lib/import-graph.mjs';
 import { resolveLintHeapLimitMb } from './lint-monorepo.mjs';
+import { COVERAGE_PACKAGES, selectPackageGuardTests } from './scoped-coverage.mjs';
 
 /**
  * Быстрые команды проверки только изменённых файлов/пакетов (#1401):
@@ -162,10 +168,32 @@ function runTest(base) {
     }
     const packageDir = path.resolve(item.dir);
     const vitestBin = path.resolve(packageDir, 'node_modules/vitest/vitest.mjs');
-    console.log(`test:changed — ${item.name} (--changed ${base})`);
+    const prefix = `${item.dir}/`;
+    const pkgChanged = files
+      .filter((f) => f.startsWith(prefix))
+      .map((f) => f.slice(prefix.length))
+      .filter((rel) => fs.existsSync(path.join(packageDir, rel)));
+    const pkgSpec = COVERAGE_PACKAGES[item.name];
+    const allFiles = collectPackageFiles(packageDir, {
+      roots: pkgSpec?.roots ?? ['src'],
+      extraFiles: pkgSpec?.extraFiles ?? [],
+    });
+    const reverseGraph = buildReverseImportGraph(allFiles, (rel) =>
+      fs.readFileSync(path.join(packageDir, rel), 'utf8'),
+    );
+    const extraTests = selectPackageGuardTests(item.name, pkgChanged, packageDir);
+    const { tests, truncated, totalReachable } = findAffectedTests(pkgChanged, reverseGraph, {
+      extraTests,
+    });
+    if (tests.length === 0) {
+      console.log(`test:changed — ${item.name} (затронутых тестов не найдено)`);
+      continue;
+    }
+    const note = truncated ? ` (из ${totalReachable} транзитивных)` : '';
+    console.log(`test:changed — ${item.name} (${tests.length} затронутых тест-ф.${note})`);
     const res = spawnSync(
       process.execPath,
-      [vitestBin, 'run', '--changed', base, '--passWithNoTests'],
+      ['--max-old-space-size=6144', vitestBin, 'run', ...tests],
       { stdio: 'inherit', cwd: packageDir },
     );
     if (res.status !== 0) status = res.status ?? 1;

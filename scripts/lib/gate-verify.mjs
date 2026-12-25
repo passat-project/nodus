@@ -1,18 +1,40 @@
 import { classifyCiChanges } from './ci-changes.mjs';
+import { isCoverageSource } from './diff-coverage.mjs';
+
+export { GATE_STAMP_VERSION, formatStampMarkdown, validateGateStamp } from './gate-stamp.mjs';
 
 /**
  * Чистая логика быстрого локального гейта Nodus (`pnpm gate:verify`).
  *
  * По списку изменённых файлов вычисляет минимально достаточный, но полный
- * по требованиям DoD/CI набор проверок (только затронутые слои и пакеты),
- * а также проверяет валидность локального штампа прогона для `code-reviewer`.
+ * по требованиям DoD/CI набор проверок (только затронутые слои и пакеты):
+ * - в обычном (`scoped`) режиме локально гоняет только затронутые тесты
+ *   по обратному графу импортов с V8-coverage изменённых файлов (`scoped-coverage.mjs`)
+ *   + строгий гейт `diff-coverage ≥ 80%` (секунды вместо 10–15 минут);
+ * - при `--full`, правках глобальных/пакетных конфигов, зависимостей и общих библиотек
+ *   с потребителями запускает полный `turbo test:coverage`.
  */
-
-/** Версия схемы штампа `nodus-gate-stamp.json`. */
-export const GATE_STAMP_VERSION = 1;
 
 /** Конфиги, правка которых требует полного `pnpm lint` по всему монорепо. */
 const FULL_LINT_PATTERNS = [/^eslint\.config\./, /^packages\/config\//, /^pnpm-lock\.yaml$/];
+
+/**
+ * Файлы, правка которых требует полного `turbo test:coverage` по затронутым пакетам
+ * (глобальные конфиги, зависимости, общие workspace-библиотеки с потребителями и
+ * пакетные конфиги Vitest/Vite/package.json), а не быстрого `scoped-coverage.mjs` (#1884).
+ */
+const FULL_COVERAGE_PATTERNS = [
+  /^pnpm-lock\.yaml$/,
+  /^pnpm-workspace\.yaml$/,
+  /^package\.json$/,
+  /^turbo\.json$/,
+  /^tsconfig(?:\.[^/]+)?\.json$/,
+  /^(?:apps|packages)\/[^/]+\/tsconfig(?:\.[^/]+)?\.json$/,
+  /^packages\/(?:config|contracts|formula-engine|ui)\//,
+  /^\.github\/workflows\//,
+  /^(?:apps|packages)\/[^/]+\/(?:vite|vitest(?:\.[^/]+)?)\.config\./,
+  /^(?:apps|packages)\/[^/]+\/package\.json$/,
+];
 
 /** Расширения файлов, проверяемых ESLint. */
 const LINTABLE_EXT_RE = /\.(?:[cm]?[jt]sx?)$/;
@@ -217,11 +239,24 @@ export function buildGatePlan(
     });
   }
 
-  // 7. Тяжёлые тесты с покрытием и diff-coverage (в --fast пропускаются для 30-секундного префлайта).
-  // `--concurrency=1` исключает CPU-драку между Vitest-пулами `api` и `web` на локальном Windows-хосте.
+  // 7. Тесты с покрытием и diff-coverage (в --fast пропускаются для 30-секундного префлайта).
+  // В обычном scoped-режиме для локальных правок внутри `apps/*` гоняем только затронутые тесты
+  // с V8-coverage изменённых файлов (`scripts/scoped-coverage.mjs` — секунды вместо 10–15 минут).
+  // При `--full`, правках глобальных/пакетных конфигов, зависимостей или общих библиотек
+  // с потребителями (`packages/{contracts,formula-engine,ui,config}`) запускается полный
+  // `turbo test:coverage` по затронутым пакетам (#1884).
   if (!fast) {
-    const coverageFilters = turboFilters.filter((f) => f !== '--filter=@nodus/desktop');
-    const hasTsSourceDiff = files.some((f) => /^(?:apps|packages)\/.*\.tsx?$/.test(f));
+    const coverageFilters = turboFilters.filter(
+      (f) =>
+        f !== '--filter=@nodus/desktop' &&
+        f !== '--filter=@nodus/ui' &&
+        f !== '--filter=@nodus/tests-lint',
+    );
+    const hasCoverageSourceDiff = files.some((f) => isCoverageSource(f));
+    const needFullCoverage =
+      full ||
+      flags.prettier_full ||
+      filesForCi.some((f) => FULL_COVERAGE_PATTERNS.some((re) => re.test(f)));
     if (full) {
       steps.push({
         id: 'test:coverage',
@@ -229,27 +264,38 @@ export function buildGatePlan(
         cmd: 'pnpm',
         args: ['exec', 'turbo', 'test:coverage', '--concurrency=1'],
       });
-      if (hasTsSourceDiff) {
+      if (hasCoverageSourceDiff) {
         steps.push({
           id: 'diff-coverage',
           label: `diff-coverage (--base ${base})`,
           cmd: 'node',
-          args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
+          args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80', '--unit-only'],
         });
       }
     } else if (flags.has_coverage && coverageFilters.length > 0) {
-      steps.push({
-        id: 'test:coverage',
-        label: `turbo test:coverage (${coverageFilters.map((f) => f.replace('--filter=', '')).join(', ')})`,
-        cmd: 'pnpm',
-        args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
-      });
-      if (hasTsSourceDiff) {
+      const pkgNames = coverageFilters.map((f) => f.replace('--filter=', ''));
+      if (needFullCoverage) {
+        steps.push({
+          id: 'test:coverage',
+          label: `turbo test:coverage (${pkgNames.join(', ')})`,
+          cmd: 'pnpm',
+          args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
+        });
+      } else {
+        steps.push({
+          id: 'test:coverage',
+          label: `scoped test:coverage (${pkgNames.join(', ')})`,
+          cmd: 'node',
+          args: ['scripts/scoped-coverage.mjs', '--base', base, ...coverageFilters],
+          supportsWorkingFlag: true,
+        });
+      }
+      if (hasCoverageSourceDiff) {
         steps.push({
           id: 'diff-coverage',
           label: `diff-coverage (--base ${base})`,
           cmd: 'node',
-          args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80'],
+          args: ['scripts/diff-coverage.mjs', '--base', base, '--threshold', '80', '--unit-only'],
         });
       }
     }
@@ -262,78 +308,6 @@ export function buildGatePlan(
     fileCount: files.length,
     steps,
   };
-}
-
-/** Проверяет, валиден ли сохранённый штамп для текущего коммита, базы и плана проверок. */
-export function validateGateStamp(stamp, { headSha, treeSha, isClean, expectedPlan }) {
-  const errors = [];
-  if (!stamp || typeof stamp !== 'object') {
-    return {
-      valid: false,
-      errors: ['Штамп проверок не найден — выполни `pnpm gate:verify` после коммита.'],
-    };
-  }
-  if (stamp.version !== GATE_STAMP_VERSION) {
-    errors.push(`Устаревшая версия штампа (${stamp.version}), ожидается ${GATE_STAMP_VERSION}.`);
-  }
-  if (!isClean) {
-    errors.push('В рабочем дереве есть незакоммиченные изменения поверх проверенного коммита.');
-  }
-  if (stamp.commitSha !== headSha || stamp.treeSha !== treeSha) {
-    errors.push(
-      `Штамп относится к другому коммиту (${String(stamp.commitSha).slice(0, 9)}), текущий HEAD: ${String(headSha).slice(0, 9)}.`,
-    );
-  }
-  if (stamp.baseRef !== expectedPlan.base) {
-    errors.push(`Штамп собран для базы "${stamp.baseRef}", ожидается "${expectedPlan.base}".`);
-  }
-  if (expectedPlan.mode === 'full' && stamp.mode !== 'full') {
-    errors.push(`Ожидается полный штамп ("full"), но записан "${stamp.mode}".`);
-  }
-  if (!stamp.allPassed) {
-    errors.push('В штампе зафиксированы проваленные проверки (`allPassed !== true`).');
-  }
-
-  const stampChecks = new Map((stamp.checks ?? []).map((c) => [c.id, c]));
-  for (const step of expectedPlan.steps) {
-    const check = stampChecks.get(step.id);
-    if (!check) {
-      errors.push(`В штампе отсутствует обязательная проверка: ${step.id}.`);
-    } else if (
-      check.status !== 'pass' &&
-      !(check.status === 'skip' && check.skipReason === 'live-stack-active')
-    ) {
-      errors.push(`Проверка ${step.id} в штампе имеет статус "${check.status}".`);
-    } else if (stamp.mode !== 'full' && check.label !== step.label) {
-      errors.push(
-        `Охват проверки ${step.id} в штампе ("${check.label}") не совпадает с текущим планом ("${step.label}").`,
-      );
-    }
-  }
-
-  return { valid: errors.length === 0, errors };
-}
-
-/** Форматирует валидный штамп в готовую Markdown-таблицу для вердикта `code-reviewer`. */
-export function formatStampMarkdown(stamp) {
-  const lines = [
-    `Штамп \`pnpm gate:verify\` валиден: commit \`${String(stamp.commitSha).slice(0, 9)}\` (${stamp.mode}, ${stamp.createdAt})`,
-    '',
-    '| Проверка | Статус | Время | Комментарий |',
-    '|---|---|---|---|',
-  ];
-  const skipped = [];
-  for (const c of stamp.checks ?? []) {
-    const statusLabel = c.status === 'pass' ? 'PASS' : c.status === 'skip' ? 'SKIP' : 'FAIL';
-    const sec = typeof c.durationSec === 'number' ? `${c.durationSec.toFixed(1)}s` : '—';
-    lines.push(`| \`${c.label}\` | ${statusLabel} | ${sec} | ${c.note || ''} |`);
-    if (c.status === 'skip') skipped.push(`${c.id} (${c.note || c.skipReason})`);
-  }
-  lines.push(
-    '',
-    skipped.length > 0 ? `Не прогнано: ${skipped.join('; ')}.` : 'Не прогнано: ничего.',
-  );
-  return lines.join('\n');
 }
 
 /**

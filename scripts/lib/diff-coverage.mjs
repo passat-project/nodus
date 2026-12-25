@@ -102,10 +102,11 @@ export function parseLcov(lcovText) {
   return files;
 }
 
-/** Все lcov-отчёты пакетов: unit (`coverage`) и integration (`coverage-integration`). */
-export function collectCoverage(root = process.cwd()) {
+/** Все lcov-отчёты пакетов: unit (`coverage`) и опционально integration (`coverage-integration`). */
+export function collectCoverage(root = process.cwd(), { includeIntegration = true } = {}) {
   const coverage = new Map();
   const packages = [];
+  const reportDirs = includeIntegration ? ['coverage', 'coverage-integration'] : ['coverage'];
 
   for (const group of ['apps', 'packages']) {
     const groupDir = path.join(root, group);
@@ -113,7 +114,7 @@ export function collectCoverage(root = process.cwd()) {
     for (const name of fs.readdirSync(groupDir)) {
       const packageRoot = `${group}/${name}`;
       let found = false;
-      for (const reportDir of ['coverage', 'coverage-integration']) {
+      for (const reportDir of reportDirs) {
         const lcovPath = path.join(groupDir, name, reportDir, 'lcov.info');
         if (!fs.existsSync(lcovPath)) continue;
         found = true;
