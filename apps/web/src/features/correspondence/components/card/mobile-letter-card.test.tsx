@@ -3,21 +3,47 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type ConversationListItem, type LetterDetail } from '@nodus/contracts';
 
-vi.mock('../../../../shared/chat/chat-side-panel.js', () => ({
-  ChatPanelToggle: ({ onToggle }: { onToggle: () => void }) => (
-    <button type="button" onClick={onToggle}>
-      toggle-chat-info
-    </button>
-  ),
-  ChatSidePanel: ({ open, onClose }: { open: boolean; onClose: () => void }) =>
-    open ? (
-      <div data-testid="chat-side-panel">
-        <button type="button" onClick={onClose}>
-          close-chat-info
-        </button>
-      </div>
-    ) : null,
-}));
+vi.mock('../../../../shared/chat/chat-side-panel.js', async () => {
+  const { useChatPanelView } = await import('../../../../shared/chat/chat-panel-toggle.js');
+  return {
+    useChatPanelView,
+    ChatPanelToggle: ({ open, onToggle }: { open?: boolean; onToggle: () => void }) => (
+      <button type="button" aria-pressed={open} onClick={onToggle}>
+        toggle-chat-info
+      </button>
+    ),
+    ChatSidePanel: ({
+      open,
+      view = 'files',
+      onClose,
+      onOpenSearch,
+      onSearchBack,
+    }: {
+      open: boolean;
+      view?: 'files' | 'search';
+      onClose: () => void;
+      onOpenSearch?: () => void;
+      onSearchBack?: () => void;
+    }) =>
+      open || view === 'search' ? (
+        <div data-testid="chat-side-panel" data-view={view}>
+          {view === 'files' && onOpenSearch ? (
+            <button type="button" onClick={onOpenSearch}>
+              search-row
+            </button>
+          ) : null}
+          {view === 'search' && onSearchBack ? (
+            <button type="button" onClick={onSearchBack}>
+              search-back
+            </button>
+          ) : null}
+          <button type="button" onClick={onClose}>
+            close-chat-info
+          </button>
+        </div>
+      ) : null,
+  };
+});
 vi.mock('../../../../shared/chat/tab-unread-badge.js', () => ({
   TabUnreadBadge: ({ count }: { count: number }) => <span data-testid="unread">{count}</span>,
 }));
@@ -134,6 +160,12 @@ describe('MobileLetterCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'toggle-chat-info' }));
     expect(screen.getByTestId('chat-side-panel')).toBeTruthy();
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('files');
+    fireEvent.click(screen.getByRole('button', { name: 'search-row' }));
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('search');
+    fireEvent.click(screen.getByRole('button', { name: 'search-back' }));
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('files');
+    fireEvent.click(screen.getByRole('button', { name: 'search-row' }));
     fireEvent.click(screen.getByRole('button', { name: 'close-chat-info' }));
     expect(screen.queryByTestId('chat-side-panel')).toBeNull();
 

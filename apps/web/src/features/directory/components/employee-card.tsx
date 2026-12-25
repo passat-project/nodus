@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -44,6 +43,7 @@ import {
 } from '../api/directory-api.js';
 import { useCanManageDirectory } from '../lib/use-can-manage-directory.js';
 import { EmployeeProfileBar } from './employee-actions-menu.js';
+import { EmployeeChatEmpty } from './employee-chat-empty.js';
 import { EmployeeCardError, useResolvedEmployeePeople } from './employee-card-error.js';
 import { EmployeeCardSkeleton } from './employee-card-skeleton.js';
 import { EmployeeCardWorkTabs, type EmployeeWorkTab } from './employee-card-work-tabs.js';
@@ -127,10 +127,10 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   const directQuery = useDirectConversation(userId, {
     enabled: !dormant && card?.status !== 'invited' && visited.includes('chat'),
   });
-  const panel = useChatSidePanel();
+  const panel = useChatSidePanel(userId);
   // Панель беседы видна ТОЛЬКО на вкладке чата: уход на журнал её прячет,
-  // panel.open не сбрасывается — возврат восстанавливает открытое состояние.
-  const panelVisible = panel.open && tab === 'chat';
+  // состояние панели/поиска не сбрасывается — возврат восстанавливает.
+  const panelVisible = panel.visible && tab === 'chat';
   const chatRef = useRef<HTMLDivElement>(null);
   // КАНОН «чат — буфер сужений» (issue #63): панель беседы сужает ПРАВУЮ зону
   // до её минимума (лента 360 при панели, иначе drag-пол MIN_CHAT_W у обычных
@@ -207,16 +207,6 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
     setVisited((prev) => (prev.includes(next) ? prev : [...prev, next]));
   }
 
-  /** Общая центрированная заглушка для пустого/недоступного личного диалога. */
-  const renderChatEmpty = (title: string, action?: ReactNode) => (
-    <div className="flex h-full items-center justify-center bg-chat-zone">
-      <Empty>
-        <EmptyTitle>{title}</EmptyTitle>
-        {action}
-      </Empty>
-    </div>
-  );
-
   const resetDirect = () =>
     void queryClient.resetQueries({ queryKey: chatKeys.direct(userId), exact: true });
   const chatError =
@@ -237,14 +227,16 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
             emptyLabel={ui.chat.directEmpty}
           />
         ) : directQuery.data === null ? (
-          renderChatEmpty(
-            ui.chat.directEmpty,
-            <Button variant="ghost" onClick={resetDirect}>
-              {ui.chat.newMessage}
-            </Button>,
-          )
+          <EmployeeChatEmpty
+            title={ui.chat.directEmpty}
+            action={
+              <Button variant="ghost" onClick={resetDirect}>
+                {ui.chat.newMessage}
+              </Button>
+            }
+          />
         ) : directQuery.isError ? (
-          renderChatEmpty(chatError)
+          <EmployeeChatEmpty title={chatError} />
         ) : (
           <div className="flex flex-col gap-3 p-4">
             {[0, 1, 2].map((i) => (
@@ -373,8 +365,10 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
               tasks={tasks}
               onCreateTask={createTask}
               projects={projects}
-              panelOpen={panelVisible}
+              panelOpen={panel.open && tab === 'chat'}
               onPanelToggle={panel.toggle}
+              searchOpen={tab === 'chat' && panel.view === 'search'}
+              onSearchOpen={panel.openSearch}
             />
           )}
         </div>
@@ -383,10 +377,13 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
         <ChatSidePanel
           conversationId={directQuery.data.id}
           conversation={directQuery.data}
-          open={panelVisible}
+          open={panel.open && tab === 'chat'}
           onClose={panel.close}
           title={ui.chat.aboutChat}
           headerClass="h-10"
+          view={tab === 'chat' ? panel.view : 'files'}
+          onSearchBack={panel.backFromSearch}
+          onOpenSearch={panel.openSearch}
         />
       ) : null}
     </div>

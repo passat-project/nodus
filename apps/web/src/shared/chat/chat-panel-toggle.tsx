@@ -1,14 +1,92 @@
 import { useCallback, useState } from 'react';
-import { Info } from 'lucide-react';
+import { Info, Search } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Состояние раскрытия правой панели беседы (вынесено из `chat-side-panel.tsx` ради I5 ≤ 300 строк). */
-export function useChatSidePanel() {
+/** Вид правой панели беседы: «О чате» (файлы/вложения) или поиск по сообщениям. */
+export type ChatPanelView = 'files' | 'search';
+
+/**
+ * Состояние панели «О чате» и вида поиска (#1846; вынесено из
+ * `chat-side-panel.tsx` ради I5 ≤ 300 строк).
+ *
+ * Базовая панель (`open`) и поиск живут раздельно: лупа открывает поиск
+ * поверх «О чате» или standalone, не сбрасывая базовое состояние. Отсюда
+ * единые переходы для мессенджера и карточек:
+ * - «назад» из поиска возвращает к «О чате», если панель была открыта, иначе
+ *   закрывает колонку;
+ * - крестик закрывает колонку и сбрасывает поиск;
+ * - тоггл «О чате» из поиска возвращает к файлам/вложениям;
+ * - смена беседы/сущности (`resetKey`) сбрасывает поиск.
+ */
+export function useChatPanelView({
+  open,
+  onOpenChange,
+  resetKey,
+}: {
+  /** Базовая панель «О чате» открыта. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Смена ключа (беседа, сотрудник, проект) сбрасывает вид поиска. */
+  resetKey?: string | number | null;
+}) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
+    setSearchOpen(false);
+  }
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const backFromSearch = useCallback(() => setSearchOpen(false), []);
+  const close = useCallback(() => {
+    setSearchOpen(false);
+    onOpenChange(false);
+  }, [onOpenChange]);
+  const toggle = useCallback(() => {
+    if (searchOpen) {
+      setSearchOpen(false);
+      if (!open) onOpenChange(true);
+      return;
+    }
+    onOpenChange(!open);
+  }, [onOpenChange, open, searchOpen]);
+  return {
+    open,
+    view: (searchOpen ? 'search' : 'files') as ChatPanelView,
+    visible: open || searchOpen,
+    openSearch,
+    backFromSearch,
+    close,
+    toggle,
+  };
+}
+
+/** Локальное состояние панели беседы (без внешнего хранилища панели). */
+export function useChatSidePanel(resetKey?: string | number | null) {
   const [open, setOpen] = useState(false);
-  const toggle = useCallback(() => setOpen((v) => !v), []);
-  const close = useCallback(() => setOpen(false), []);
-  return { open, toggle, close };
+  return useChatPanelView({ open, onOpenChange: setOpen, resetKey });
+}
+
+/**
+ * Кнопка-лупа поиска по сообщениям беседы рядом с тогглом «О чате» (#1846).
+ * В карточках открывает правую панель в виде поиска; в обычном чате лупа
+ * живёт в баре беседы (`ConversationBarActions`).
+ */
+export function ChatSearchToggle({ active, onOpen }: { active: boolean; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={ui.chat.searchMessages}
+      title={ui.chat.searchMessages}
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-lg p-2 transition-colors hover:bg-accent max-md:size-10',
+        active ? 'text-foreground' : 'text-muted-foreground',
+      )}
+    >
+      <Search className="size-4" strokeWidth={1.75} />
+    </button>
+  );
 }
 
 /**

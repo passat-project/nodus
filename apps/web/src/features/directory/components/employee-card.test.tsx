@@ -111,21 +111,13 @@ vi.mock('./employee-journal-tabs.js', () => ({
   EmployeeProjectsTab: () => <div>журнал проектов</div>,
 }));
 vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
-  const { useState } = await import('react');
+  const actual = await import('../../../shared/chat/chat-panel-toggle.js');
   return {
+    ...actual,
     CHAT_PANEL_W: 300,
     MIN_FEED_WITH_PANEL: 360,
-    useChatSidePanel: () => {
-      const [open, setOpen] = useState(false);
-      return { open, toggle: () => setOpen((v) => !v), close: () => setOpen(false) };
-    },
-    ChatSidePanel: ({ open }: { open: boolean }) => (
-      <div data-testid="chat-side-panel" data-open={String(open)} />
-    ),
-    ChatPanelToggle: ({ open, onToggle }: { open: boolean; onToggle: () => void }) => (
-      <button type="button" aria-label="Панель беседы" data-open={String(open)} onClick={onToggle}>
-        панель
-      </button>
+    ChatSidePanel: ({ open, view = 'files' }: { open: boolean; view?: 'files' | 'search' }) => (
+      <div data-testid="chat-side-panel" data-open={String(open)} data-view={view} />
     ),
   };
 });
@@ -190,8 +182,8 @@ describe('EmployeeCard — анатомия #750', () => {
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-open')).toBe('false');
 
     fireEvent.click(screen.getByRole('tab', { name: /^Чат/ }));
-    expect(screen.getByRole('button', { name: 'Панель беседы' }).getAttribute('data-open')).toBe(
-      'true',
+    expect(screen.getByRole('button', { name: 'Панель беседы' }).className).toContain(
+      'text-foreground',
     );
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-open')).toBe('true');
   });

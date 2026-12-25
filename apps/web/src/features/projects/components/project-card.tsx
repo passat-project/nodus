@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
 
 import { MobileProjectCard } from './mobile-project-card.js';
@@ -14,6 +14,7 @@ import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tab
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
 import { useProjectChatConversation } from '../../../shared/chat/project-space-queries.js';
 import { ChatSidePanel, ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
+import { ChatSearchToggle, useChatPanelView } from '../../../shared/chat/chat-panel-toggle.js';
 import { useProjectSavedViews } from '../../../shared/views/list-ext/saved-views-api.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
 import { CardTabAreas } from '../../../shared/ui/entity-card/card-tab-areas.js';
@@ -155,17 +156,41 @@ export function ProjectCard({
   // активной вкладкой с приоритетом «Чат» (иначе за той, что открыта).
   const activePanelConversation =
     chatActive && generalChat ? generalChat : channelActive && conversation ? conversation : null;
-  const panelRequested = cardTabs.panelOpen && Boolean(activePanelConversation);
+  // Панель «О проекте» + поиск по беседе (#1846): состояние поверх `panelOpen`
+  // (раскладка резервирует колонку и для standalone-поиска); смена проекта или
+  // активной беседы сбрасывает поиск.
+  const panelView = useChatPanelView({
+    open: cardTabs.panelOpen,
+    onOpenChange: cardTabs.setPanelOpen,
+    resetKey: `${projectId}:${activePanelConversation?.id ?? ''}`,
+  });
+  const panelRequested = panelView.visible && Boolean(activePanelConversation);
+  const setPanelOpen = useCallback(
+    (open: boolean) => {
+      if (!open) panelView.backFromSearch();
+      cardTabs.setPanelOpen(open);
+    },
+    [cardTabs.setPanelOpen, panelView.backFromSearch],
+  );
   const { solved, channelThreadId, panelInstantClose, handleChannelThreadChange, toggleCardPanel } =
     useProjectCardChannelPanel({
       rowWidth,
       groups: state.groups,
       prefWidths: cardTabs.widths.groups,
       panelRequested,
-      panelOpen: cardTabs.panelOpen,
-      setPanelOpen: cardTabs.setPanelOpen,
+      panelOpen: panelView.open,
+      setPanelOpen,
       isMobile,
     });
+
+  function togglePanel() {
+    if (panelView.view === 'search') {
+      panelView.backFromSearch();
+      if (!panelView.open) toggleCardPanel();
+      return;
+    }
+    toggleCardPanel();
+  }
 
   if (isError) {
     return (
@@ -205,6 +230,7 @@ export function ProjectCard({
         tabDefs={tabDefs}
         initialTab={state.groups[0]?.active}
         conversation={conversation}
+        chatConversation={generalChat}
         renderPanel={panel}
       />
     );
@@ -258,7 +284,13 @@ export function ProjectCard({
             actions={(group, active) =>
               (active?.id === 'channel' && conversationId) ||
               (active?.id === 'chat' && chatConversationId) ? (
-                <ChatPanelToggle open={cardTabs.panelOpen} onToggle={toggleCardPanel} />
+                <>
+                  <ChatSearchToggle
+                    active={panelView.view === 'search'}
+                    onOpen={panelView.openSearch}
+                  />
+                  <ChatPanelToggle open={panelView.open} onToggle={togglePanel} />
+                </>
               ) : null
             }
             hintText={
@@ -284,11 +316,14 @@ export function ProjectCard({
           <ChatSidePanel
             conversationId={activePanelConversation.id}
             conversation={activePanelConversation}
-            open={isMobile ? panelRequested : solved.panelRendered}
-            onClose={() => cardTabs.setPanelOpen(false)}
+            open={panelView.open && solved.panelRendered}
+            onClose={panelView.close}
             title={ui.chat.aboutProject}
             headerClass="h-10"
             widthPx={CARD_TAB_WIDTH.panelW}
+            view={solved.panelRendered ? panelView.view : 'files'}
+            onSearchBack={panelView.backFromSearch}
+            onOpenSearch={panelView.openSearch}
             instantClose={panelInstantClose}
           />
         ) : null}

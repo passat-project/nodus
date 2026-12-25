@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LetterDetail } from '@nodus/contracts';
+import { ui, type LetterDetail } from '@nodus/contracts';
 
 import { initialTabs, type LetterTabsState } from '../../lib/letter-tabs.js';
 import { createCardTabsState } from '../../../../shared/ui/entity-card/card-tabs-model.js';
@@ -38,6 +38,7 @@ const baseProps = {
   tabs,
   joining: false,
   panelOpen: false,
+  searchOpen: false,
   groupW: [600],
   collapsedGroupId: null,
   onStateChange: vi.fn(),
@@ -46,6 +47,7 @@ const baseProps = {
   onClose: vi.fn(),
   onJoin: vi.fn(),
   onPanelToggle: vi.fn(),
+  onSearchOpen: vi.fn(),
 };
 
 afterEach(cleanup);
@@ -66,5 +68,24 @@ describe('карточка письма — панель беседы как в 
     );
     fireEvent.click(screen.getByRole('button', { name: 'Панель беседы' }));
     expect(onPanelToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('лупа поиска есть только на вкладке «Чат» и открывает поиск', () => {
+    const onSearchOpen = vi.fn();
+    const { rerender } = render(
+      <LetterSideTabs
+        {...baseProps}
+        state={stateFor('chat')}
+        searchOpen
+        onSearchOpen={onSearchOpen}
+      />,
+    );
+    const search = screen.getByRole('button', { name: ui.chat.searchMessages });
+    expect(search.className).toContain('text-foreground');
+    fireEvent.click(search);
+    expect(onSearchOpen).toHaveBeenCalledTimes(1);
+
+    rerender(<LetterSideTabs {...baseProps} state={stateFor('body')} />);
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
   });
 });

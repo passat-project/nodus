@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ui } from '@nodus/contracts';
 import { EmployeeCardWorkTabs, type EmployeeWorkTab } from './employee-card-work-tabs.js';
 
 /** Правая рабочая зона карточки сотрудника (#750): вкладки «Чат/Задачи/
@@ -28,9 +29,11 @@ afterEach(() => {
 function Harness({
   isOwnCard = false,
   onPanelToggle = vi.fn(),
+  onSearchOpen = vi.fn(),
 }: {
   isOwnCard?: boolean;
   onPanelToggle?: () => void;
+  onSearchOpen?: () => void;
 }) {
   const [active, setActive] = useState<EmployeeWorkTab>('chat');
   const [visited, setVisited] = useState<readonly EmployeeWorkTab[]>(['chat']);
@@ -50,6 +53,8 @@ function Harness({
       projects={[]}
       panelOpen={false}
       onPanelToggle={onPanelToggle}
+      searchOpen={false}
+      onSearchOpen={onSearchOpen}
     />
   );
 }
@@ -103,6 +108,15 @@ describe('EmployeeCardWorkTabs — рабочая зона карточки со
     expect(screen.queryByRole('button', { name: 'Панель беседы' })).toBeNull();
   });
 
+  it('лупа поиска — рядом с тогглом только у чата и открывает поиск', () => {
+    const onSearchOpen = vi.fn();
+    render(<Harness onSearchOpen={onSearchOpen} />);
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.searchMessages }));
+    expect(onSearchOpen).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: /Задачи/ }));
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+  });
+
   it('своя карточка: первый раздел — «Избранное», не «Чат»', () => {
     render(<Harness isOwnCard />);
     expect(screen.getByRole('tab', { name: 'Избранное' })).not.toBeNull();
@@ -138,6 +152,8 @@ describe('EmployeeCardWorkTabs — рабочая зона карточки со
           projects={[]}
           panelOpen={false}
           onPanelToggle={vi.fn()}
+          searchOpen={false}
+          onSearchOpen={vi.fn()}
         />
       );
     }
@@ -170,6 +186,8 @@ describe('EmployeeCardWorkTabs — рабочая зона карточки со
           projects={[]}
           panelOpen={false}
           onPanelToggle={vi.fn()}
+          searchOpen={false}
+          onSearchOpen={vi.fn()}
         />
       );
     }

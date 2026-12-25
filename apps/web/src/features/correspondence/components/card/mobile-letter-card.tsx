@@ -5,6 +5,7 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ChatPanelToggle, ChatSidePanel } from '../../../../shared/chat/chat-side-panel.js';
+import { useChatPanelView } from '../../../../shared/chat/chat-panel-toggle.js';
 import { CardDataColumn } from '../../../../shared/ui/entity-card/card-data-column.js';
 import {
   MobileTabPager,
@@ -66,6 +67,11 @@ export function MobileLetterCard({
   const [tab, setTab] = useState<MobileLetterTab>('body');
   const [openedFileId, setOpenedFileId] = useState<string | null>(null);
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
+  const panel = useChatPanelView({
+    open: chatInfoOpen,
+    onOpenChange: setChatInfoOpen,
+    resetKey: `${letter.id}:${conversation?.id ?? ''}`,
+  });
 
   const openedFile = openedFileId
     ? (letter.attachments.find((item) => item.id === openedFileId) ?? null)
@@ -87,7 +93,7 @@ export function MobileLetterCard({
   const trailing = (
     <>
       {tab === 'chat' && conversation ? (
-        <ChatPanelToggle open={chatInfoOpen} onToggle={() => setChatInfoOpen((prev) => !prev)} />
+        <ChatPanelToggle open={chatInfoOpen} onToggle={panel.toggle} />
       ) : null}
       <Button
         type="button"
@@ -204,9 +210,12 @@ export function MobileLetterCard({
           conversationId={conversation.id}
           conversation={conversation}
           open={chatInfoOpen}
-          onClose={() => setChatInfoOpen(false)}
+          onClose={panel.close}
           title={ui.chat.aboutChat}
           headerClass="h-12"
+          view={panel.view}
+          onSearchBack={panel.backFromSearch}
+          onOpenSearch={panel.openSearch}
         />
       ) : null}
     </div>
