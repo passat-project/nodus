@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { AddMembersDialog } from '../../../shared/chat/conversation-members.js';
-import { ChatSidePanel, useChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
+import {
+  ChatSidePanel,
+  CHAT_PANEL_W,
+  useChatSidePanel,
+} from '../../../shared/chat/chat-side-panel.js';
 import { ChannelView } from '../../../shared/chat/channel-view.js';
+import { threadWithPanelFits } from '../../../shared/chat/channel-layout.js';
 import { ConversationPane } from '../../../shared/chat/conversation-pane.js';
 import { isNotesConversation } from '../../../shared/chat/conversations.js';
 import { NotesPane } from '../../../shared/chat/notes-pane.js';
@@ -13,6 +18,8 @@ import { NotesSourceWindow } from '../../../shared/chat/notes-source-window.js';
 import type { NotesSourceId } from '../../../shared/chat/notes-sources-pane.js';
 import { useConvRoom } from '../../../shared/socket/use-conv-room.js';
 import { VoiceMiniPlayer } from '../../../shared/chat/voice/voice-mini-player.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { useElementFits } from '../../../shared/ui/use-element-fits.js';
 import { ConversationBar } from './conversation-bar.js';
 
 /**
@@ -30,6 +37,11 @@ import { ConversationBar } from './conversation-bar.js';
  * та же геометрия 1:1): стрелка «назад» при открытой панели «О чате», иначе
  * крестик; окно добавления участников — одно на беседу (кнопки в баре и в
  * панели участников).
+ *
+ * #1842: три колонки (лента + тред + панель) живут вместе, только если хосту
+ * хватает места (`threadWithPanelFits`); иначе открытие панели закрывает тред,
+ * открытие треда — панель (мгновенно, без drill-кадра), сужение окна — тред
+ * при открытой панели.
  */
 export function ChatWorkspace({
   conversation,
@@ -58,17 +70,32 @@ export function ChatWorkspace({
   // («участники» / «поиск» / null = «О чате»): лупа, «N участников» и «i»
   // переключают виды без возврата чужого вида после закрытия (#1839).
   const [panelView, setPanelView] = useState<'members' | 'search' | null>(null);
+  const [instantClose, setInstantClose] = useState(false);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   // Окно-источник «Избранного» (#211 Ф3): клик по источнику в панели —
   // лента, выезжающая справа налево поверх витрины; смена беседы сбрасывает.
   const [notesSource, setNotesSource] = useState<NotesSourceId | null>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const isMobile = useIsMobile();
+  const hostFitsWithPanel = useElementFits(
+    hostRef,
+    (width) => width > 0 && threadWithPanelFits(width, CHAT_PANEL_W),
+  );
+  const panelColumnOpen = panel.open || panelView !== null;
   // Смена беседы без ремаунта (карточка мессенджера подменяет верхнюю):
   // виды панели персональны беседе — сбрасываем.
   useEffect(() => {
     setPanelView(null);
+    setInstantClose(false);
     setAddMembersOpen(false);
     setNotesSource(null);
   }, [conversation.id]);
+  // Сужение окна ниже порога: тред закрывается, панель остаётся (#1842).
+  // useLayoutEffect — закрыть тред до кадра, не показывая drill-скачок.
+  useLayoutEffect(() => {
+    if (isMobile || !threadRootId || !panelColumnOpen || hostFitsWithPanel === null) return;
+    if (!hostFitsWithPanel) onCloseThread();
+  }, [threadRootId, panelColumnOpen, hostFitsWithPanel, isMobile, onCloseThread]);
   // Подписка на комнату беседы (#104): мгновенные события и typing.
   useConvRoom(conversation.id);
   // Витрина «Избранного» (#171): беседа с собой — плоский поток записей и
@@ -76,10 +103,36 @@ export function ChatWorkspace({
   const meId = useAuthStore((s) => s.user?.id ?? null);
   const notes = isNotesConversation(conversation, meId);
 
+  function closeThreadIfPanelWontFit() {
+    if (!isMobile && threadRootId && hostFitsWithPanel === false) {
+      onCloseThread();
+    }
+  }
+
+  function openPanelView(view: 'members' | 'search') {
+    closeThreadIfPanelWontFit();
+    setInstantClose(false);
+    setPanelView(view);
+  }
+
+  function handleOpenThread(rootId: string) {
+    // Панель → тред: если вместе не помещаются, панель закрывается мгновенно
+    // (без промежуточного drill-кадра), тред открывается плавно.
+    if (!isMobile && panelColumnOpen && hostFitsWithPanel === false) {
+      setPanelView(null);
+      panel.close();
+      setInstantClose(true);
+    } else {
+      setInstantClose(false);
+    }
+    onOpenThread(rootId);
+  }
+
   function closeMembers() {
     // Стрелка «назад»: под видом участников была открыта панель «О чате» —
     // возвращаемся к файлам; иначе крестик сворачивает колонку целиком.
     setPanelView(null);
+    setInstantClose(false);
     if (!panel.open) panel.close();
   }
 
@@ -88,13 +141,17 @@ export function ChatWorkspace({
     // поиск standalone) — правка раунда 4: раньше при открытой панели
     // вложений крестик не срабатывал вовсе.
     setPanelView(null);
+    setInstantClose(false);
     panel.close();
   }
 
   function togglePanel() {
     // Тоггл — про панель «О чате»: из «Участников»/поиска возвращает к файлам
     // (если панель была открыта под видом — сворачивает колонку, иначе
-    // открывает «О чате/О канале»).
+    // открывает «О чате/О канале»). При открытии панели тред закрывается,
+    // если три колонки не помещаются.
+    if (!panel.open) closeThreadIfPanelWontFit();
+    setInstantClose(false);
     setPanelView(null);
     panel.toggle();
   }
@@ -106,8 +163,8 @@ export function ChatWorkspace({
         conversation={conversation}
         panelOpen={panel.open}
         onPanelToggle={togglePanel}
-        onOpenSearch={() => setPanelView('search')}
-        onOpenMembers={() => setPanelView('members')}
+        onOpenSearch={() => openPanelView('search')}
+        onOpenMembers={() => openPanelView('members')}
         onAddMembers={() => setAddMembersOpen(true)}
         onBackToList={onBackToList}
       />
@@ -119,14 +176,14 @@ export function ChatWorkspace({
     // Панель беседы — ПОЛНОВЫСОТНЫЙ сиблинг всей рабочей области (вердикт
     // владельца 15.09.2026, рефы Битрикс24): занимает ВЕРХНИЙ БАР тоже, её
     // шапка (название + крестик у края) продолжает бар, тоггл уезжает влево.
-    <div className="relative flex h-full min-w-0 flex-1">
+    <div ref={hostRef} className="relative flex h-full min-w-0 flex-1">
       {conversation.type === 'project_channel' ? (
         // Канал: бар беседы — ВНУТРИ колонки ленты (сжимается вместе с ней
         // при открытии полновысотного окна треда — вердикт 15.09.2026).
         <ChannelView
           conversationId={conversation.id}
           threadRootId={threadRootId}
-          onOpenThread={onOpenThread}
+          onOpenThread={handleOpenThread}
           onCloseThread={onCloseThread}
           header={bar}
           threadBarClass="h-14"
@@ -170,7 +227,8 @@ export function ChatWorkspace({
         view={panelView ?? 'files'}
         onMembersClose={closeMembers}
         onSearchBack={() => setPanelView(null)}
-        onOpenSearch={() => setPanelView('search')}
+        onOpenSearch={() => openPanelView('search')}
+        instantClose={instantClose}
         onAddMembers={() => setAddMembersOpen(true)}
         onOpenNotesSource={setNotesSource}
         showChatActions

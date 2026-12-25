@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useRef, useState, type PointerEvent, type RefObject } from 'react';
 
 /** Кламп ширины панели: не уже minW и не шире maxW (maxW уже minW — degenerate
  *  контейнер — остаётся minW). */
@@ -34,23 +34,19 @@ export function usePaneWidth({
   paneRef: RefObject<HTMLDivElement | null>;
   edge?: 'left' | 'right';
 }) {
-  const [width, setWidth] = useState(() => {
+  const [preferredW, setPreferredW] = useState(() => {
     const stored = Number(localStorage.getItem(storeKey));
     return Number.isFinite(stored) && stored >= minW ? stored : defaultW;
   });
   const [dragging, setDragging] = useState(false);
-  const widthRef = useRef(width);
-  widthRef.current = width;
+  // Память пользователя живёт в preferredW: временное сужение контейнера
+  // клампит только ЭФФЕКТИВНУЮ ширину (возврат при расширении), а drag
+  // стартует от неё же — скачка на первом пикселе и потери ширины нет.
+  const effectiveW = clampPaneWidth(preferredW, minW, maxW);
+  const widthRef = useRef(effectiveW);
+  widthRef.current = effectiveW;
   const maxRef = useRef(maxW);
   maxRef.current = maxW;
-
-  // Контейнер сузился — запомненная ширина клампится новым живым пределом:
-  // drag стартует от ЭФФЕКТИВНОЙ ширины (рендер и старт тяги совпадают),
-  // скачка на первом пикселе и сжатия ленты ниже минимума нет (вердикт
-  // валидатора #42).
-  useEffect(() => {
-    setWidth((w) => clampPaneWidth(w, minW, maxW));
-  }, [maxW, minW]);
 
   const onDividerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -78,7 +74,7 @@ export function usePaneWidth({
         window.removeEventListener('pointercancel', onUp);
         if (raf) cancelAnimationFrame(raf);
         setDragging(false);
-        setWidth(latest);
+        setPreferredW(latest);
         localStorage.setItem(storeKey, String(latest));
       };
       window.addEventListener('pointermove', onMove);
@@ -91,5 +87,5 @@ export function usePaneWidth({
     [edge, minW, paneRef, storeKey],
   );
 
-  return { width, onDividerDown, dragging };
+  return { width: effectiveW, onDividerDown, dragging };
 }

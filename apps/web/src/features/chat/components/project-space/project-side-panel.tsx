@@ -1,16 +1,4 @@
-import {
-  ArrowLeft,
-  Bell,
-  BellOff,
-  CornerUpLeft,
-  FileText,
-  Image as ImageIcon,
-  Link2,
-  Music,
-  Users,
-  Video,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, CornerUpLeft, Link2, Users, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   ui,
@@ -35,18 +23,12 @@ import { usePanelExpanded } from '../../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../../shared/ui/panel/drawer-motion.js';
 import { ProjectIdentityIcon } from '../../../../shared/ui/project-identity-icon.js';
 import { useFrameReady } from '../../../../shared/ui/use-frame-ready.js';
+import { uiPx } from '../../../../shared/ui/ui-scale.js';
+import { PROJECT_VAULT_CATEGORIES } from './project-side-panel-vault.js';
 import { MuteProjectDialog } from './mute-project-dialog.js';
 
 export type ProjectSidePanelView = 'files' | 'members' | 'search';
-
-/** Категории агрегированной витрины вложений проекта (#1510). */
-const VAULT_CATEGORIES = [
-  ['image', ui.chat.vaultImages, ImageIcon],
-  ['video', ui.chat.vaultVideos, Video],
-  ['audio', ui.chat.vaultAudios, Music],
-  ['document', ui.chat.vaultFiles, FileText],
-  ['link', ui.chat.vaultLinks, Link2],
-] as const;
+export const PROJECT_PANEL_W = uiPx(300);
 
 /**
  * Единая правая панель «О проекте» и «Поиск в проекте» для `ProjectSpace` (#1510, #1419):
@@ -64,6 +46,7 @@ export function ProjectSidePanel({
   onViewChange,
   onClose,
   onJumpConversation,
+  instantClose = false,
 }: {
   project: ProjectMessengerItem;
   membersConversation: ConversationListItem | null;
@@ -78,6 +61,7 @@ export function ProjectSidePanel({
     messageId: string,
     threadRootId: string | null,
   ) => void;
+  instantClose?: boolean;
 }) {
   const isMobile = useIsMobile();
   const panelExpanded = usePanelExpanded();
@@ -126,7 +110,7 @@ export function ProjectSidePanel({
               )
             : cn(
                 'h-full shrink-0 overflow-hidden',
-                panelExpanded && DRAWER_WIDTH_TRANSITION,
+                panelExpanded && !instantClose && DRAWER_WIDTH_TRANSITION,
                 shown ? 'w-[18.75rem]' : 'w-0',
               ),
         )}
@@ -229,7 +213,7 @@ export function ProjectSidePanel({
                     </button>
                   ) : null}
 
-                  {VAULT_CATEGORIES.map(([type, label, Icon]) => {
+                  {PROJECT_VAULT_CATEGORIES.map(([type, label, Icon]) => {
                     const count = counts.data?.[type] ?? 0;
                     if (count === 0) return null;
                     return (

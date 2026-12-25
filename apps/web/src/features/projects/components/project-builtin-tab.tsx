@@ -16,12 +16,16 @@ export function ProjectBuiltinTab({
   project,
   conversationId,
   chatConversationId,
+  channelThreadId,
+  onChannelThreadChange,
   renderKbTab,
 }: {
   tabId: ProjectTabId;
   project: ProjectDetail;
   conversationId: string | null;
   chatConversationId: string | null;
+  channelThreadId: string | null;
+  onChannelThreadChange: (threadId: string | null) => void;
   renderKbTab?: (projectId: string) => ReactNode;
 }) {
   switch (tabId as ProjectTabId) {
@@ -42,7 +46,14 @@ export function ProjectBuiltinTab({
     case 'chat':
       return <ProjectGeneralChatTab project={project} conversationId={chatConversationId} />;
     case 'channel':
-      return <ProjectChannelTab project={project} conversationId={conversationId} />;
+      return (
+        <ProjectChannelTab
+          project={project}
+          conversationId={conversationId}
+          channelThreadId={channelThreadId}
+          onChannelThreadChange={onChannelThreadChange}
+        />
+      );
     case 'members':
       return <ProjectMembersTab project={project} />;
     case 'history':

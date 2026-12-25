@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   mounts: [] as Array<{ variant: string; sawTarget: boolean }>,
 }));
 
-vi.mock('./thread-feed.js', () => ({ ThreadFeed: () => null }));
+vi.mock('./thread-feed.js', () => ({ ThreadFeed: () => <div data-testid="thread-feed" /> }));
 vi.mock('./thread-pane.js', () => ({
   ThreadPane: (props: {
     variant: 'drill' | 'side';
@@ -28,7 +28,7 @@ vi.mock('./thread-pane.js', () => ({
       h.mounts.push({ variant: props.variant, sawTarget: mine });
       if (target && mine) useJumpStore.getState().consume(target.nonce);
     }, [props.conversationId, props.threadRootId, props.variant]);
-    return null;
+    return <div data-testid={`thread-pane-${props.variant}`} />;
   },
 }));
 
@@ -44,6 +44,7 @@ import { MIN_SIDE_BY_SIDE } from './channel-layout.js';
 
 const CONV = '11111111-1111-4111-8111-111111111111';
 const ROOT = '22222222-2222-4222-8222-222222222222';
+const ROOT2 = '33333333-3333-4333-8333-333333333333';
 
 /** jsdom без раскладки: каналу нужен ResizeObserver (замер контейнера). */
 class ResizeObserverStub {
@@ -120,6 +121,66 @@ describe('ChannelView: окно треда монтируется по заме�
       />,
     );
     expect(h.mounts.map((m) => m.variant)).toEqual(['side']);
+  });
+
+  it('открытие треда после смены ширины контейнера замеряет ширину до кадра — без stale drill', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
+    width.mockReturnValue(MIN_SIDE_BY_SIDE - 300);
+    const view = renderView(ROOT);
+    expect(h.mounts.map((m) => m.variant)).toEqual(['drill']);
+
+    view.rerender(
+      <ChannelView
+        conversationId={CONV}
+        threadRootId={null}
+        onOpenThread={vi.fn()}
+        onCloseThread={vi.fn()}
+      />,
+    );
+    width.mockReturnValue(MIN_SIDE_BY_SIDE + 400);
+    view.rerender(
+      <ChannelView
+        conversationId={CONV}
+        threadRootId={ROOT}
+        onOpenThread={vi.fn()}
+        onCloseThread={vi.fn()}
+      />,
+    );
+    expect(h.mounts.map((m) => m.variant)).toEqual(['drill', 'side']);
+  });
+
+  it('переключение окна треда сохраняет transition ширины', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
+    const view = renderView(null);
+    view.rerender(
+      <ChannelView
+        conversationId={CONV}
+        threadRootId={ROOT}
+        onOpenThread={vi.fn()}
+        onCloseThread={vi.fn()}
+      />,
+    );
+    const pane = screen.getByTestId('thread-pane-side');
+    const column = pane.parentElement?.parentElement;
+    expect(column?.className).toContain('transition-[width]');
+  });
+
+  it('открытие и смена треда не перемонтируют ленту и обёртку окна', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
+    const view = renderView(null);
+    const feed = screen.getByTestId('thread-feed');
+    const props = {
+      conversationId: CONV,
+      onOpenThread: vi.fn(),
+      onCloseThread: vi.fn(),
+    };
+    view.rerender(<ChannelView {...props} threadRootId={ROOT} />);
+    expect(screen.getByTestId('thread-feed')).toBe(feed);
+    expect(screen.getAllByTestId('thread-pane-side')).toHaveLength(1);
+
+    view.rerender(<ChannelView {...props} threadRootId={ROOT2} />);
+    expect(screen.getByTestId('thread-feed')).toBe(feed);
+    expect(screen.getAllByTestId('thread-pane-side')).toHaveLength(1);
   });
 });
 

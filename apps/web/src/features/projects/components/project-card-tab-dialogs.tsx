@@ -36,6 +36,8 @@ export function renderProjectCardTabPanel(params: {
   viewsById: ReadonlyMap<string, SavedView>;
   conversationId: string | null;
   chatConversationId: string | null;
+  channelThreadId: string | null;
+  onChannelThreadChange: (threadId: string | null) => void;
   renderKbTab?: (projectId: string) => ReactNode;
 }): ReactNode {
   const sourceEntry = params.sourceByRuntimeId.get(params.tabId);
@@ -58,6 +60,8 @@ export function renderProjectCardTabPanel(params: {
       project={params.project}
       conversationId={params.conversationId}
       chatConversationId={params.chatConversationId}
+      channelThreadId={params.channelThreadId}
+      onChannelThreadChange={params.onChannelThreadChange}
       renderKbTab={params.renderKbTab}
     />
   );

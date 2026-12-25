@@ -36,13 +36,13 @@ import {
   buildProjectTabDefs,
   resolveProjectTabConfig,
   sideOfTab,
-  solveProjectCardWidths,
   stableTabsOf,
 } from './project-card-helpers.js';
 import { ProjectCardSkeleton } from './project-card-skeleton.js';
 import { ProjectCardTabDialogs, renderProjectCardTabPanel } from './project-card-tab-dialogs.js';
 import { ProjectTabsTrailing } from './project-tab-strip.js';
 import { isProjectParticipant } from './project-chat.js';
+import { useProjectCardChannelPanel } from './use-project-card-channel-panel.js';
 import { useMarkProjectViewed } from '../api/mark-project-viewed.js';
 
 /**
@@ -156,16 +156,16 @@ export function ProjectCard({
   const activePanelConversation =
     chatActive && generalChat ? generalChat : channelActive && conversation ? conversation : null;
   const panelRequested = cardTabs.panelOpen && Boolean(activePanelConversation);
-  const solved = useMemo(
-    () =>
-      solveProjectCardWidths({
-        rowWidth,
-        groups: state.groups,
-        prefWidths: cardTabs.widths.groups,
-        panelRequested,
-      }),
-    [cardTabs.widths.groups, panelRequested, rowWidth, state.groups],
-  );
+  const { solved, channelThreadId, panelInstantClose, handleChannelThreadChange, toggleCardPanel } =
+    useProjectCardChannelPanel({
+      rowWidth,
+      groups: state.groups,
+      prefWidths: cardTabs.widths.groups,
+      panelRequested,
+      panelOpen: cardTabs.panelOpen,
+      setPanelOpen: cardTabs.setPanelOpen,
+      isMobile,
+    });
 
   if (isError) {
     return (
@@ -192,6 +192,8 @@ export function ProjectCard({
       viewsById,
       conversationId,
       chatConversationId,
+      channelThreadId,
+      onChannelThreadChange: handleChannelThreadChange,
       renderKbTab,
     });
 
@@ -256,10 +258,7 @@ export function ProjectCard({
             actions={(group, active) =>
               (active?.id === 'channel' && conversationId) ||
               (active?.id === 'chat' && chatConversationId) ? (
-                <ChatPanelToggle
-                  open={cardTabs.panelOpen}
-                  onToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
-                />
+                <ChatPanelToggle open={cardTabs.panelOpen} onToggle={toggleCardPanel} />
               ) : null
             }
             hintText={
@@ -290,6 +289,7 @@ export function ProjectCard({
             title={ui.chat.aboutProject}
             headerClass="h-10"
             widthPx={CARD_TAB_WIDTH.panelW}
+            instantClose={panelInstantClose}
           />
         ) : null}
       </div>
