@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { serializationRetryError } from './meetings-write.helpers.js';
 import {
   EVENT_INCLUDE,
   MEETING_BOOKING_LOCK_SELECT,
@@ -37,12 +38,9 @@ export class MeetingsRepository {
 
   /** Блокирует строку встречи `FOR UPDATE` (шаг 3 четырёхшагового протокола локов Р3). */
   async lockEventForUpdate(id: string, tx: TransactionClient): Promise<{ id: string } | null> {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id"
-        FROM "calendar_events"
-       WHERE "id" = ${id}::uuid
-         FOR UPDATE
-    `;
+    const rows = await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT "id" FROM "calendar_events" WHERE "id" = ${id}::uuid FOR UPDATE`;
     return rows[0] ?? null;
   }
 
@@ -279,23 +277,29 @@ export class MeetingsRepository {
     });
   }
 
-  /** Отсоединяет хвосты серии (`series_root_id = rootEventId`) на нового корня при сужении состава корня. */
+  /** Атомарно отсоединяет хвосты (`series_root_id = rootEventId`) на нового корня под `ORDER BY id ASC FOR UPDATE`. */
   async detachSeriesChildren(rootEventId: string, tx: TransactionClient): Promise<void> {
-    const children = await tx.calendarEvent.findMany({
+    const locked = await tx.$queryRaw<Array<{ id: string; startsAt: Date }>>`
+      SELECT "id", "starts_at" AS "startsAt" FROM "calendar_events"
+       WHERE "series_root_id" = ${rootEventId}::uuid ORDER BY "id" ASC FOR UPDATE
+    `;
+    const lockedIds = new Set(locked.map((c) => c.id));
+    const current = await tx.calendarEvent.findMany({
       where: { seriesRootId: rootEventId },
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
       select: { id: true },
     });
-    if (children.length === 0) return;
-    await this.lockEventsForUpdate(
-      children.map((c) => c.id),
-      tx,
+    if (current.some((c) => !lockedIds.has(c.id))) throw serializationRetryError();
+    if (locked.length === 0) return;
+    const [newRoot, ...rest] = [...locked].sort(
+      (a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id),
     );
-    const [newRoot, ...rest] = children;
-    await tx.calendarEvent.updateMany({ where: { id: newRoot!.id }, data: { seriesRootId: null } });
+    await tx.calendarEvent.updateMany({
+      where: { id: newRoot!.id, seriesRootId: rootEventId },
+      data: { seriesRootId: null },
+    });
     if (rest.length > 0) {
       await tx.calendarEvent.updateMany({
-        where: { id: { in: rest.map((c) => c.id) } },
+        where: { id: { in: rest.map((c) => c.id) }, seriesRootId: rootEventId },
         data: { seriesRootId: newRoot!.id },
       });
     }
@@ -347,10 +351,11 @@ export class MeetingsRepository {
 
   /** Сбрасывает ссылку на удалённую администратором беседу у всех встреч серии (#1688). */
   async clearConversationId(conversationId: string, tx?: TransactionClient): Promise<number> {
-    const result = await this.db(tx).calendarEvent.updateMany({
-      where: { conversationId },
-      data: { conversationId: null },
-    });
-    return result.count;
+    return (
+      await this.db(tx).calendarEvent.updateMany({
+        where: { conversationId },
+        data: { conversationId: null },
+      })
+    ).count;
   }
 }

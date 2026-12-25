@@ -20,8 +20,9 @@ import {
 /**
  * «Обсудить в чате» (`POST /calendar/events/:id/chat`):
  * - запрещает открытие чата для отменённых вхождений и отказавшихся (`declined`) участников;
- * - сериализует создание общего чата серии по корню (`lockEventForUpdate(rootId)`) с привязкой
- *   `conversation_id` ДО отправки вводного сообщения (защита от TOCTOU-дублей и утечки в Web Push).
+ * - сериализует создание общего чата серии через `lockEventsForUpdate([currentRootId, event.id])`
+ *   с перепроверкой `fresh`/`seriesRootId` (ретрай при смене корня) и привязкой `conversation_id`
+ *   ДО отправки вводного сообщения (защита от TOCTOU-дублей и утечки в Web Push).
  */
 export async function openMeetingSeriesChat(
   deps: {
