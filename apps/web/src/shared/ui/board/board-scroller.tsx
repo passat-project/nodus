@@ -6,7 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { EDGE_ZONE_PX, type EdgeSide } from '../../lib/board/edge-scroll.js';
 import { BOARD_ROW_CLASS } from './board-metrics.js';
-import { useBoardEdgeScroll } from './use-board-edge-scroll.js';
+import { useBoardEdgeScroll, type EdgeHintPointerHandlers } from './use-board-edge-scroll.js';
 
 /**
  * Горизонтальный скроллер канбан-доски — общий для всех досок (#366):
@@ -26,7 +26,7 @@ export function BoardScroller({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { room, hot, panning, scrollPage, handlers } = useBoardEdgeScroll(ref);
+  const { panning, handlers, hintProps } = useBoardEdgeScroll(ref);
 
   return (
     <div className="relative h-full min-h-0">
@@ -38,7 +38,7 @@ export function BoardScroller({
       >
         {children}
       </div>
-      <EdgeHints room={room} hot={hot} onScrollSide={scrollPage} shadows={false} />
+      <EdgeHints {...hintProps} shadows={false} />
     </div>
   );
 }
@@ -58,6 +58,7 @@ export function EdgeHints({
   show = true,
   insetLeft = 0,
   onScrollSide,
+  hintHandlers,
   shadows = true,
 }: {
   room: { left: boolean; right: boolean };
@@ -68,6 +69,8 @@ export function EdgeHints({
   insetLeft?: number;
   /** Клик по круглой стрелке плавно пролистывает область в эту сторону (#1836). */
   onScrollSide?: (side: EdgeSide) => void;
+  /** Обработчики указателя для сохранения плавного hover-скролла при наведении прямо на кнопку-стрелку (#1883). */
+  hintHandlers?: EdgeHintPointerHandlers;
   /** Показывать деликатную краевую тень переполнения даже в покое (таблицы). */
   shadows?: boolean;
 }) {
@@ -85,12 +88,14 @@ export function EdgeHints({
         hot={hot === 'left'}
         insetLeft={insetLeft}
         onClick={onScrollSide ? () => onScrollSide('left') : undefined}
+        hintHandlers={hintHandlers}
       />
       <EdgeHint
         side="right"
         visible={room.right && show}
         hot={hot === 'right'}
         onClick={onScrollSide ? () => onScrollSide('right') : undefined}
+        hintHandlers={hintHandlers}
       />
     </>
   );
@@ -128,12 +133,14 @@ function EdgeHint({
   hot,
   insetLeft = 0,
   onClick,
+  hintHandlers,
 }: {
   side: EdgeSide;
   visible: boolean;
   hot: boolean;
   insetLeft?: number;
   onClick?: () => void;
+  hintHandlers?: EdgeHintPointerHandlers;
 }) {
   const Icon = side === 'left' ? ChevronLeft : ChevronRight;
   const label = side === 'left' ? ui.common.scrollLeft : ui.common.scrollRight;
@@ -164,7 +171,13 @@ function EdgeHint({
           type="button"
           tabIndex={visible ? 0 : -1}
           aria-label={label}
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerEnter={hintHandlers?.onPointerEnter}
+          onPointerMove={hintHandlers?.onPointerMove}
+          onPointerLeave={hintHandlers?.onPointerLeave}
+          onPointerDown={(e) => {
+            if (hintHandlers) hintHandlers.onPointerDown(e);
+            else e.stopPropagation();
+          }}
           onClick={(e) => {
             e.stopPropagation();
             onClick();

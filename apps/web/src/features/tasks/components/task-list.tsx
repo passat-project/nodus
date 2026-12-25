@@ -333,13 +333,7 @@ export function TaskList({
           {selected.size > 0 ? <div aria-hidden className="h-24" /> : null}
         </div>
       </div>
-      <EdgeHints
-        room={edge.room}
-        hot={edge.hot}
-        show={hovered}
-        insetLeft={stickyLayout.pinnedWidthPx}
-        onScrollSide={edge.scrollPage}
-      />
+      <EdgeHints {...edge.hintProps} show={hovered} insetLeft={stickyLayout.pinnedWidthPx} />
       <TaskBulkIsland
         selectedIds={selectedIds}
         selectedTasks={visible.filter((row) => selected.has(row.task.id)).map((row) => row.task)}
