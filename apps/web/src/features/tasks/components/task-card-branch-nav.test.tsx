@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail } from '@nodus/contracts';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { TaskCard } from './task-card.js';
 
 /**
@@ -15,6 +16,8 @@ const h = vi.hoisted(() => ({
   replaceTopCard: vi.fn(),
   tasks: {} as Record<string, TaskDetail | undefined>,
   loadingIds: new Set<string>(),
+  errors: {} as Record<string, unknown>,
+  isMobile: false,
 }));
 
 /** Создаёт минимальный объект задачи для моков `useTaskDetail`. */
@@ -29,11 +32,14 @@ function makeTask(id: string, title: string): TaskDetail {
   } as unknown as TaskDetail;
 }
 
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => h.isMobile,
+}));
 vi.mock('../api/tasks-api.js', () => ({
   useTaskDetail: (id: string) => ({
     data: h.loadingIds.has(id) ? undefined : h.tasks[id],
     isLoading: h.loadingIds.has(id),
-    error: null,
+    error: h.errors[id] ?? null,
   }),
   useTaskRelations: () => ({ data: { items: [], nextCursor: null } }),
 }));
@@ -104,15 +110,31 @@ vi.mock('./task-card-data-panel.js', () => ({
   },
 }));
 vi.mock('./task-card-side-tabs.js', () => ({
-  TaskCardSideTabs: ({ task }: { task: TaskDetail }) => {
+  TaskCardSideTabs: ({
+    task,
+    groupMin,
+    layoutButton,
+  }: {
+    task: TaskDetail;
+    groupMin?: (group: { id: string; tabs: string[] }) => number;
+    layoutButton?: React.ReactNode;
+  }) => {
     const [chatDraft, setChatDraft] = useState('');
+    const chatMin = groupMin?.({ id: 'g1', tabs: ['chat'] });
+    const otherMin = groupMin?.({ id: 'g2', tabs: ['file:1'] });
     return (
-      <div data-testid="side-tabs" data-task-id={task.id}>
+      <div
+        data-testid="side-tabs"
+        data-task-id={task.id}
+        data-chat-min={String(chatMin)}
+        data-other-min={String(otherMin)}
+      >
         <input
           aria-label="Черновик чата"
           value={chatDraft}
           onChange={(e) => setChatDraft(e.target.value)}
         />
+        {layoutButton}
       </div>
     );
   },
@@ -122,6 +144,11 @@ vi.mock('./task-card-side-tabs.js', () => ({
     sourceTabs: { runtimeIds: [], tabDefs: [], renderTab: () => null },
     stableTabs: ['chat'],
   }),
+}));
+vi.mock('./mobile-task-card.js', () => ({
+  MobileTaskCard: ({ taskId }: { taskId: string }) => (
+    <div data-testid="mobile-task-card" data-task-id={taskId} />
+  ),
 }));
 vi.mock('./task-branch-drawer.js', () => ({
   TaskBranchDrawer: ({
@@ -169,6 +196,8 @@ vi.mock('./task-card-skeleton.js', () => ({
 beforeEach(() => {
   h.replaceTopCard.mockReset();
   h.loadingIds.clear();
+  h.errors = {};
+  h.isMobile = false;
   h.tasks = {
     'task-1': makeTask('task-1', 'Родитель'),
     'task-2': makeTask('task-2', 'Подзадача A'),
@@ -255,6 +284,40 @@ describe('TaskCard — левая панель подзадач не закры�
       expect((screen.getByLabelText('Черновик чата') as HTMLInputElement).value).toBe('');
       expect(screen.getByTestId('branch-drawer').getAttribute('data-root-id')).toBe('task-1');
       expect(screen.getByTestId('data-panel').getAttribute('data-branch-open')).toBe('true');
+
+      // Разделители ресайза ветки/данных и кнопка раскладки работают на десктопе.
+      const separators = screen.getAllByRole('separator');
+      fireEvent.pointerDown(separators[0]!);
+      fireEvent.doubleClick(separators[separators.length - 1]!);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('при 404 подзадачи оставляет левую панель ветки живой для возврата, а на мобильном рендерит 404/скелетон/карточку', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    try {
+      const { rerender } = render(<TaskCard taskId="task-1" />);
+      fireEvent.click(screen.getByRole('button', { name: 'ветка' }));
+
+      // Десктоп: переход на удалённую задачу (404) сохраняет ветку открытой.
+      h.tasks['task-404'] = undefined;
+      h.errors['task-404'] = new ApiError(404, 'NOT_FOUND', 'Не найдено');
+      rerender(<TaskCard taskId="task-404" />);
+      expect(screen.getByTestId('branch-drawer').getAttribute('data-current-id')).toBe('task-404');
+
+      // Мобильный режим: 404, скелетон и сама мобильная карточка.
+      h.isMobile = true;
+      rerender(<TaskCard taskId="task-404" />);
+      expect(screen.queryByTestId('branch-drawer')).toBeNull();
+
+      h.loadingIds.add('task-2');
+      rerender(<TaskCard taskId="task-2" />);
+      expect(screen.getByTestId('task-skeleton')).not.toBeNull();
+
+      h.loadingIds.delete('task-2');
+      rerender(<TaskCard taskId="task-2" />);
+      expect(screen.getByTestId('mobile-task-card').getAttribute('data-task-id')).toBe('task-2');
     } finally {
       spy.mockRestore();
     }
