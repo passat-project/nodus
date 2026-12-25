@@ -1,4 +1,9 @@
-import type { BiBuilderQuery, WidgetQueryBody, WidgetQueryResult } from '@nodus/contracts';
+import type {
+  BiBuilderQuery,
+  DashboardCrossFilters,
+  WidgetQueryBody,
+  WidgetQueryResult,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../database/prisma.service.js';
@@ -8,7 +13,8 @@ import {
   buildBiCrossFilterClausesSql,
   buildBiPeriodClauseSql,
 } from './bi-query-context-filters.js';
-import { accumulateBiCellMap, executeBiKpi, executeBiPivot } from './bi-query-pivot.js';
+import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
+import { buildBiChart2dResult, executeBiKpi, executeBiPivot } from './bi-query-pivot.js';
 import {
   BI_EMPTY_LABEL,
   buildDimSql,
@@ -66,17 +72,14 @@ export async function executeBiBuilderQuery(
     if (query.kind === 'table') {
       return executeBiTable(tx, bq, spec, whereSql, query.limit ?? bq.limit ?? 25, generatedAt);
     }
-
     if (query.kind === 'kpi') {
-      return executeBiKpi(tx, bq, spec, whereSql, generatedAt);
+      return executeBiKpi(tx, bq, spec, whereSql, generatedAt, filters);
     }
-
     if (query.kind === 'pivot') {
-      return executeBiPivot(tx, bq, spec, whereSql, generatedAt);
+      return executeBiPivot(tx, bq, spec, whereSql, generatedAt, filters);
     }
-
     if (query.kind === 'chart' || query.kind === 'leaderboard') {
-      return executeBiChartOrLeaderboard(tx, query.kind, bq, spec, whereSql, generatedAt);
+      return executeBiChartOrLeaderboard(tx, query.kind, bq, spec, whereSql, generatedAt, filters);
     }
     return { status: 'empty', generatedAt, data: null };
   });
@@ -89,6 +92,7 @@ async function executeBiChartOrLeaderboard(
   spec: BiEntitySqlSpec,
   whereSql: Prisma.Sql,
   generatedAt: string,
+  filters?: DashboardCrossFilters,
 ): Promise<WidgetQueryResult> {
   if (!bq.groupBy) return { status: 'empty', generatedAt, data: null };
   const limit = Math.max(1, Math.min(MAX_BUCKETS, bq.limit ?? 15));
@@ -110,8 +114,14 @@ async function executeBiChartOrLeaderboard(
     const serField = resolveBiField(bq.seriesBy.field, spec);
     const serDim = buildDimSql(serField, bq.seriesBy.dateBucket);
     const m0 = bq.measures[0] ?? { fn: 'count' as const };
-    const { sql: mSql } = buildMeasureSql(m0, spec);
     const lateralSql = buildUnnestSql([grpField, serField]);
+    const sumDivisorSql = buildMultiSumDivisorSql(
+      pickUnnestMultiField([grpField, serField]),
+      filters,
+      spec,
+      bq,
+    );
+    const { sql: mSql } = buildMeasureSql(m0, spec, sumDivisorSql);
     const grpDeferred = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
     const serDeferred = Boolean(serField.labelForKeyExpr && !bq.seriesBy.dateBucket);
     const rows =
@@ -171,61 +181,27 @@ async function executeBiChartOrLeaderboard(
             LIMIT 600
           `;
     if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
-    const cellMap = accumulateBiCellMap(
+    return buildBiChart2dResult(
       rows,
-      (r) => `${r.g_label}\u0000${r.s_label}`,
-      (r) => r.val,
-      (r) => r.cnt ?? 1,
       m0.fn,
+      bq.sortBy,
+      isDateBucket,
+      limit,
+      MAX_SERIES,
+      generatedAt,
     );
-    const catTotals = accumulateBiCellMap(
-      rows,
-      (r) => r.g_label,
-      (r) => r.val,
-      (r) => r.cnt ?? 1,
-      m0.fn,
-    );
-    // Группируем категории с учётом `bq.sortBy` и хронологии `g_key` для дат.
-    const catStats = new Map<string, { key: string; label: string; total: number }>();
-    for (const r of rows) {
-      if (!catStats.has(r.g_label)) {
-        catStats.set(r.g_label, {
-          key: r.g_key,
-          label: r.g_label,
-          total: catTotals.get(r.g_label) ?? 0,
-        });
-      }
-    }
-    const sortedCats = [...catStats.values()]
-      .sort((a, b) => {
-        if (bq.sortBy === 'value_asc') return a.total - b.total;
-        if (bq.sortBy === 'label_asc') {
-          return isDateBucket ? a.key.localeCompare(b.key) : a.label.localeCompare(b.label, 'ru');
-        }
-        if (bq.sortBy === 'label_desc') {
-          return isDateBucket ? b.key.localeCompare(a.key) : b.label.localeCompare(a.label, 'ru');
-        }
-        return b.total - a.total;
-      })
-      .slice(0, limit);
-    const categories = sortedCats.map((c) => c.label);
-    const seriesNames = [...new Set(rows.map((r) => r.s_label))].slice(0, MAX_SERIES);
-    const series = seriesNames.map((label) => ({
-      key: label,
-      label,
-      values: categories.map((cat) => cellMap.get(`${cat}\u0000${label}`) ?? 0),
-    }));
-    const points = sortedCats.map((cat, idx) => ({
-      key: cat.key,
-      label: cat.label,
-      value: roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
-    }));
-    return { status: 'ok', generatedAt, data: { kind: 'chart', points, categories, series } };
   }
 
   const measures = bq.measures.slice(0, 4);
+  const lateralSql = buildUnnestSql([grpField]);
+  const sumDivisorSql = buildMultiSumDivisorSql(
+    pickUnnestMultiField([grpField]),
+    filters,
+    spec,
+    bq,
+  );
   const builtMeasures = measures.map((m, idx) => {
-    const built = buildMeasureSql(m, spec);
+    const built = buildMeasureSql(m, spec, sumDivisorSql);
     return {
       alias: `m_${idx}`,
       label: m.label ?? built.resolvedField?.label ?? 'Количество',
@@ -237,7 +213,6 @@ async function executeBiChartOrLeaderboard(
   const selectMeasures = builtMeasures.map(
     (m) => Prisma.sql`${m.sql} AS ${Prisma.raw(`"${m.alias}"`)}`,
   );
-  const lateralSql = buildUnnestSql([grpField]);
   const deferLabel = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
   const measureAliases = builtMeasures.map((m) => Prisma.raw(`agg."${m.alias}"`));
   const rows = deferLabel

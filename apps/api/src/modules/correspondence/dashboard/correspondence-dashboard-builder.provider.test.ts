@@ -252,4 +252,35 @@ describe('CorrespondenceDashboardBuilder (#1466)', () => {
       (await computeLettersByDirection(emptySpy.prisma, {}, null, new Date(), '')).status,
     ).toBe('empty');
   });
+
+  it('loadLetterCfDefs передаёт settings.multiple в BiCfDef и разворачивает LEFT JOIN LATERAL (#1897)', async () => {
+    const spy = makePrismaSpy({ txRows: [{ g_key: P1, g_label: 'Проект 1', m_0: 3 }] });
+    const multiDef = { id: CF_ID, name: 'Проекты', type: 'project', settings: { multiple: true } };
+    const customFields = { definitions: vi.fn().mockResolvedValue([multiDef]) };
+    const projectReader = {
+      viewScopeFor: vi.fn().mockResolvedValue({ hiddenProjectIds: [] }),
+    } as unknown as ProjectReader;
+
+    await executeLettersBuilder(
+      spy.prisma,
+      {
+        kind: 'chart',
+        source: 'correspondence',
+        metric: 'letters_by_direction',
+        period: 'all',
+        builderQuery: {
+          entity: 'letters',
+          groupBy: { field: `cf.${CF_ID}` },
+          measures: [{ fn: 'count' }],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+        },
+      },
+      REGULAR_USER,
+      projectReader,
+      customFields as never,
+    );
+    expect(spy.txQueries[0]?.sql).toContain('LEFT JOIN LATERAL');
+  });
 });

@@ -1,7 +1,8 @@
-import type { BiBuilderQuery, WidgetQueryResult } from '@nodus/contracts';
+import type { BiBuilderQuery, DashboardCrossFilters, WidgetQueryResult } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
+import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
 import { BI_EMPTY_LABEL, buildDimSql, buildUnnestSql, roundBi2 } from './bi-query-drilldown.js';
 import { buildMeasureSql, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
 
@@ -53,16 +54,79 @@ export function accumulateBiCellMap<T>(
   return result;
 }
 
-/** Выполняет KPI-запрос BI-конструктора (с контролем смешения валют). */
+/** Собирает 2D-результат графика (`chart` с `seriesBy`) из агрегированных строк SQL. */
+export function buildBiChart2dResult(
+  rows: readonly { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[],
+  measureFn: BiBuilderQuery['measures'][number]['fn'],
+  sortBy: BiBuilderQuery['sortBy'],
+  isDateBucket: boolean,
+  limit: number,
+  maxSeries: number,
+  generatedAt: string,
+): WidgetQueryResult {
+  const cellMap = accumulateBiCellMap(
+    rows,
+    (r) => `${r.g_label}\u0000${r.s_label}`,
+    (r) => r.val,
+    (r) => r.cnt ?? 1,
+    measureFn,
+  );
+  const catTotals = accumulateBiCellMap(
+    rows,
+    (r) => r.g_label,
+    (r) => r.val,
+    (r) => r.cnt ?? 1,
+    measureFn,
+  );
+  const catStats = new Map<string, { key: string; label: string; total: number }>();
+  for (const r of rows) {
+    if (!catStats.has(r.g_label)) {
+      catStats.set(r.g_label, {
+        key: r.g_key,
+        label: r.g_label,
+        total: catTotals.get(r.g_label) ?? 0,
+      });
+    }
+  }
+  const sortedCats = [...catStats.values()]
+    .sort((a, b) => {
+      if (sortBy === 'value_asc') return a.total - b.total;
+      if (sortBy === 'label_asc') {
+        return isDateBucket ? a.key.localeCompare(b.key) : a.label.localeCompare(b.label, 'ru');
+      }
+      if (sortBy === 'label_desc') {
+        return isDateBucket ? b.key.localeCompare(a.key) : b.label.localeCompare(a.label, 'ru');
+      }
+      return b.total - a.total;
+    })
+    .slice(0, limit);
+  const categories = sortedCats.map((c) => c.label);
+  const seriesNames = [...new Set(rows.map((r) => r.s_label))].slice(0, maxSeries);
+  const series = seriesNames.map((label) => ({
+    key: label,
+    label,
+    values: categories.map((cat) => cellMap.get(`${cat}\u0000${label}`) ?? 0),
+  }));
+  const points = sortedCats.map((cat, idx) => ({
+    key: cat.key,
+    label: cat.label,
+    value: roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
+  }));
+  return { status: 'ok', generatedAt, data: { kind: 'chart', points, categories, series } };
+}
+
+/** Выполняет KPI-запрос BI-конструктора (с контролем смешения валют и делением `SUM` по множественным фильтрам). */
 export async function executeBiKpi(
   tx: TransactionClient,
   bq: BiBuilderQuery,
   spec: BiEntitySqlSpec,
   whereSql: Prisma.Sql,
   generatedAt: string,
+  filters?: DashboardCrossFilters,
 ): Promise<WidgetQueryResult> {
   const m0 = bq.measures[0] ?? { fn: 'count' as const };
-  const { sql: mSql, resolvedField } = buildMeasureSql(m0, spec);
+  const sumDivisorSql = buildMultiSumDivisorSql(undefined, filters, spec, bq);
+  const { sql: mSql, resolvedField } = buildMeasureSql(m0, spec, sumDivisorSql);
   const currencyCheck = resolvedField?.currencyExpr
     ? Prisma.sql`COUNT(DISTINCT ${resolvedField.currencyExpr})::int`
     : Prisma.sql`0::int`;
@@ -98,6 +162,7 @@ export async function executeBiPivot(
   spec: BiEntitySqlSpec,
   whereSql: Prisma.Sql,
   generatedAt: string,
+  filters?: DashboardCrossFilters,
 ): Promise<WidgetQueryResult> {
   if (!bq.groupBy) return { status: 'empty', generatedAt, data: null };
   const rowField = resolveBiField(bq.groupBy.field, spec);
@@ -105,9 +170,14 @@ export async function executeBiPivot(
   const colField = bq.seriesBy ? resolveBiField(bq.seriesBy.field, spec) : null;
   const colDim = colField ? buildDimSql(colField, bq.seriesBy?.dateBucket) : null;
   const m0 = bq.measures[0] ?? { fn: 'count' as const };
-  const { sql: mSql } = buildMeasureSql(m0, spec);
-
   const lateralSql = buildUnnestSql([rowField, ...(colField ? [colField] : [])]);
+  const sumDivisorSql = buildMultiSumDivisorSql(
+    pickUnnestMultiField([rowField, colField]),
+    filters,
+    spec,
+    bq,
+  );
+  const { sql: mSql } = buildMeasureSql(m0, spec, sumDivisorSql);
   const rowDeferred = Boolean(rowField.labelForKeyExpr && !bq.groupBy.dateBucket);
   const colDeferred = Boolean(colField?.labelForKeyExpr && !bq.seriesBy?.dateBucket);
   const innerRowExpr = rowDeferred

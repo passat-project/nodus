@@ -86,7 +86,7 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
     });
   });
 
-  it('executeBiDrilldown использует единый подзапрос `DISTINCT ON (id)` с `COUNT(*) OVER()` и `CROSS JOIN LATERAL` для `multienum`', async () => {
+  it('executeBiDrilldown использует единый подзапрос `DISTINCT ON (id)` с `COUNT(*) OVER()` и `LEFT JOIN LATERAL` для `multienum`', async () => {
     const capturedSql: Prisma.Sql[] = [];
     const tx = {
       $executeRawUnsafe: vi.fn().mockResolvedValue(0),
@@ -130,7 +130,9 @@ describe('BI SQL-движок: drilldown, prototype guard и таймауты (#
     expect(capturedSql).toHaveLength(1);
     const dataSql = capturedSql[0]?.sql ?? '';
     expect(dataSql).toContain('COUNT(*) OVER()::int AS "_total"');
-    expect(dataSql).toContain('CROSS JOIN LATERAL jsonb_array_elements_text');
+    expect(dataSql).toContain(
+      'LEFT JOIN LATERAL (SELECT elem AS val, COUNT(*) OVER()::int AS cnt FROM jsonb_array_elements_text(',
+    );
     expect(dataSql).toContain('SELECT DISTINCT ON (');
     expect(dataSql).toContain('ORDER BY sub.ord DESC NULLS LAST');
   });

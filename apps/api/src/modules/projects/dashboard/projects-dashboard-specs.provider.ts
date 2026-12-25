@@ -7,6 +7,7 @@ import {
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
+import { toBiCfDef } from '../../../core/lists/bi-query-multi-split.js';
 import {
   BI_EXCLUDED_CF_TYPES,
   type BiAncestorSpec,
@@ -59,7 +60,11 @@ export async function loadProjectAndFolderMeta(
   ancestorDefs: Map<string, BiAncestorSpec>;
 }> {
   const [fields, kinds] = await Promise.all([
-    prisma.fieldDefinition.findMany({ select: { id: true, name: true, type: true }, take: 200 }),
+    prisma.fieldDefinition.findMany({
+      select: { id: true, name: true, type: true, settings: true },
+      orderBy: { sortOrder: 'asc' },
+      take: 1000,
+    }),
     prisma.nodeKind.findMany({
       where: { archivedAt: null },
       select: { id: true, name: true, config: true },
@@ -70,7 +75,7 @@ export async function loadProjectAndFolderMeta(
   const cfDefs = new Map<string, BiCfDef>();
   for (const r of fields) {
     if (BI_EXCLUDED_CF_TYPES.has(r.type)) continue;
-    cfDefs.set(r.id, { id: r.id, name: r.name, type: r.type as BiCfDef['type'] });
+    cfDefs.set(r.id, toBiCfDef(r));
   }
 
   const parsedKinds = kinds.map((nk) => ({
