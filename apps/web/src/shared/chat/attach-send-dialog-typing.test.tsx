@@ -30,10 +30,18 @@ import * as typingEmitter from '../socket/typing-emitter.js';
 import { AttachSendDialogHost } from './attach-send-dialog.js';
 import { useChatDrafts, type PendingAttachment } from './chat-drafts.js';
 import { useAttachSendDialog } from './dialog-stores.js';
+import { RichChatField } from './rich-chat-field.js';
 import { registerScopeConversation } from './scope-conversations.js';
 
 const CONV = '11111111-1111-4111-8111-111111111111';
 const KEY = `conversation:${CONV}`;
+
+/** Вводит текст в ProseMirror-редактор RichChatField через paste (канон jsdom-тестов #720). */
+function pasteIntoEditor(field: HTMLElement, text: string): void {
+  fireEvent.paste(field, {
+    clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+  });
+}
 
 /** Готовое вложение для проверки модального окна отправки файлов (#1880). */
 const readyAttachment = (): PendingAttachment => ({
@@ -71,7 +79,32 @@ describe('attach-send-dialog: подавление «печатает…» (#188
     vi.restoreAllMocks();
   });
 
-  it('ввод подписи в модальном окне отправки файла не отправляет emitTyping', () => {
+  it('контрольный RichChatField по умолчанию (emitTypingEnabled=true) отправляет emitTyping на ввод', () => {
+    const typingSpy = vi.spyOn(typingEmitter, 'emitTyping');
+    const onChange = vi.fn();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    registerScopeConversation(KEY, CONV, true);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RichChatField
+          focusId={KEY}
+          conversationId={CONV}
+          value=""
+          onChange={onChange}
+          onSubmit={vi.fn()}
+          placeholder="Написать сообщение"
+        />
+      </QueryClientProvider>,
+    );
+
+    const textbox = screen.getByRole('textbox', { name: 'Написать сообщение' });
+    pasteIntoEditor(textbox, 'ответ в чат');
+    expect(onChange).toHaveBeenCalledWith('ответ в чат', 'ответ в чат', 11);
+    expect(typingSpy).toHaveBeenCalledWith(CONV, null);
+  });
+
+  it('ввод подписи в модальном окне отправки файла обновляет caption, но не отправляет emitTyping', () => {
     const typingSpy = vi.spyOn(typingEmitter, 'emitTyping');
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     registerScopeConversation(KEY, CONV, true);
@@ -85,7 +118,8 @@ describe('attach-send-dialog: подавление «печатает…» (#188
     );
 
     const caption = screen.getByRole('textbox', { name: 'Добавить подпись' });
-    fireEvent.input(caption, { target: { textContent: 'подпись к файлу' } });
+    pasteIntoEditor(caption, 'подпись к файлу');
+    expect(useAttachSendDialog.getState().caption).toBe('подпись к файлу');
     expect(typingSpy).not.toHaveBeenCalled();
   });
 });
