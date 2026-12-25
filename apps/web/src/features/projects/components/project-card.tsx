@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
 
 import { MobileProjectCard } from './mobile-project-card.js';
@@ -13,8 +13,8 @@ import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-mod
 import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
 import { useProjectChatConversation } from '../../../shared/chat/project-space-queries.js';
-import { ChatSidePanel, ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
-import { ChatSearchToggle, useChatPanelView } from '../../../shared/chat/chat-panel-toggle.js';
+import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
+import { ChatSearchToggle } from '../../../shared/chat/chat-panel-toggle.js';
 import { useProjectSavedViews } from '../../../shared/views/list-ext/saved-views-api.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
 import { CardTabAreas } from '../../../shared/ui/entity-card/card-tab-areas.js';
@@ -26,7 +26,6 @@ import {
   toggleTabInGroup,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
-import { CARD_TAB_WIDTH } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useProjectDetail } from '../api/projects-api.js';
 import { isProjectViewTabId, type ProjectTabId } from '../lib/project-tabs.js';
@@ -43,7 +42,8 @@ import { ProjectCardSkeleton } from './project-card-skeleton.js';
 import { ProjectCardTabDialogs, renderProjectCardTabPanel } from './project-card-tab-dialogs.js';
 import { ProjectTabsTrailing } from './project-tab-strip.js';
 import { isProjectParticipant } from './project-chat.js';
-import { useProjectCardChannelPanel } from './use-project-card-channel-panel.js';
+import { ProjectCardChatSidePanel } from './project-card-chat-side-panel.js';
+import { useProjectCardChatPanel } from './use-project-card-chat-panel.js';
 import { useMarkProjectViewed } from '../api/mark-project-viewed.js';
 
 /**
@@ -159,38 +159,24 @@ export function ProjectCard({
   // Панель «О проекте» + поиск по беседе (#1846): состояние поверх `panelOpen`
   // (раскладка резервирует колонку и для standalone-поиска); смена проекта или
   // активной беседы сбрасывает поиск.
-  const panelView = useChatPanelView({
-    open: cardTabs.panelOpen,
-    onOpenChange: cardTabs.setPanelOpen,
-    resetKey: `${projectId}:${activePanelConversation?.id ?? ''}`,
+  const {
+    panel: chatPanel,
+    requested: panelRequested,
+    solved,
+    channelThreadId,
+    panelInstantClose,
+    handleChannelThreadChange,
+    togglePanel,
+  } = useProjectCardChatPanel({
+    projectId,
+    conversationId: activePanelConversation?.id ?? null,
+    rowWidth,
+    groups: state.groups,
+    prefWidths: cardTabs.widths.groups,
+    panelOpen: cardTabs.panelOpen,
+    setPanelOpen: cardTabs.setPanelOpen,
+    isMobile,
   });
-  const panelRequested = panelView.visible && Boolean(activePanelConversation);
-  const setPanelOpen = useCallback(
-    (open: boolean) => {
-      if (!open) panelView.backFromSearch();
-      cardTabs.setPanelOpen(open);
-    },
-    [cardTabs.setPanelOpen, panelView.backFromSearch],
-  );
-  const { solved, channelThreadId, panelInstantClose, handleChannelThreadChange, toggleCardPanel } =
-    useProjectCardChannelPanel({
-      rowWidth,
-      groups: state.groups,
-      prefWidths: cardTabs.widths.groups,
-      panelRequested,
-      panelOpen: panelView.open,
-      setPanelOpen,
-      isMobile,
-    });
-
-  function togglePanel() {
-    if (panelView.view === 'search') {
-      panelView.backFromSearch();
-      if (!panelView.open) toggleCardPanel();
-      return;
-    }
-    toggleCardPanel();
-  }
 
   if (isError) {
     return (
@@ -286,10 +272,10 @@ export function ProjectCard({
               (active?.id === 'chat' && chatConversationId) ? (
                 <>
                   <ChatSearchToggle
-                    active={panelView.view === 'search'}
-                    onOpen={panelView.openSearch}
+                    active={chatPanel.view === 'search'}
+                    onOpen={chatPanel.openSearch}
                   />
-                  <ChatPanelToggle open={panelView.open} onToggle={togglePanel} />
+                  <ChatPanelToggle open={chatPanel.open} onToggle={togglePanel} />
                 </>
               ) : null
             }
@@ -313,17 +299,10 @@ export function ProjectCard({
         </div>
 
         {activePanelConversation ? (
-          <ChatSidePanel
-            conversationId={activePanelConversation.id}
+          <ProjectCardChatSidePanel
             conversation={activePanelConversation}
-            open={panelView.open && solved.panelRendered}
-            onClose={panelView.close}
-            title={ui.chat.aboutProject}
-            headerClass="h-10"
-            widthPx={CARD_TAB_WIDTH.panelW}
-            view={solved.panelRendered ? panelView.view : 'files'}
-            onSearchBack={panelView.backFromSearch}
-            onOpenSearch={panelView.openSearch}
+            panel={chatPanel}
+            rendered={solved.panelRendered}
             instantClose={panelInstantClose}
           />
         ) : null}
