@@ -136,12 +136,15 @@ export function meetingKey(item: MeetingItem) {
     : `${item.id}:${item.occurrenceStart}`;
 }
 
+/** Открывает карточку встречи по мосту, сохраняя исходный `occurrenceStart` для приватных слотов. */
 export function openMeeting(item: MeetingItem) {
   if (!item.id || item.id.startsWith('temp-') || (item.opaqueBusy && !item.canAdminCancel)) return;
   openCardViaBridge({
     kind: 'meeting',
     id: item.id,
-    occurrenceStart: item.opaqueBusy ? item.startsAt : item.occurrenceStart,
+    occurrenceStart: item.opaqueBusy
+      ? (item.occurrenceStart ?? item.startsAt)
+      : item.occurrenceStart,
   });
 }
 

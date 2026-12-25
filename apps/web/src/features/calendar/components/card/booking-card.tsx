@@ -1,20 +1,8 @@
-import { CalendarDays, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CalendarDays, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { ui, type ResourceBookingScope, type ResourceBookingStatus } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
@@ -32,7 +20,11 @@ import {
 } from '../../../../shared/calendar/calendar-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { BookingFormDialog } from '../dialogs/booking-form-dialog.js';
-import { BookingCardDetails, BookingDecisionBar } from './booking-card-details.js';
+import {
+  BookingCardDetails,
+  BookingCardFooter,
+  BookingDecisionBar,
+} from './booking-card-details.js';
 
 /** Тон бейджа статуса бронирования на токенах темы. */
 function statusTone(status: ResourceBookingStatus): string {
@@ -79,6 +71,9 @@ export function BookingCard({
   const decide = useDecideResourceBooking();
   const returnBooking = useReturnResourceBooking();
   const cancelBooking = useCancelResourceBooking();
+  const busyRef = useRef(false);
+  const bookingIdRef = useRef(bookingId);
+  bookingIdRef.current = bookingId;
 
   // Сбрасываем локальные состояния при переключении `bookingId` без размонтирования.
   useEffect(() => {
@@ -89,10 +84,13 @@ export function BookingCard({
 
   // Во время переключения `bookingId` (placeholderData) блокируем мутации, чтобы не задеть предыдущую бронь.
   const isStaleBooking = isPlaceholderData || (booking != null && booking.id !== bookingId);
+  const isMutating = decide.isPending || returnBooking.isPending || cancelBooking.isPending;
+  const actionsDisabled = isStaleBooking || isMutating;
 
-  /** Утверждает или отклоняет заявку на бронирование. */
+  /** Утверждает или отклоняет заявку на бронирование с общим синхронным замком. */
   const handleDecide = async (decision: 'approve' | 'reject') => {
-    if (!booking || isStaleBooking) return;
+    if (!booking || actionsDisabled || busyRef.current) return;
+    busyRef.current = true;
     try {
       await decide.mutateAsync({
         id: booking.id,
@@ -103,29 +101,38 @@ export function BookingCard({
       toast.success(decision === 'approve' ? t.approvedSuccess : t.rejectedSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      busyRef.current = false;
     }
   };
 
-  /** Фиксирует досрочный возврат ресурса. */
+  /** Фиксирует досрочный возврат ресурса с общим синхронным замком. */
   const handleReturn = async () => {
-    if (!booking || isStaleBooking) return;
+    if (!booking || actionsDisabled || busyRef.current) return;
+    busyRef.current = true;
     try {
       await returnBooking.mutateAsync(booking.id);
       toast.success(t.returnedSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      busyRef.current = false;
     }
   };
 
-  /** Отменяет бронь (одиночную или выбранный охват серии) и закрывает окно. */
+  /** Отменяет бронь (одиночную или выбранный охват серии) и закрывает окно, если карточка не переключилась. */
   const handleCancel = async (scope: ResourceBookingScope = 'this') => {
-    if (!booking || isStaleBooking) return;
+    if (!booking || actionsDisabled || busyRef.current) return;
+    const targetId = booking.id;
+    busyRef.current = true;
     try {
-      await cancelBooking.mutateAsync({ id: booking.id, body: { scope } });
+      await cancelBooking.mutateAsync({ id: targetId, body: { scope } });
       toast.success(t.cancelledSuccess);
-      onClose?.();
+      if (bookingIdRef.current === targetId) onClose?.();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      busyRef.current = false;
     }
   };
 
@@ -192,7 +199,7 @@ export function BookingCard({
                 <BookingDecisionBar
                   rejectMode={rejectMode}
                   rejectReason={rejectReason}
-                  disabled={isStaleBooking || decide.isPending}
+                  disabled={actionsDisabled}
                   onRejectModeChange={setRejectMode}
                   onRejectReasonChange={setRejectReason}
                   onDecide={(decision) => void handleDecide(decision)}
@@ -215,86 +222,14 @@ export function BookingCard({
                 </div>
               ) : null}
 
-              <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 px-5 pt-1 pb-4">
-                <div>
-                  {booking.permissions.canCancel ? (
-                    booking.seriesId ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="default"
-                            className="text-danger hover:text-danger"
-                            disabled={isStaleBooking || cancelBooking.isPending}
-                          >
-                            <Trash2 className="size-4" />
-                            <span>{t.cancelAction}</span>
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" className="w-auto min-w-52">
-                          <DropdownMenuItem onClick={() => void handleCancel('this')}>
-                            {t.cancelScopeThis}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => void handleCancel('following')}>
-                            {t.cancelScopeFollowing}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => void handleCancel('all')}>
-                            {t.cancelScopeAll}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="default"
-                        className="text-danger hover:text-danger"
-                        disabled={isStaleBooking || cancelBooking.isPending}
-                        onClick={() => void handleCancel('this')}
-                      >
-                        <Trash2 className="size-4" />
-                        <span>{t.cancelAction}</span>
-                      </Button>
-                    )
-                  ) : null}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {booking.permissions.canEdit && !booking.eventId ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="default"
-                      disabled={isStaleBooking}
-                      onClick={() => setEditOpen(true)}
-                    >
-                      <Pencil className="size-4" />
-                      <span>{t.editAction}</span>
-                    </Button>
-                  ) : null}
-                  {booking.permissions.canReturn ? (
-                    <Button
-                      type="button"
-                      size="default"
-                      disabled={isStaleBooking || returnBooking.isPending}
-                      onClick={() => void handleReturn()}
-                    >
-                      <RotateCcw className="size-4" />
-                      <span>{t.returnAction}</span>
-                    </Button>
-                  ) : !booking.permissions.canEdit && !booking.permissions.canCancel ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="default"
-                      onClick={() => onClose?.()}
-                    >
-                      {ui.common.close}
-                    </Button>
-                  ) : null}
-                </div>
-              </DialogFooter>
+              <BookingCardFooter
+                booking={booking}
+                disabled={actionsDisabled}
+                onCancel={(scope) => void handleCancel(scope)}
+                onEdit={() => setEditOpen(true)}
+                onReturn={() => void handleReturn()}
+                onClose={onClose}
+              />
             </>
           )}
         </DialogContent>

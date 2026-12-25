@@ -75,9 +75,23 @@ describe('Календарь и ресурсы на одном наборе да
     ]);
     expect(store.list(outside, { ...colleague, search: 'Совещание' }).items).toEqual([]);
     expect(() => store.detail(outside, event.id)).toThrow();
-    expect(store.detail({ ...outside, canManageAll: true }, event.id)).toEqual({
+    const admin = { ...outside, canManageAll: true };
+    expect(listMeetingsResponseSchema.parse(store.list(admin, colleague)).items).toEqual([
+      {
+        id: event.id,
+        opaqueBusy: true,
+        occurrenceStart: start,
+        repeating: false,
+        startsAt: start,
+        endsAt: end,
+        canAdminCancel: true,
+      },
+    ]);
+    expect(meetingDetailSchema.parse(store.detail(admin, event.id))).toEqual({
       id: event.id,
       opaqueBusy: true,
+      occurrenceStart: start,
+      repeating: false,
       startsAt: start,
       endsAt: end,
       canAdminCancel: true,
@@ -132,5 +146,41 @@ describe('Календарь и ресурсы на одном наборе да
     expect(store.resources.listBookings(owner, range.from, range.to)).toHaveLength(12);
     store.cancel(owner, following.id, { scope: 'all', occurrenceStart: following.occurrenceStart });
     expect(store.resources.listBookings(owner, range.from, range.to)).toHaveLength(6);
+  });
+
+  it('для приватной повторяющейся встречи отдаёт админу occurrenceStart и repeating при перенесённом дне', () => {
+    const store = new MeetingsMockStore(new ResourcesMockStore());
+    const admin = { ...outside, canManageAll: true };
+    const privateSeries = store.create(owner, {
+      ...body,
+      visibility: 'private',
+      attendeeIds: [],
+      recurrence: { frequency: 'daily', interval: 1, count: 2 },
+    });
+    const secondOccurrence = '2027-03-02T08:00:00.000Z';
+    const movedStart = '2027-03-02T11:00:00.000Z';
+    const movedEnd = '2027-03-02T12:00:00.000Z';
+    store.update(owner, privateSeries.id, {
+      scope: 'this',
+      occurrenceStart: secondOccurrence,
+      startsAt: movedStart,
+      endsAt: movedEnd,
+    });
+    const expected = {
+      id: privateSeries.id,
+      opaqueBusy: true as const,
+      occurrenceStart: secondOccurrence,
+      repeating: true,
+      startsAt: movedStart,
+      endsAt: movedEnd,
+      canAdminCancel: true as const,
+    };
+    expect(
+      listMeetingsResponseSchema.parse(store.list(admin, { ...range, colleagueId: owner.id }))
+        .items[1],
+    ).toEqual(expected);
+    expect(
+      meetingDetailSchema.parse(store.detail(admin, privateSeries.id, secondOccurrence)),
+    ).toEqual(expected);
   });
 });

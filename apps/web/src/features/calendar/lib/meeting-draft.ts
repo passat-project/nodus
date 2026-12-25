@@ -167,16 +167,18 @@ export function busySlots(bookings: ResourceBooking[], exclude: Set<string>) {
   return result;
 }
 
-export function missingResourceField(
+/** Определяет причину блокировки по ресурсам: недоступный ресурс или незаполненное обязательное поле. */
+export function resourceFormIssue(
   body: CreateMeetingBody,
   resources: Resource[],
   types: ResourceType[],
-) {
-  return body.resources.some((input) => {
+): 'unavailable' | 'missing_fields' | null {
+  let hasMissingFields = false;
+  for (const input of body.resources) {
     const resource = resources.find((r) => r.id === input.resourceId);
-    if (!resource || !bookingAllowed(resource, types)) return true;
+    if (!resource || !bookingAllowed(resource, types)) return 'unavailable';
     const type = types.find((t) => t.id === resource.typeId);
-    return type?.form.fields.some((slot) => {
+    const missing = type?.form.fields.some((slot) => {
       if (!isFieldFormSlot(slot) || slot.state !== 'required') return false;
       const value = input.customFields[slot.fieldId];
       return (
@@ -185,7 +187,18 @@ export function missingResourceField(
         (Array.isArray(value) && !value.length)
       );
     });
-  });
+    if (missing) hasMissingFields = true;
+  }
+  return hasMissingFields ? 'missing_fields' : null;
+}
+
+/** Проверяет, есть ли среди ресурсов недоступные или с незаполненными обязательными полями. */
+export function missingResourceField(
+  body: CreateMeetingBody,
+  resources: Resource[],
+  types: ResourceType[],
+) {
+  return resourceFormIssue(body, resources, types) !== null;
 }
 
 export function reminderText(minutes: number) {

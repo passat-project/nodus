@@ -32,6 +32,24 @@ export function findExistingCompositionNode(
 }
 
 /**
+ * Строит двустороннюю карту соответствия между стабильными длинными `preview.tempId`
+ * и короткими контрактными идентификаторами (`f1`, `f2`, … ≤ 16 символов) для API.
+ */
+export function buildCompositionShortIdMap(preview: readonly PreviewFolderItem[]): {
+  toShort: Map<string, string>;
+  toLong: Map<string, string>;
+} {
+  const toShort = new Map<string, string>();
+  const toLong = new Map<string, string>();
+  preview.forEach((item, index) => {
+    const shortId = `f${index + 1}`;
+    toShort.set(item.tempId, shortId);
+    toLong.set(shortId, item.tempId);
+  });
+  return { toShort, toLong };
+}
+
+/**
  * Преобразует предпросмотр в контрактный `ProjectCompositionInput` для отправки на сервер.
  * Генерирует короткие детерминированные `tempId` (`f1`, `f2`, … ≤ 16 символов) с ремапом
  * `parentTempId`, чтобы длинные пути с UUID всегда укладывались в контракт `max(64)` (#468).
@@ -39,10 +57,7 @@ export function findExistingCompositionNode(
 export function previewToCompositionInput(
   preview: readonly PreviewFolderItem[],
 ): ProjectCompositionInput {
-  const shortIdMap = new Map<string, string>();
-  preview.forEach((item, index) => {
-    shortIdMap.set(item.tempId, `f${index + 1}`);
-  });
+  const { toShort: shortIdMap } = buildCompositionShortIdMap(preview);
   const folders: ProjectCompositionFolderItem[] = preview.map((item) => {
     const mappedParentTempId = item.parentTempId ? shortIdMap.get(item.parentTempId) : undefined;
     return {

@@ -30,6 +30,7 @@ import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useProjectDetail } from '../api/projects-api.js';
 import { isProjectViewTabId, type ProjectTabId } from '../lib/project-tabs.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
+import { ProjectErrorState } from './project-error-state.js';
 import {
   activateTabInState,
   buildProjectTabDefs,
@@ -70,7 +71,7 @@ export function ProjectCard({
   renderKbTab?: (projectId: string) => ReactNode;
 }) {
   const isMobile = useIsMobile();
-  const { data: project, isLoading } = useProjectDetail(projectId);
+  const { data: project, isLoading, isError, error, refetch } = useProjectDetail(projectId);
   useReadEntityNotifications('project', projectId);
   useMarkProjectViewed(projectId);
   const participant = project ? isProjectParticipant(project) : false;
@@ -166,7 +167,16 @@ export function ProjectCard({
     [cardTabs.widths.groups, panelRequested, rowWidth, state.groups],
   );
 
-  if (isLoading || !project) {
+  if (isError) {
+    return (
+      <ProjectErrorState
+        error={error}
+        fallbackMessage={ui.projects.loadError}
+        onRetry={() => void refetch()}
+      />
+    );
+  }
+  if (isLoading || !project || project.id !== projectId) {
     return <ProjectCardSkeleton />;
   }
 

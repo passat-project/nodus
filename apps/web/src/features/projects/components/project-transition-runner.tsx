@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   CustomFieldDefinition,
   ProjectDetail,
@@ -110,6 +110,10 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
   const { data: definitions = [] } = useCustomFieldDefinitions('project');
   const [open, setOpen] = useState<WorkflowTransition | null>(null);
   const [blocked, setBlocked] = useState<WorkflowTransition | null>(null);
+  useEffect(() => {
+    setOpen(null);
+    setBlocked(null);
+  }, [project.id]);
   const gate = useMemo(() => projectGateHostOf(definitions), [definitions]);
   const renderSection = useMemo(() => projectSectionRenderer(project), [project]);
 
@@ -203,6 +207,10 @@ export function useProjectActionRunner(project: ProjectDetail) {
   const { data: definitions = [] } = useCustomFieldDefinitions('project');
   const [open, setOpen] = useState<WorkflowAction | null>(null);
   const [blocked, setBlocked] = useState<WorkflowAction | null>(null);
+  useEffect(() => {
+    setOpen(null);
+    setBlocked(null);
+  }, [project.id]);
   const gate = useMemo(() => projectGateHostOf(definitions), [definitions]);
   const renderSection = useMemo(() => projectSectionRenderer(project), [project]);
 

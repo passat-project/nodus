@@ -12,7 +12,8 @@ import { AlertCircle, Folder } from 'lucide-react';
 import { DateTimePicker } from '../../../../shared/ui/date-time-picker.js';
 import { PeopleField } from '../../../../shared/ui/people-field.js';
 import { usePreviewStartWorks } from '../../api/project-scheme.js';
-import { previewToCompositionInput, type PreviewFolderItem } from './composition-model.js';
+import { type PreviewFolderItem } from './composition-model.js';
+import { buildCompositionShortIdMap, previewToCompositionInput } from './composition-submit.js';
 
 /** Стабильная пустая ссылка для `foldersPayload` при отсутствии `typeId`, исключающая лишние ререндеры. */
 const EMPTY_FOLDERS: ReturnType<typeof previewToCompositionInput>['folders'] = [];
@@ -57,6 +58,10 @@ export function useCompositionWorksPreview(params: {
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState(false);
 
+  const { toLong } = useMemo(() => buildCompositionShortIdMap(preview), [preview]);
+  const toLongRef = useRef(toLong);
+  toLongRef.current = toLong;
+
   const foldersPayload = useMemo(
     () => (typeId ? previewToCompositionInput(preview).folders : EMPTY_FOLDERS),
     [typeId, preview],
@@ -96,7 +101,16 @@ export function useCompositionWorksPreview(params: {
         {
           onSuccess: (res) => {
             if (cancelled) return;
-            setItems(res.items);
+            // Переводим короткие `f1`/`f2` ответа сервера обратно в стабильные `preview.tempId`,
+            // чтобы `workOverrides` не сбрасывались и не сдвигались при удалении соседних папок.
+            const longMap = toLongRef.current;
+            setItems(
+              res.items.map((item) =>
+                item.folderTempId
+                  ? { ...item, folderTempId: longMap.get(item.folderTempId) ?? item.folderTempId }
+                  : item,
+              ),
+            );
             setError(false);
             setLoadedKey(requestKey);
           },

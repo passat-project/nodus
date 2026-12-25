@@ -3,9 +3,9 @@ import { ui, type ResourceBooking } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatDateTimeShort } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { TimelinePeriodNav } from '../../../../shared/ui/timeline/timeline-period-nav.js';
+import { formatMinskDateTimeShort } from '../../lib/booking-timeline.js';
 
 /**
  * Вид «Список» (и дефолтный мобильный PWA-вид «Мои поездки») для бронирований ресурсов (#470).
@@ -77,9 +77,9 @@ export function ResourcesListView({
                     </span>
                   </div>
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {formatDateTimeShort(item.startsAt)}
+                    {formatMinskDateTimeShort(item.startsAt)}
                     {' — '}
-                    {item.endsAt ? formatDateTimeShort(item.endsAt) : t.openEndedBadge}
+                    {item.endsAt ? formatMinskDateTimeShort(item.endsAt) : t.openEndedBadge}
                   </span>
                 </div>
 

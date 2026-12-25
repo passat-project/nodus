@@ -26,7 +26,11 @@ export const projectsKeys = {
     filterTreeKey
       ? ([...projectsKeys.all, 'options', filterTreeKey] as const)
       : ([...projectsKeys.all, 'options'] as const),
+  /** Префикс всех списков типов проектов (`includeArchived: false | true`). */
+  typesAll: () => [...projectsKeys.all, 'types'] as const,
   types: (includeArchived = false) => [...projectsKeys.all, 'types', includeArchived] as const,
+  /** Префикс кэшей ролей типов проектов (отделён от `types` для исключения коллизий патчинга). */
+  typeRolesAll: () => [...projectsKeys.all, 'type-roles'] as const,
   groups: () => [...projectsKeys.all, 'groups'] as const,
   /** Счётчики папок-портфелей журнала (#559): видимый срез по статусам,
    *  `scope` — переключатель «Все / Мои» (цифры колонки = срез журнала). */

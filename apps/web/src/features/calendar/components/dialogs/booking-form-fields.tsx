@@ -15,6 +15,7 @@ import { FormGrid, type FormGridItem } from '../../../../shared/forms/form-grid.
 import { DateTimePicker } from '../../../../shared/ui/date-time-picker.js';
 import { SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
 import { PeoplePicker } from '../../../../shared/ui/people-picker.js';
+import { isoToMinskParts, minskPickerIso } from '../../lib/booking-timeline.js';
 import { BookingConflictBanner } from './booking-conflict-banner.js';
 import {
   ANY_IN_TYPE_PREFIX,
@@ -152,6 +153,9 @@ export function BookingFormFields({
                 value={draft.recurrenceUntil}
                 onChange={(v) => patch({ recurrenceUntil: v })}
                 withTime={false}
+                minDate={
+                  draft.startsAt ? isoToMinskParts(minskPickerIso(draft.startsAt)).date : undefined
+                }
                 ariaLabel={t.recurrenceUntilLabel}
               />
             </div>

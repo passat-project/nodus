@@ -197,6 +197,9 @@ export const projectSchemeStrings = {
       reasonPlaceholder: 'Укажите причину изменения логики этого проекта',
       saveButton: 'Сохранить схему проекта',
       openFromTypeHint: 'Открыть и изменить схему этого проекта',
+      conflictBanner: 'Схема изменена другим пользователем или в другой вкладке',
+      conflictReload: 'Загрузить актуальную',
+      conflictOverwrite: 'Продолжить правку',
     },
     problems: {
       unreachable_project_stage: 'Статус проекта недостижим из начального статуса',

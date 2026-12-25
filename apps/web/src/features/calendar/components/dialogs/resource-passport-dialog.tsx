@@ -17,6 +17,7 @@ import {
   useCreateResource,
   useUpdateResource,
 } from '../../../../shared/calendar/calendar-api.js';
+import { minskPickerDate, minskPickerIso } from '../../lib/booking-timeline.js';
 import { ResourcePassportFields, type ResourcePassportValues } from './resource-passport-fields.js';
 
 /** Экран 3 (§4c): диалог «Паспорт ресурса» (`max-w-lg`, #470). */
@@ -63,9 +64,14 @@ export function ResourcePassportDialog({
     ownerUserId: resource?.ownerUserId ?? null,
     status: resource?.status === 'maintenance' ? 'maintenance' : 'available',
     statusReason: resource?.statusReason ?? '',
-    unavailableUntil: resource?.unavailableUntil ? new Date(resource.unavailableUntil) : null,
+    unavailableUntil: resource?.unavailableUntil
+      ? minskPickerDate(resource.unavailableUntil)
+      : null,
   }));
   const [archiveConflictCount, setArchiveConflictCount] = useState<number | null>(null);
+  const submittingRef = useRef(false);
+  const isMutating =
+    createResource.isPending || updateResource.isPending || archiveResource.isPending;
 
   // Сбрасываем форму только при открытии диалога или смене ресурса, чтобы WS/refetch не стирал черновик.
   const prevOpenRef = useRef(false);
@@ -91,7 +97,9 @@ export function ResourcePassportDialog({
         ownerUserId: current?.ownerUserId ?? null,
         status: current?.status === 'maintenance' ? 'maintenance' : 'available',
         statusReason: current?.statusReason ?? '',
-        unavailableUntil: current?.unavailableUntil ? new Date(current.unavailableUntil) : null,
+        unavailableUntil: current?.unavailableUntil
+          ? minskPickerDate(current.unavailableUntil)
+          : null,
       });
       setArchiveConflictCount(null);
     }
@@ -100,10 +108,12 @@ export function ResourcePassportDialog({
   const selectedType = types.find((item) => item.id === values.typeId) ?? null;
   const owner = users.find((u) => u.id === values.ownerUserId) ?? resource?.owner ?? null;
 
-  /** Сохраняет новый ресурс или обновляет существующий. */
+  /** Сохраняет новый ресурс или обновляет существующий с синхронным замком отправки. */
   const handleSave = async () => {
+    if (submittingRef.current || isMutating) return;
     const trimmed = values.name.trim();
     if (!trimmed || !values.typeId) return;
+    submittingRef.current = true;
     const common = {
       name: trimmed,
       subtitle: values.subtitle.trim() || null,
@@ -114,7 +124,7 @@ export function ResourcePassportDialog({
       statusReason: values.status === 'maintenance' ? values.statusReason.trim() || null : null,
       unavailableUntil:
         values.status === 'maintenance' && values.unavailableUntil
-          ? values.unavailableUntil.toISOString()
+          ? minskPickerIso(values.unavailableUntil)
           : null,
     };
     try {
@@ -138,12 +148,15 @@ export function ResourcePassportDialog({
       onClose();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
-  /** Архивация ресурса с подтверждением при активных/будущих бронях. */
+  /** Архивация ресурса с подтверждением при активных/будущих бронях и общим замком мутации. */
   const handleArchive = async (cancelFutureBookings: boolean) => {
-    if (!resource) return;
+    if (!resource || submittingRef.current || isMutating) return;
+    submittingRef.current = true;
     try {
       await archiveResource.mutateAsync({ id: resource.id, body: { cancelFutureBookings } });
       toast.success(t.archivedSuccess);
@@ -158,6 +171,8 @@ export function ResourcePassportDialog({
         return;
       }
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -190,7 +205,7 @@ export function ResourcePassportDialog({
                 type="button"
                 variant="destructive"
                 size="default"
-                disabled={archiveResource.isPending}
+                disabled={isMutating}
                 onClick={() => void handleArchive(true)}
               >
                 {t.archiveConfirmCancelBookings}
@@ -206,7 +221,7 @@ export function ResourcePassportDialog({
                 type="button"
                 variant="ghost"
                 size="default"
-                disabled={archiveResource.isPending}
+                disabled={isMutating}
                 onClick={() => void handleArchive(false)}
               >
                 {ui.calendar.resources.archiveResource}
@@ -220,12 +235,7 @@ export function ResourcePassportDialog({
             <Button
               type="button"
               size="default"
-              disabled={
-                !values.name.trim() ||
-                !values.typeId ||
-                createResource.isPending ||
-                updateResource.isPending
-              }
+              disabled={!values.name.trim() || !values.typeId || isMutating}
               onClick={() => void handleSave()}
             >
               {ui.common.save}

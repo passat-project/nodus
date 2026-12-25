@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -32,6 +32,7 @@ export function ResourceTypeCreateDialog({
 }) {
   const t = ui.calendar.admin;
   const create = useCreateResourceType();
+  const submittingRef = useRef(false);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('Box');
   const [color, setColor] = useState('blue');
@@ -53,10 +54,12 @@ export function ResourceTypeCreateDialog({
     setColor('blue');
   }, [open]);
 
-  /** Отправка формы создания типа ресурса. */
+  /** Отправка формы создания типа ресурса с синхронным замком от двойного клика. */
   const handleSubmit = async () => {
+    if (submittingRef.current || create.isPending) return;
     const trimmed = name.trim();
     if (!trimmed) return;
+    submittingRef.current = true;
     try {
       const created = await create.mutateAsync({ name: trimmed, icon, color });
       toast.success(t.createdSuccess);
@@ -66,6 +69,8 @@ export function ResourceTypeCreateDialog({
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : ui.common.saveError;
       toast.error(msg);
+    } finally {
+      submittingRef.current = false;
     }
   };
 

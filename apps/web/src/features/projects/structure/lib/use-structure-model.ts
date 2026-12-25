@@ -39,7 +39,8 @@ function nodeValuesOf(node: ProjectNode): CustomFieldValues {
  *  сворачивание, колонки, выбор строк. Вынесено из компонента (I5) —
  *  вкладка остаётся про действия и композицию. */
 export function useStructureModel(projectId: string) {
-  const { data: structure, isLoading } = useProjectStructure(projectId);
+  const structureQuery = useProjectStructure(projectId);
+  const { data: structure, isLoading } = structureQuery;
   const tasksQuery = useProjectTaskPages(projectId);
   const { hasNextPage, isFetchingNextPage, isError: tasksError, fetchNextPage } = tasksQuery;
   // Дерево и агрегаты — по ПОЛНОМУ набору задач проекта (AUD-014, #866):
@@ -162,6 +163,8 @@ export function useStructureModel(projectId: string) {
   );
   return {
     isLoading: isLoading || isLoadingAllTasks,
+    isError: structureQuery.isError,
+    refetchStructure: structureQuery.refetch,
     toolbar,
     collapsed,
     setCollapsed,

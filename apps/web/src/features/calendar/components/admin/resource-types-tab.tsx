@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { filterWithLayoutFallback, ui, type ResourceType } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { toast } from 'sonner';
@@ -73,6 +73,7 @@ export function ResourceTypesTab() {
   const { data: allDefinitions = [] } = useCustomFieldDefinitions();
   const archiveType = useArchiveResourceType();
   const restoreType = useRestoreResourceType();
+  const submittingRef = useRef(false);
 
   const statusFilter =
     typeof toolbar.filters.status === 'string' ? toolbar.filters.status : 'active';
@@ -95,23 +96,31 @@ export function ResourceTypesTab() {
 
   const columns = useMemo(() => buildResourceTypeColumns(), []);
 
-  /** Переносит тип ресурса в архив из контекстного меню строки. */
+  /** Переносит тип ресурса в архив из контекстного меню строки с синхронным замком. */
   const handleArchive = async (type: ResourceType) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     try {
       await archiveType.mutateAsync(type.id);
       toast.success(t.archivedSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
-  /** Восстанавливает архивный тип ресурса из контекстного меню строки. */
+  /** Восстанавливает архивный тип ресурса из контекстного меню строки с синхронным замком. */
   const handleRestore = async (type: ResourceType) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     try {
       await restoreType.mutateAsync(type.id);
       toast.success(t.restoredSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 

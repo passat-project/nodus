@@ -18,13 +18,28 @@ import {
   type JournalPages,
 } from './project-mutation-helpers.js';
 
+/** Точные ключи списков типов проектов (`false` / `true`) без задевания соседних кэшей. */
+function typeListKeys() {
+  return [projectsKeys.types(false), projectsKeys.types(true)] as const;
+}
+
+/** Патчит только списки типов проектов по точным ключам. */
 function patchTypes(
   queryClient: ReturnType<typeof useQueryClient>,
   update: (items: ProjectType[]) => ProjectType[],
 ): void {
-  queryClient.setQueriesData<ProjectType[]>({ queryKey: [...projectsKeys.all, 'types'] }, (data) =>
-    data ? update(data) : data,
-  );
+  for (const key of typeListKeys()) {
+    queryClient.setQueryData<ProjectType[]>(key, (data) =>
+      Array.isArray(data) ? update(data) : data,
+    );
+  }
+}
+
+/** Снапшот списков типов проектов для отката оптимистичной мутации (I4). */
+function snapshotTypes(
+  queryClient: ReturnType<typeof useQueryClient>,
+): (readonly [readonly unknown[], ProjectType[] | undefined])[] {
+  return typeListKeys().map((key) => [key, queryClient.getQueryData<ProjectType[]>(key)] as const);
 }
 
 /** Ключ списка портфелей. Счётчики папок (#559) живут под тем же префиксом
@@ -59,9 +74,8 @@ export function useCreateProjectType() {
     mutationFn: (body: ProjectTypeCreateBody) =>
       api<ProjectType>('/projects/types', { method: 'POST', body }),
     onMutate: async (body) => {
-      const snapshot = queryClient.getQueriesData<ProjectType[]>({
-        queryKey: [...projectsKeys.all, 'types'],
-      });
+      await queryClient.cancelQueries({ queryKey: projectsKeys.typesAll() });
+      const snapshot = snapshotTypes(queryClient);
       const temp: ProjectType = {
         id: `temp-${crypto.randomUUID()}`,
         name: body.name,
@@ -87,7 +101,7 @@ export function useCreateProjectType() {
       toast.success(ui.projects.savedDone);
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
     },
   });
 }
@@ -114,9 +128,8 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
         },
       }),
     onMutate: async (vars) => {
-      const snapshot = queryClient.getQueriesData<ProjectType[]>({
-        queryKey: [...projectsKeys.all, 'types'],
-      });
+      await queryClient.cancelQueries({ queryKey: projectsKeys.typesAll() });
+      const snapshot = snapshotTypes(queryClient);
       patchTypes(queryClient, (items) =>
         items.map((row) =>
           row.id === vars.id
@@ -140,11 +153,14 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
       for (const [key, data] of context?.snapshot ?? []) queryClient.setQueryData(key, data);
       if (!quiet) toastApiError(error);
     },
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      patchTypes(queryClient, (items) =>
+        items.map((row) => (row.id === updated.id ? updated : row)),
+      );
       if (!quiet) toast.success(ui.projects.savedDone);
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
     },
   });
 }
@@ -158,9 +174,8 @@ export function useSetProjectTypeArchived() {
         method: archived ? 'DELETE' : 'POST',
       }),
     onMutate: async ({ id, archived }) => {
-      const snapshot = queryClient.getQueriesData<ProjectType[]>({
-        queryKey: [...projectsKeys.all, 'types'],
-      });
+      await queryClient.cancelQueries({ queryKey: projectsKeys.typesAll() });
+      const snapshot = snapshotTypes(queryClient);
       patchTypes(queryClient, (items) =>
         items.map((row) =>
           row.id === id ? { ...row, archivedAt: archived ? new Date().toISOString() : null } : row,
@@ -174,7 +189,7 @@ export function useSetProjectTypeArchived() {
     },
     onSuccess: () => toast.success(ui.projects.savedDone),
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
     },
   });
 }

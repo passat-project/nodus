@@ -42,7 +42,7 @@ describe('pushCustomFieldKeys (#431, ADR-0029)', () => {
     expect(handled).toBe(true);
     expect(has(keys, customFieldsKeys.all)).toBe(true);
     expect(has(keys, dictionariesKeys.all)).toBe(true);
-    expect(has(keys, projectsKeys.types())).toBe(true);
+    expect(has(keys, projectsKeys.typesAll())).toBe(true);
     expect(has(keys, projectsKeys.detailsAll())).toBe(true);
     expect(has(keys, projectsKeys.journals())).toBe(true);
     expect(has(keys, projectsKeys.structures())).toBe(true);
