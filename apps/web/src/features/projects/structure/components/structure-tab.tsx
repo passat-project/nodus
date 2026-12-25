@@ -436,11 +436,9 @@ export function StructureTab({
                 )}
               </div>
               <EdgeHints
-                room={edge.room}
-                hot={edge.hot}
+                {...edge.hintProps}
                 show={hovered}
                 insetLeft={stickyLayout.pinnedWidthPx}
-                onScrollSide={edge.scrollPage}
               />
               <StructureBulkIsland
                 selectedNodeIds={model.selectedNodeIds}

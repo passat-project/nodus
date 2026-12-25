@@ -377,13 +377,7 @@ export function DataTable<T>({
           ) : null}
         </div>
       </div>
-      <EdgeHints
-        room={edge.room}
-        hot={edge.hot}
-        show={hovered}
-        insetLeft={stickyLayout.pinnedWidthPx}
-        onScrollSide={edge.scrollPage}
-      />
+      <EdgeHints {...edge.hintProps} show={hovered} insetLeft={stickyLayout.pinnedWidthPx} />
     </div>
   );
 }

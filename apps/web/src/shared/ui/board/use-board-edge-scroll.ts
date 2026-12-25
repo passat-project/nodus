@@ -21,6 +21,18 @@ const INTERACTIVE =
 const WHEEL_LINE_PX = 32;
 /** Доля видимой зоны на клик по кнопке-стрелке края. */
 const PAGE_SCROLL_RATIO = 0.75;
+/** Короткая пауза hover-скролла после клика по стрелке, чтобы не перебить smooth `scrollBy`, мс. */
+const CLICK_COOLDOWN_MS = 350;
+/** Селектор краевой зоны-стрелки (`EdgeHints`), лежащей сиблингом скролл-контейнера (#1883). */
+const EDGE_HINT_SELECTOR = '[data-edge-hint]';
+
+/** Обработчики указателя для кликабельных кнопок-стрелок `EdgeHints` (сохраняют hover-скролл поверх `pointer-events-auto`). */
+export interface EdgeHintPointerHandlers {
+  onPointerEnter: (e: PointerEvent<HTMLElement>) => void;
+  onPointerMove: (e: PointerEvent<HTMLElement>) => void;
+  onPointerLeave: (e: PointerEvent<HTMLElement>) => void;
+  onPointerDown: (e: PointerEvent<HTMLElement>) => void;
+}
 
 interface Pan {
   pointerId: number;
@@ -79,6 +91,8 @@ export function useBoardEdgeScroll(
   // Таймер паузы и кадр плавной прокрутки.
   const loopRef = useRef({ timer: 0, frame: 0 });
   const panRef = useRef<Pan | null>(null);
+  // Метка паузы после клика по стрелке, чтобы микро-сдвиг курсора не перебивал `scrollBy`.
+  const clickCooldownUntilRef = useRef(0);
 
   // Флаги «есть куда листать»: скролл, ресайз контейнера и ресайз внутреннего
   // листа контента (`firstElementChild` — рост ширины колонок таблицы, #1836).
@@ -153,6 +167,7 @@ export function useBoardEdgeScroll(
       const el = ref.current;
       if (!el) return;
       stop();
+      clickCooldownUntilRef.current = performance.now() + CLICK_COOLDOWN_MS;
       const visible = Math.max(0, el.clientWidth - readInsetLeft());
       const step = Math.max(160, Math.round(visible * PAGE_SCROLL_RATIO));
       const delta = side === 'left' ? -step : step;
@@ -195,13 +210,14 @@ export function useBoardEdgeScroll(
     loop.frame = requestAnimationFrame(frame);
   };
 
-  const trackEdge = (e: PointerEvent<HTMLDivElement>) => {
+  const trackEdge = (e: PointerEvent<HTMLElement>) => {
     const el = ref.current;
     const target = e.target as Element;
     if (!el || e.pointerType !== 'mouse' || e.buttons !== 0 || target.closest(HEADER_CONTROL)) {
       if (hitRef.current) stop();
       return;
     }
+    if (performance.now() < clickCooldownUntilRef.current) return;
     const room = scrollRoom(el.scrollLeft, el.clientWidth, el.scrollWidth);
     // Ранний выход (#1431): если горизонтального скролла нет, не вызываем getBoundingClientRect().
     if (!room.left && !room.right) {
@@ -279,12 +295,38 @@ export function useBoardEdgeScroll(
     onPointerUp: endPan,
     onPointerCancel: endPan,
     onLostPointerCapture: endPan,
-    onPointerLeave: () => {
-      if (hitRef.current) stop();
+    onPointerLeave: (e: PointerEvent<HTMLDivElement>) => {
+      // Переход курсора со скроллера на сиблинг-кнопку `EdgeHints` не должен глушить hover-скролл (#1883).
+      const next = e.relatedTarget;
+      const movedToHint = next instanceof Element && Boolean(next.closest(EDGE_HINT_SELECTOR));
+      if (!movedToHint) {
+        clickCooldownUntilRef.current = 0;
+        if (hitRef.current) stop();
+      }
       // Уход указателя до преодоления порога отменяет ожидание панорамирования (W16-28).
       if (panRef.current && !panRef.current.active) panRef.current = null;
     },
   };
 
-  return { room, hot, panning, viewportWidth, scrollPage, handlers };
+  /** Обработчики кнопок-стрелок `EdgeHints`: наведение на кнопку запускает тот же hover-скролл, что и краевая зона (#1883). */
+  const hintHandlers: EdgeHintPointerHandlers = {
+    onPointerEnter: (e) => trackEdge(e),
+    onPointerMove: (e) => trackEdge(e),
+    onPointerLeave: (e) => {
+      const next = e.relatedTarget;
+      const el = ref.current;
+      // Переход с кнопки обратно внутрь скролл-контейнера продолжается без рывка и сброса таймера.
+      if (el && next instanceof Node && el.contains(next)) return;
+      clickCooldownUntilRef.current = 0;
+      if (hitRef.current) stop();
+    },
+    onPointerDown: (e) => {
+      e.stopPropagation();
+      stop();
+    },
+  };
+
+  const hintProps = { room, hot, onScrollSide: scrollPage, hintHandlers };
+
+  return { room, hot, panning, viewportWidth, scrollPage, handlers, hintHandlers, hintProps };
 }
