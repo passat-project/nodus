@@ -149,4 +149,26 @@ describe('EdgeHints — hover-скролл на кликабельной кно�
     flushFrames(10);
     expect(el.scrollLeft).toBeGreaterThan(750);
   });
+
+  it('переход курсора на кнопку [data-edge-hint] чужого скроллера останавливает текущий hover-скролл', () => {
+    const { el } = mountScroller();
+    const foreignHint = document.createElement('div');
+    foreignHint.setAttribute('data-edge-hint', 'right');
+    document.body.appendChild(foreignHint);
+    try {
+      move(el, 980);
+      act(() => {
+        vi.advanceTimersByTime(EDGE_DELAY_MS);
+      });
+      flushFrames(6);
+      const beforeLeave = el.scrollLeft;
+      expect(beforeLeave).toBeGreaterThan(0);
+
+      fireEvent.pointerLeave(el, { relatedTarget: foreignHint });
+      flushFrames(10);
+      expect(el.scrollLeft).toBe(beforeLeave);
+    } finally {
+      foreignHint.remove();
+    }
+  });
 });

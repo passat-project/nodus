@@ -296,9 +296,12 @@ export function useBoardEdgeScroll(
     onPointerCancel: endPan,
     onLostPointerCapture: endPan,
     onPointerLeave: (e: PointerEvent<HTMLDivElement>) => {
-      // Переход курсора со скроллера на сиблинг-кнопку `EdgeHints` не должен глушить hover-скролл (#1883).
+      // Переход курсора со скроллера на свою сиблинг-кнопку `EdgeHints` не глушит hover-скролл (#1883).
       const next = e.relatedTarget;
-      const movedToHint = next instanceof Element && Boolean(next.closest(EDGE_HINT_SELECTOR));
+      const host = ref.current?.parentElement;
+      const movedToHint =
+        next instanceof Element &&
+        Boolean(host?.contains(next) && next.closest(EDGE_HINT_SELECTOR));
       if (!movedToHint) {
         clickCooldownUntilRef.current = 0;
         if (hitRef.current) stop();
