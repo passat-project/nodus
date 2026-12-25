@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import { TasksPage } from './tasks-page.js';
 
@@ -10,10 +11,11 @@ import { TasksPage } from './tasks-page.js';
  * снова ограничится загруженной страницей/колонками.
  */
 
-const { listProps, kanbanProps, viewState, toolbar } = vi.hoisted(() => ({
+const { listProps, kanbanProps, viewState, toolbar, widthState } = vi.hoisted(() => ({
   listProps: { current: null as Record<string, unknown> | null },
   kanbanProps: { current: null as Record<string, unknown> | null },
   viewState: { view: 'list' },
+  widthState: { below: false },
   toolbar: {
     query: 'Смета',
     filters: {},
@@ -50,6 +52,9 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
+vi.mock('../../../shared/lib/use-element-width.js', () => ({
+  useElementWidthBelow: () => ({ ref: { current: null }, below: widthState.below }),
+}));
 vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
 vi.mock('../../../shared/api/tasks-counters.js', () => ({
   useTaskCounters: () => ({ data: undefined }),
@@ -81,6 +86,7 @@ beforeEach(() => {
   listProps.current = null;
   kanbanProps.current = null;
   viewState.view = 'list';
+  widthState.below = false;
 });
 
 afterEach(() => {
@@ -100,5 +106,16 @@ describe('TasksPage — серверный поиск (#956)', () => {
     render(<TasksPage />);
 
     expect(kanbanProps.current?.search).toBe('Смета');
+  });
+
+  it('на узкой шапке переключатель роли переносится во вторую строку (#1870)', () => {
+    widthState.below = true;
+    render(<TasksPage />);
+
+    expect(
+      screen.getByRole('button', {
+        name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`,
+      }),
+    ).toBeTruthy();
   });
 });
