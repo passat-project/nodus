@@ -16,7 +16,12 @@ import { chatKeys } from '../chat/chat-keys.js';
 import { invalidateProjectSpaceAll } from '../chat/conversation-list-invalidation.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { projectsKeys } from './projects-list.js';
-import { invalidateNow, invalidateParentTaskGates, markStale } from './task-invalidate.js';
+import {
+  invalidateKanbanColumnsHolding,
+  invalidateNow,
+  markStale,
+  stampRecentInvalidation,
+} from './task-invalidate.js';
 import {
   appendTempSubtaskToBranch,
   appendTempSubtaskToDetail,
@@ -93,11 +98,15 @@ export function useCreateTask() {
       if (context?.tempId && context.parentId) {
         const realNode = branchNodeFromCreated(created);
         queryClient.setQueriesData<TaskBranch>({ queryKey: tasksKeys.branchAll() }, (branch) =>
-          replaceTempSubtaskInBranch(branch, context.tempId!, realNode),
+          replaceTempSubtaskInBranch(branch, context.parentId!, context.tempId!, realNode),
         );
         queryClient.setQueryData<TaskDetail>(tasksKeys.detail(context.parentId), (current) =>
           replaceTempSubtaskInDetail(current, context.tempId!, created),
         );
+        // Помечаем кэши родителя и ветки как уже обновлённые вручную, чтобы собственное
+        // WS-эхо `task.created` не инициировало лишний GET поверх соседних летящих темпов.
+        stampRecentInvalidation(tasksKeys.detail(context.parentId));
+        stampRecentInvalidation(tasksKeys.branchAll());
       }
       // В мок-режиме или при отключённом WS событие `chat.conversation_created` не придёт —
       // сразу обновляем витрину пространства. При живом WS НЕ вызываем `invalidateNow` здесь,
@@ -128,11 +137,31 @@ export function useCreateTask() {
       void queryClient.invalidateQueries({ queryKey: userRelationsKeys.tasksAll() });
       void markStale(queryClient, projectsKeys.externalTaskMembersAll());
       void markStale(queryClient, projectsKeys.membersAll());
-      // Подзадача из быстрого входа (#432, #1441, #1892): при серии быстрых созданий
-      // финальную сверку родителя и ветки запускаем на последней завершившейся мутации,
-      // чтобы промежуточный GET не стёр соседний оптимистичный temp-узел.
-      if (body.parentId && queryClient.isMutating({ mutationKey: CREATE_TASK_MUTATION_KEY }) <= 1) {
-        invalidateParentTaskGates(queryClient, body.parentId);
+      // Подзадача из быстрого входа (#432, #1441, #1892): гейты и канбан родителя не
+      // содержат temp-записей и обновляются всегда (не теряются при параллельных созданиях
+      // у разных родителей A и B); `detail(parentId)` и `branchAll()` сверяем, когда
+      // завершилась последняя летящая мутация соответствующей области.
+      if (body.parentId) {
+        const parentId = body.parentId;
+        void invalidateNow(queryClient, tasksKeys.transitions(parentId));
+        void invalidateNow(queryClient, tasksKeys.actions(parentId));
+        queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', parentId] });
+        invalidateKanbanColumnsHolding(queryClient, [parentId]);
+        const sameParentPending = queryClient.isMutating({
+          mutationKey: CREATE_TASK_MUTATION_KEY,
+          predicate: (m) =>
+            (m.state.variables as CreateTaskBody | undefined)?.parentId === parentId,
+        });
+        if (sameParentPending <= 1) {
+          void invalidateNow(queryClient, tasksKeys.detail(parentId));
+        }
+        const anySubtaskPending = queryClient.isMutating({
+          mutationKey: CREATE_TASK_MUTATION_KEY,
+          predicate: (m) => Boolean((m.state.variables as CreateTaskBody | undefined)?.parentId),
+        });
+        if (anySubtaskPending <= 1) {
+          void invalidateNow(queryClient, tasksKeys.branchAll());
+        }
       }
     },
   });

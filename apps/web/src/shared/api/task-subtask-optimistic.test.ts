@@ -93,8 +93,13 @@ describe('task-subtask-optimistic (#1892)', () => {
 
     // Замена на реальный узел сервера.
     const realNode = branchNodeFromCreated(makeCreated('real-1', 42, 'Черновик'));
-    const replaced = replaceTempSubtaskInBranch(appended, 'temp-1', realNode)!;
+    const replaced = replaceTempSubtaskInBranch(appended, 'child-1', 'temp-1', realNode)!;
     expect(replaced.root.children[0]!.children[0]).toMatchObject({ id: 'real-1', number: 42 });
+
+    // Если temp-узел был смыт промежуточным GET, upsert всё равно вставляет реальный узел.
+    const upserted = replaceTempSubtaskInBranch(branch, 'child-1', 'temp-gone', realNode)!;
+    expect(upserted.root.children[0]!.children.map((c) => c.id)).toEqual(['real-1']);
+    expect(replaceTempSubtaskInBranch(upserted, 'child-1', 'temp-gone', realNode)).toBe(upserted);
 
     // Если real-1 уже пришёл по WS до onSuccess — дубль не создаётся, temp-2 вычищается.
     const withWsAndTemp = appendTempSubtaskToBranch(
@@ -102,7 +107,7 @@ describe('task-subtask-optimistic (#1892)', () => {
       'child-1',
       buildTempBranchNode('temp-2', 'Черновик', STAGES[1]!),
     )!;
-    const deduped = replaceTempSubtaskInBranch(withWsAndTemp, 'temp-2', realNode)!;
+    const deduped = replaceTempSubtaskInBranch(withWsAndTemp, 'child-1', 'temp-2', realNode)!;
     expect(deduped.root.children[0]!.children.map((c) => c.id)).toEqual(['real-1']);
 
     // Точечное удаление при ошибке сохраняет соседние узлы.
@@ -133,6 +138,11 @@ describe('task-subtask-optimistic (#1892)', () => {
     const real = makeCreated('real-1', 55, 'Новая');
     const replaced = replaceTempSubtaskInDetail(appended, 'temp-1', real)!;
     expect(replaced.subtasks.map((s) => s.id)).toEqual(['real-1']);
+
+    // Если temp был смыт промежуточным рефечем, upsert вставляет realItem без дублей.
+    const upsertedDetail = replaceTempSubtaskInDetail(detail, 'temp-gone', real)!;
+    expect(upsertedDetail.subtasks.map((s) => s.id)).toEqual(['real-1']);
+    expect(replaceTempSubtaskInDetail(upsertedDetail, 'temp-gone', real)).toBe(upsertedDetail);
 
     // Дедупликация при раннем WS.
     const withBoth = appendTempSubtaskToDetail(

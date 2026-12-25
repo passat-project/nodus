@@ -134,17 +134,22 @@ export function appendTempSubtaskToBranch(
   return nextRoot === branch.root ? branch : { ...branch, root: nextRoot };
 }
 
-/** Заменяет `tempId` реальным узлом в дереве (при раннем WS-дубле просто удаляет `tempId`). */
+/** Заменяет `tempId` реальным узлом в детях `parentId` (upsert: при смытом
+ *  промежуточным рефечем `tempId` вставляет `realNode`, при WS-дубле удаляет `tempId`). */
 export function replaceTempSubtaskInBranch(
   branch: TaskBranch | undefined,
+  parentId: string,
   tempId: string,
   realNode: TaskBranchNode,
 ): TaskBranch | undefined {
   if (!branch) return branch;
   const nextRoot = mapBranchNode(branch.root, (node) => {
-    const idx = node.children.findIndex((child) => child.id === tempId);
-    if (idx === -1) return node;
+    if (node.id !== parentId) return node;
+    const hasTemp = node.children.some((child) => child.id === tempId);
     const alreadyExists = node.children.some((child) => child.id === realNode.id);
+    if (!hasTemp) {
+      return alreadyExists ? node : { ...node, children: [...node.children, realNode] };
+    }
     const nextChildren = alreadyExists
       ? node.children.filter((child) => child.id !== tempId)
       : node.children.map((child) =>
@@ -178,15 +183,19 @@ export function appendTempSubtaskToDetail(
   return { ...detail, subtasks: [...detail.subtasks, tempItem] };
 }
 
-/** Заменяет `tempId` реальной подзадачей в `TaskDetail.subtasks` без дублей. */
+/** Заменяет `tempId` реальной подзадачей в `TaskDetail.subtasks` (upsert без дублей:
+ *  если `tempId` был смыт промежуточным рефечем, добавляет `realItem`). */
 export function replaceTempSubtaskInDetail(
   detail: TaskDetail | undefined,
   tempId: string,
   realItem: TaskListItem,
 ): TaskDetail | undefined {
   if (!detail) return detail;
-  if (!detail.subtasks.some((item) => item.id === tempId)) return detail;
+  const hasTemp = detail.subtasks.some((item) => item.id === tempId);
   const alreadyExists = detail.subtasks.some((item) => item.id === realItem.id);
+  if (!hasTemp) {
+    return alreadyExists ? detail : { ...detail, subtasks: [...detail.subtasks, realItem] };
+  }
   const subtasks = alreadyExists
     ? detail.subtasks.filter((item) => item.id !== tempId)
     : detail.subtasks.map((item) => (item.id === tempId ? realItem : item));
