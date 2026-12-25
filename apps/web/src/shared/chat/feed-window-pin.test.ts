@@ -53,4 +53,46 @@ describe('feed-window-core: удержание низа при росте реа
       }),
     ).toEqual({ pin: false, preservePin: true });
   });
+
+  it('resolvePinBottomState прижимает первичную посадку (isInitialMount) даже при неактивном окне (#1868)', () => {
+    expect(
+      resolvePinBottomState({
+        heldShift: null,
+        pinBottomEnabled: true,
+        wasPinnedAtBottom: true,
+        canAutoFollow: false,
+        sameTailMessage: false,
+        tailMounted: true,
+        suppressed: false,
+        isInitialMount: true,
+      }),
+    ).toEqual({ pin: true, preservePin: false });
+
+    // Без смонтированного хвоста или с выключенным pinBottom (якорная фаза) — не прижимает.
+    expect(
+      resolvePinBottomState({
+        heldShift: null,
+        pinBottomEnabled: true,
+        wasPinnedAtBottom: true,
+        canAutoFollow: false,
+        sameTailMessage: false,
+        tailMounted: false,
+        suppressed: false,
+        isInitialMount: true,
+      }),
+    ).toEqual({ pin: false, preservePin: false });
+
+    expect(
+      resolvePinBottomState({
+        heldShift: null,
+        pinBottomEnabled: false,
+        wasPinnedAtBottom: true,
+        canAutoFollow: true,
+        sameTailMessage: false,
+        tailMounted: true,
+        suppressed: false,
+        isInitialMount: true,
+      }),
+    ).toEqual({ pin: false, preservePin: false });
+  });
 });

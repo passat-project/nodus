@@ -33,7 +33,7 @@ import { useHistoryLoader } from './use-history-loader.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { buildMessageRuns } from './message-groups.js';
 import { buildNotesBlocks } from './notes-blocks.js';
-import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { FeedLoadingPlaceholder, FeedWindowBlocks } from './feed-window-blocks.js';
 import { useFeedEnterMotion } from './use-feed-enter-motion.js';
 import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
 import { notesSelectionIds, mergeNotesFlow, splitNotesSelection } from './notes-flow.js';
@@ -295,7 +295,9 @@ export function NotesPane({
                   (selection.selectionActive || box.active) && 'select-none',
                 )}
               >
-                {messagesQuery.isLoading && favoritesQuery.isLoading ? null : items.length === 0 ? (
+                {messagesQuery.isLoading && favoritesQuery.isLoading ? (
+                  <FeedLoadingPlaceholder />
+                ) : items.length === 0 ? (
                   <div className="flex h-full items-center justify-center">
                     <Empty>
                       <EmptyTitle>{ui.chat.notesEmpty}</EmptyTitle>

@@ -43,7 +43,7 @@ import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-li
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 import { useThreadHost } from './use-thread-host.js';
-import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { FeedLoadingPlaceholder, FeedWindowBlocks } from './feed-window-blocks.js';
 import { buildThreadBlocks } from './thread-blocks.js';
 import { useFeedEnterMotion } from './use-feed-enter-motion.js';
 import { useFeedWindow, type FeedWindowApi } from './use-feed-window.js';
@@ -285,9 +285,11 @@ export const ThreadPane = memo(function ThreadPane({
                         (selection.selectionActive || box.active) && 'select-none',
                       )}
                     >
-                      {/* Р.12: скелетоны-полоски убраны (артефакт первого
-                        открытия, см. conversation-pane); пусто → feed-reveal. */}
-                      {isLoading ? null : (
+                      {/* Р.12: визуально пусто до feed-reveal; FeedLoadingPlaceholder
+                        гасит отложенный MutationObserver-прыжок примитива (#1868). */}
+                      {isLoading ? (
+                        <FeedLoadingPlaceholder />
+                      ) : (
                         <MessageGroup className="gap-0">
                           {/* Sentinel истории — первый элемент окна трэда (#307). */}
                           {topSentinel}
