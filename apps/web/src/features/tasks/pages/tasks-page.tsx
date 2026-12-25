@@ -49,6 +49,7 @@ import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.
 import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { useElementWidthBelow } from '../../../shared/ui/use-element-width.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';
@@ -155,6 +156,11 @@ function TasksSection({
     extBridge,
   });
   const isMobile = useIsMobile();
+  // На узкой рабочей зоне (ноутбук 1024–1280 с развёрнутой рейкой) плотная шапка
+  // «Задачи» не помещается в одну строку: переключатели очереди и роли уходят
+  // во вторую строку под ней, чтобы ничего не обрезалось краем (#1870).
+  const { ref: headerRef, below: narrowHeader } = useElementWidthBelow<HTMLDivElement>(1000);
+  const splitHeader = !isMobile && narrowHeader;
   const filterRole = toolbar.filters.role;
   const role = !isMobile
     ? desktopRole
@@ -329,7 +335,10 @@ function TasksSection({
 
   return (
     <>
-      <div className={cn('flex shrink-0 items-center', isMobile ? 'block' : 'h-14 gap-3 px-6')}>
+      <div
+        ref={headerRef}
+        className={cn('flex shrink-0 items-center', isMobile ? 'block' : 'h-14 gap-3 px-6')}
+      >
         {!isMobile ? (
           <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
             {ui.tasks.title}
@@ -407,8 +416,8 @@ function TasksSection({
             right={
               <>
                 {/* Быстрые переключатели «Требует действия» / «Просрочено» слева от ролей (#1416). */}
-                {counterToggles}
-                {!deciderActive ? (
+                {!splitHeader ? counterToggles : null}
+                {!splitHeader && !deciderActive ? (
                   <TaskModeSwitch
                     mode={effectiveMode}
                     role={role}
@@ -433,6 +442,20 @@ function TasksSection({
           />
         )}
       </div>
+      {splitHeader ? (
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 px-6 pb-1.5">
+          {counterToggles}
+          {!deciderActive ? (
+            <TaskModeSwitch
+              mode={effectiveMode}
+              role={role}
+              byRole={taskCounters?.byRole}
+              onChangeMode={handleChangeMode}
+              onChangeRole={onChangeRole}
+            />
+          ) : null}
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         {effectiveView === 'list' ? (
           grouped ? (

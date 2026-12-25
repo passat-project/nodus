@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useElementWidth } from './use-element-width.js';
+import { useElementWidth, useElementWidthBelow } from './use-element-width.js';
+
+afterEach(cleanup);
 
 /** Компонент карточки: сначала скелетон (элемента нет), после «загрузки» —
  *  измеряемая строка. Регрессия: хук вешался один раз до появления узла и
@@ -40,6 +42,34 @@ describe('useElementWidth', () => {
 
     expect(screen.getByTestId('width').textContent).toBe('640');
     rect.mockRestore();
+    offset.mockRestore();
+  });
+});
+
+function BelowProbe({ threshold }: { threshold: number }) {
+  const { ref, below } = useElementWidthBelow<HTMLDivElement>(threshold);
+  return <div ref={ref} data-testid="below-box" data-below={String(below)} />;
+}
+
+describe('useElementWidthBelow (#1869, #1870)', () => {
+  it('сравнивает layout-ширину контейнера с порогом и реагирует на смену порога', () => {
+    const offset = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(400);
+    const { rerender } = render(<BelowProbe threshold={960} />);
+    expect(screen.getByTestId('below-box').dataset.below).toBe('true');
+
+    rerender(<BelowProbe threshold={300} />);
+    expect(screen.getByTestId('below-box').dataset.below).toBe('false');
+
+    rerender(<BelowProbe threshold={401} />);
+    expect(screen.getByTestId('below-box').dataset.below).toBe('true');
+
+    offset.mockRestore();
+  });
+
+  it('возвращает false при нулевой ширине на первом маунте (jsdom/SSR)', () => {
+    const offset = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(0);
+    render(<BelowProbe threshold={960} />);
+    expect(screen.getByTestId('below-box').dataset.below).toBe('false');
     offset.mockRestore();
   });
 });
