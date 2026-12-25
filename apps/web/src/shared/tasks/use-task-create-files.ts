@@ -173,8 +173,9 @@ export function useTaskCreateFiles() {
         uploadAbortRef.current = null;
       }
       if (uploadedCount > 0 && queryClient) {
-        // Обновляем колонку канбана с созданной задачей, чтобы счётчик файлов появился без F5 (#1901).
-        invalidateKanbanColumnsHolding(queryClient, [task.id]);
+        // Обновляем колонку канбана (в т.ч. по `task.stage`, если новая карточка ещё не успела прийти
+        // от `useCreateTask.onSettled`), чтобы счётчик файлов появился без F5 (#1901).
+        invalidateKanbanColumnsHolding(queryClient, [task.id], task.stage);
       }
       if (mountedRef.current && !controller.signal.aborted) {
         setUploading(false);

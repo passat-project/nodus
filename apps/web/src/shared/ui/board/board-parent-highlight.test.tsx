@@ -141,10 +141,19 @@ describe('BoardParentHighlightProvider & SubtaskParentTrigger (#1901)', () => {
     expect(parentCard.querySelector('.card-parent-shadow-wave')).not.toBeNull();
     expect(otherVisibleSpy.mock.calls.length).toBe(otherCallsBeforeHover);
 
-    // Прокрутка сбрасывает подсветку, даже без pointerLeave.
-    fireEvent.scroll(window);
+    // Уход курсора (`pointerLeave`) сразу снимает подсветку.
+    fireEvent.pointerLeave(trigger);
     expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
     expect(parentCard.getAttribute('data-parent-highlighted')).toBeNull();
+
+    // Повторное наведение и сброс прокруткой, даже без pointerLeave.
+    fireEvent.pointerEnter(trigger);
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(root.getAttribute('data-board-parent-highlight')).toBe('active');
+    fireEvent.scroll(window);
+    expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
 
     // Повторное наведение и сброс по Escape.
     fireEvent.pointerEnter(trigger);
@@ -154,6 +163,35 @@ describe('BoardParentHighlightProvider & SubtaskParentTrigger (#1901)', () => {
     expect(root.getAttribute('data-board-parent-highlight')).toBe('active');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
+  });
+
+  it('не включает подсветку при быстром пролёте курсора (pointerLeave раньше 320 мс)', () => {
+    const parent = makeTask('t-parent', 100);
+    const child = makeTask('t-child', 101, { parentId: 't-parent', parentNumber: 100 });
+
+    const { container } = render(
+      <BoardParentHighlightProvider items={[parent, child]}>
+        <BoardTaskCard task={parent} isVisible={() => true} onOpen={vi.fn()} />
+        <BoardTaskCard task={child} isVisible={() => true} onOpen={vi.fn()} />
+      </BoardParentHighlightProvider>,
+    );
+
+    const parentCard = container.querySelector('[data-board-card-id="t-parent"]')!;
+    mockRect(parentCard, { left: 10, right: 270, width: 260, top: 20, bottom: 140, height: 120 });
+
+    const root = container.firstElementChild as HTMLElement;
+    const trigger = container.querySelector('[data-subtask-parent-trigger]')!;
+    fireEvent.pointerEnter(trigger);
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    fireEvent.pointerLeave(trigger);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(root.getAttribute('data-board-parent-highlight')).toBeNull();
+    expect(parentCard.getAttribute('data-parent-highlighted')).toBeNull();
   });
 
   it('не считает родителя видимым, если его колонка уехала за правый край горизонтального [data-board-scroller]', () => {
