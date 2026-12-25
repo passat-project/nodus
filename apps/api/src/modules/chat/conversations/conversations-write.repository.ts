@@ -6,7 +6,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { ConversationPermissions, EntityMentionKind } from '@nodus/contracts';
 import { mergePermissions } from '../permissions.js';
 
-/** Снимок данных беседы перед полным удалением администратором (#1688). */
+/** Снимок данных беседы перед полным удалением владельцем или администратором (#1688, #1876). */
 export interface ConversationDeletionSnapshot {
   id: string;
   type: string;
@@ -209,7 +209,7 @@ export class ConversationsWriteRepository {
    * Собирает метаданные, список участников, ссылки на файлы (аватар + корневые
    * вложения; превью `thumb_file_id` уходят каскадом по `derived_from`, чтобы не
    * задеть пересланные копии в других чатах) и цели обратных ссылок (с лимитом)
-   * ДО каскадного удаления беседы администратором (#1688).
+   * ДО каскадного удаления беседы владельцем или администратором (#1688, #1876).
    */
   async collectDeletionSnapshot(
     conversationId: string,

@@ -1,20 +1,21 @@
 import { Controller, Delete, HttpCode, Param } from '@nestjs/common';
 import { ApiBearerAuth, ApiNoContentResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Permission } from '@nodus/contracts';
+import type { AuthUser } from '@nodus/contracts';
 import { z } from 'zod';
 
 import { Audit } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
-import { RequirePermissions } from '../../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { ConversationDeleteService } from './conversation-delete.service.js';
 
 /**
- * Административное удаление беседы (`DELETE /api/v1/chat/conversations/:id`, #1688):
- * вынесено из `ConversationsController` для соблюдения I5 (≤ 300 строк).
+ * Полное удаление беседы (`DELETE /api/v1/chat/conversations/:id`, #1688, #1876):
+ * владелец обычной группы/ручного канала или администратор портала (`core.admin`).
+ * Права проверяет `ConversationDeleteService` под блокировкой беседы; контроллер
+ * вынесен из `ConversationsController` для соблюдения I5 (≤ 300 строк).
  */
 @ApiTags('chat')
 @ApiBearerAuth()
@@ -25,16 +26,15 @@ export class ConversationDeleteController {
 
   @Delete(':id')
   @HttpCode(204)
-  @RequirePermissions(Permission.CORE_ADMIN)
-  @Audit({ action: 'chat.conversation_admin_delete', entity: 'conversation' })
-  @ApiOperation({ summary: 'Полное удаление беседы администратором (право core.admin)' })
+  @Audit({ action: 'chat.conversation_delete', entity: 'conversation' })
+  @ApiOperation({ summary: 'Полное удаление беседы владельцем или администратором портала' })
   @ApiNoContentResponse({ description: 'Беседа удалена полностью' })
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
-  async deleteByAdmin(
-    @GetUser() user: { id: string },
+  async delete(
+    @GetUser() user: AuthUser,
     @Param('id', new ZodValidationPipe(z.uuid())) id: string,
   ): Promise<void> {
-    await this.conversationDelete.deleteByAdmin(user.id, id);
+    await this.conversationDelete.delete(user, id);
   }
 }

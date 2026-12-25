@@ -157,14 +157,14 @@ export const chatMemberAddedPayloadSchema = z.object({
 });
 export type ChatMemberAddedPayload = z.infer<typeof chatMemberAddedPayloadSchema>;
 
-/** Беседа полностью удалена администратором (#1688): gateway рассылает
+/** Беседа полностью удалена владельцем или администратором (#1688, #1876): gateway рассылает
  *  событие всем прежним участникам, сбрасывает кэш и выводит сокеты из комнаты. */
 export const chatConversationDeletedPayloadSchema = z.object({
   conversationId: z.uuid(),
   type: conversationTypeSchema,
   /** Все участники беседы на момент удаления (для адресного оповещения в user-комнаты). */
   memberIds: z.array(z.uuid()),
-  /** Администратор, выполнивший удаление. */
+  /** Пользователь (владелец или администратор), выполнивший удаление. */
   actorId: z.uuid(),
 });
 export type ChatConversationDeletedPayload = z.infer<typeof chatConversationDeletedPayloadSchema>;

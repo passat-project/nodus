@@ -3,7 +3,7 @@ import type { ConversationListItem, ConversationMember } from '@nodus/contracts'
 
 import {
   canAddMembers,
-  canAdminDeleteConversation,
+  canDeleteConversation,
   canLeaveConversation,
   canRemoveMembers,
   isRenamableConversation,
@@ -141,7 +141,7 @@ describe('memberRowActions (#186): меню строки участника по
     ).toBe(false);
   });
 
-  it('canAdminDeleteConversation (#1688): только core.admin и только direct (не заметки), group, ручной канал', () => {
+  it('canDeleteConversation (#1688, #1876): core.admin — direct (не заметки), group, ручной канал; владелец — только ручные group и канал', () => {
     const adminPerms = ['core.admin'];
     const peerDirect = {
       ...conversation,
@@ -153,44 +153,63 @@ describe('memberRowActions (#186): меню строки участника по
       type: 'direct',
       membersPreview: [{ id: 'me', displayName: 'Я' }],
     } as ConversationListItem;
+    const manualGroup = {
+      ...conversation,
+      type: 'group',
+      systemKey: null,
+      myRole: 'member',
+    } as ConversationListItem;
+    const manualChannel = {
+      ...conversation,
+      type: 'project_channel',
+      project: null,
+      systemKey: null,
+      myRole: 'member',
+    } as ConversationListItem;
+    const projectChannel = {
+      ...conversation,
+      type: 'project_channel',
+      project: { id: 'p-1', code: 'P', name: 'П' },
+    } as ConversationListItem;
+    const systemGroup = {
+      ...conversation,
+      type: 'group',
+      systemKey: 'company_general',
+    } as ConversationListItem;
 
-    expect(canAdminDeleteConversation(peerDirect, adminPerms, 'me')).toBe(true);
-    expect(canAdminDeleteConversation(peerDirect, ['chat.moderate'], 'me')).toBe(false);
-    expect(canAdminDeleteConversation(notesDirect, adminPerms, 'me')).toBe(false);
-    expect(
-      canAdminDeleteConversation(
-        { ...conversation, type: 'group', systemKey: null },
-        adminPerms,
-        'me',
-      ),
-    ).toBe(true);
-    expect(
-      canAdminDeleteConversation(
-        { ...conversation, type: 'project_channel', project: null },
-        adminPerms,
-        'me',
-      ),
-    ).toBe(true);
-    expect(
-      canAdminDeleteConversation(
-        {
-          ...conversation,
-          type: 'project_channel',
-          project: { id: 'p-1', code: 'P', name: 'П' },
-        } as ConversationListItem,
-        adminPerms,
-        'me',
-      ),
-    ).toBe(false);
-    expect(
-      canAdminDeleteConversation(
-        { ...conversation, type: 'group', systemKey: 'company_general' },
-        adminPerms,
-        'me',
-      ),
-    ).toBe(false);
-    expect(canAdminDeleteConversation({ ...conversation, type: 'task' }, adminPerms, 'me')).toBe(
+    // Администратор портала — прежние правила (#1688).
+    expect(canDeleteConversation(peerDirect, adminPerms, 'me')).toBe(true);
+    expect(canDeleteConversation(peerDirect, ['chat.moderate'], 'me')).toBe(false);
+    expect(canDeleteConversation(notesDirect, adminPerms, 'me')).toBe(false);
+    expect(canDeleteConversation(manualGroup, adminPerms, 'me')).toBe(true);
+    expect(canDeleteConversation(manualChannel, adminPerms, 'me')).toBe(true);
+    expect(canDeleteConversation(projectChannel, adminPerms, 'me')).toBe(false);
+    expect(canDeleteConversation(systemGroup, adminPerms, 'me')).toBe(false);
+    expect(canDeleteConversation({ ...conversation, type: 'task' }, adminPerms, 'me')).toBe(false);
+
+    // Владелец беседы — только обычные группа и ручной канал (#1876).
+    const ownerGroup = { ...manualGroup, myRole: 'owner' } as ConversationListItem;
+    const ownerChannel = { ...manualChannel, myRole: 'owner' } as ConversationListItem;
+    expect(canDeleteConversation(ownerGroup, [], 'me')).toBe(true);
+    expect(canDeleteConversation(ownerGroup, ['chat.moderate'], 'me')).toBe(true);
+    expect(canDeleteConversation(ownerChannel, [], 'me')).toBe(true);
+    expect(canDeleteConversation({ ...ownerGroup, myRole: 'admin' }, [], 'me')).toBe(false);
+    expect(canDeleteConversation({ ...ownerGroup, myRole: 'member' }, [], 'me')).toBe(false);
+    expect(canDeleteConversation({ ...peerDirect, myRole: 'owner' }, [], 'me')).toBe(false);
+    expect(canDeleteConversation({ ...notesDirect, myRole: 'owner' }, [], 'me')).toBe(false);
+    expect(canDeleteConversation({ ...systemGroup, myRole: 'owner' }, [], 'me')).toBe(false);
+    expect(canDeleteConversation({ ...projectChannel, myRole: 'owner' }, [], 'me')).toBe(false);
+    expect(canDeleteConversation({ ...manualGroup, type: 'task', myRole: 'owner' }, [], 'me')).toBe(
       false,
     );
+    expect(
+      canDeleteConversation({ ...manualGroup, type: 'letter', myRole: 'owner' }, [], 'me'),
+    ).toBe(false);
+    expect(
+      canDeleteConversation({ ...manualGroup, type: 'project_chat', myRole: 'owner' }, [], 'me'),
+    ).toBe(false);
+    expect(
+      canDeleteConversation({ ...manualGroup, type: 'project_node', myRole: 'owner' }, [], 'me'),
+    ).toBe(false);
   });
 });
