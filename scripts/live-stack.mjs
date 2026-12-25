@@ -321,6 +321,13 @@ async function up(mode, mock) {
         VITE_API_MOCK: mock === 'all' ? 'true' : (mock ?? 'false'),
         NODUS_API_DEV_TARGET: `http://127.0.0.1:${PORTS.api}`,
         NODUS_GATEWAY_DEV_TARGET: `http://127.0.0.1:${PORTS.gateway}`,
+        // Автономный dev-вход `/__sandbox/login` (#1886): включается ТОЛЬКО в
+        // dev-песочнице на изолированной БД `nodus_night*` (никогда на проде).
+        ...(mode === 'dev' &&
+        !process.env.SANDBOX_ON_PROD &&
+        dbName(base.DATABASE_URL ?? '') === INSTANCE.database
+          ? { NODUS_SANDBOX_DEV_LOGIN: '1' }
+          : {}),
       },
       path.join(ROOT, 'apps/web'),
     ),
