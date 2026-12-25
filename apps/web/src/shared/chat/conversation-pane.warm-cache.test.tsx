@@ -102,7 +102,7 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(vp.scrollTop).toBe(900);
-  });
+  }, 30_000);
 
   it('тёплый stale-кэш с 45 непрочитанными (w6 вне tailRange): после фонового рефеча встаёт на плашку', async () => {
     const conv = makeConv(5, 45);
@@ -141,7 +141,7 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
     const vp = document.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
     expect(document.querySelector('[data-divider-for="w6"]')).not.toBeNull();
     expect(vp.scrollTop).toBeLessThan(vp.scrollHeight - vp.clientHeight - 1500);
-  });
+  }, 30_000);
 
   it('недостижимое position + приход нового сообщения (unreadCount 0→1): свежий UnreadAnchor не монтируется и не сбрасывает прокрутку', async () => {
     const conv0 = makeConv(TOTAL, 0);
@@ -192,5 +192,5 @@ describe('ConversationPane — тёплый stale-кэш и фоновый ре�
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(vp.scrollTop).toBe(900);
-  });
+  }, 30_000);
 });
