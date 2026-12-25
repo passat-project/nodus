@@ -322,12 +322,14 @@ async function up(mode, mock) {
         NODUS_API_DEV_TARGET: `http://127.0.0.1:${PORTS.api}`,
         NODUS_GATEWAY_DEV_TARGET: `http://127.0.0.1:${PORTS.gateway}`,
         // Автономный dev-вход `/__sandbox/login` (#1886): включается ТОЛЬКО в
-        // dev-песочнице на изолированной БД `nodus_night*` (никогда на проде).
-        ...(mode === 'dev' &&
-        !process.env.SANDBOX_ON_PROD &&
-        dbName(base.DATABASE_URL ?? '') === INSTANCE.database
-          ? { NODUS_SANDBOX_DEV_LOGIN: '1' }
-          : {}),
+        // dev-песочнице на изолированной БД `nodus_night*` (fail-closed `'0'`
+        // перебивает любое унаследованное значение из `.env` или `process.env`).
+        NODUS_SANDBOX_DEV_LOGIN:
+          mode === 'dev' &&
+          !process.env.SANDBOX_ON_PROD &&
+          dbName(base.DATABASE_URL ?? '') === INSTANCE.database
+            ? '1'
+            : '0',
       },
       path.join(ROOT, 'apps/web'),
     ),

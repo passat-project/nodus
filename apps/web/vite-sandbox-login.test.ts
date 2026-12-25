@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { validateHeaderValue, type IncomingMessage, type ServerResponse } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -31,6 +31,7 @@ function createMockResponse() {
     body: null as string | null,
     done,
     setHeader(name: string, value: string | string[]) {
+      validateHeaderValue(name, value);
       headers[name] = value;
     },
     end(chunk?: string) {
@@ -61,10 +62,15 @@ function hookOf(h: unknown): ((...args: never[]) => unknown) | undefined {
 }
 
 describe('vite-sandbox-login: хелперы безопасности (#1886)', () => {
-  it('sanitizeSandboxNext пропускает относительные пути и режет open-redirect / CRLF', () => {
+  it('sanitizeSandboxNext пропускает относительные пути, кодирует кириллицу и режет open-redirect / C0', () => {
     expect(sanitizeSandboxNext(null)).toBe('/home');
-    expect(sanitizeSandboxNext('/projects?view=list')).toBe('/projects?view=list');
+    expect(sanitizeSandboxNext('/projects?view=list#top')).toBe('/projects?view=list#top');
+    expect(sanitizeSandboxNext('/tasks?q=привет')).toBe(
+      '/tasks?q=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82',
+    );
     expect(sanitizeSandboxNext('//evil.example/steal')).toBe('/home');
+    expect(sanitizeSandboxNext('/\t/evil.example')).toBe('/home');
+    expect(sanitizeSandboxNext('/\x0b/test')).toBe('/home');
     expect(sanitizeSandboxNext('https://evil.example')).toBe('/home');
     expect(sanitizeSandboxNext('/\\evil.example')).toBe('/home');
     expect(sanitizeSandboxNext('/home\r\nSet-Cookie: bad=1')).toBe('/home');
@@ -86,12 +92,16 @@ describe('vite-sandbox-login: хелперы безопасности (#1886)', 
     expect(isLoopbackRemote(undefined)).toBe(false);
   });
 
-  it('loadSandboxUser поддерживает allowlist алиасов и отвергает неизвестные значения', () => {
-    const read = () => FAKE_USERS_JSON;
+  it('loadSandboxUser поддерживает allowlist алиасов и отвергает неизвестные и прототипные ключи', () => {
+    const read = vi.fn(() => FAKE_USERS_JSON);
     expect(loadSandboxUser('night-a', read)?.email).toBe('night-a@nodus.local');
     expect(loadSandboxUser('nightB', read)?.email).toBe('night-b@nodus.local');
     expect(loadSandboxUser('admin', read)?.email).toBe('admin@nodus.by');
+    read.mockClear();
     expect(loadSandboxUser('attacker@evil.com', read)).toBeNull();
+    expect(loadSandboxUser('toString', read)).toBeNull();
+    expect(loadSandboxUser('constructor', read)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
@@ -175,7 +185,9 @@ describe('vite-sandbox-login: middleware и активация плагина (#
 
     const res = createMockResponse();
     mw(
-      createMockRequest('/__sandbox/login?as=night-b&next=%2Ftasks%3Fview%3Dlist'),
+      createMockRequest(
+        '/__sandbox/login?as=night-b&next=%2Ftasks%3Fq%3D%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82',
+      ),
       res as unknown as ServerResponse,
       vi.fn(),
     );
@@ -189,7 +201,7 @@ describe('vite-sandbox-login: middleware и активация плагина (#
       }),
     );
     expect(res.statusCode).toBe(302);
-    expect(res.headers.Location).toBe('/tasks?view=list');
+    expect(res.headers.Location).toBe('/tasks?q=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82');
     expect(res.headers['Cache-Control']).toBe('no-store');
     expect(res.headers['Set-Cookie']).toEqual([
       'nodus_refresh=abc; Path=/api/v1/auth; HttpOnly; SameSite=Lax',

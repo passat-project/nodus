@@ -23,15 +23,19 @@ const E2E_USERS_PATH = fileURLToPath(new URL('../../tests/e2e/e2e-users.json', i
 const LOOPBACK_REMOTE = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
-/** Алиасы query-параметра `?as=` → ключ в `tests/e2e/e2e-users.json`. */
-const USER_ALIASES: Readonly<Record<string, 'nightA' | 'nightB' | 'admin' | 'second'>> = {
-  'night-a': 'nightA',
-  nightA: 'nightA',
-  'night-b': 'nightB',
-  nightB: 'nightB',
-  admin: 'admin',
-  second: 'second',
-};
+/** Алиасы query-параметра `?as=` → ключ в `tests/e2e/e2e-users.json` (Map защищает от прототипных ключей). */
+const USER_ALIASES = new Map<string, 'nightA' | 'nightB' | 'admin' | 'second'>([
+  ['night-a', 'nightA'],
+  ['nightA', 'nightA'],
+  ['night-b', 'nightB'],
+  ['nightB', 'nightB'],
+  ['admin', 'admin'],
+  ['second', 'second'],
+]);
+
+/** Маска всех управляющих символов ASCII (C0 + DEL), включая `\t`, `\r`, `\n`. */
+// eslint-disable-next-line no-control-regex -- намеренная фильтрация всех C0/DEL-байтов в Location
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 
 interface SandboxCredential {
   email: string;
@@ -40,12 +44,19 @@ interface SandboxCredential {
 
 type SandboxUsersMap = Partial<Record<'nightA' | 'nightB' | 'admin' | 'second', SandboxCredential>>;
 
-/** Безопасный относительный редирект: только один ведущий `/`, без `//`, `\` и CRLF. */
+/** Безопасный относительный редирект: только один ведущий `/`, без C0/DEL/open-redirect, канонизация в ASCII. */
 export function sanitizeSandboxNext(raw: string | null): string {
-  if (!raw) return '/home';
-  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/home';
-  if (/[\r\n\0]/.test(raw)) return '/home';
-  return raw;
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/home';
+  if (CONTROL_CHARS_RE.test(raw)) return '/home';
+  try {
+    const parsed = new URL(raw, 'http://sandbox.local');
+    if (parsed.origin !== 'http://sandbox.local' || !parsed.pathname.startsWith('/')) {
+      return '/home';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/home';
+  }
 }
 
 /** Разрешённый loopback URL API (http://127.0.0.1|localhost|::1[:port]), иначе `null`. */
@@ -70,7 +81,7 @@ export function loadSandboxUser(
   alias: string,
   readUsersFile: () => string = () => readFileSync(E2E_USERS_PATH, 'utf8'),
 ): SandboxCredential | null {
-  const key = USER_ALIASES[alias];
+  const key = USER_ALIASES.get(alias);
   if (!key) return null;
   const parsed = JSON.parse(readUsersFile()) as SandboxUsersMap;
   const entry = parsed[key];
@@ -165,9 +176,9 @@ export function createSandboxLoginMiddleware(
           return;
         }
         res.statusCode = 302;
-        res.setHeader('Set-Cookie', cookies);
         res.setHeader('Location', nextPath);
         res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Set-Cookie', cookies);
         res.end();
       })
       .catch(() => {
