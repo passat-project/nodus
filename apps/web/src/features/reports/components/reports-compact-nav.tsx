@@ -13,6 +13,9 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 
+/** Порог доступной ширины рабочей зоны, ниже которого раздел «Отчёты» уходит в компактный режим (#1869). */
+export const REPORTS_COMPACT_MAX_WIDTH = 960;
+
 /** Вкладки раздела «Отчёты», доступные из компактной навигации (#1869). */
 export type ReportsNavSection = 'personal' | 'shared' | 'templates' | 'access';
 
@@ -39,24 +42,31 @@ export function ReportsCompactBar({
   onSelectSection,
 }: {
   section: ReportsNavSection;
-  onOpenTree: () => void;
+  /** Если не передан (например, экран «Права доступа»), вместо кнопки дерева показывается подпись раздела. */
+  onOpenTree?: () => void;
   onSelectSection: (next: ReportsNavSection) => void;
 }) {
   const currentLabel = reportsSectionLabel(section);
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-3 print:hidden">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-8 gap-1.5 px-2"
-        title={ui.reports.tree.treeSection}
-        aria-label={ui.reports.tree.treeSection}
-        onClick={onOpenTree}
-      >
-        <FolderTree className="size-4 shrink-0" />
-        <span className="optical-center">{ui.reports.tree.treeSection}</span>
-      </Button>
+      {onOpenTree ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1.5 px-2"
+          title={ui.reports.tree.treeSection}
+          aria-label={ui.reports.tree.treeSection}
+          onClick={onOpenTree}
+        >
+          <FolderTree className="size-4 shrink-0" />
+          <span className="optical-center">{ui.reports.tree.treeSection}</span>
+        </Button>
+      ) : (
+        <span className="truncate px-2 text-sm font-medium text-muted-foreground">
+          {ui.reports.title}
+        </span>
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

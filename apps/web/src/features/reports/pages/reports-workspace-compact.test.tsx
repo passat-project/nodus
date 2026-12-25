@@ -24,7 +24,7 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 
-vi.mock('../../../shared/lib/use-element-width.js', () => ({
+vi.mock('../../../shared/ui/use-element-width.js', () => ({
   useElementWidthBelow: () => ({ ref: { current: null }, below: mocks.below }),
 }));
 

@@ -20,7 +20,7 @@ const mockApi = vi.fn();
 const mockNavigate = vi.fn();
 const compactWidth = vi.hoisted(() => ({ below: false }));
 
-vi.mock('../../../shared/lib/use-element-width.js', () => ({
+vi.mock('../../../shared/ui/use-element-width.js', () => ({
   useElementWidthBelow: () => ({ ref: { current: null }, below: compactWidth.below }),
 }));
 

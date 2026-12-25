@@ -59,3 +59,20 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 
   return width;
 }
+
+/**
+ * Реактивно сообщает, уже ли ширина DOM-контейнера порога `maxWidthPx` (#1869, #1870).
+ *
+ * Построен поверх `useElementWidth` (`useLayoutEffect` + отслеживание узла,
+ * появившегося позже маунта): на узких экранах переключение происходит до
+ * первого кадра без мигания десктопной раскладки. В jsdom/SSR (ширина 0) и
+ * без `ResizeObserver` остаётся `false` — десктопная раскладка по умолчанию
+ * не ломается.
+ */
+export function useElementWidthBelow<T extends HTMLElement>(
+  maxWidthPx: number,
+): { ref: RefObject<T | null>; below: boolean } {
+  const ref = useRef<T | null>(null);
+  const width = useElementWidth(ref);
+  return { ref, below: width > 0 && width < maxWidthPx };
+}

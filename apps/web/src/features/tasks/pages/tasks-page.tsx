@@ -49,7 +49,7 @@ import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.
 import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { useElementWidthBelow } from '../../../shared/lib/use-element-width.js';
+import { useElementWidthBelow } from '../../../shared/ui/use-element-width.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';

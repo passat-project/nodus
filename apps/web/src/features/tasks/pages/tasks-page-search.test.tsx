@@ -52,7 +52,7 @@ vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
-vi.mock('../../../shared/lib/use-element-width.js', () => ({
+vi.mock('../../../shared/ui/use-element-width.js', () => ({
   useElementWidthBelow: () => ({ ref: { current: null }, below: widthState.below }),
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));

@@ -6,10 +6,11 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { DashboardCanvas } from '../../../shared/dashboard/index.js';
-import { useElementWidthBelow } from '../../../shared/lib/use-element-width.js';
+import { useElementWidthBelow } from '../../../shared/ui/use-element-width.js';
 import { ReportHeader } from '../components/report-header.js';
 import { ReportScopeSlot } from '../components/report-scope-slot.js';
 import {
+  REPORTS_COMPACT_MAX_WIDTH,
   ReportsCompactBar,
   ReportsCompactTreeSheet,
   type ReportsNavSection,
@@ -17,9 +18,6 @@ import {
 import { ReportTreePane, type ReportTreePaneProps } from '../components/report-tree-pane.js';
 import { ReportWorkspaceDialogs } from './report-workspace-dialogs.js';
 import { useReportWorkspaceActions } from './use-report-workspace-actions.js';
-
-/** Порог доступной ширины рабочей зоны, ниже которого дерево уходит в шторку (#1869). */
-const COMPACT_LAYOUT_MAX_WIDTH = 960;
 
 interface ReportsWorkspacePageProps {
   section: 'shared' | 'personal' | 'templates';
@@ -35,7 +33,7 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
   const { report, dialogs } = ws;
   const navigate = useNavigate();
   const { ref: rootRef, below: compactLayout } =
-    useElementWidthBelow<HTMLDivElement>(COMPACT_LAYOUT_MAX_WIDTH);
+    useElementWidthBelow<HTMLDivElement>(REPORTS_COMPACT_MAX_WIDTH);
   const [treeSheetOpen, setTreeSheetOpen] = useState(false);
 
   /** Переключение вкладки раздела из компактной панели/шторки (#1869). */
