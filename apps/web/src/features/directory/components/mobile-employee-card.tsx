@@ -98,7 +98,7 @@ export function MobileEmployeeCard({
   const panel = useChatPanelView({
     open: chatInfoOpen,
     onOpenChange: setChatInfoOpen,
-    resetKey: `${card.id}:${directConversationId ?? ''}`,
+    resetKey: `${card.id}:${tab === 'chat' ? (directConversationId ?? '') : ''}`,
   });
 
   // Сброс активной вкладки и локальных окон при подмене сотрудника в той же карточке стека,
@@ -111,7 +111,10 @@ export function MobileEmployeeCard({
     setChatInfoOpen(false);
   } else if (prevExternalSeq !== externalNav?.seq) {
     setPrevExternalSeq(externalNav?.seq);
-    if (externalNav) setTab(externalNav.tab);
+    if (externalNav) {
+      setTab(externalNav.tab);
+      setChatInfoOpen(false);
+    }
   }
 
   const isInvited = card.status === 'invited';
@@ -142,6 +145,7 @@ export function MobileEmployeeCard({
     const nextTab = next as MobileEmployeeTab;
     setTab(nextTab);
     if (nextTab === 'chat') onEnsureChatLoaded();
+    else setChatInfoOpen(false);
   }
 
   const sanitizedPhone = card.mobilePhone ? card.mobilePhone.replace(/[^+\d]/g, '') : null;
@@ -260,11 +264,11 @@ export function MobileEmployeeCard({
         <ChatSidePanel
           conversationId={directConversationId}
           conversation={directConversation}
-          open={chatInfoOpen}
+          open={chatInfoOpen && tab === 'chat'}
           onClose={panel.close}
           title={ui.chat.aboutChat}
           headerClass="h-12"
-          view={panel.view}
+          view={tab === 'chat' ? panel.view : 'files'}
           onSearchBack={panel.backFromSearch}
           onOpenSearch={panel.openSearch}
         />

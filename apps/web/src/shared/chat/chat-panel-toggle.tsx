@@ -30,21 +30,29 @@ export function useChatPanelView({
   /** Смена ключа (беседа, сотрудник, проект) сбрасывает вид поиска. */
   resetKey?: string | number | null;
 }) {
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [prevResetKey, setPrevResetKey] = useState(resetKey);
-  if (prevResetKey !== resetKey) {
-    setPrevResetKey(resetKey);
-    setSearchOpen(false);
+  const effectiveKey = resetKey ?? '__default__';
+  const [searchForKey, setSearchForKey] = useState<string | number | null>(null);
+  const [prevResetKey, setPrevResetKey] = useState<string | number>(effectiveKey);
+  if (prevResetKey !== effectiveKey) {
+    setPrevResetKey(effectiveKey);
+    if (searchForKey !== effectiveKey) setSearchForKey(null);
   }
-  const openSearch = useCallback(() => setSearchOpen(true), []);
-  const backFromSearch = useCallback(() => setSearchOpen(false), []);
+  const searchOpen = searchForKey !== null && searchForKey === effectiveKey;
+  const openSearch = useCallback(() => setSearchForKey(effectiveKey), [effectiveKey]);
+  /** Открыть поиск сразу под целевой ключ (для переключения беседы в split-режиме). */
+  const openSearchForKey = useCallback((targetKey: string | number) => {
+    setSearchForKey(targetKey);
+  }, []);
+  const backFromSearch = useCallback(() => setSearchForKey(null), []);
   const close = useCallback(() => {
-    setSearchOpen(false);
-    onOpenChange(false);
-  }, [onOpenChange]);
+    setSearchForKey(null);
+    // Не дёргаем onOpenChange(false), если базовая панель уже закрыта —
+    // иначе закрытие standalone-поиска в карточках помечает prefs dirty.
+    if (open) onOpenChange(false);
+  }, [onOpenChange, open]);
   const toggle = useCallback(() => {
     if (searchOpen) {
-      setSearchOpen(false);
+      setSearchForKey(null);
       if (!open) onOpenChange(true);
       return;
     }
@@ -55,6 +63,7 @@ export function useChatPanelView({
     view: (searchOpen ? 'search' : 'files') as ChatPanelView,
     visible: open || searchOpen,
     openSearch,
+    openSearchForKey,
     backFromSearch,
     close,
     toggle,

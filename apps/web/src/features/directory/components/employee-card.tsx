@@ -128,9 +128,10 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
     enabled: !dormant && card?.status !== 'invited' && visited.includes('chat'),
   });
   const panel = useChatSidePanel(userId);
-  // Панель беседы видна ТОЛЬКО на вкладке чата: уход на журнал её прячет,
-  // состояние панели/поиска не сбрасывается — возврат восстанавливает.
-  const panelVisible = panel.visible && tab === 'chat';
+  const hasConversation = Boolean(directQuery.data);
+  // Панель беседы видна ТОЛЬКО на вкладке чата и при загруженном диалоге:
+  // уход на журнал её прячет, состояние панели/поиска не сбрасывается.
+  const panelVisible = panel.visible && tab === 'chat' && hasConversation;
   const chatRef = useRef<HTMLDivElement>(null);
   // КАНОН «чат — буфер сужений» (issue #63): панель беседы сужает ПРАВУЮ зону
   // до её минимума (лента 360 при панели, иначе drag-пол MIN_CHAT_W у обычных
@@ -365,10 +366,11 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
               tasks={tasks}
               onCreateTask={createTask}
               projects={projects}
-              panelOpen={panel.open && tab === 'chat'}
+              panelOpen={panel.open && tab === 'chat' && hasConversation}
               onPanelToggle={panel.toggle}
-              searchOpen={tab === 'chat' && panel.view === 'search'}
+              searchOpen={tab === 'chat' && panel.view === 'search' && hasConversation}
               onSearchOpen={panel.openSearch}
+              hasConversation={hasConversation}
             />
           )}
         </div>

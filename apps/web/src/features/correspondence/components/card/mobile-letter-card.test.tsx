@@ -3,47 +3,43 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type ConversationListItem, type LetterDetail } from '@nodus/contracts';
 
-vi.mock('../../../../shared/chat/chat-side-panel.js', async () => {
-  const { useChatPanelView } = await import('../../../../shared/chat/chat-panel-toggle.js');
-  return {
-    useChatPanelView,
-    ChatPanelToggle: ({ open, onToggle }: { open?: boolean; onToggle: () => void }) => (
-      <button type="button" aria-pressed={open} onClick={onToggle}>
-        toggle-chat-info
-      </button>
-    ),
-    ChatSidePanel: ({
-      open,
-      view = 'files',
-      onClose,
-      onOpenSearch,
-      onSearchBack,
-    }: {
-      open: boolean;
-      view?: 'files' | 'search';
-      onClose: () => void;
-      onOpenSearch?: () => void;
-      onSearchBack?: () => void;
-    }) =>
-      open || view === 'search' ? (
-        <div data-testid="chat-side-panel" data-view={view}>
-          {view === 'files' && onOpenSearch ? (
-            <button type="button" onClick={onOpenSearch}>
-              search-row
-            </button>
-          ) : null}
-          {view === 'search' && onSearchBack ? (
-            <button type="button" onClick={onSearchBack}>
-              search-back
-            </button>
-          ) : null}
-          <button type="button" onClick={onClose}>
-            close-chat-info
+vi.mock('../../../../shared/chat/chat-side-panel.js', () => ({
+  ChatPanelToggle: ({ open, onToggle }: { open?: boolean; onToggle: () => void }) => (
+    <button type="button" aria-pressed={open} onClick={onToggle}>
+      toggle-chat-info
+    </button>
+  ),
+  ChatSidePanel: ({
+    open,
+    view = 'files',
+    onClose,
+    onOpenSearch,
+    onSearchBack,
+  }: {
+    open: boolean;
+    view?: 'files' | 'search';
+    onClose: () => void;
+    onOpenSearch?: () => void;
+    onSearchBack?: () => void;
+  }) =>
+    open || view === 'search' ? (
+      <div data-testid="chat-side-panel" data-view={view}>
+        {view === 'files' && onOpenSearch ? (
+          <button type="button" onClick={onOpenSearch}>
+            search-row
           </button>
-        </div>
-      ) : null,
-  };
-});
+        ) : null}
+        {view === 'search' && onSearchBack ? (
+          <button type="button" onClick={onSearchBack}>
+            search-back
+          </button>
+        ) : null}
+        <button type="button" onClick={onClose}>
+          close-chat-info
+        </button>
+      </div>
+    ) : null,
+}));
 vi.mock('../../../../shared/chat/tab-unread-badge.js', () => ({
   TabUnreadBadge: ({ count }: { count: number }) => <span data-testid="unread">{count}</span>,
 }));

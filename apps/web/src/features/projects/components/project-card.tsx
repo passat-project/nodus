@@ -13,8 +13,6 @@ import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-mod
 import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
 import { useProjectChatConversation } from '../../../shared/chat/project-space-queries.js';
-import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
-import { ChatSearchToggle } from '../../../shared/chat/chat-panel-toggle.js';
 import { useProjectSavedViews } from '../../../shared/views/list-ext/saved-views-api.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
 import { CardTabAreas } from '../../../shared/ui/entity-card/card-tab-areas.js';
@@ -42,7 +40,10 @@ import { ProjectCardSkeleton } from './project-card-skeleton.js';
 import { ProjectCardTabDialogs, renderProjectCardTabPanel } from './project-card-tab-dialogs.js';
 import { ProjectTabsTrailing } from './project-tab-strip.js';
 import { isProjectParticipant } from './project-chat.js';
-import { ProjectCardChatSidePanel } from './project-card-chat-side-panel.js';
+import {
+  ProjectCardChatActions,
+  ProjectCardChatSidePanel,
+} from './project-card-chat-side-panel.js';
 import { useProjectCardChatPanel } from './use-project-card-chat-panel.js';
 import { useMarkProjectViewed } from '../api/mark-project-viewed.js';
 
@@ -150,26 +151,14 @@ export function ProjectCard({
     chatUnread: generalChat?.unread,
   });
 
-  const chatActive = state.groups.some((group) => group.active === 'chat');
-  const channelActive = state.groups.some((group) => group.active === 'channel');
-  // Сплит-правило Р7: если в областях открыты и «Чат», и «Канал», панель следует за
-  // активной вкладкой с приоритетом «Чат» (иначе за той, что открыта).
-  const activePanelConversation =
-    chatActive && generalChat ? generalChat : channelActive && conversation ? conversation : null;
   // Панель «О проекте» + поиск по беседе (#1846): состояние поверх `panelOpen`
-  // (раскладка резервирует колонку и для standalone-поиска); смена проекта или
-  // активной беседы сбрасывает поиск.
-  const {
-    panel: chatPanel,
-    requested: panelRequested,
-    solved,
-    channelThreadId,
-    panelInstantClose,
-    handleChannelThreadChange,
-    togglePanel,
-  } = useProjectCardChatPanel({
+  // (раскладка резервирует колонку и для standalone-поиска); в split-режиме
+  // клик по лупе/`i` переключает целевую беседу панели, смена проекта/беседы
+  // сбрасывает поиск.
+  const chatPanelState = useProjectCardChatPanel({
     projectId,
-    conversationId: activePanelConversation?.id ?? null,
+    channelConversation: conversation,
+    chatConversation: generalChat,
     rowWidth,
     groups: state.groups,
     prefWidths: cardTabs.widths.groups,
@@ -177,6 +166,7 @@ export function ProjectCard({
     setPanelOpen: cardTabs.setPanelOpen,
     isMobile,
   });
+  const { solved, channelThreadId, panelInstantClose, handleChannelThreadChange } = chatPanelState;
 
   if (isError) {
     return (
@@ -267,20 +257,22 @@ export function ProjectCard({
                 onAddReport={showReportsTab ? () => setAddReportGroup(group.id) : undefined}
               />
             )}
-            actions={(group, active) =>
-              (active?.id === 'channel' && conversationId) ||
-              (active?.id === 'chat' && chatConversationId) ? (
-                <>
-                  <ChatSearchToggle
-                    active={chatPanel.view === 'search'}
-                    onOpen={chatPanel.openSearch}
-                  />
-                  <ChatPanelToggle open={chatPanel.open} onToggle={togglePanel} />
-                </>
-              ) : null
-            }
+            actions={(_group, active) => (
+              <ProjectCardChatActions
+                activeTabId={active?.id}
+                conversationId={conversationId}
+                chatConversationId={chatConversationId}
+                activePanelTab={chatPanelState.activePanelTab}
+                panelOpen={chatPanelState.panel.open}
+                panelView={chatPanelState.panel.view}
+                onOpenSearch={chatPanelState.openSearchFor}
+                onTogglePanel={chatPanelState.togglePanelFor}
+              />
+            )}
             hintText={
-              !isMobile && panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined
+              !isMobile && chatPanelState.requested && !solved.panelRendered
+                ? PANEL_HIDDEN_HINT
+                : undefined
             }
             layoutButton={
               <CardLayoutButton
@@ -298,10 +290,10 @@ export function ProjectCard({
           />
         </div>
 
-        {activePanelConversation ? (
+        {chatPanelState.activeConversation ? (
           <ProjectCardChatSidePanel
-            conversation={activePanelConversation}
-            panel={chatPanel}
+            conversation={chatPanelState.activeConversation}
+            panel={chatPanelState.panel}
             rendered={solved.panelRendered}
             instantClose={panelInstantClose}
           />

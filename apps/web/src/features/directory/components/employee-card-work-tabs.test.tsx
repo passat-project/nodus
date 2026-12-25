@@ -30,10 +30,12 @@ function Harness({
   isOwnCard = false,
   onPanelToggle = vi.fn(),
   onSearchOpen = vi.fn(),
+  hasConversation = true,
 }: {
   isOwnCard?: boolean;
   onPanelToggle?: () => void;
   onSearchOpen?: () => void;
+  hasConversation?: boolean;
 }) {
   const [active, setActive] = useState<EmployeeWorkTab>('chat');
   const [visited, setVisited] = useState<readonly EmployeeWorkTab[]>(['chat']);
@@ -55,6 +57,7 @@ function Harness({
       onPanelToggle={onPanelToggle}
       searchOpen={false}
       onSearchOpen={onSearchOpen}
+      hasConversation={hasConversation}
     />
   );
 }
@@ -115,6 +118,12 @@ describe('EmployeeCardWorkTabs — рабочая зона карточки со
     expect(onSearchOpen).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('tab', { name: /Задачи/ }));
     expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+  });
+
+  it('пока диалог не загружен (hasConversation=false), лупа и тоггл панели скрыты', () => {
+    render(<Harness hasConversation={false} />);
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Панель беседы' })).toBeNull();
   });
 
   it('своя карточка: первый раздел — «Избранное», не «Чат»', () => {

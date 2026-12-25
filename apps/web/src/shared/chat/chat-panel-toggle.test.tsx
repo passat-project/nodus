@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatPanelView, useChatSidePanel } from './chat-panel-toggle.js';
 
@@ -111,5 +111,32 @@ describe('useChatPanelView — панель «О чате» и поиск (#1846
 
     act(() => result.current.toggle());
     expect(result.current.visible).toBe(false);
+  });
+
+  it('close() при уже закрытой базовой панели не вызывает onOpenChange(false)', () => {
+    const onOpenChange = vi.fn();
+    const { result } = renderHook(() =>
+      useChatPanelView({ open: false, onOpenChange, resetKey: 'conv-1' }),
+    );
+    act(() => result.current.openSearch());
+    act(() => result.current.close());
+    expect(result.current.view).toBe('files');
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('openSearchForKey открывает поиск под новый resetKey без сброса при смене ключа', () => {
+    const { result } = renderHook(() => useControlledHost(false, 'conv-1'));
+    act(() => {
+      result.current.openSearchForKey('conv-2');
+      result.current.setResetKey('conv-2');
+    });
+    expect(result.current.view).toBe('search');
+    expect(result.current.visible).toBe(true);
+
+    // Обычная смена ключа без openSearchForKey сбрасывает поиск, и возврат его не воскрешает.
+    act(() => result.current.setResetKey('conv-3'));
+    expect(result.current.view).toBe('files');
+    act(() => result.current.setResetKey('conv-2'));
+    expect(result.current.view).toBe('files');
   });
 });

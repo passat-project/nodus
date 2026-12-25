@@ -50,59 +50,50 @@ vi.mock('../../../shared/chat/chat-queries.js', () => ({
 vi.mock('../../../shared/chat/project-space-queries.js', () => ({
   useProjectChatConversation: () => ({ data: chatData.chat }),
 }));
-vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
-  const { useChatPanelView } = await import('../../../shared/chat/chat-panel-toggle.js');
-  return {
-    useChatPanelView,
-    ChatPanelToggle: ({ open, onToggle }: { open: boolean; onToggle: () => void }) => (
-      <button type="button" aria-label="Панель беседы" data-open={String(open)} onClick={onToggle}>
-        панель
-      </button>
-    ),
-    ChatSearchToggle: ({ active, onOpen }: { active: boolean; onOpen: () => void }) => (
-      <button type="button" aria-label="Поиск" data-active={String(active)} onClick={onOpen}>
-        поиск
-      </button>
-    ),
-    ChatSidePanel: ({
-      conversationId,
-      open,
-      view = 'files',
-      onClose,
-      onOpenSearch,
-      onSearchBack,
-    }: {
-      conversationId: string;
-      open: boolean;
-      view?: 'files' | 'search';
-      onClose: () => void;
-      onOpenSearch?: () => void;
-      onSearchBack?: () => void;
-    }) =>
-      open || view === 'search' ? (
-        <div
-          data-testid="chat-side-panel"
-          data-conversation={conversationId}
-          data-open={String(open)}
-          data-view={view}
-        >
-          {view === 'files' && onOpenSearch ? (
-            <button type="button" onClick={onOpenSearch}>
-              search-row
-            </button>
-          ) : null}
-          {view === 'search' && open && onSearchBack ? (
-            <button type="button" onClick={onSearchBack}>
-              search-back
-            </button>
-          ) : null}
-          <button type="button" onClick={onClose}>
-            close-panel
+vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
+  ChatPanelToggle: ({ open, onToggle }: { open: boolean; onToggle: () => void }) => (
+    <button type="button" aria-label="Панель беседы" data-open={String(open)} onClick={onToggle}>
+      панель
+    </button>
+  ),
+  ChatSidePanel: ({
+    conversationId,
+    open,
+    view = 'files',
+    onClose,
+    onOpenSearch,
+    onSearchBack,
+  }: {
+    conversationId: string;
+    open: boolean;
+    view?: 'files' | 'search';
+    onClose: () => void;
+    onOpenSearch?: () => void;
+    onSearchBack?: () => void;
+  }) =>
+    open || view === 'search' ? (
+      <div
+        data-testid="chat-side-panel"
+        data-conversation={conversationId}
+        data-open={String(open)}
+        data-view={view}
+      >
+        {view === 'files' && onOpenSearch ? (
+          <button type="button" onClick={onOpenSearch}>
+            search-row
           </button>
-        </div>
-      ) : null,
-  };
-});
+        ) : null}
+        {view === 'search' && open && onSearchBack ? (
+          <button type="button" onClick={onSearchBack}>
+            search-back
+          </button>
+        ) : null}
+        <button type="button" onClick={onClose}>
+          close-panel
+        </button>
+      </div>
+    ) : null,
+}));
 vi.mock('./project-action-bar.js', () => ({
   ProjectHeaderActions: ({ layout }: { layout?: ReactNode }) => <>{layout}</>,
 }));
@@ -219,6 +210,64 @@ describe('ProjectCard: «О проекте» и системная раскла�
     panel = screen.getByTestId('chat-side-panel');
     expect(panel.getAttribute('data-conversation')).toBe('conv-channel');
     expect(panel.getAttribute('data-view')).toBe('search');
+  });
+
+  it('у не-участника проекта (беседы не загружены) лупа и тоггл панели скрыты', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1200);
+    render(
+      <CardHeaderActionsContext.Provider value={document.body}>
+        <ProjectCard projectId="p1" />
+      </CardHeaderActionsContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /^Чат/ }));
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Панель беседы' })).toBeNull();
+  });
+
+  it('в split-режиме («Канал» и «Чат» одновременно) лупа открывает поиск именно по своей беседе и подсвечивается только у владельца', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    chatData.channel = { id: 'conv-channel', type: 'project_channel' };
+    chatData.chat = { id: 'conv-chat', type: 'project_chat' };
+    useUiPrefsStore.setState({
+      personal: {
+        cardTabs: {
+          project: {
+            version: 1,
+            groups: [
+              { tabs: ['channel'], active: 'channel' },
+              { tabs: ['chat'], active: 'chat' },
+            ],
+            panelOpen: false,
+          },
+        },
+      },
+      company: {},
+    });
+    render(
+      <CardHeaderActionsContext.Provider value={document.body}>
+        <ProjectCard projectId="p1" />
+      </CardHeaderActionsContext.Provider>,
+    );
+
+    const searchButtons = screen.getAllByRole('button', { name: ui.chat.searchMessages });
+    expect(searchButtons).toHaveLength(2);
+
+    // Кликаем по лупе в левой области («Канал»): панель открывает поиск именно по каналу.
+    fireEvent.click(searchButtons[0]!);
+    const panel = screen.getByTestId('chat-side-panel');
+    expect(panel.getAttribute('data-conversation')).toBe('conv-channel');
+    expect(panel.getAttribute('data-view')).toBe('search');
+    expect(searchButtons[0]!.className).toContain('text-foreground');
+    expect(searchButtons[1]!.className).toContain('text-muted-foreground');
+
+    // Кликаем по лупе в правой области («Чат»): поиск переключается на общий чат.
+    fireEvent.click(searchButtons[1]!);
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-conversation')).toBe(
+      'conv-chat',
+    );
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('search');
+    expect(searchButtons[0]!.className).toContain('text-muted-foreground');
+    expect(searchButtons[1]!.className).toContain('text-foreground');
   });
 
   it('переход к папке через openProjectFolderViaBridge переключает открытую карточку на вкладку Структура', () => {

@@ -8,9 +8,13 @@ import { initialTabs, type LetterTabsState } from '../../lib/letter-tabs.js';
 import { createCardTabsState } from '../../../../shared/ui/entity-card/card-tabs-model.js';
 import { LetterSideTabs } from './letter-side-tabs.js';
 
+const letterConv = vi.hoisted(() => ({
+  data: { id: 'conv-1', unreadCount: 0 } as { id: string; unreadCount: number } | undefined,
+}));
+
 /** Чат и просмотр документа в этом тесте не рендерим: проверяем полосу и тоггл. */
 vi.mock('../../../../shared/chat/chat-queries.js', () => ({
-  useLetterConversation: () => ({ data: { id: 'conv-1', unreadCount: 0 } }),
+  useLetterConversation: () => ({ data: letterConv.data }),
 }));
 vi.mock('../../../../shared/chat/conversation-pane.js', () => ({
   ConversationPane: () => <div>лента</div>,
@@ -50,7 +54,10 @@ const baseProps = {
   onSearchOpen: vi.fn(),
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  letterConv.data = { id: 'conv-1', unreadCount: 0 };
+});
 
 describe('карточка письма — панель беседы как в мессенджере (#55)', () => {
   it('на вкладке «Чат» есть тоггл панели, на «Письме» — нет', () => {
@@ -87,5 +94,12 @@ describe('карточка письма — панель беседы как в 
 
     rerender(<LetterSideTabs {...baseProps} state={stateFor('body')} />);
     expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+  });
+
+  it('у не-участника беседы письма (conversation = undefined) нет лупы и тоггла панели', () => {
+    letterConv.data = undefined;
+    render(<LetterSideTabs {...baseProps} state={stateFor('chat')} />);
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Панель беседы' })).toBeNull();
   });
 });

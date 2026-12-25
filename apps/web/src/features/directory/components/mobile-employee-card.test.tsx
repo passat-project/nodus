@@ -9,47 +9,43 @@ import {
   type UserListItem,
 } from '@nodus/contracts';
 
-vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
-  const { useChatPanelView } = await import('../../../shared/chat/chat-panel-toggle.js');
-  return {
-    useChatPanelView,
-    ChatPanelToggle: ({ open, onToggle }: { open?: boolean; onToggle: () => void }) => (
-      <button type="button" aria-pressed={open} onClick={onToggle}>
-        toggle-info
-      </button>
-    ),
-    ChatSidePanel: ({
-      open,
-      view = 'files',
-      onClose,
-      onOpenSearch,
-      onSearchBack,
-    }: {
-      open: boolean;
-      view?: 'files' | 'search';
-      onClose: () => void;
-      onOpenSearch?: () => void;
-      onSearchBack?: () => void;
-    }) =>
-      open || view === 'search' ? (
-        <div data-testid="emp-chat-info" data-view={view}>
-          {view === 'files' && onOpenSearch ? (
-            <button type="button" onClick={onOpenSearch}>
-              search-row
-            </button>
-          ) : null}
-          {view === 'search' && onSearchBack ? (
-            <button type="button" onClick={onSearchBack}>
-              search-back
-            </button>
-          ) : null}
-          <button type="button" onClick={onClose}>
-            close-info
+vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
+  ChatPanelToggle: ({ open, onToggle }: { open?: boolean; onToggle: () => void }) => (
+    <button type="button" aria-pressed={open} onClick={onToggle}>
+      toggle-info
+    </button>
+  ),
+  ChatSidePanel: ({
+    open,
+    view = 'files',
+    onClose,
+    onOpenSearch,
+    onSearchBack,
+  }: {
+    open: boolean;
+    view?: 'files' | 'search';
+    onClose: () => void;
+    onOpenSearch?: () => void;
+    onSearchBack?: () => void;
+  }) =>
+    open || view === 'search' ? (
+      <div data-testid="emp-chat-info" data-view={view}>
+        {view === 'files' && onOpenSearch ? (
+          <button type="button" onClick={onOpenSearch}>
+            search-row
           </button>
-        </div>
-      ) : null,
-  };
-});
+        ) : null}
+        {view === 'search' && onSearchBack ? (
+          <button type="button" onClick={onSearchBack}>
+            search-back
+          </button>
+        ) : null}
+        <button type="button" onClick={onClose}>
+          close-info
+        </button>
+      </div>
+    ) : null,
+}));
 vi.mock('./employee-actions-menu.js', () => ({
   EmployeeActionsMenu: ({ onEdit }: { onEdit?: () => void }) =>
     onEdit ? (
@@ -180,6 +176,36 @@ describe('MobileEmployeeCard', () => {
     expect(screen.queryByTestId('emp-chat-info')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'toggle-info' }));
     expect(screen.getByTestId('emp-chat-info').getAttribute('data-view')).toBe('files');
+  });
+
+  it('внешний переход externalNav на другую вкладку закрывает открытую панель поиска/«О чате»', () => {
+    const props = {
+      card: baseCard,
+      listItem,
+      users: [listItem],
+      manager: undefined,
+      subordinates: [],
+      deputyIds: new Set<string>(),
+      presenceStatus: 'online' as const,
+      isOwnCard: false,
+      canManage: false,
+      tasks: [],
+      projects: [],
+      directConversationId: 'conv-1',
+      chat: <div data-testid="emp-chat" />,
+      onEnsureChatLoaded: vi.fn(),
+      onCreateTask: vi.fn(),
+      onCloseCard: vi.fn(),
+    };
+    const { rerender } = render(
+      <MobileEmployeeCard {...props} externalNav={{ tab: 'chat', seq: 1 }} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-info' }));
+    fireEvent.click(screen.getByRole('button', { name: 'search-row' }));
+    expect(screen.getByTestId('emp-chat-info')).toBeTruthy();
+
+    rerender(<MobileEmployeeCard {...props} externalNav={{ tab: 'tasks', seq: 2 }} />);
+    expect(screen.queryByTestId('emp-chat-info')).toBeNull();
   });
 
   it('в собственном профиле скрывает кнопки «Написать» и «Позвонить» (#1283)', () => {

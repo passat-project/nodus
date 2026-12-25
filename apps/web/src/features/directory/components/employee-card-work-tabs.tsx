@@ -43,6 +43,7 @@ export function EmployeeCardWorkTabs({
   onPanelToggle,
   searchOpen,
   onSearchOpen,
+  hasConversation = true,
 }: {
   active: EmployeeWorkTab;
   /** Вкладки, которые уже показывались: после первого показа не размонтируются. */
@@ -63,6 +64,8 @@ export function EmployeeCardWorkTabs({
   /** Панель беседы в виде поиска (#1846). */
   searchOpen: boolean;
   onSearchOpen: () => void;
+  /** Диалог загружен и доступен — иначе лупа и тоггл панели скрыты. */
+  hasConversation?: boolean;
 }) {
   const baseId = useId();
   const domId = (tab: EmployeeWorkTab) => `${baseId}-${tab}`;
@@ -122,7 +125,7 @@ export function EmployeeCardWorkTabs({
             idPrefix={baseId}
             onKeyDown={onStripKeyDown}
             actions={
-              active === 'chat' ? (
+              active === 'chat' && hasConversation ? (
                 <>
                   <ChatSearchToggle active={searchOpen} onOpen={onSearchOpen} />
                   <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />

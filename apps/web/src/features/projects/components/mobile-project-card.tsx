@@ -30,7 +30,7 @@ export interface MobileProjectCardProps {
 /**
  * Мобильная карточка проекта (`< 768px`, #1283):
  * - единый бесшовный пейджер вкладок (`MobileCardTabs`) со свайпами;
- * - кнопка информации о канале (`ChatPanelToggle`) и панель `ChatSidePanel`;
+ * - кнопка информации о беседе канала/чата (`ChatPanelToggle`) и панель `ChatSidePanel`;
  * - действия проекта (`ProjectHeaderActions`) в шапке слайдера.
  */
 export function MobileProjectCard({
@@ -65,9 +65,18 @@ export function MobileProjectCard({
   });
 
   useEffect(
-    () => subscribeProjectFolderActivation(project.id, () => setMobileTab('structure')),
+    () =>
+      subscribeProjectFolderActivation(project.id, () => {
+        setMobileTab('structure');
+        setChatInfoOpen(false);
+      }),
     [project.id],
   );
+
+  function handleTabChange(next: string) {
+    setMobileTab(next);
+    if (next !== 'channel' && next !== 'chat') setChatInfoOpen(false);
+  }
 
   return (
     <div className="relative flex h-full min-w-0 flex-col bg-card">
@@ -76,7 +85,7 @@ export function MobileProjectCard({
         tabs={mobileTabs}
         initial={initialTab}
         activeTab={mobileTab}
-        onActiveChange={setMobileTab}
+        onActiveChange={handleTabChange}
         trailing={
           activeConversation ? (
             <ChatPanelToggle open={chatInfoOpen} onToggle={panel.toggle} />
