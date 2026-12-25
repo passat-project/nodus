@@ -12,6 +12,8 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { ChatEpisodeEmbedService } from './chunks/chat-episode-embed.service.js';
 import { SearchChunksRepository } from './chunks/search-chunks.repository.js';
+import { SearchEmbedAutonomyRepository } from './chunks/search-embed-autonomy.repository.js';
+import { SearchEmbedAutonomySweeper } from './chunks/search-embed-autonomy.sweeper.js';
 import { SearchEmbedQueue } from './chunks/search-embed.queue.js';
 import { SearchEmbedService } from './chunks/search-embed.service.js';
 import { SearchEmbedWorker } from './chunks/search-embed.worker.js';
@@ -66,6 +68,8 @@ import { SearchVisibilityService } from './search-visibility.service.js';
     SearchEmbedService,
     ChatEpisodeEmbedService,
     SearchEmbedWorker,
+    SearchEmbedAutonomyRepository,
+    SearchEmbedAutonomySweeper,
     { provide: KB_SEMANTIC_CHUNK_READER, useExisting: SearchEmbedService },
     SearchIndexService,
     SearchSourceRegistry,

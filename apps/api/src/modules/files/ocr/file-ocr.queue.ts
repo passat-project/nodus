@@ -71,6 +71,18 @@ export class FileOcrQueue implements OnModuleDestroy {
     }
   }
 
+  /** Возвращает текущее число ожидающих и активных задач в `file-ocr` (для авто-добора хвостов, #1899). */
+  async getPendingCount(): Promise<number> {
+    if (this.connection.status && this.connection.status !== 'ready') return 0;
+    if (typeof this.queue.getJobCounts !== 'function') return 0;
+    try {
+      const counts = await this.queue.getJobCounts('wait', 'prioritized', 'active');
+      return (counts.wait ?? 0) + (counts.prioritized ?? 0) + (counts.active ?? 0);
+    } catch {
+      return 0;
+    }
+  }
+
   /** Best-effort постановка первичного анализа и маршрутизации файла. */
   async enqueueTriage(fileId: string, sourceKind: OcrSourceKind, version?: number): Promise<void> {
     if (this.connection.status && this.connection.status !== 'ready') {

@@ -179,6 +179,59 @@ def count_pdf_pages(data: BinarySource) -> int:
         doc.close()
 
 
+def extract_pdf_native_text(
+    data: BinarySource,
+    *,
+    max_pages: int = 200,
+    max_page_chars: int = 120_000,
+    max_total_chars: int = 2_000_000,
+    cancel_event: threading.Event | None = None,
+) -> tuple[int, list[tuple[int, str]]]:
+    """Постранично извлекает нативный текстовый слой PDF через pypdfium2 прямо с диска (#1899).
+
+    Не рендерит страницы в растр и не держит PDF в RAM Node.js — безопасно работает с файлами 200–500 МБ.
+    Возвращает `(total_pages, [(page_num_1_based, text), ...])`.
+    """
+    if pdfium is None:
+        raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
+    doc = pdfium.PdfDocument(data)
+    pages: list[tuple[int, str]] = []
+    remaining_chars = max(1, int(max_total_chars))
+    try:
+        total_pages = len(doc)
+        limit = min(total_pages, max(1, int(max_pages)))
+        for idx in range(limit):
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            page = doc[idx]
+            textpage = None
+            try:
+                textpage = page.get_textpage()
+                raw = textpage.get_text_range() or ""
+            finally:
+                if textpage is not None:
+                    try:
+                        textpage.close()
+                    except Exception:
+                        pass
+                try:
+                    page.close()
+                except Exception:
+                    pass
+            cleaned = raw.strip()
+            if len(cleaned) > max_page_chars:
+                cleaned = cleaned[:max_page_chars]
+            if len(cleaned) > remaining_chars:
+                cleaned = cleaned[:remaining_chars]
+            remaining_chars = max(0, remaining_chars - len(cleaned))
+            pages.append((idx + 1, cleaned))
+            if remaining_chars == 0:
+                break
+        return total_pages, pages
+    finally:
+        doc.close()
+
+
 class _PdfPageIterator:
     """Итератор страниц PDF, гарантированно закрывающий `PdfDocument` при любом завершении.
 

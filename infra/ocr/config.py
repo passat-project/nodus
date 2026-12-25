@@ -64,6 +64,11 @@ class OcrServiceConfig:
     max_upload_bytes: int
     max_pages_per_request: int
     request_timeout_sec: float
+    cancel_grace_sec: float
+    exit_on_hang: bool
+    allow_spinning: bool
+    large_upload_spool_bytes: int
+    large_tmp_dir: str
     omp_threads: int
     workers: int
     device: str
@@ -112,10 +117,22 @@ def load_config() -> OcrServiceConfig:
         box_thresh=_float_env("OCR_BOX_THRESH", 0.5, 0.1, 0.9),
         max_render_side=_int_env("OCR_MAX_RENDER_SIDE", 4200, 1200, 8000),
         max_image_pixels=_int_env("OCR_MAX_IMAGE_PIXELS", 45_000_000, 1_000_000, 120_000_000),
-        max_upload_bytes=_int_env("OCR_MAX_UPLOAD_BYTES", 150 * 1024 * 1024, 1_048_576, 300 * 1024 * 1024),
+        max_upload_bytes=_int_env("OCR_MAX_UPLOAD_BYTES", 500 * 1024 * 1024, 1_048_576, 600 * 1024 * 1024),
         max_pages_per_request=_int_env("OCR_MAX_PAGES_PER_REQUEST", 20, 1, 50),
-        # Серверный потолок времени выполнения одного HTTP-запроса OCR (#1706, W17-09).
-        request_timeout_sec=_float_env("OCR_REQUEST_TIMEOUT_SEC", 240.0, 5.0, 1800.0),
+        # Серверный потолок времени выполнения одного HTTP-запроса OCR (#1706, #1899):
+        # строго меньше клиентского OCR_TIMEOUT_MS (180 с), чтобы сервер отвечал 504 до обрыва клиента.
+        request_timeout_sec=_float_env("OCR_REQUEST_TIMEOUT_SEC", 150.0, 5.0, 1800.0),
+        # Сколько секунд ждём кооперативного выхода рабочего потока после таймаута; при превышении — watchdog рестарта (#1899).
+        cancel_grace_sec=_float_env("OCR_CANCEL_GRACE_SEC", 15.0, 1.0, 120.0),
+        # Завершать процесс с кодом 1 при зависании C++ инференса сверх cancel_grace_sec (#1899).
+        exit_on_hang=_bool_env("OCR_EXIT_ON_HANG", True),
+        # Отключаем busy-spin пула ONNX Runtime по умолчанию: исключает 800% холостую нагрузку CPU (#1899).
+        allow_spinning=_bool_env("OCR_ALLOW_SPINNING", False),
+        # Загрузки крупнее порога спулятся на диск (`large_tmp_dir`), не переполняя tmpfs в RAM (#1899).
+        large_upload_spool_bytes=_int_env(
+            "OCR_LARGE_UPLOAD_SPOOL_BYTES", 150 * 1024 * 1024, 10 * 1024 * 1024, 600 * 1024 * 1024
+        ),
+        large_tmp_dir=os.environ.get("OCR_LARGE_TMP_DIR", "/var/tmp").strip() or "/var/tmp",
         omp_threads=_int_env("OCR_OMP_THREADS", 4, 1, 32),
         # Число независимых Uvicorn-воркеров (#1499): дефолт 1 (безопасный бюджет под 32 ГБ),
         # диапазон 1..4 (временный разгон при массовых бэкфиллах / миграциях).

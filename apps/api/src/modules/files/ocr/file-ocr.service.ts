@@ -7,32 +7,25 @@ import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js'
 import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider.port.js';
 import { FilesRepository, type FileObjectRow } from '../files.repository.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
-import { readLimitedBuffer } from '../text/file-text.helpers.js';
 import { FileTextPagesRepository } from '../text/file-text-pages.repository.js';
 import { detectOcrFileKind } from '../text/file-text.triage.js';
 import { FILE_OCR_CONFIG, priorityForSource, type FileOcrConfig } from './file-ocr.config.js';
 import { applyChatImageQualityGate } from './file-ocr-chat-filter.js';
-import {
-  cloneDuplicatePages,
-  enqueuePdfOcrChunks,
-  mapOcrResultPages,
-  readStreamWithSha256,
-  skippedSinglePage,
-} from './file-ocr.helpers.js';
+import { mapOcrResultPages, readStreamWithSha256, skippedSinglePage } from './file-ocr.helpers.js';
 import {
   checkImageForOcr,
   isTerminalOcrError,
-  pickAllowedOcrDonor,
-  recognizeOcrChunk,
   triageDocxDocument,
   triagePdfDocument,
+  tryReuseOcrDuplicate,
+  type PdfTriageResult,
 } from './file-ocr-pdf-triage.js';
+import { markOcrJobFailedTx, persistImageTriageTx, persistOcrPagesTx } from './file-ocr-persist.js';
 import {
-  markOcrJobFailedTx,
-  persistImageTriageTx,
-  persistOcrPagesTx,
-  persistPdfTriageTx,
-} from './file-ocr-persist.js';
+  persistAndEnqueuePdfTriage,
+  runChunkRecognitionFromStream,
+  runLargePdfTriageFlow,
+} from './file-ocr-stream.helpers.js';
 import {
   FileOcrQueue,
   type FileOcrChunkJobData,
@@ -77,8 +70,6 @@ export class FileOcrService {
     const kind = detectOcrFileKind(file.name, file.mime);
     if (!kind) return;
 
-    // Ранний дедуп для PDF/DOCX по SHA-256 CAS-блоба ДО скачивания файла из SILO (Р5, #1504).
-    // Для изображений оставляем скачивание буфера (нужны magic bytes и prefilterChatImage).
     if (kind !== 'image' && file.blobId) {
       const sha = await this.files.findBlobSha256(file.blobId);
       if (
@@ -93,6 +84,31 @@ export class FileOcrService {
       ) {
         return;
       }
+    }
+
+    // Крупный PDF (> streamThresholdBytes, 50 МБ): стримим на диск без загрузки в RAM V8 (#1899).
+    if (kind === 'pdf' && file.size > this.config.streamThresholdBytes) {
+      await runLargePdfTriageFlow({
+        file,
+        stream: await this.driver.get(file.key),
+        maxFileBytes: this.config.maxFileBytes,
+        maxPages: this.config.maxPages,
+        ocr: this.ocr,
+        tryReuseDuplicate: (sha) =>
+          this.tryReuseDuplicate(
+            file,
+            'pdf',
+            sha,
+            job.sourceKind,
+            'OCR крупного PDF дедуплицирован по SHA-256',
+          ),
+        abortIfDenied: (id) => this.abortIfDenied(id),
+        markFailed: (reason) => this.markFailed(job, reason),
+        persistAndEnqueue: (triage, sha) =>
+          this.persistAndEnqueuePdf(file, job.sourceKind, triage, sha),
+        logger: this.logger,
+      });
+      return;
     }
 
     const stream = await this.driver.get(file.key);
@@ -140,9 +156,8 @@ export class FileOcrService {
         job.sourceKind,
         'OCR дедуплицирован по SHA-256',
       )
-    ) {
+    )
       return;
-    }
 
     if (kind === 'image') {
       const { aborted, needsOcr } = await persistImageTriageTx(this.persistDeps(), {
@@ -198,22 +213,7 @@ export class FileOcrService {
       return;
     }
     if (await this.abortIfDenied(file.id)) return;
-
-    const { aborted, remainingOcrPages } = await persistPdfTriageTx(this.persistDeps(), {
-      file,
-      initialPages: triage.initialPages,
-      ocrNeeded: triage.ocrNeeded,
-      totalPages: triage.totalPages,
-      contentSha256: sha256,
-    });
-    if (aborted || remainingOcrPages.length === 0) return;
-    await enqueuePdfOcrChunks(this.queue, this.config, {
-      fileId: file.id,
-      version: file.version,
-      sourceKind: job.sourceKind,
-      contentSha256: sha256,
-      pages: remainingOcrPages,
-    });
+    await this.persistAndEnqueuePdf(file, job.sourceKind, triage, sha256);
   }
 
   /** Обрабатывает одну пачку страниц (PDF или растр) через локальный `OcrProvider`. */
@@ -224,25 +224,15 @@ export class FileOcrService {
     if (!file) return;
 
     const stream = await this.driver.get(file.key);
-    // В processChunk SHA-256 уже передан в `job.contentSha256`: читаем без лишнего хэширования.
-    let buffer: Buffer;
-    try {
-      buffer = await readLimitedBuffer(stream, this.config.maxFileBytes);
-    } catch (error) {
-      if (isTerminalOcrError(error)) {
-        await this.markFailed(job, error instanceof Error ? error.message : 'File exceeds limit');
-        return;
-      }
-      throw error;
-    }
-
-    const recognizedChunk = await recognizeOcrChunk({
-      ocr: this.ocr,
+    const recognizedChunk = await runChunkRecognitionFromStream({
+      stream,
       file,
-      buffer,
       fileKind: job.fileKind,
       pages: job.pages,
       sourceKind: job.sourceKind,
+      maxFileBytes: this.config.maxFileBytes,
+      streamThresholdBytes: this.config.streamThresholdBytes,
+      ocr: this.ocr,
       logger: this.logger,
     });
     if ('terminalError' in recognizedChunk) {
@@ -285,35 +275,24 @@ export class FileOcrService {
     await markOcrJobFailedTx(this.persistDeps(), job, reason);
   }
 
-  /**
-   * Копирует готовый OCR-результат от первого неконфиденциального донора с тем же SHA-256
-   * и типом `kind`, перепроверяя приватность и донора, и целевого файла (ADR-0050).
-   */
-  private async tryReuseDuplicate(
+  /** Копирует готовый OCR-результат от первого неконфиденциального донора с тем же SHA-256 (ADR-0050). */
+  private tryReuseDuplicate(
     file: FileObjectRow,
     kind: 'pdf' | 'docx' | 'image',
     sha256: string,
     sourceKind: FileOcrTriageJobData['sourceKind'],
     logMessage: string,
   ): Promise<boolean> {
-    const candidates = await this.pagesRepo.findReadyDuplicatesBySha256(sha256, file.id, kind, 5);
-    const dup = await pickAllowedOcrDonor(candidates, (id) => this.accessRegistry.isTextDenied(id));
-    if (!dup) return false;
-    if (await this.abortIfDenied(file.id)) return true;
-    const copied =
-      sourceKind === 'chat_image' && kind === 'image'
-        ? applyChatImageQualityGate(cloneDuplicatePages(dup.pages))
-        : cloneDuplicatePages(dup.pages);
-    await persistOcrPagesTx(this.persistDeps(), {
+    return tryReuseOcrDuplicate({
+      persistDeps: this.persistDeps(),
       file,
       kind,
-      totalPages: dup.totalPages,
-      pages: copied,
-      contentSha256: sha256,
-      emitEvent: copied.some((p) => p.ocrStatus === 'ready'),
+      sha256,
+      sourceKind,
+      abortIfDenied: (id) => this.abortIfDenied(id),
+      logger: this.logger,
+      logMessage,
     });
-    this.logger.info({ fileId: file.id, reusedFrom: dup.fileId, pages: copied.length }, logMessage);
-    return true;
   }
 
   /** Проверяет существование, версию, отсутствие derivedFrom, карантин, размер и приватность файла. */
@@ -330,6 +309,24 @@ export class FileOcrService {
     if (!(await this.accessRegistry.isTextDenied(fileId))) return false;
     await this.pagesRepo.deleteAllByFileIds([fileId]);
     return true;
+  }
+
+  /** Сохраняет результаты PDF-triage и ставит оставшиеся страницы скана в очередь OCR. */
+  private persistAndEnqueuePdf(
+    file: FileObjectRow,
+    sourceKind: FileOcrTriageJobData['sourceKind'],
+    triage: PdfTriageResult,
+    contentSha256: string,
+  ): Promise<void> {
+    return persistAndEnqueuePdfTriage({
+      persistDeps: this.persistDeps(),
+      queue: this.queue,
+      config: this.config,
+      file,
+      sourceKind,
+      triage,
+      contentSha256,
+    });
   }
 
   private persistDeps() {

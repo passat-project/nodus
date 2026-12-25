@@ -9,6 +9,7 @@ import { DEFAULT_EMBEDDING_MODEL } from '../../../core/ai-search/ai-search.modul
 import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import {
+  resolveMaxBackfillQueue,
   SEARCH_EMBED_PRIORITY,
   SEARCH_EMBED_QUEUE,
   SEARCH_EMBED_QUEUE_PREFIX,
@@ -118,13 +119,14 @@ async function main(): Promise<void> {
     DEFAULT_EMBEDDING_MODEL;
   const batchSize = Math.min(500, parseFlagInt(args, 'batch', 64));
   const limit = parseFlagInt(args, 'limit', 50_000);
+  const maxQueueDepth = parseFlagInt(args, 'max-queue', resolveMaxBackfillQueue());
 
   let sourceType: SearchSourceType | undefined;
   if (typeArg) {
     const parsed = searchSourceTypeSchema.safeParse(typeArg);
     if (!parsed.success) {
       throw new Error(
-        `Неизвестный --type=${typeArg}. Допустимы: task|letter|message|project|project_node|employee|kb_page`,
+        `Неизвестный --type=${typeArg}. Допустимы: task|letter|message|project|project_node|employee|kb_page|file`,
       );
     }
     sourceType = parsed.data;
@@ -165,6 +167,7 @@ async function main(): Promise<void> {
         SELECT doc.source_type, doc.source_id
         FROM search_documents doc
         WHERE doc.confidential = false
+          AND doc.ai_excluded = false
           AND ($1::text IS NULL OR doc.source_type = $1::text)
           AND (doc.source_type, doc.source_id) > ($2::text, $3::uuid)
           AND (
@@ -220,6 +223,14 @@ async function main(): Promise<void> {
       cursorId = last.source_id;
 
       if (queue) {
+        const counts = await queue.getJobCounts('wait', 'prioritized');
+        const depth = (counts.wait ?? 0) + (counts.prioritized ?? 0);
+        if (depth >= maxQueueDepth) {
+          console.warn(
+            `search:embed-backfill: достигнут лимит очереди Redis (${depth} >= ${maxQueueDepth}) — остановка без переполнения (#1861).`,
+          );
+          break;
+        }
         const ready = await filterReadyJobs(
           queue,
           rows.map((row) => ({

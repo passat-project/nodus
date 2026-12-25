@@ -1584,16 +1584,16 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
             self.assertTrue(os.path.exists(unrelated))
 
     def test_run_main_cleans_stale_temp_files_before_starting_uvicorn(self) -> None:
-        """Мастер `run.main()` зачищает брошенные `nodus-ocr-*` до спавна Uvicorn-воркеров (#1773)."""
-        calls: list[str] = []
+        """Мастер `run.main()` зачищает брошенные `nodus-ocr-*` в обоих temp-каталогах до старта Uvicorn (#1773, #1899)."""
+        calls: list[tuple[str, object]] = []
 
-        def fake_cleanup(*, max_age_sec: float = 0.0) -> int:
+        def fake_cleanup(*, max_age_sec: float = 0.0, temp_dir: str | None = None) -> int:
             self.assertEqual(max_age_sec, 0.0)
-            calls.append("cleanup")
+            calls.append(("cleanup", temp_dir))
             return 3
 
         def fake_uvicorn_run(**_kwargs: object) -> None:
-            calls.append("uvicorn")
+            calls.append(("uvicorn", None))
 
         fake_uvicorn = SimpleNamespace(run=fake_uvicorn_run)
         with (
@@ -1602,7 +1602,9 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
         ):
             ocr_run.main()
 
-        self.assertEqual(calls, ["cleanup", "uvicorn"])
+        self.assertEqual(calls[0], ("cleanup", None))
+        self.assertEqual(calls[-1], ("uvicorn", None))
+        self.assertGreaterEqual(len(calls), 2)
 
     def test_stale_temp_max_age_sec_respects_floor_and_double_timeout(self) -> None:
         """Возраст осиротевших файлов в воркере = max(2 × request_timeout_sec, 600 с) (#1773)."""
@@ -1658,6 +1660,181 @@ class AuditW17SecurityAndCancellationTests(unittest.TestCase):
         self.assertEqual(stale_args, [800.0])
         self.assertTrue(sweep_cancelled)
         self.assertEqual(active_cleanup_calls, 1)
+
+
+class AutonomyResilienceTests(unittest.TestCase):
+    """Тесты автономности nodus_ocr: 500 МБ PDF, pdf-text, watchdog зависаний и allow_spinning (#1899)."""
+
+    def test_load_config_autonomy_defaults(self) -> None:
+        """Проверяет новые дефолты автономности: 500 МБ upload, 150 с таймаут, allow_spinning=False, exit_on_hang=True."""
+        with patch.dict(os.environ, {}, clear=True):
+            cfg = load_config()
+            self.assertEqual(cfg.max_upload_bytes, 500 * 1024 * 1024)
+            self.assertEqual(cfg.request_timeout_sec, 150.0)
+            self.assertFalse(cfg.allow_spinning)
+            self.assertTrue(cfg.exit_on_hang)
+            self.assertEqual(cfg.cancel_grace_sec, 15.0)
+
+    def test_extract_pdf_native_text_reads_pages_and_respects_max_pages(self) -> None:
+        """extract_pdf_native_text извлекает нативный слой через pypdfium2 и закрывает страницы/документ."""
+        from tiling import extract_pdf_native_text
+
+        closed_pages: list[int] = []
+        doc_closed = False
+
+        class FakeTextPage:
+            def __init__(self, idx: int) -> None:
+                self._idx = idx
+
+            def get_text_range(self) -> str:
+                return f"Страница {self._idx + 1}"
+
+            def close(self) -> None:
+                pass
+
+        class FakePage:
+            def __init__(self, idx: int) -> None:
+                self._idx = idx
+
+            def get_textpage(self) -> FakeTextPage:
+                return FakeTextPage(self._idx)
+
+            def close(self) -> None:
+                closed_pages.append(self._idx)
+
+        class FakeDoc:
+            def __init__(self, _src: object) -> None:
+                pass
+
+            def __len__(self) -> int:
+                return 5
+
+            def __getitem__(self, idx: int) -> FakePage:
+                return FakePage(idx)
+
+            def close(self) -> None:
+                nonlocal doc_closed
+                doc_closed = True
+
+        with patch("tiling.pdfium", SimpleNamespace(PdfDocument=FakeDoc)):
+            total, pages = extract_pdf_native_text("/tmp/sample.pdf", max_pages=2)
+        self.assertEqual(total, 5)
+        self.assertEqual(pages, [(1, "Страница 1"), (2, "Страница 2")])
+        self.assertEqual(closed_pages, [0, 1])
+        self.assertTrue(doc_closed)
+
+    def test_pdf_text_endpoint_returns_pages_and_cleans_tempfile(self) -> None:
+        """/v1/ocr/pdf-text и алиас /ocr/pdf-text возвращают нативный текст и удаляют temp-файл."""
+        seen_paths: list[str] = []
+
+        def fake_extract(path: str, *, max_pages: int = 200, cancel_event: object = None) -> tuple[int, list[tuple[int, str]]]:
+            del cancel_event
+            seen_paths.append(path)
+            self.assertEqual(max_pages, 25)
+            self.assertTrue(os.path.exists(path))
+            return 4, [(1, "Титул"), (2, "")]
+
+        req = _make_multipart_request(
+            b"%PDF-1.7\nbody", fields={"max_pages": "25"}, filename="big.pdf", path="/v1/ocr/pdf-text"
+        )
+        with patch.object(ocr_app, "extract_pdf_native_text", side_effect=fake_extract):
+            resp = asyncio.run(ocr_app.ocr_pdf_text(req))
+        assert isinstance(resp, ocr_app.PdfTextResponse)
+        self.assertEqual(resp.totalPages, 4)
+        self.assertEqual([(p.page, p.text) for p in resp.pages], [(1, "Титул"), (2, "")])
+        self.assertEqual(len(seen_paths), 1)
+        self.assertFalse(os.path.exists(seen_paths[0]))
+
+        routes = {getattr(route, "path", "") for route in ocr_app.app.routes}
+        self.assertIn("/v1/ocr/pdf-text", routes)
+        self.assertIn("/ocr/pdf-text", routes)
+
+    def test_health_returns_503_when_engine_hung(self) -> None:
+        """Помеченный как зависший (hung) движок заставляет /health вернуть 503 (#1899)."""
+        prev_ready = ocr_app.engine._ready
+        prev_hung = ocr_app.engine._hung
+        prev_reason = ocr_app.engine._hung_reason
+        try:
+            ocr_app.engine._ready = True
+            ocr_app.engine.mark_hung("inference timeout")
+            resp = asyncio.run(ocr_app.health())
+            self.assertEqual(resp.status_code, 503)
+            body = json.loads(resp.body.decode("utf-8"))
+            self.assertEqual(body["status"], "unhealthy")
+        finally:
+            ocr_app.engine._ready = prev_ready
+            ocr_app.engine._hung = prev_hung
+            ocr_app.engine._hung_reason = prev_reason
+
+    def test_run_with_client_guard_triggers_on_hang_when_worker_ignores_cancel(self) -> None:
+        """Если C++-поток игнорирует cancel_event дольше cancel_grace_sec, guard вызывает on_hang и отдаёт 504."""
+        import http_helpers
+
+        release = threading.Event()
+        hung_reasons: list[str] = []
+
+        def stubborn_worker(_cancel: threading.Event) -> str:
+            release.wait(timeout=5.0)
+            return "late"
+
+        async def _run() -> int:
+            req = _make_multipart_request(b"x", filename="a.png", path="/v1/ocr/image")
+            cancel_event = threading.Event()
+            try:
+                await http_helpers.run_with_client_guard(
+                    req,
+                    lambda: stubborn_worker(cancel_event),
+                    cancel_event,
+                    timeout_sec=0.05,
+                    cancel_grace_sec=0.05,
+                    on_hang=lambda reason: hung_reasons.append(reason),
+                )
+            except HTTPException as exc:
+                return exc.status_code
+            return 200
+
+        try:
+            status = asyncio.run(_run())
+            self.assertEqual(status, 504)
+            self.assertEqual(len(hung_reasons), 1)
+        finally:
+            release.set()
+
+    def test_configure_ort_session_defaults_sets_threads_and_disables_spinning(self) -> None:
+        """_configure_ort_session_defaults отключает busy-spin и ограничивает потоки во всех сессиях ORT."""
+        import engine as ocr_engine
+
+        captured_opts: list[object] = []
+
+        class FakeSessionOptions:
+            def __init__(self) -> None:
+                self.intra_op_num_threads = 0
+                self.inter_op_num_threads = 0
+                self.entries: dict[str, str] = {}
+
+            def add_session_config_entry(self, key: str, value: str) -> None:
+                self.entries[key] = value
+
+        class FakeInferenceSession:
+            def __init__(self, model_path: str, sess_options: object = None, **kwargs: object) -> None:
+                del model_path, kwargs
+                captured_opts.append(sess_options)
+
+        fake_ort = SimpleNamespace(
+            SessionOptions=FakeSessionOptions,
+            InferenceSession=FakeInferenceSession,
+        )
+        with patch.dict("sys.modules", {"onnxruntime": fake_ort}):
+            ocr_engine._configure_ort_session_defaults(omp_threads=4, allow_spinning=False)
+            fake_ort.InferenceSession("model.onnx")
+
+        self.assertEqual(len(captured_opts), 1)
+        opts = captured_opts[0]
+        assert isinstance(opts, FakeSessionOptions)
+        self.assertEqual(opts.intra_op_num_threads, 4)
+        self.assertEqual(opts.inter_op_num_threads, 1)
+        self.assertEqual(opts.entries.get("session.intra_op.allow_spinning"), "0")
+        self.assertEqual(opts.entries.get("session.inter_op.allow_spinning"), "0")
 
 
 if __name__ == "__main__":

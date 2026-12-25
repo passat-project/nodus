@@ -18,6 +18,8 @@ import {
   formatBackupName,
   planDailyRetention,
   planPreReleaseRetention,
+  resolveGfsPolicy,
+  resolvePreReleaseKeep,
 } from './lib/prod-backup.mjs';
 import {
   assertBackupMountReady,
@@ -26,7 +28,12 @@ import {
   parseCliArgs,
   updateChecksums,
 } from './lib/prod-backup-io.mjs';
-import { dumpPostgresStream, verifyLatestBackup } from './lib/prod-backup-pg.mjs';
+import {
+  dumpPostgresStream,
+  resolveMaxVerifySqlBytes,
+  SEARCH_EXCLUDED_TABLES,
+  verifyLatestBackup,
+} from './lib/prod-backup-pg.mjs';
 import { parseEnv } from './lib/prod-deploy.mjs';
 
 const args = parseCliArgs(process.argv.slice(2));
@@ -46,11 +53,22 @@ async function main({
   allowRootFs = false,
   dryRun = false,
   allowUnverifiedHash = false,
+  full = false,
+  includeSearchData = false,
+  keepDaily,
+  keepWeekly,
+  keepMonthly,
+  keepPreRelease,
+  maxVerifySqlGb,
 }) {
   const prod = resolve(String(prodDir ?? 'D:/NodusProd'));
   const envPath = join(prod, '.env');
   if (!existsSync(envPath)) fail(`нет ${envPath} — прод-каталог не подготовлен`);
   const env = parseEnv(readFileSync(envPath, 'utf8'));
+  const dumpFull = full === true || includeSearchData === true;
+  const gfsPolicy = resolveGfsPolicy({ keepDaily, keepWeekly, keepMonthly }, env);
+  const preReleaseKeep = resolvePreReleaseKeep({ keepPreRelease }, env);
+  const maxVerifySqlBytes = resolveMaxVerifySqlBytes(maxVerifySqlGb, env);
 
   const pgUser = assertSafePgIdentifier(env.POSTGRES_USER, 'POSTGRES_USER');
   const pgDb = assertSafePgIdentifier(env.POSTGRES_DB, 'POSTGRES_DB');
@@ -81,6 +99,7 @@ async function main({
           pgUser,
           dryRun: dryRun === true,
           allowUnverified: allowUnverifiedHash === true,
+          maxVerifySqlBytes,
         });
         if (!dryRun) {
           updateBackupStatus(statusPath, {
@@ -104,13 +123,21 @@ async function main({
     const outPath = join(targetDir, filename);
 
     if (dryRun) {
-      console.log(`prod-backup: dry-run (${mode})`);
+      const modeLabel = dumpFull
+        ? 'full (включая таблицы поиска и векторов)'
+        : `lite (без данных ${SEARCH_EXCLUDED_TABLES.join(', ')}; OCR file_text_* сохранён)`;
+      console.log(`prod-backup: dry-run (${mode}, ${modeLabel})`);
       console.log(`  цель БД: ${outPath}`);
+      console.log(
+        mode === 'daily'
+          ? `  хранение GFS: daily=${gfsPolicy.daily}, weekly=${gfsPolicy.weekly}, monthly=${gfsPolicy.monthly}`
+          : `  хранение pre-release: последние ${preReleaseKeep}`,
+      );
       const existing = existsSync(targetDir) ? readdirSync(targetDir) : [];
       const plan =
         mode === 'daily'
-          ? planDailyRetention([...existing, filename])
-          : planPreReleaseRetention([...existing, filename]);
+          ? planDailyRetention([...existing, filename], gfsPolicy)
+          : planPreReleaseRetention([...existing, filename], preReleaseKeep);
       console.log(`  останется файлов: ${plan.keep.length}, к удалению: ${plan.remove.length}`);
       if (plan.remove.length > 0) console.log(`  удалить: ${plan.remove.join(', ')}`);
       if (resolvedSiloDest) console.log(`  зеркало SILO: ${resolvedSiloDest}`);
@@ -126,17 +153,29 @@ async function main({
       });
 
       mkdirSync(targetDir, { recursive: true, mode: 0o700 });
-      const sha256 = await dumpPostgresStream({ pgUser, pgPass, pgDb, outPath });
+      const sha256 = await dumpPostgresStream({
+        pgUser,
+        pgPass,
+        pgDb,
+        outPath,
+        includeSearchData: dumpFull,
+      });
       updateChecksums(checksumPath, { add: { [filename]: sha256 } });
       const sizeBytes = statSync(outPath).size;
 
       const files = readdirSync(targetDir);
-      const plan = mode === 'daily' ? planDailyRetention(files) : planPreReleaseRetention(files);
+      const plan =
+        mode === 'daily'
+          ? planDailyRetention(files, gfsPolicy)
+          : planPreReleaseRetention(files, preReleaseKeep);
       for (const stale of plan.remove) unlinkSync(join(targetDir, stale));
       if (plan.remove.length > 0) updateChecksums(checksumPath, { remove: plan.remove });
 
+      const restoreNote = dumpFull
+        ? ''
+        : ' (lite-дамп: после restore выполните `docker exec nodus_api node dist/modules/search/cli/reindex.js`, затем векторы доберутся автоматически или через `embed-backfill.js`)';
       console.log(
-        `prod-backup: сохранён ${outPath} (sha256=${sha256.slice(0, 12)}…); ротация (${mode}): оставлено ${plan.keep.length}, удалено ${plan.remove.length}`,
+        `prod-backup: сохранён ${outPath} [${dumpFull ? 'full' : 'lite'}] (sha256=${sha256.slice(0, 12)}…); ротация (${mode}): оставлено ${plan.keep.length}, удалено ${plan.remove.length}${restoreNote}`,
       );
 
       if (resolvedSiloDest) {

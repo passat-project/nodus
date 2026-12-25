@@ -10,15 +10,25 @@ import {
   assertSafePgIdentifier,
   buildSiloHostEnvUrl,
   createByteLimitTransform,
+  DEFAULT_GFS_POLICY,
+  DEFAULT_PRE_RELEASE_KEEP,
   detectLinuxMountRoot,
   formatBackupName,
   parseBackupFile,
   parseMigrationCount,
   planDailyRetention,
   planPreReleaseRetention,
+  resolveGfsPolicy,
+  resolvePreReleaseKeep,
   verifyChecksumRecord,
 } from './prod-backup.mjs';
 import { assertBackupMountReady, buildMirrorSiloDockerArgs } from './prod-backup-io.mjs';
+import {
+  buildPgDumpArgs,
+  DEFAULT_MAX_VERIFY_SQL_BYTES,
+  resolveMaxVerifySqlBytes,
+  SEARCH_EXCLUDED_TABLES,
+} from './prod-backup-pg.mjs';
 
 describe('prod-backup: именование и парсинг', () => {
   it('formatBackupName формирует UTC-имя с секундами для pg и pre (W17-24)', () => {
@@ -237,5 +247,66 @@ describe('prod-backup: безопасность, контрольные сумм
     assert.ok(args.includes('HOME=/tmp'));
     assert.ok(args.includes('--name'));
     assert.ok(args.includes('nodus_backup_silo_test'));
+  });
+});
+
+describe('prod-backup: лёгкий lite-режим, лимит verify и политики хранения (#1864)', () => {
+  it('buildPgDumpArgs по умолчанию исключает 4 пересчитываемые таблицы поиска и НЕ исключает OCR', () => {
+    const liteArgs = buildPgDumpArgs({ pgUser: 'nodus', pgDb: 'nodus' });
+    for (const table of SEARCH_EXCLUDED_TABLES) {
+      assert.ok(
+        liteArgs.includes(`--exclude-table-data=${table}`),
+        `ожидалось исключение ${table}`,
+      );
+    }
+    assert.ok(!liteArgs.some((arg) => arg.includes('file_text_pages')));
+    assert.ok(!liteArgs.some((arg) => arg.includes('file_text_extracts')));
+
+    const fullArgs = buildPgDumpArgs({ pgUser: 'nodus', pgDb: 'nodus', includeSearchData: true });
+    assert.ok(!fullArgs.some((arg) => arg.startsWith('--exclude-table-data=')));
+  });
+
+  it('resolveMaxVerifySqlBytes возвращает 64 ГиБ по умолчанию, читает флаг/env и валидирует 1..512', () => {
+    const GIB = 1024 * 1024 * 1024;
+    assert.equal(resolveMaxVerifySqlBytes(undefined, {}), DEFAULT_MAX_VERIFY_SQL_BYTES);
+    assert.equal(DEFAULT_MAX_VERIFY_SQL_BYTES, 64 * GIB);
+    assert.equal(resolveMaxVerifySqlBytes('128', {}), 128 * GIB);
+    assert.equal(
+      resolveMaxVerifySqlBytes(undefined, { NODUS_BACKUP_MAX_VERIFY_SQL_GB: '32' }),
+      32 * GIB,
+    );
+    assert.throws(() => resolveMaxVerifySqlBytes('0', {}), /некорректный лимит/);
+    assert.throws(() => resolveMaxVerifySqlBytes('513', {}), /некорректный лимит/);
+    assert.throws(() => resolveMaxVerifySqlBytes('bad', {}), /некорректный лимит/);
+  });
+
+  it('resolveGfsPolicy и resolvePreReleaseKeep берут приоритет CLI > env > дефолты', () => {
+    assert.deepEqual(resolveGfsPolicy({}, {}), DEFAULT_GFS_POLICY);
+    assert.equal(resolvePreReleaseKeep({}, {}), DEFAULT_PRE_RELEASE_KEEP);
+    assert.deepEqual(
+      resolveGfsPolicy(
+        { keepDaily: '3' },
+        {
+          NODUS_BACKUP_KEEP_DAILY: '5',
+          NODUS_BACKUP_KEEP_WEEKLY: '2',
+          NODUS_BACKUP_KEEP_MONTHLY: '0',
+        },
+      ),
+      { daily: 3, weekly: 2, monthly: 0 },
+    );
+    assert.equal(resolvePreReleaseKeep({ keepPreRelease: '0' }, {}), 1);
+    assert.equal(resolvePreReleaseKeep({}, { NODUS_BACKUP_KEEP_PRE_RELEASE: '8' }), 8);
+  });
+
+  it('createByteLimitTransform сообщает фактический объём, лимит и флаг --max-verify-sql-gb', async () => {
+    const sink = new Writable({
+      write(_chunk, _encoding, cb) {
+        cb();
+      },
+    });
+    await assert.rejects(
+      pipeline(Readable.from([Buffer.alloc(12)]), createByteLimitTransform(10), sink),
+      /прочитано 12 байт > лимит 10 байт.*--max-verify-sql-gb/,
+    );
   });
 });

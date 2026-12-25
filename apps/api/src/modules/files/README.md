@@ -54,24 +54,31 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
 - **Локальный OCR и постраничный текст (#1246, #1250, профиль `ai-ocr`, I11/I13):**
   - Порт **`OCR_PROVIDER`** (`core/ocr/`, `HttpRapidOcrProvider` поверх
     `infra/ocr/` на RapidOCR PP-OCRv5 ONNX + `NoopOcrProvider` при
-    `OCR_ENABLED=false`; включает лёгкий эндпоинт `POST /v1/ocr/pdf-info` для
-    подсчёта страниц крупных PDF через `pypdfium2` вне `ocr_semaphore` и
-    различает терминальные ошибки формата `400`/`413`/`422` без пустых ретраев BullMQ).
+    `OCR_ENABLED=false`; поддерживает передачу файлов с диска через `openAsBlob(filePath)`
+    без нагрузки на RAM V8, лёгкие эндпоинты `POST /v1/ocr/pdf-info` и `POST /v1/ocr/pdf-text`
+    на базе `pypdfium2` вне `ocr_semaphore` и различает терминальные ошибки формата
+    `400`/`413`/`422` без пустых ретраев BullMQ, #1899).
   - Таблица `file_text_pages` (раскрытый FTS GIN `file_text_pages_tsv_expr_idx` +
     триграммный GIN `file_text_pages_text_trgm_idx` по `ocr_status = 'ready'`) и
     расширение `file_text_extracts` (`ocr_status`, `content_sha256`, `ocr_error`).
   - Очередь BullMQ **`file-ocr`** с гибкими приоритетами (`OCR_PRIORITY_LETTER=1`,
     `OCR_PRIORITY_DOCUMENT=5`, `OCR_PRIORITY_CHAT_DOC=8`, `OCR_PRIORITY_TAIL=10`,
-    `OCR_PRIORITY_CHAT_IMAGE=20`, быстрый флаг `OCR_CHAT_ENABLED=true`), Fast-Track
-    стр. 1–2, чанкованием хвоста, умным PDF triage (`file-text.triage.ts`,
-    `file-ocr-pdf-triage.ts` с фолбэком на `/v1/ocr/pdf-info` при `pdfjs`-таймауте/OOM
-    на 86+ МБ сканах), весовым семафором `WeightedWorkerSemaphore` с анти-голоданием,
-    `backgroundTimeoutMs = 90_000` и zero-copy передачей буфера (`transferList`) в
-    `file-text.worker.ts`, двухступенчатым фильтром картинок чатов (`file-ocr-chat-filter.ts`: Ступень 1
-    до OCR + `det`-only `prefilter=true`, Ступень 2 Quality Gate с особым порогом
-    для штампов/ГОСТов/шифров → брак в `skipped`), нормализацией OCR-текста
-    (`file-text.normalize.ts`: переносы строк и омоглифы), дедупликацией по SHA-256
-    и проверкой приватности `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
+    `OCR_PRIORITY_CHAT_IMAGE=20`, быстрый флаг `OCR_CHAT_ENABLED=true`), потолком
+    файла `OCR_MAX_FILE_BYTES=500 МБ` (`524288000`) и потоковым порогом
+    `OCR_STREAM_THRESHOLD_BYTES=50 МБ` (крупные PDF > 50 МБ спулятся из SILO во
+    временный файл с параллельным SHA-256 и разбираются через `/v1/ocr/pdf-text` +
+    `openAsBlob` с гарантированной очисткой в `finally`, `file-ocr-stream.helpers.ts`, #1899),
+    Fast-Track стр. 1–2, чанкованием хвоста, умным PDF triage (`file-text.triage.ts`,
+    `file-ocr-pdf-triage.ts` с фолбэком на `/v1/ocr/pdf-info`), весовым семафором
+    `WeightedWorkerSemaphore` с анти-голоданием, `backgroundTimeoutMs = 90_000` и
+    zero-copy передачей буфера (`transferList`) в `file-text.worker.ts`, двухступенчатым
+    фильтром картинок чатов (`file-ocr-chat-filter.ts`), нормализацией OCR-текста
+    (`file-text.normalize.ts`), дедупликацией по SHA-256 и проверкой приватности
+    `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
+  - Автономный фоновый добор хвостов OCR (`FileOcrAutonomySweeper` + `FileOcrAutonomyRepository`,
+    #1899): раз в 15 мин (первый запуск через 2 мин; отключается `OCR_AUTO_BACKFILL_ENABLED=false`)
+    при глубине очереди `< 200` добирает до 100 неконфиденциальных файлов без готового
+    `file_text_extracts` или зависших в `pending`/`partial` > 30 мин строго по таблицам `files` (I3).
   - Новые маршруты: `GET /api/v1/files/:id/text/search` и `GET /api/v1/files/:id/text/pages`
     (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`), а также
     авторизованный `GET /api/v1/files/:id/view` (`FileViewResponse`, #1833) для открытия

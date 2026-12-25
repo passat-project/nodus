@@ -30,7 +30,8 @@ describe('FileOcrService: fallback PDF-triage через inspectPdfPages', () =>
     version: 1,
     name: 'heavy-scan.pdf',
     mime: 'application/pdf',
-    size: 84 * 1024 * 1024,
+    // В пределах порога буферного PDF.js-разбора (<= 50 МБ); крупнее 50 МБ идут потоково (#1899).
+    size: 40 * 1024 * 1024,
     scanStatus: 'clean',
     derivedFrom: null,
     deletedAt: null,

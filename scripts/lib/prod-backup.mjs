@@ -198,14 +198,52 @@ export function parseMigrationCount(rawOutput) {
   return count;
 }
 
-/** Потоковый ограничитель распакованного объёма (защита от gzip-бомбы при verify). */
+/** Разбирает неотрицательное целое число с безопасным дефолтом (для политик хранения, #1864). */
+function parseNonNegInt(raw, fallback) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.trunc(num);
+}
+
+/** Вычисляет политику GFS-ротации из CLI-флагов и env (дефолт 7/4/3 для NAS, #1864). */
+export function resolveGfsPolicy(args = {}, env = process.env) {
+  return {
+    daily: parseNonNegInt(args.keepDaily ?? env.NODUS_BACKUP_KEEP_DAILY, DEFAULT_GFS_POLICY.daily),
+    weekly: parseNonNegInt(
+      args.keepWeekly ?? env.NODUS_BACKUP_KEEP_WEEKLY,
+      DEFAULT_GFS_POLICY.weekly,
+    ),
+    monthly: parseNonNegInt(
+      args.keepMonthly ?? env.NODUS_BACKUP_KEEP_MONTHLY,
+      DEFAULT_GFS_POLICY.monthly,
+    ),
+  };
+}
+
+/** Вычисляет число хранимых предрелизных дампов `pre-*` (дефолт 5, #1864). */
+export function resolvePreReleaseKeep(args = {}, env = process.env) {
+  return Math.max(
+    1,
+    parseNonNegInt(
+      args.keepPreRelease ?? env.NODUS_BACKUP_KEEP_PRE_RELEASE,
+      DEFAULT_PRE_RELEASE_KEEP,
+    ),
+  );
+}
+
+/** Потоковый ограничитель распакованного объёма (защита от gzip-бомбы при verify, #1864). */
 export function createByteLimitTransform(maxBytes) {
   let seen = 0;
   return new Transform({
     transform(chunk, _encoding, callback) {
       seen += chunk.length;
       if (seen > maxBytes) {
-        callback(new Error(`превышен лимит распаковки SQL-дампа (${maxBytes} байт)`));
+        callback(
+          new Error(
+            `превышен лимит распаковки SQL-дампа (прочитано ${seen} байт > лимит ${maxBytes} байт; при необходимости увеличьте --max-verify-sql-gb / NODUS_BACKUP_MAX_VERIFY_SQL_GB)`,
+          ),
+        );
         return;
       }
       callback(null, chunk);

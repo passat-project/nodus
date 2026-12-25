@@ -11,6 +11,8 @@ import {
   applySearchChunkSideEffects,
   flushDeferredConversations,
   partitionSearchDocumentsForApply,
+  runSearchSourceScan,
+  syncLinkedFileDocuments,
 } from './search-index-apply.helper.js';
 import {
   indexSearchMessageEvent,
@@ -255,39 +257,29 @@ export class SearchIndexService {
     }
   }
 
-  /** Полный скан источника для бэкфилла; возвращает число обработанных строк. */
-  async scan(type: SearchSourceType): Promise<number> {
+  /** Полный скан источника для бэкфилла; `enqueueEmbed=false` отключает массовую заливку `search-embed` (#1861). */
+  async scan(type: SearchSourceType, opts?: { enqueueEmbed?: boolean }): Promise<number> {
+    const enqueueEmbed = opts?.enqueueEmbed !== false;
     const provider = this.registry.get(type);
     if (!provider) return 0;
-    let cursor = null as Awaited<ReturnType<typeof provider.scan>>['next'];
-    let processed = 0;
-    const chatConversations = new Set<string>();
-    do {
-      const page = await provider.scan(cursor, 500);
-      if (type === 'message') {
-        for (const doc of page.rows) {
-          if (!('deleted' in doc) && !doc.confidential && doc.conversationId) {
-            chatConversations.add(doc.conversationId);
-          }
-        }
-      }
-      await this.apply(page.rows, SEARCH_EMBED_PRIORITY.backfill, {
-        scheduleChatBackfill: false,
-        syncLinkedFiles: false,
-      });
-      processed += page.rows.length;
-      cursor = page.next;
-      if (page.rows.length === 0) break;
-    } while (cursor !== null);
-
-    for (const conversationId of chatConversations) {
-      await this.embedQueue?.enqueueChatConversationBackfill(
-        conversationId,
-        SEARCH_EMBED_PRIORITY.backfill,
-      );
-    }
+    const processed = await runSearchSourceScan({
+      type,
+      enqueueEmbed,
+      scanPage: (cursor, limit) => provider.scan(cursor, limit),
+      applyPage: (rows) =>
+        this.apply(rows, SEARCH_EMBED_PRIORITY.backfill, {
+          scheduleChatBackfill: false,
+          syncLinkedFiles: false,
+          enqueueEmbed,
+        }),
+      enqueueChatBackfill: (conversationId) =>
+        this.embedQueue?.enqueueChatConversationBackfill(
+          conversationId,
+          SEARCH_EMBED_PRIORITY.backfill,
+        ) ?? Promise.resolve(false),
+    });
     await this.repository.pruneExpiredTombstones?.();
-    this.logger.info({ type, processed }, 'Search source scan finished');
+    this.logger.info({ type, processed, enqueueEmbed }, 'Search source scan finished');
     return processed;
   }
 
@@ -315,6 +307,7 @@ export class SearchIndexService {
       scheduleChatBackfill?: boolean;
       clearTombstones?: boolean;
       syncLinkedFiles?: boolean;
+      enqueueEmbed?: boolean;
       deferredConversations?: { confidential: Set<string>; active: Set<string> };
     },
   ): Promise<void> {
@@ -328,35 +321,37 @@ export class SearchIndexService {
     } else {
       for (let offset = 0; offset < batch.rows.length; offset += APPLY_DOCS_BATCH_SIZE) {
         const slice = batch.rows.slice(offset, offset + APPLY_DOCS_BATCH_SIZE);
-        if (opts?.clearTombstones) await this.repository.apply(slice, { clearTombstones: true });
-        else await this.repository.apply(slice);
+        await (opts?.clearTombstones
+          ? this.repository.apply(slice, { clearTombstones: true })
+          : this.repository.apply(slice));
       }
     }
 
     await applySearchChunkSideEffects(
       batch,
-      { repository: this.repository, chunksRepo: this.chunksRepo, embedQueue: this.embedQueue },
+      {
+        repository: this.repository,
+        chunksRepo: this.chunksRepo,
+        embedQueue: opts?.enqueueEmbed === false ? undefined : this.embedQueue,
+      },
       embedPriority,
       TOMBSTONE_REMOVE_CONCURRENCY,
       opts?.deferredConversations,
     );
 
-    // Автоматически доиндексируем прикреплённые файлы родителя в `source_type = 'file'` чанками (#1833),
-    // чтобы новые вложения задач/писем/чатов/БЗ сразу появлялись во вкладке «Файлы».
-    if (opts?.syncLinkedFiles !== false && batch.linkedFileIdsToSync.size > 0) {
-      const fileProvider = this.registry.get('file');
-      if (fileProvider) {
-        const linkedIds = [...batch.linkedFileIdsToSync];
-        for (let offset = 0; offset < linkedIds.length; offset += LOAD_IDS_BATCH_SIZE) {
-          const chunk = linkedIds.slice(offset, offset + LOAD_IDS_BATCH_SIZE);
-          const fileDocs = await fileProvider.load(chunk);
-          await this.apply(fileDocs, embedPriority, {
+    if (opts?.syncLinkedFiles !== false) {
+      await syncLinkedFileDocuments(
+        batch.linkedFileIdsToSync,
+        this.registry.get('file'),
+        LOAD_IDS_BATCH_SIZE,
+        (fileDocs) =>
+          this.apply(fileDocs, embedPriority, {
             scheduleChatBackfill: false,
             syncLinkedFiles: false,
             clearTombstones: opts?.clearTombstones,
-          });
-        }
-      }
+            enqueueEmbed: opts?.enqueueEmbed,
+          }),
+      );
     }
   }
 }
