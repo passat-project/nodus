@@ -3,6 +3,7 @@ import { ui, type ConversationListItem, type ProjectDetail } from '@nodus/contra
 
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { ChatPanelToggle, ChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
+import { useChatPanelView } from '../../../shared/chat/chat-panel-toggle.js';
 import {
   hasPendingProjectFolderFocus,
   subscribeProjectFolderActivation,
@@ -20,6 +21,8 @@ export interface MobileProjectCardProps {
   initialTab?: string;
   /** Канал проекта (если пользователь участник). */
   conversation?: ConversationListItem | null;
+  /** Общий чат проекта (если пользователь участник). */
+  chatConversation?: ConversationListItem | null;
   /** Рендер панели конкретной вкладки. */
   renderPanel: (tabId: string) => ReactNode;
 }
@@ -27,7 +30,7 @@ export interface MobileProjectCardProps {
 /**
  * Мобильная карточка проекта (`< 768px`, #1283):
  * - единый бесшовный пейджер вкладок (`MobileCardTabs`) со свайпами;
- * - кнопка информации о канале (`ChatPanelToggle`) и панель `ChatSidePanel`;
+ * - кнопка информации о беседе канала/чата (`ChatPanelToggle`) и панель `ChatSidePanel`;
  * - действия проекта (`ProjectHeaderActions`) в шапке слайдера.
  */
 export function MobileProjectCard({
@@ -35,6 +38,7 @@ export function MobileProjectCard({
   tabDefs,
   initialTab,
   conversation,
+  chatConversation,
   renderPanel,
 }: MobileProjectCardProps) {
   const [mobileTab, setMobileTab] = useState<string>(() =>
@@ -45,11 +49,34 @@ export function MobileProjectCard({
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
   const mobileTabs = tabDefs.map((t) => ({ id: t.id, label: t.label, badge: t.badge }));
   const conversationId = conversation?.id ?? null;
+  const chatConversationId = chatConversation?.id ?? null;
+  // Панель «О проекте»/поиск следуют за активной чат-вкладкой (#1846):
+  // «Канал» и «Чат» — разные беседы, смена беседы сбрасывает поиск.
+  const activeConversation =
+    mobileTab === 'channel' && conversationId
+      ? (conversation ?? null)
+      : mobileTab === 'chat' && chatConversationId
+        ? (chatConversation ?? null)
+        : null;
+  const panel = useChatPanelView({
+    open: chatInfoOpen,
+    onOpenChange: setChatInfoOpen,
+    resetKey: `${project.id}:${activeConversation?.id ?? ''}`,
+  });
 
   useEffect(
-    () => subscribeProjectFolderActivation(project.id, () => setMobileTab('structure')),
+    () =>
+      subscribeProjectFolderActivation(project.id, () => {
+        setMobileTab('structure');
+        setChatInfoOpen(false);
+      }),
     [project.id],
   );
+
+  function handleTabChange(next: string) {
+    setMobileTab(next);
+    if (next !== 'channel' && next !== 'chat') setChatInfoOpen(false);
+  }
 
   return (
     <div className="relative flex h-full min-w-0 flex-col bg-card">
@@ -58,22 +85,25 @@ export function MobileProjectCard({
         tabs={mobileTabs}
         initial={initialTab}
         activeTab={mobileTab}
-        onActiveChange={setMobileTab}
+        onActiveChange={handleTabChange}
         trailing={
-          mobileTab === 'channel' && conversationId ? (
-            <ChatPanelToggle open={chatInfoOpen} onToggle={() => setChatInfoOpen((v) => !v)} />
+          activeConversation ? (
+            <ChatPanelToggle open={chatInfoOpen} onToggle={panel.toggle} />
           ) : null
         }
         renderPanel={renderPanel}
       />
-      {conversation ? (
+      {activeConversation ? (
         <ChatSidePanel
-          conversationId={conversation.id}
-          conversation={conversation}
+          conversationId={activeConversation.id}
+          conversation={activeConversation}
           open={chatInfoOpen}
-          onClose={() => setChatInfoOpen(false)}
+          onClose={panel.close}
           title={ui.chat.aboutProject}
           headerClass="h-12"
+          view={panel.view}
+          onSearchBack={panel.backFromSearch}
+          onOpenSearch={panel.openSearch}
         />
       ) : null}
       <CardHeaderActionsPortal>

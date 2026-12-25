@@ -12,6 +12,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 
 import { ChatPanelToggle, ChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
+import { useChatPanelView } from '../../../shared/chat/chat-panel-toggle.js';
 import type { EmployeeCardStartTab } from '../../../shared/chat/employee-card-nav.js';
 import {
   MobileTabPager,
@@ -94,6 +95,11 @@ export function MobileEmployeeCard({
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
   const [prevCardId, setPrevCardId] = useState(card.id);
   const [prevExternalSeq, setPrevExternalSeq] = useState(externalNav?.seq);
+  const panel = useChatPanelView({
+    open: chatInfoOpen,
+    onOpenChange: setChatInfoOpen,
+    resetKey: `${card.id}:${tab === 'chat' ? (directConversationId ?? '') : ''}`,
+  });
 
   // Сброс активной вкладки и локальных окон при подмене сотрудника в той же карточке стека,
   // а также переключение при повторном внешнем переходе из мессенджера (#1618).
@@ -105,7 +111,10 @@ export function MobileEmployeeCard({
     setChatInfoOpen(false);
   } else if (prevExternalSeq !== externalNav?.seq) {
     setPrevExternalSeq(externalNav?.seq);
-    if (externalNav) setTab(externalNav.tab);
+    if (externalNav) {
+      setTab(externalNav.tab);
+      setChatInfoOpen(false);
+    }
   }
 
   const isInvited = card.status === 'invited';
@@ -136,6 +145,7 @@ export function MobileEmployeeCard({
     const nextTab = next as MobileEmployeeTab;
     setTab(nextTab);
     if (nextTab === 'chat') onEnsureChatLoaded();
+    else setChatInfoOpen(false);
   }
 
   const sanitizedPhone = card.mobilePhone ? card.mobilePhone.replace(/[^+\d]/g, '') : null;
@@ -234,10 +244,7 @@ export function MobileEmployeeCard({
         onTabChange={selectTab}
         trailing={
           tab === 'chat' && directConversationId ? (
-            <ChatPanelToggle
-              open={chatInfoOpen}
-              onToggle={() => setChatInfoOpen((prev) => !prev)}
-            />
+            <ChatPanelToggle open={chatInfoOpen} onToggle={panel.toggle} />
           ) : null
         }
         renderPanel={renderPanel}
@@ -257,10 +264,13 @@ export function MobileEmployeeCard({
         <ChatSidePanel
           conversationId={directConversationId}
           conversation={directConversation}
-          open={chatInfoOpen}
-          onClose={() => setChatInfoOpen(false)}
+          open={chatInfoOpen && tab === 'chat'}
+          onClose={panel.close}
           title={ui.chat.aboutChat}
           headerClass="h-12"
+          view={tab === 'chat' ? panel.view : 'files'}
+          onSearchBack={panel.backFromSearch}
+          onOpenSearch={panel.openSearch}
         />
       ) : null}
     </div>

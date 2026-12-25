@@ -22,15 +22,12 @@ vi.mock('../../../shared/socket/use-conv-room.js', () => ({
 }));
 vi.mock('../../../shared/chat/chat-side-panel.js', async () => {
   const React = await import('react');
+  const { useChatPanelView } = await import('../../../shared/chat/chat-panel-toggle.js');
   return {
     CHAT_PANEL_W: 375,
-    useChatSidePanel: () => {
+    useChatSidePanel: (resetKey?: string | number | null) => {
       const [open, setOpen] = React.useState(false);
-      return {
-        open,
-        toggle: () => setOpen((value) => !value),
-        close: () => setOpen(false),
-      };
+      return useChatPanelView({ open, onOpenChange: setOpen, resetKey });
     },
     ChatSidePanel: (props: {
       view: string;

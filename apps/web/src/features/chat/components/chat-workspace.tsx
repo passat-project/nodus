@@ -65,11 +65,12 @@ export function ChatWorkspace({
 }) {
   // Панель беседы (закон: у каждого чата) — хостится рабочей областью;
   // тоггл — кнопка СПРАВА ВВЕРХУ бара беседы (канон кнопки «О задаче»).
-  const panel = useChatSidePanel();
+  // Поиск — вид той же панели (#1846); смена беседы сбрасывает его.
+  const panel = useChatSidePanel(conversation.id);
   // Вид правой панели поверх файлов — ОДНО взаимоисключающее состояние
-  // («участники» / «поиск» / null = «О чате»): лупа, «N участников» и «i»
+  // («участники» / поиск из хука / null = «О чате»): лупа, «N участников» и «i»
   // переключают виды без возврата чужого вида после закрытия (#1839).
-  const [panelView, setPanelView] = useState<'members' | 'search' | null>(null);
+  const [membersView, setMembersView] = useState(false);
   const [instantClose, setInstantClose] = useState(false);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   // Окно-источник «Избранного» (#211 Ф3): клик по источнику в панели —
@@ -81,11 +82,11 @@ export function ChatWorkspace({
     hostRef,
     (width) => width > 0 && threadWithPanelFits(width, CHAT_PANEL_W),
   );
-  const panelColumnOpen = panel.open || panelView !== null;
+  const panelColumnOpen = panel.visible || membersView;
   // Смена беседы без ремаунта (карточка мессенджера подменяет верхнюю):
   // виды панели персональны беседе — сбрасываем.
   useEffect(() => {
-    setPanelView(null);
+    setMembersView(false);
     setInstantClose(false);
     setAddMembersOpen(false);
     setNotesSource(null);
@@ -112,14 +113,20 @@ export function ChatWorkspace({
   function openPanelView(view: 'members' | 'search') {
     closeThreadIfPanelWontFit();
     setInstantClose(false);
-    setPanelView(view);
+    if (view === 'search') {
+      setMembersView(false);
+      panel.openSearch();
+      return;
+    }
+    panel.backFromSearch();
+    setMembersView(true);
   }
 
   function handleOpenThread(rootId: string) {
     // Панель → тред: если вместе не помещаются, панель закрывается мгновенно
     // (без промежуточного drill-кадра), тред открывается плавно.
     if (!isMobile && panelColumnOpen && hostFitsWithPanel === false) {
-      setPanelView(null);
+      setMembersView(false);
       panel.close();
       setInstantClose(true);
     } else {
@@ -131,7 +138,7 @@ export function ChatWorkspace({
   function closeMembers() {
     // Стрелка «назад»: под видом участников была открыта панель «О чате» —
     // возвращаемся к файлам; иначе крестик сворачивает колонку целиком.
-    setPanelView(null);
+    setMembersView(false);
     setInstantClose(false);
     if (!panel.open) panel.close();
   }
@@ -140,19 +147,19 @@ export function ChatWorkspace({
     // Крестик панели: сворачивает колонку целиком из ЛЮБОГО вида (файлы,
     // поиск standalone) — правка раунда 4: раньше при открытой панели
     // вложений крестик не срабатывал вовсе.
-    setPanelView(null);
+    setMembersView(false);
     setInstantClose(false);
     panel.close();
   }
 
   function togglePanel() {
-    // Тоггл — про панель «О чате»: из «Участников»/поиска возвращает к файлам
-    // (если панель была открыта под видом — сворачивает колонку, иначе
-    // открывает «О чате/О канале»). При открытии панели тред закрывается,
-    // если три колонки не помещаются.
+    // Тоггл — про панель «О чате»: из поиска возвращает к файлам (поверх
+    // открытой панели — не сворачивая колонку, standalone — открывая файлы),
+    // из «Участников» — к файлам или сворачивает колонку. При открытии панели
+    // тред закрывается, если три колонки не помещаются.
     if (!panel.open) closeThreadIfPanelWontFit();
     setInstantClose(false);
-    setPanelView(null);
+    setMembersView(false);
     panel.toggle();
   }
 
@@ -224,9 +231,9 @@ export function ChatWorkspace({
         open={panel.open}
         onClose={closePanelView}
         title={conversation.type === 'project_channel' ? ui.chat.aboutChannel : ui.chat.aboutChat}
-        view={panelView ?? 'files'}
+        view={membersView ? 'members' : panel.view}
         onMembersClose={closeMembers}
-        onSearchBack={() => setPanelView(null)}
+        onSearchBack={panel.backFromSearch}
         onOpenSearch={() => openPanelView('search')}
         instantClose={instantClose}
         onAddMembers={() => setAddMembersOpen(true)}

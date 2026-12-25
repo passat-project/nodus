@@ -10,14 +10,36 @@ import {
 } from '@nodus/contracts';
 
 vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
-  ChatPanelToggle: ({ onToggle }: { onToggle: () => void }) => (
-    <button type="button" onClick={onToggle}>
+  ChatPanelToggle: ({ open, onToggle }: { open?: boolean; onToggle: () => void }) => (
+    <button type="button" aria-pressed={open} onClick={onToggle}>
       toggle-info
     </button>
   ),
-  ChatSidePanel: ({ open, onClose }: { open: boolean; onClose: () => void }) =>
-    open ? (
-      <div data-testid="emp-chat-info">
+  ChatSidePanel: ({
+    open,
+    view = 'files',
+    onClose,
+    onOpenSearch,
+    onSearchBack,
+  }: {
+    open: boolean;
+    view?: 'files' | 'search';
+    onClose: () => void;
+    onOpenSearch?: () => void;
+    onSearchBack?: () => void;
+  }) =>
+    open || view === 'search' ? (
+      <div data-testid="emp-chat-info" data-view={view}>
+        {view === 'files' && onOpenSearch ? (
+          <button type="button" onClick={onOpenSearch}>
+            search-row
+          </button>
+        ) : null}
+        {view === 'search' && onSearchBack ? (
+          <button type="button" onClick={onSearchBack}>
+            search-back
+          </button>
+        ) : null}
         <button type="button" onClick={onClose}>
           close-info
         </button>
@@ -113,6 +135,77 @@ describe('MobileEmployeeCard', () => {
       screen.getByRole('tab', { name: new RegExp(ui.mobile.card.employeeTabProjects) }),
     );
     expect(screen.getByTestId('emp-projects')).toBeTruthy();
+  });
+
+  it('в мобильной панели «О чате» есть строка поиска: открывает полноэкранный поиск, «назад» возвращает к файлам', () => {
+    render(
+      <MobileEmployeeCard
+        card={baseCard}
+        listItem={listItem}
+        users={[listItem]}
+        manager={undefined}
+        subordinates={[]}
+        deputyIds={new Set()}
+        presenceStatus="online"
+        isOwnCard={false}
+        canManage={false}
+        tasks={[]}
+        projects={[]}
+        directConversationId="conv-1"
+        chat={<div data-testid="emp-chat" />}
+        onEnsureChatLoaded={vi.fn()}
+        onCreateTask={vi.fn()}
+        onCloseCard={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: new RegExp(ui.mobile.card.employeeTabChat) }));
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-info' }));
+    expect(screen.getByTestId('emp-chat-info').getAttribute('data-view')).toBe('files');
+
+    const searchRow = screen.getByRole('button', { name: 'search-row' });
+    expect(searchRow).toBeTruthy();
+    fireEvent.click(searchRow);
+    expect(screen.getByTestId('emp-chat-info').getAttribute('data-view')).toBe('search');
+
+    fireEvent.click(screen.getByRole('button', { name: 'search-back' }));
+    expect(screen.getByTestId('emp-chat-info').getAttribute('data-view')).toBe('files');
+
+    // Крестик в поиске/панели закрывает колонку и сбрасывает поиск.
+    fireEvent.click(screen.getByRole('button', { name: 'search-row' }));
+    fireEvent.click(screen.getByRole('button', { name: 'close-info' }));
+    expect(screen.queryByTestId('emp-chat-info')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-info' }));
+    expect(screen.getByTestId('emp-chat-info').getAttribute('data-view')).toBe('files');
+  });
+
+  it('внешний переход externalNav на другую вкладку закрывает открытую панель поиска/«О чате»', () => {
+    const props = {
+      card: baseCard,
+      listItem,
+      users: [listItem],
+      manager: undefined,
+      subordinates: [],
+      deputyIds: new Set<string>(),
+      presenceStatus: 'online' as const,
+      isOwnCard: false,
+      canManage: false,
+      tasks: [],
+      projects: [],
+      directConversationId: 'conv-1',
+      chat: <div data-testid="emp-chat" />,
+      onEnsureChatLoaded: vi.fn(),
+      onCreateTask: vi.fn(),
+      onCloseCard: vi.fn(),
+    };
+    const { rerender } = render(
+      <MobileEmployeeCard {...props} externalNav={{ tab: 'chat', seq: 1 }} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-info' }));
+    fireEvent.click(screen.getByRole('button', { name: 'search-row' }));
+    expect(screen.getByTestId('emp-chat-info')).toBeTruthy();
+
+    rerender(<MobileEmployeeCard {...props} externalNav={{ tab: 'tasks', seq: 2 }} />);
+    expect(screen.queryByTestId('emp-chat-info')).toBeNull();
   });
 
   it('в собственном профиле скрывает кнопки «Написать» и «Позвонить» (#1283)', () => {

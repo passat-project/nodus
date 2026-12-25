@@ -17,9 +17,43 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
       Инфо
     </button>
   ),
-  ChatSidePanel: ({ open }: { open: boolean }) => (
-    <div data-testid="chat-side-panel" data-open={String(open)} />
-  ),
+  ChatSidePanel: ({
+    conversationId,
+    open,
+    view = 'files',
+    onClose,
+    onOpenSearch,
+    onSearchBack,
+  }: {
+    conversationId: string;
+    open: boolean;
+    view?: 'files' | 'search';
+    onClose: () => void;
+    onOpenSearch?: () => void;
+    onSearchBack?: () => void;
+  }) =>
+    open || view === 'search' ? (
+      <div
+        data-testid="chat-side-panel"
+        data-open={String(open)}
+        data-view={view}
+        data-conversation={conversationId}
+      >
+        {view === 'files' && onOpenSearch ? (
+          <button type="button" onClick={onOpenSearch}>
+            search-row
+          </button>
+        ) : null}
+        {view === 'search' && open && onSearchBack ? (
+          <button type="button" onClick={onSearchBack}>
+            search-back
+          </button>
+        ) : null}
+        <button type="button" onClick={onClose}>
+          close-panel
+        </button>
+      </div>
+    ) : null,
 }));
 
 vi.mock('./project-action-bar.js', () => ({
@@ -62,6 +96,47 @@ describe('MobileProjectCard', () => {
 
     fireEvent.click(toggle);
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-open')).toBe('true');
+  });
+
+  it('общий чат проекта: своя панель и поиск; смена вкладки/беседы сбрасывает поиск', () => {
+    const chatConversation = { id: 'c-2', unreadCount: 1 } as ConversationListItem;
+    render(
+      <MobileProjectCard
+        project={project}
+        tabDefs={[
+          { id: 'structure', label: 'Структура' },
+          { id: 'channel', label: 'Канал', badge: 2 },
+          { id: 'chat', label: 'Чат', badge: 1 },
+        ]}
+        initialTab="channel"
+        conversation={conversation}
+        chatConversation={chatConversation}
+        renderPanel={(tabId) => <div>Панель {tabId}</div>}
+      />,
+    );
+
+    // «Канал»: панель канала, поиск поверх открытой панели, «назад» к файлам.
+    fireEvent.click(screen.getByTestId('chat-panel-toggle'));
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-conversation')).toBe('c-1');
+    fireEvent.click(screen.getByRole('button', { name: 'search-row' }));
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('search');
+    fireEvent.click(screen.getByRole('button', { name: 'search-back' }));
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('files');
+    fireEvent.click(screen.getByRole('button', { name: 'close-panel' }));
+    expect(screen.queryByTestId('chat-side-panel')).toBeNull();
+
+    // «Чат»: панель следует за общим чатом проекта.
+    fireEvent.click(screen.getByRole('tab', { name: /Чат/ }));
+    fireEvent.click(screen.getByTestId('chat-panel-toggle'));
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-conversation')).toBe('c-2');
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('files');
+
+    // Уход на «Структуру»: тоггла и панели нет, а возврат на «Чат» не открывает её самопроизвольно.
+    fireEvent.click(screen.getByRole('tab', { name: /Структура/ }));
+    expect(screen.queryByTestId('chat-panel-toggle')).toBeNull();
+    expect(screen.queryByTestId('chat-side-panel')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Чат/ }));
+    expect(screen.queryByTestId('chat-side-panel')).toBeNull();
   });
 
   it('переход к папке через openProjectFolderViaBridge переключает мобильную карточку на Структура', () => {

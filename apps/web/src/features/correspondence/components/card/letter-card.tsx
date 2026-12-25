@@ -34,6 +34,7 @@ import { useCloseAfterRegistration } from '../../lib/use-close-after-registratio
 import { useLetterBranch } from '../../lib/use-letter-branch.js';
 import { useLetterBranchWidth } from '../../lib/use-letter-branch-width.js';
 import { useLetterCardTabs } from '../../lib/use-letter-card-tabs.js';
+import { useLetterChatPanel } from './use-letter-chat-panel.js';
 import { LetterCardDataPane, LetterCardDialogs } from './letter-card-data-pane.js';
 import { LetterCardSkeleton } from './letter-card-skeleton.js';
 import { LetterRelationsDrawer } from './letter-relations-drawer.js';
@@ -114,7 +115,11 @@ export function LetterCard({ letterId }: { letterId: string }) {
   // пересчитывал раскладку на каждый кадр (#1266).
   const effectiveBranchW = branchRendered ? branchWidth.branchW : 0;
   const chatActive = state.groups.some((group) => group.active === 'chat');
-  const panelRequested = cardTabs.panelOpen && chatActive && Boolean(conversation);
+  // Панель «О чате» + вид поиска (#1846): состояние поверх `panelOpen`,
+  // чтобы solver резервировал колонку и для standalone-поиска; смена письма
+  // или активной вкладки сбрасывает поиск.
+  const panel = useLetterChatPanel(letterId, conversation?.id ?? null, chatActive, cardTabs);
+  const panelRequested = panel.requested;
   const solved = useMemo(
     () =>
       solveCardWidths({
@@ -261,7 +266,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             sourceTabs={sourceTabs}
             tabs={prunedTabs}
             joining={join.isPending}
-            panelOpen={cardTabs.panelOpen && chatActive}
+            {...panel.sideTabsProps}
             state={state}
             groupW={solved.groupW}
             collapsedGroupId={solved.collapsedGroupId}
@@ -281,7 +286,6 @@ export function LetterCard({ letterId }: { letterId: string }) {
             onRemoveCustomTab={cardTabs.removeCustomTab}
             canHideTab={() => false}
             onJoin={onJoin}
-            onPanelToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
             hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
             layoutButton={
               <CardLayoutButton
@@ -302,8 +306,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
           <ChatSidePanel
             conversationId={conversation.id}
             conversation={conversation}
-            open={solved.panelRendered}
-            onClose={() => cardTabs.setPanelOpen(false)}
+            {...panel.sidePanelProps(solved.panelRendered)}
             title={ui.chat.aboutChat}
             headerClass="h-10"
             widthPx={CARD_TAB_WIDTH.panelW}

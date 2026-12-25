@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { SurfaceVisibilityProvider } from '../../../shared/lib/surface-visibility.js';
 
 import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
+import { ChatSearchToggle } from '../../../shared/chat/chat-panel-toggle.js';
 import { CardTabStrip, type CardTabDef } from '../../../shared/ui/entity-card/card-tab-strip.js';
 import { EmployeeProjectsTab, EmployeeTasksTab } from './employee-journal-tabs.js';
 
@@ -40,6 +41,9 @@ export function EmployeeCardWorkTabs({
   projects,
   panelOpen,
   onPanelToggle,
+  searchOpen,
+  onSearchOpen,
+  hasConversation = true,
 }: {
   active: EmployeeWorkTab;
   /** Вкладки, которые уже показывались: после первого показа не размонтируются. */
@@ -57,6 +61,11 @@ export function EmployeeCardWorkTabs({
   /** Панель беседы открыта (её видимость решает хост по активной вкладке). */
   panelOpen: boolean;
   onPanelToggle: () => void;
+  /** Панель беседы в виде поиска (#1846). */
+  searchOpen: boolean;
+  onSearchOpen: () => void;
+  /** Диалог загружен и доступен — иначе лупа и тоггл панели скрыты. */
+  hasConversation?: boolean;
 }) {
   const baseId = useId();
   const domId = (tab: EmployeeWorkTab) => `${baseId}-${tab}`;
@@ -116,8 +125,11 @@ export function EmployeeCardWorkTabs({
             idPrefix={baseId}
             onKeyDown={onStripKeyDown}
             actions={
-              active === 'chat' ? (
-                <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />
+              active === 'chat' && hasConversation ? (
+                <>
+                  <ChatSearchToggle active={searchOpen} onOpen={onSearchOpen} />
+                  <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />
+                </>
               ) : null
             }
           />

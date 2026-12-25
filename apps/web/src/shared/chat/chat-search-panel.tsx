@@ -43,6 +43,7 @@ export function ChatSearchPanel({
   onBack,
   onClose,
   onJumpConversation,
+  headerClass = 'h-14',
   className,
 }: {
   conversationId: string;
@@ -62,6 +63,8 @@ export function ChatSearchPanel({
     messageId: string,
     threadRootId: string | null,
   ) => void;
+  /** Высота шапки-строки поиска = высоте бара хоста (мессенджер h-14, карточки h-10/h-12). */
+  headerClass?: string;
   className?: string;
 }) {
   const scopeId = projectId ? `project:${projectId}` : conversationId;
@@ -228,7 +231,9 @@ export function ChatSearchPanel({
     <div className={cn('flex h-full min-h-0 flex-1 flex-col', className)}>
       {/* Шапка-строка поиска (та же высота, что бар хоста — линии
           border-b продолжают друг друга): [назад/крестик] [пилюля поиска]. */}
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div
+        className={cn('flex shrink-0 items-center gap-2 border-b border-border px-3', headerClass)}
+      >
         {overFiles ? (
           <Button
             variant="ghost"

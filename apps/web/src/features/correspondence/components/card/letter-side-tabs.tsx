@@ -18,6 +18,7 @@ import type { CardTabHostContext } from '../../../../shared/card-tabs/card-tabs-
 import type { CardSourceTabsBundle } from '../../../../shared/card-tabs/use-card-source-tabs.js';
 import { useLetterConversation } from '../../../../shared/chat/chat-queries.js';
 import { ChatPanelToggle } from '../../../../shared/chat/chat-side-panel.js';
+import { ChatSearchToggle } from '../../../../shared/chat/chat-panel-toggle.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
 import { FileTypeIcon } from '../../../../shared/files/file-type-icon.js';
 import { CardTabAreas } from '../../../../shared/ui/entity-card/card-tab-areas.js';
@@ -144,6 +145,7 @@ export function LetterSideTabs({
   tabs,
   joining,
   panelOpen,
+  searchOpen,
   state,
   groupW,
   collapsedGroupId,
@@ -159,6 +161,7 @@ export function LetterSideTabs({
   onRemoveCustomTab,
   onJoin,
   onPanelToggle,
+  onSearchOpen,
   onHideTab,
   canHideTab,
 }: {
@@ -168,6 +171,8 @@ export function LetterSideTabs({
   tabs: LetterTabsState;
   joining: boolean;
   panelOpen: boolean;
+  /** Панель беседы открыта в виде поиска (#1846). */
+  searchOpen: boolean;
   state: CardTabsState;
   groupW: number[];
   collapsedGroupId: string | null;
@@ -185,6 +190,8 @@ export function LetterSideTabs({
   onRemoveCustomTab?: (runtimeTabId: string) => void;
   onJoin: () => void;
   onPanelToggle: () => void;
+  /** Открыть поиск по сообщениям беседы письма (#1846). */
+  onSearchOpen: () => void;
   onHideTab?: (tabId: string) => void;
   canHideTab?: (tabId: string) => boolean;
 }) {
@@ -269,7 +276,10 @@ export function LetterSideTabs({
         canHideTab={canHideTab}
         actions={(group) =>
           group.active === 'chat' && conversation ? (
-            <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />
+            <>
+              <ChatSearchToggle active={searchOpen} onOpen={onSearchOpen} />
+              <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />
+            </>
           ) : null
         }
       />

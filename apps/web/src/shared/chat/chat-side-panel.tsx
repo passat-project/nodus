@@ -351,6 +351,7 @@ export function ChatSidePanel({
                 overFiles={open}
                 onBack={onSearchBack ?? onClose}
                 onClose={onClose}
+                headerClass={headerClass}
                 className={view !== 'search' ? 'hidden' : undefined}
               />
             ) : null}

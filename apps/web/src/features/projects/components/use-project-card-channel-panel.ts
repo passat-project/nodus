@@ -119,10 +119,14 @@ export function useProjectCardChannelPanel({
     solvedWithPanel.panelRendered,
   ]);
 
+  /** Возвращает плавную анимацию панели после мгновенного закрытия тредом. */
+  const clearInstantClose = useCallback(() => setPanelInstantClose(false), []);
+
   return {
     solved,
     channelThreadId,
     panelInstantClose,
+    clearInstantClose,
     handleChannelThreadChange,
     toggleCardPanel,
   };
