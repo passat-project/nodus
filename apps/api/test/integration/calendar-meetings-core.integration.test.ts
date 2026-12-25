@@ -124,13 +124,15 @@ describe('Calendar meetings core, privacy, availability, layers, chat & home wid
     const outsiderRes = await ctx.fx.api(ctx.driver, 'GET', `/calendar/events/${created.id}`);
     expect(outsiderRes.status).toBe(404);
 
-    // Администратор на чужой private-встрече получает только opaqueBusy + canAdminCancel.
+    // Администратор на чужой private-встрече получает только opaqueBusy + метаданные отмены.
     const adminRes = await ctx.fx.api(ctx.admin, 'GET', `/calendar/events/${created.id}`);
     expect(adminRes.status).toBe(200);
     const adminView = meetingDetailSchema.parse(await adminRes.json());
     expect(adminView).toEqual({
       opaqueBusy: true,
       id: created.id,
+      occurrenceStart: startsAt,
+      repeating: false,
       startsAt,
       endsAt,
       canAdminCancel: true,
