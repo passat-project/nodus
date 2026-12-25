@@ -49,9 +49,7 @@ vi.mock('../../../shared/chat/chat-queries.js', () => ({
 vi.mock('../../../shared/api/read-entity-notifications.js', () => ({
   useReadEntityNotifications: () => undefined,
 }));
-vi.mock('../api/mark-task-viewed.js', () => ({
-  useMarkTaskViewed: () => undefined,
-}));
+vi.mock('../api/mark-task-viewed.js', () => ({ useMarkTaskViewed: () => undefined }));
 vi.mock('../../../app/shell/use-card-stack.js', () => ({
   useReplaceTopCard: () => h.replaceTopCard,
 }));
@@ -67,7 +65,7 @@ vi.mock('../lib/task-card-type-layout.js', () => ({
   useTaskCardLayout: () => ({
     blockVisible: () => true,
     isRequired: () => false,
-    roleLabel: (key: string) => key,
+    roleLabel: (k: string) => k,
   }),
 }));
 vi.mock('../../../shared/ui/entity-card/use-action-bar-width.js', () => ({
@@ -302,7 +300,7 @@ describe('TaskCard — левая панель подзадач не закры�
 
       // Десктоп: переход на удалённую задачу (404) сохраняет ветку открытой.
       h.tasks['task-404'] = undefined;
-      h.errors['task-404'] = new ApiError(404, 'NOT_FOUND', 'Не найдено');
+      h.errors['task-404'] = new ApiError('NOT_FOUND', 'Не найдено', 404);
       rerender(<TaskCard taskId="task-404" />);
       expect(screen.getByTestId('branch-drawer').getAttribute('data-current-id')).toBe('task-404');
 
