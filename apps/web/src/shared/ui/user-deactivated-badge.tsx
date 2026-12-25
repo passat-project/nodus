@@ -1,6 +1,5 @@
 import type { UserRef, UserStatus } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
 /** Возвращает true, если ссылка/статус относится к уволенному сотруднику (#1686). */
@@ -13,8 +12,9 @@ export function isDeactivatedUser(
 }
 
 /**
- * Компактный единый бейдж «Уволен» (#1686) на примитиве `NodeChip` (`tone="muted"`,
- * как в справочнике сотрудников `UserStatusChip`). Рендерится только при
+ * Компактный единый бейдж «Уволен» (#1686, #1873): тихая плашка `h-4` (16px,
+ * на одной оптической линии с аватаром и текстом, без грубой рамки, чтобы не
+ * упираться в границы плотных строк графика и таблиц). Рендерится только при
  * `status === 'deactivated'`, чтобы не засорять списки активных людей.
  */
 export function UserDeactivatedBadge({
@@ -28,12 +28,14 @@ export function UserDeactivatedBadge({
 }) {
   if (!isDeactivatedUser(status ?? user)) return null;
   return (
-    <NodeChip
-      tone="muted"
+    <span
       data-slot="user-deactivated-badge"
-      className={cn('shrink-0 px-1.5 py-0 text-[11px] leading-4', className)}
+      className={cn(
+        'inline-flex h-4 shrink-0 items-center rounded bg-muted px-1.5 optical-center text-[10px] leading-none font-medium text-muted-foreground select-none',
+        className,
+      )}
     >
       {ui.employees.statusDeactivated}
-    </NodeChip>
+    </span>
   );
 }

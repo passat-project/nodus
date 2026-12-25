@@ -13,11 +13,12 @@ import { toastApiError } from '../../../shared/api/error-toast.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { customFieldsKeys } from '../../../shared/custom-fields/queries.js';
 
-/** Ключи кэша TanStack Query для ролей типа проекта (#38 п.13). */
+/** Ключи кэша TanStack Query для ролей типа проекта (отдельный префикс от `projectsKeys.typesAll()`). */
 export const projectTypeRolesKeys = {
-  list: (typeId: string) => [...projectsKeys.all, 'types', typeId, 'roles'] as const,
+  all: () => projectsKeys.typeRolesAll(),
+  list: (typeId: string) => [...projectsKeys.typeRolesAll(), typeId] as const,
   usage: (typeId: string, roleId: string) =>
-    [...projectsKeys.all, 'types', typeId, 'roles', roleId, 'usage'] as const,
+    [...projectsKeys.typeRolesAll(), typeId, roleId, 'usage'] as const,
 };
 
 /** Список именованных ролей типа проекта. */
@@ -60,7 +61,7 @@ export function useCreateProjectTypeRole(typeId: string) {
     onSuccess: () => {
       toast.success(ui.projects.savedDone);
       void queryClient.invalidateQueries({ queryKey: projectTypeRolesKeys.list(typeId) });
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
       void queryClient.invalidateQueries({ queryKey: customFieldsKeys.all });
     },
     onError: (error) => toastApiError(error),
@@ -82,7 +83,7 @@ export function useUpdateProjectTypeRole(typeId: string) {
     onSuccess: () => {
       toast.success(ui.projects.savedDone);
       void queryClient.invalidateQueries({ queryKey: projectTypeRolesKeys.list(typeId) });
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
       void queryClient.invalidateQueries({ queryKey: customFieldsKeys.all });
     },
     onError: (error) => toastApiError(error),
@@ -101,7 +102,8 @@ export function useDeleteProjectTypeRole(typeId: string) {
     onSuccess: () => {
       toast.success(ui.projects.savedDone);
       void queryClient.invalidateQueries({ queryKey: projectTypeRolesKeys.list(typeId) });
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
+      void queryClient.invalidateQueries({ queryKey: customFieldsKeys.all });
     },
     onError: (error) => toastApiError(error),
   });

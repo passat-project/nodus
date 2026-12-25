@@ -19,22 +19,27 @@ import { TimelineHeader } from '../../../../shared/ui/timeline/timeline-header.j
 import { TimelinePeriodNav } from '../../../../shared/ui/timeline/timeline-period-nav.js';
 import type { Timeline } from '../../../../shared/ui/timeline/timeline-scale.js';
 import type { TimelineGesture } from '../../../../shared/ui/timeline/use-timeline-gestures.js';
-import type { ResourceTimelineGroup } from '../../lib/booking-timeline.js';
+import { isoToMinskParts, type ResourceTimelineGroup } from '../../lib/booking-timeline.js';
 import { resourceIconOf } from '../../lib/resource-visual.js';
 import { ResourcesGanttRow, type BookingPreviewState } from './resources-gantt-row.js';
 
 /** Как часто проверять смену текущего часа в представлении «День», мс. */
 const HOUR_TICK_MS = 60_000;
 
-/** Текущий час для подсветки активной колонки в масштабе «День». */
+/** Возвращает текущий час (`0–23`) в часовом поясе компании (`Europe/Minsk`). */
+function currentMinskHour(): number {
+  return Number(isoToMinskParts(new Date().toISOString()).time.slice(0, 2));
+}
+
+/** Текущий час в `Europe/Minsk` для подсветки активной колонки в масштабе «День». */
 function useCurrentHour(enabled: boolean): number | null {
-  const [hour, setHour] = useState<number | null>(() => (enabled ? new Date().getHours() : null));
+  const [hour, setHour] = useState<number | null>(() => (enabled ? currentMinskHour() : null));
   useEffect(() => {
     if (!enabled) {
       setHour(null);
       return;
     }
-    const sync = () => setHour(new Date().getHours());
+    const sync = () => setHour(currentMinskHour());
     sync();
     const timer = window.setInterval(sync, HOUR_TICK_MS);
     return () => window.clearInterval(timer);

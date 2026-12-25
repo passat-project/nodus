@@ -63,13 +63,21 @@ export function useProjectTypeSchemeLayer({
   const submittingRef = useRef(false);
   const resetUiRef = useRef<() => void>(() => undefined);
 
-  const { draft, setDraft, dirty, cancelPendingLayout, commitServerScheme, discardDraft } =
-    useProjectTypeSchemeDraft({
-      typeId: type.id,
-      rawScheme: type.scheme,
-      readOnly,
-      onResetUi: () => resetUiRef.current(),
-    });
+  const {
+    draft,
+    setDraft,
+    dirty,
+    hasExternalConflict,
+    cancelPendingLayout,
+    commitServerScheme,
+    discardDraft,
+    dismissExternalConflict,
+  } = useProjectTypeSchemeDraft({
+    typeId: type.id,
+    rawScheme: type.scheme,
+    readOnly,
+    onResetUi: () => resetUiRef.current(),
+  });
   const uiState = useSchemeCanvasUiState({ readOnly, scheme: draft, onUpdateScheme: setDraft });
   resetUiRef.current = uiState.resetUiState;
 
@@ -235,6 +243,9 @@ export function useProjectTypeSchemeLayer({
         canAddCard={activeTaskTypes.length > 0 && draft.cards.length < PROJECT_SCHEME_LIMITS.cards}
         canAddEdge={canAddSchemeEdge(draft, workflow)}
         canSyncAreas={Boolean(type.folderTree?.length)}
+        hasExternalConflict={hasExternalConflict}
+        onReloadServer={discardDraft}
+        onDismissConflict={dismissExternalConflict}
         onAddCard={() => {
           const nextCard = createNextSchemeCard(
             draft,

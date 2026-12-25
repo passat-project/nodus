@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { serializationRetryError } from './meetings-write.helpers.js';
 import {
   EVENT_INCLUDE,
   MEETING_BOOKING_LOCK_SELECT,
@@ -14,15 +15,7 @@ import {
   type MeetingResourceBookingSlice,
 } from './meetings-repository.types.js';
 
-export {
-  EVENT_INCLUDE,
-  MEETING_BOOKING_LOCK_SELECT,
-  MEETING_BOOKING_SELECT,
-  type CalendarEventWithRelations,
-  type LockedExceptionRow,
-  type MeetingBookingLockSlice,
-  type MeetingResourceBookingSlice,
-} from './meetings-repository.types.js';
+export * from './meetings-repository.types.js';
 
 type DbClient = PrismaService | TransactionClient;
 
@@ -45,12 +38,9 @@ export class MeetingsRepository {
 
   /** Блокирует строку встречи `FOR UPDATE` (шаг 3 четырёхшагового протокола локов Р3). */
   async lockEventForUpdate(id: string, tx: TransactionClient): Promise<{ id: string } | null> {
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id"
-        FROM "calendar_events"
-       WHERE "id" = ${id}::uuid
-         FOR UPDATE
-    `;
+    const rows = await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT "id" FROM "calendar_events" WHERE "id" = ${id}::uuid FOR UPDATE`;
     return rows[0] ?? null;
   }
 
@@ -204,10 +194,7 @@ export class MeetingsRepository {
     overrideRsvpJson: Prisma.InputJsonValue,
     tx: TransactionClient,
   ): Promise<void> {
-    await tx.calendarEventException.update({
-      where: { id },
-      data: { overrideRsvpJson },
-    });
+    await tx.calendarEventException.update({ where: { id }, data: { overrideRsvpJson } });
   }
 
   /** Одним SQL удаляет ключ `userId` из `override_rsvp_json` всех исключений серии (без N+1). */
@@ -218,10 +205,8 @@ export class MeetingsRepository {
   ): Promise<void> {
     await tx.$executeRaw`
       UPDATE "calendar_event_exceptions"
-         SET "override_rsvp_json" = "override_rsvp_json" - ${userId},
-             "updated_at" = CURRENT_TIMESTAMP
-       WHERE "event_id" = ${eventId}::uuid
-         AND "override_rsvp_json" ? ${userId}
+         SET "override_rsvp_json" = "override_rsvp_json" - ${userId}, "updated_at" = CURRENT_TIMESTAMP
+       WHERE "event_id" = ${eventId}::uuid AND "override_rsvp_json" ? ${userId}
     `;
   }
 
@@ -244,9 +229,7 @@ export class MeetingsRepository {
     occurrenceStart: Date,
     tx: TransactionClient,
   ): Promise<void> {
-    await tx.calendarEventException.deleteMany({
-      where: { eventId, occurrenceStart },
-    });
+    await tx.calendarEventException.deleteMany({ where: { eventId, occurrenceStart } });
   }
 
   /** Удаляет исключения серии начиная с `sinceOccurrenceStart` (или все, если не задано). */
@@ -292,6 +275,34 @@ export class MeetingsRepository {
       where: { OR: [{ id: rootId }, { seriesRootId: rootId }] },
       data: { conversationId },
     });
+  }
+
+  /** Атомарно отсоединяет хвосты (`series_root_id = rootEventId`) на нового корня под `ORDER BY id ASC FOR UPDATE`. */
+  async detachSeriesChildren(rootEventId: string, tx: TransactionClient): Promise<void> {
+    const locked = await tx.$queryRaw<Array<{ id: string; startsAt: Date }>>`
+      SELECT "id", "starts_at" AS "startsAt" FROM "calendar_events"
+       WHERE "series_root_id" = ${rootEventId}::uuid ORDER BY "id" ASC FOR UPDATE
+    `;
+    const lockedIds = new Set(locked.map((c) => c.id));
+    const current = await tx.calendarEvent.findMany({
+      where: { seriesRootId: rootEventId },
+      select: { id: true },
+    });
+    if (current.some((c) => !lockedIds.has(c.id))) throw serializationRetryError();
+    if (locked.length === 0) return;
+    const [newRoot, ...rest] = [...locked].sort(
+      (a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id),
+    );
+    await tx.calendarEvent.updateMany({
+      where: { id: newRoot!.id, seriesRootId: rootEventId },
+      data: { seriesRootId: null },
+    });
+    if (rest.length > 0) {
+      await tx.calendarEvent.updateMany({
+        where: { id: { in: rest.map((c) => c.id) }, seriesRootId: rootEventId },
+        data: { seriesRootId: newRoot!.id },
+      });
+    }
   }
 
   /** Узкая ограниченная выборка броней для сетки/карточки/виджета (без тяжёлых JOIN-ов). */
@@ -340,10 +351,11 @@ export class MeetingsRepository {
 
   /** Сбрасывает ссылку на удалённую администратором беседу у всех встреч серии (#1688). */
   async clearConversationId(conversationId: string, tx?: TransactionClient): Promise<number> {
-    const result = await this.db(tx).calendarEvent.updateMany({
-      where: { conversationId },
-      data: { conversationId: null },
-    });
-    return result.count;
+    return (
+      await this.db(tx).calendarEvent.updateMany({
+        where: { conversationId },
+        data: { conversationId: null },
+      })
+    ).count;
   }
 }

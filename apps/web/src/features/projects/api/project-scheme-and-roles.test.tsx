@@ -210,17 +210,11 @@ describe('project-scheme и project-type-roles API-хуки', () => {
   });
 
   it('projectTypeRolesKeys, чтение, создание, обновление, удаление и ошибки ролей типа проекта', async () => {
-    expect(projectTypeRolesKeys.list('pt1')).toEqual([
-      ...projectsKeys.all,
-      'types',
-      'pt1',
-      'roles',
-    ]);
+    expect(projectTypeRolesKeys.list('pt1')).toEqual([...projectsKeys.all, 'type-roles', 'pt1']);
     expect(projectTypeRolesKeys.usage('pt1', 'r1')).toEqual([
       ...projectsKeys.all,
-      'types',
+      'type-roles',
       'pt1',
-      'roles',
       'r1',
       'usage',
     ]);

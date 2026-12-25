@@ -61,7 +61,10 @@ describe('ResourceBookingActionsService', () => {
     updateBookingLight: vi.fn(),
     findSeriesTargets: vi.fn(),
   };
-  const resourcesRepo = { cancelBookingsWithChildren: vi.fn() };
+  const resourcesRepo = {
+    lockByIdsForUpdate: vi.fn(),
+    cancelBookingsWithChildren: vi.fn(),
+  };
   const access = {
     resolveActor: vi.fn(),
     viewerFor: vi.fn(),
@@ -92,6 +95,7 @@ describe('ResourceBookingActionsService', () => {
     access.canManageBooking.mockReturnValue(true);
     bookingsRepo.lockBookingsForUpdate.mockResolvedValue([]);
     bookingsRepo.updateBookingLight.mockResolvedValue(undefined);
+    resourcesRepo.lockByIdsForUpdate.mockResolvedValue([]);
     resourcesRepo.cancelBookingsWithChildren.mockResolvedValue(1);
     presenter.presentOne.mockImplementation(async (row: { id: string }) => ({ id: row.id }));
     events.emit.mockResolvedValue(undefined);
@@ -233,6 +237,7 @@ describe('ResourceBookingActionsService', () => {
       txRunner as never,
       events as never,
       {} as never,
+      { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) } as never,
     );
     await expect(
       createService.create(makeUser(), {

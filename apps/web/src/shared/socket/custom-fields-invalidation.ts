@@ -52,7 +52,7 @@ export function pushCustomFieldKeys(
   batcher.push(['numbering'], 'list');
   // Удаление атрибута чистит слоты форм типов проектов, видов папок и типов ресурсов
   // (#646, #470): каталоги и открытые карточки броней перечитываются.
-  batcher.push(projectsKeys.types(), 'list');
+  batcher.push(projectsKeys.typesAll(), 'list');
   batcher.push(nodeKindsKeys.all, 'list');
   batcher.push(calendarKeys.typesRoot(), 'list');
   batcher.push(calendarKeys.bookingDetailRoot(), 'list');

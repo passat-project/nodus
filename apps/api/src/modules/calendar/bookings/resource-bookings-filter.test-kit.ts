@@ -154,6 +154,7 @@ export function createBookingTestService(
     {} as never,
     {} as never,
     cfRegistry as never,
+    { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) } as never,
     undefined,
     savedViews as never,
     actorResolver as never,

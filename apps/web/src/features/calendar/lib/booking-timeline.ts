@@ -11,7 +11,7 @@ import {
   clipBar,
   type TimelineBar,
 } from '../../../shared/ui/timeline/timeline-bars.js';
-import { timeToMinutes } from '../../../shared/ui/timeline/timeline-hours.js';
+import { minutesToTime, timeToMinutes } from '../../../shared/ui/timeline/timeline-hours.js';
 import type { Timeline } from '../../../shared/ui/timeline/timeline-scale.js';
 
 /** Полоса бронирования на диаграмме Ганта ресурсов. */
@@ -65,6 +65,45 @@ export function isoToMinskParts(iso: string): { date: string; time: string } {
 /** Собирает UTC ISO datetime из локальной даты `YYYY-MM-DD` и времени `HH:MM` в `Europe/Minsk` (UTC+3). */
 export function minskDateTimeToIso(date: string, time: string): string {
   return new Date(`${date}T${time}:00+03:00`).toISOString();
+}
+
+/** Извлекает локальную календарную дату `YYYY-MM-DD` из `Date` пикера (настенные часы устройства). */
+export function minskLocalIsoDay(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/** Преобразует UTC ISO datetime в `Date` с настенными часами `Europe/Minsk` для `DateTimePicker`. */
+export function minskPickerDate(iso: string): Date {
+  const { date, time } = isoToMinskParts(iso);
+  return new Date(`${date}T${time}:00`);
+}
+
+/** Преобразует `Date` из `DateTimePicker` (настенные часы `Europe/Minsk`) обратно в UTC ISO datetime. */
+export function minskPickerIso(date: Date): string {
+  return minskDateTimeToIso(
+    minskLocalIsoDay(date),
+    minutesToTime(date.getHours() * 60 + date.getMinutes()),
+  );
+}
+
+/** Форматтер короткой даты и времени (`ДД.ММ.ГГГГ, ЧЧ:ММ`) строго в часовом поясе компании (`Europe/Minsk`). */
+const minskDateTimeShortFmt = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/** Форматирует UTC ISO datetime как «03.09.2026, 17:00» строго в часовом поясе `Europe/Minsk`. */
+export function formatMinskDateTimeShort(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return minskDateTimeShortFmt.format(date);
 }
 
 /**
@@ -188,7 +227,9 @@ export function buildResourceTimelineGroups(input: {
         });
       }
 
-      if (resource.quantity > 1) {
+      // В масштабе «День» для пуловых ресурсов (`quantity > 1`) дорожка соответствует `slotIndex`;
+      // в масштабах «Неделя/Месяц/Год» раскладываем жадно, чтобы последовательные брони одного дня не перекрывались.
+      if (resource.quantity > 1 && input.timeline.scale === 'day') {
         const bars: ResourceRowBar[] = clipped.map((item) => ({
           ...item,
           lane: Math.min(resource.quantity - 1, Math.max(0, item.booking.slotIndex)),

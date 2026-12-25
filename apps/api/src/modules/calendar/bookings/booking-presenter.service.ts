@@ -80,7 +80,8 @@ export class BookingPresenterService {
         createdById: row.createdById,
         resourceOwnerId: row.resource.ownerUserId,
       });
-      const detailsHidden = row.hideDetails && !canSee;
+      const isPrivate = row.hideDetails || Boolean(row.linkedParentBooking?.hideDetails);
+      const detailsHidden = isPrivate && !canSee;
       const rawCf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (!detailsHidden && Object.keys(rawCf).length > 0) {
         visibleCfValues.push(rawCf);
@@ -157,7 +158,7 @@ export class BookingPresenterService {
         endsAt: row.endsAt ? row.endsAt.toISOString() : null,
         slotIndex: row.slotIndex,
         status: row.status as ResourceBooking['status'],
-        hideDetails: row.hideDetails,
+        hideDetails: row.hideDetails || Boolean(row.linkedParentBooking?.hideDetails),
         detailsHidden,
         customFields: detailsHidden ? {} : rawCf,
         customFieldRefs: rowRefs,
@@ -222,7 +223,8 @@ export class BookingPresenterService {
 
     const conflicts: ResourceBookingConflict[] = overlapping.map((item) => {
       const canSee = this.access.canSeeRowDetails({ actor: input.actor, row: item });
-      const detailsHidden = item.hideDetails && !canSee;
+      const isPrivate = item.hideDetails || Boolean(item.linkedParentBooking?.hideDetails);
+      const detailsHidden = isPrivate && !canSee;
       return {
         bookingId: item.id,
         resourceId: item.resourceId,

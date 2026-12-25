@@ -127,6 +127,8 @@ export const meetingStrings = {
   resourceProblem: 'Бронь снята. Выберите другой ресурс или измените время.',
   resourceConflict: 'Ресурс занят. Измените время или выберите другой ресурс.',
   resourceUnavailable: 'Ресурс больше недоступен для бронирования',
+  resourceUnavailableHint: 'Уберите недоступный ресурс, чтобы сохранить изменения',
+  missingResourceFields: 'Заполните обязательные поля ресурсов или уберите недоступный ресурс',
   linked: (name: string) => `Со связанным ресурсом (${name})`,
   selfDrive: 'Поеду сам',
   anyFree: 'Любой свободный',

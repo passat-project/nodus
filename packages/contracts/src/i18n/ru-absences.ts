@@ -125,6 +125,12 @@ export const absencesStrings = {
   presetSick: 'Больничные',
   presetTrips: 'Командировки',
   presetNoVacation: 'Без отпуска в периоде',
+  /** Фильтр уволенных сотрудников на графике отсутствий для аналитики (#1873). */
+  filterDeactivated: 'Уволенные',
+  deactivatedHidden: 'Скрыты',
+  deactivatedInclude: 'Показать',
+  deactivatedOnly: 'Только',
+  presetWithDeactivated: 'С уволенными',
   vacationPlan: 'График отпусков',
   vacationPlanHint: 'Годовой план трудовых отпусков: запланированные и оформленные',
   vacationDays: (planned: number, used: number): string => `${used}/${planned}`,

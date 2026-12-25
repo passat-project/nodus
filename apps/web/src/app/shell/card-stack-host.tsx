@@ -3,6 +3,7 @@ import { ui } from '@nodus/contracts';
 
 import { AbsenceStatusLine } from '../../shared/absences/absence-badge.js';
 import { ProjectIdentityIcon } from '../../shared/ui/project-identity-icon.js';
+import { UserDeactivatedBadge } from '../../shared/ui/user-deactivated-badge.js';
 import { useCounterpartyCard } from '../../shared/counterparties/queries.js';
 import { LetterCard } from '../../features/correspondence/components/card/letter-card.js';
 import { LetterTitle } from '../../features/correspondence/components/card/letter-title.js';
@@ -130,8 +131,9 @@ function EmployeeEntry({ id, source, onClose, dormant }: EntryProps) {
       // Имя и статус отсутствия (#1097): «В отпуске с 1 по 24 декабря» стоит
       // рядом с именем на всех вкладках карточки; сотрудник на месте — только имя.
       title={
-        <span className="flex min-w-0 items-center gap-3">
+        <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">{user?.displayName ?? ui.employees.title}</span>
+          <UserDeactivatedBadge status={user?.status} />
           <AbsenceStatusLine userId={id} full className="shrink-0 text-sm font-medium" />
         </span>
       }

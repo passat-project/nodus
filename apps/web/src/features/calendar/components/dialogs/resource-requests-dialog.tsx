@@ -1,5 +1,5 @@
 import { Check, ClipboardCheck, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ui, type ResourceBooking } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
@@ -12,9 +12,10 @@ import { toast } from 'sonner';
 import { ApiError } from '../../../../shared/api-client.js';
 import { useDecideResourceBooking } from '../../../../shared/calendar/calendar-api.js';
 import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
-import { formatDateTimeShort, withoutPatronymic } from '../../../../shared/lib/format.js';
+import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { useResourceApprovalRequests } from '../../api/calendar-queues.js';
+import { formatMinskDateTimeShort } from '../../lib/booking-timeline.js';
 
 /**
  * Модальное окно «Заявки на ресурсы» (#1495):
@@ -26,6 +27,7 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
   const cardText = ui.calendar.bookingCard;
   const { data, isLoading, isError, refetch } = useResourceApprovalRequests(open);
   const decide = useDecideResourceBooking();
+  const submittingRef = useRef(false);
   const [rejectDraft, setRejectDraft] = useState<{ id: string; reason: string } | null>(null);
 
   const items = data?.items ?? [];
@@ -38,11 +40,14 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
     onClose();
   };
 
+  /** Отправляет решение по заявке с синхронным замком против двойного клика. */
   const handleDecide = async (
     booking: ResourceBooking,
     decision: 'approve' | 'reject',
     reasonText?: string,
   ) => {
+    if (submittingRef.current || decide.isPending) return;
+    submittingRef.current = true;
     try {
       await decide.mutateAsync({
         id: booking.id,
@@ -55,6 +60,8 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
       toast.success(decision === 'approve' ? cardText.approvedSuccess : cardText.rejectedSuccess);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -120,9 +127,9 @@ export function ResourceRequestsDialog({ open, onClose }: { open: boolean; onClo
             <ul className="flex flex-col gap-2.5" data-resource-requests-list>
               {items.map(({ booking, urgent }) => {
                 const isRejecting = rejectDraft?.id === booking.id;
-                const period = `${formatDateTimeShort(booking.startsAt)} — ${
+                const period = `${formatMinskDateTimeShort(booking.startsAt)} — ${
                   booking.endsAt
-                    ? formatDateTimeShort(booking.endsAt)
+                    ? formatMinskDateTimeShort(booking.endsAt)
                     : ui.calendar.resources.openEndedBadge
                 }`;
                 return (

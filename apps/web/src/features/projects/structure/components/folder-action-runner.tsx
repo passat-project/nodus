@@ -92,7 +92,7 @@ export function useFolderActionRunner({
   const execute = useExecuteFolderAction(projectId);
   // Синхронный замок + стабильный Idempotency-Key на одну попытку защищают от двойного клика (#557).
   const inFlightRef = useRef(false);
-  const idempotencyKeyRef = useRef<string | null>(null);
+  const idempotencyKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const [pending, setPending] = useState<{
     node: ProjectNode;
     action: FolderAvailableAction;
@@ -102,16 +102,27 @@ export function useFolderActionRunner({
     action: FolderAvailableAction;
   } | null>(null);
 
-  function ensureKey(): string {
-    if (!idempotencyKeyRef.current) idempotencyKeyRef.current = crypto.randomUUID();
-    return idempotencyKeyRef.current;
+  /** Возвращает стабильный ключ идемпотентности для той же пары (папка, действие, тело), генерируя новый при изменении. */
+  function ensureKey(nodeId: string, actionId: string, body: unknown): string {
+    const sig = `${nodeId}:${actionId}:${JSON.stringify(body)}`;
+    if (!idempotencyKeyRef.current || idempotencyKeyRef.current.sig !== sig) {
+      idempotencyKeyRef.current = { sig, key: crypto.randomUUID() };
+    }
+    return idempotencyKeyRef.current.key;
+  }
+
+  /** Сбрасывает ключ идемпотентности на 4xx, чтобы исправленная повторная отправка не конфликтовала на сервере. */
+  function handleError(error: unknown) {
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      idempotencyKeyRef.current = null;
+    }
   }
 
   function run(node: ProjectNode, action: FolderAvailableAction) {
     if (execute.isPending || inFlightRef.current) return;
     if (action.form || (action.stepInputs?.length ?? 0) > 0) {
       execute.reset();
-      idempotencyKeyRef.current = crypto.randomUUID();
+      idempotencyKeyRef.current = null;
       setPending({ node, action });
       return;
     }
@@ -122,7 +133,7 @@ export function useFolderActionRunner({
         canCheck: false,
       });
       execute.reset();
-      idempotencyKeyRef.current = crypto.randomUUID();
+      idempotencyKeyRef.current = null;
       if (windowFixable.length > 0 && external.length === 0) {
         setPending({ node, action });
       } else {
@@ -131,13 +142,14 @@ export function useFolderActionRunner({
       return;
     }
     inFlightRef.current = true;
-    const key = ensureKey();
+    const key = ensureKey(node.id, action.id, {});
     execute.mutate(
       { nodeId: node.id, action, body: {}, idempotencyKey: key },
       {
         onSuccess: () => {
           idempotencyKeyRef.current = null;
         },
+        onError: handleError,
         onSettled: () => {
           inFlightRef.current = false;
         },
@@ -176,10 +188,11 @@ export function useFolderActionRunner({
                 nodeId: pending.node.id,
                 action: pending.action,
                 body: payload,
-                idempotencyKey: ensureKey(),
+                idempotencyKey: ensureKey(pending.node.id, pending.action.id, payload),
               },
               {
                 onSuccess: closeWindow,
+                onError: handleError,
                 onSettled: () => {
                   inFlightRef.current = false;
                 },
@@ -197,15 +210,17 @@ export function useFolderActionRunner({
         onOverride={(reason) => {
           if (!blocked || inFlightRef.current) return;
           inFlightRef.current = true;
+          const payload = { override: true as const, reason };
           execute.mutate(
             {
               nodeId: blocked.node.id,
               action: blocked.action,
-              body: { override: true as const, reason },
-              idempotencyKey: ensureKey(),
+              body: payload,
+              idempotencyKey: ensureKey(blocked.node.id, blocked.action.id, payload),
             },
             {
               onSuccess: closeWindow,
+              onError: handleError,
               onSettled: () => {
                 inFlightRef.current = false;
               },

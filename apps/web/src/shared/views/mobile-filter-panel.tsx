@@ -81,8 +81,8 @@ export function MobileFilterSheet<T>({
   const [draftBuiltinId, setDraftBuiltinId] = useState<string | null>(
     workspace?.activeBuiltinId ?? null,
   );
+  const [draftPresetId, setDraftPresetId] = useState<string | null>(applied.activePresetId ?? null);
   const [resetExt, setResetExt] = useState(false);
-  /** Признак изменения черновика пользователем внутри открытой шторки. */
   const [draftDirty, setDraftDirty] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
 
@@ -100,28 +100,32 @@ export function MobileFilterSheet<T>({
       setFilters({ ...applied.filters });
       setDraftViewId(workspace?.activeViewId ?? null);
       setDraftBuiltinId(workspace?.activeBuiltinId ?? null);
+      setDraftPresetId(applied.activePresetId ?? null);
       setResetExt(false);
       setDraftDirty(false);
       resetSubscreens();
     }
   }
 
+  const clearDraftRef = () => {
+    setResetExt(false);
+    setDraftDirty(true);
+    setDraftViewId(null);
+    setDraftBuiltinId(null);
+  };
+
   /** Локальный черновик тулбара внутри шторки (применяется по кнопке «Готово»). */
   const toolbar = {
     filters,
     presets: applied.presets,
-    setFilters: (next: FilterState) => {
-      setResetExt(false);
-      setDraftDirty(true);
-      setDraftViewId(null);
-      setDraftBuiltinId(null);
+    setFilters: (next: FilterState, presetId?: string) => {
+      clearDraftRef();
+      setDraftPresetId(presetId ?? null);
       setFilters(next);
     },
     setFilter: (id: string, value: FilterValue) => {
-      setResetExt(false);
-      setDraftDirty(true);
-      setDraftViewId(null);
-      setDraftBuiltinId(null);
+      clearDraftRef();
+      setDraftPresetId(null);
       setFilters((current) => {
         const next = { ...current };
         if (isActiveFilter(value)) next[id] = value;
@@ -148,14 +152,9 @@ export function MobileFilterSheet<T>({
   );
   const draftTree = resolveMobileDraftTree({ draftDirty, workspace, rawDraftTree });
 
-  /** Скрывает поле из шторки без сброса применённого состояния до «Готово».
-   *  Пустое поле не трогает черновик: иначе `toolbar.setFilter` помечает его
-   *  изменённым и сбрасывает draftViewId/draftBuiltinId — и «Готово» гасит
-   *  активный сложный фильтр (#1746). */
+  /** Скрывает поле из шторки без сброса применённого состояния до «Готово». */
   const handleHideField = (id: string) => {
-    if (isActiveFilter(filters[id])) {
-      toolbar.setFilter(id, undefined);
-    }
+    if (isActiveFilter(filters[id])) toolbar.setFilter(id, undefined);
     workspace?.setVisibleFields(workspace.visibleFieldIds.filter((f) => f !== id));
   };
 
@@ -185,43 +184,40 @@ export function MobileFilterSheet<T>({
     setOptionQuery('');
   };
 
-  /** Переключает черновик на встроенный пресет рабочего пространства. */
   const handleSelectWorkspaceBuiltin = (builtinId: string) => {
-    setDraftViewId(null);
+    clearDraftRef();
     setDraftBuiltinId(builtinId);
-    setResetExt(false);
-    setDraftDirty(true);
+    setDraftPresetId(null);
     setFilters(
       builtinId === BUILTIN_TASK_RECENT_14D_ID
         ? { [CLOSED_SLICE_FIELD_ID]: '14' }
         : { ...(builtinPresets.find((p) => p.id === builtinId)?.state ?? {}) },
     );
   };
-
-  /** Применяет сохранённое представление и закрывает шторку. */
   const handleSelectWorkspaceView = (view: SavedView) => {
     workspace?.applySavedView(view);
     handleOpenChange(false);
   };
-
   const subjectDraft = readSubjectDraft(
     subjectDef ? filters[subjectDef.id] : undefined,
     subjectDraftOp,
   );
   const handleReset = () => {
-    setFilters({});
-    setDraftViewId(null);
-    setDraftBuiltinId(null);
+    clearDraftRef();
+    setDraftPresetId(null);
     setResetExt(true);
-    setDraftDirty(true);
+    setFilters({});
   };
   const handleDone = () => {
     if (resetExt) {
       ext?.onReset?.();
-      if (workspace) workspace.resetAll();
-      else applied.setFilters(filters);
+      (workspace ?? applied).resetAll();
     } else if (workspace && draftDirty && draftBuiltinId) workspace.applyBuiltin(draftBuiltinId);
-    else if (draftDirty || !workspace) applied.setFilters(filters);
+    else if (draftDirty) {
+      if (!workspace && draftPresetId && applied.applyPreset)
+        applied.applyPreset(draftPresetId, filters);
+      else applied.setFilters(filters);
+    }
     handleOpenChange(false);
   };
   const handleApplyForAll = onOpenApplyForAll

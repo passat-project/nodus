@@ -209,6 +209,10 @@ export function useFeedWindow({
   /** Последний ключ хвостового блока: рост высоты того же блока (реакции/правка)
    *  подталкивает ленту к низу даже в неактивном режиме (#1844). */
   const lastTailMessageIdRef = useRef<string | null>(null);
+  /** Выполнена ли первичная посадка на первых непустых блоках (#1868): на холодном
+   *  входе без якоря открытия `useFeedWindow` прижимает ленту на дно до отрисовки
+   *  вместо отложенного `MutationObserver` примитива `MessageScroller`. */
+  const initialBottomAppliedRef = useRef(false);
 
   const overscan = useCallback((): number => {
     const viewport = viewportRef.current;
@@ -266,6 +270,8 @@ export function useFeedWindow({
         snapshot.current = null;
         return;
       }
+      const isInitialMount = !initialBottomAppliedRef.current;
+      initialBottomAppliedRef.current = true;
       const wasPinnedAtBottom = pinnedAtBottom.current;
       // === READ-БАТЧ (до любых мутаций DOM) ===
       const gap = columnGapOf(topSpacerRef.current, blockEls.current, gapRef.current);
@@ -313,6 +319,7 @@ export function useFeedWindow({
           sameTailMessage,
           tailMounted: curRange.end === curBlocks.length,
           suppressed: isFeedPinSuppressed(viewport) || isScrollAnimating(viewport),
+          isInitialMount,
         });
         preservePin = state.preservePin;
         const previousScrollTop = heldShift !== null ? null : (previous?.scrollTop ?? null);

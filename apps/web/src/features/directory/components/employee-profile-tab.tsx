@@ -184,19 +184,27 @@ export function EmployeeProfileTab({
               </div>
             ) : null}
             <div className="flex flex-col items-center gap-1">
-              <NodeChip tone={presenceTone[presenceStatus]}>
-                <span
-                  aria-hidden
-                  className={
-                    presenceStatus === 'online'
-                      ? 'size-1.5 rounded-full bg-success'
-                      : presenceStatus === 'away'
-                        ? 'size-1.5 rounded-full bg-warning'
-                        : 'size-1.5 rounded-full bg-muted-foreground'
-                  }
-                />
-                {presenceLabel(presenceStatus)}
-              </NodeChip>
+              {card.status === 'active' ? (
+                <NodeChip tone={presenceTone[presenceStatus]}>
+                  <span
+                    aria-hidden
+                    className={
+                      presenceStatus === 'online'
+                        ? 'size-1.5 rounded-full bg-success'
+                        : presenceStatus === 'away'
+                          ? 'size-1.5 rounded-full bg-warning'
+                          : 'size-1.5 rounded-full bg-muted-foreground'
+                    }
+                  />
+                  {presenceLabel(presenceStatus)}
+                </NodeChip>
+              ) : (
+                <NodeChip tone="muted">
+                  {card.status === 'deactivated'
+                    ? ui.employees.statusDeactivated
+                    : ui.employees.statusInvited}
+                </NodeChip>
+              )}
               {isAdmin ? (
                 <span className="text-xs text-muted-foreground">{ui.employees.adminBadge}</span>
               ) : null}

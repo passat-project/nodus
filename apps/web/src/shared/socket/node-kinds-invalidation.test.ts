@@ -44,7 +44,7 @@ describe('pushNodeKindKeys (#556, Р10)', () => {
       'project.type_changed',
     );
     expect(handled).toBe(true);
-    expect(has(keys, projectsKeys.types())).toBe(true);
+    expect(has(keys, projectsKeys.typesAll())).toBe(true);
     expect(has(keys, customFieldsKeys.all)).toBe(true);
   });
 

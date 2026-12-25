@@ -268,6 +268,7 @@ export function buildBookingCreatedPayload(
     seriesId: string | null;
     occurrencesCount: number;
     approvalManagerUserIds?: string[];
+    approvalRequested?: boolean;
   },
 ): ResourceBookingEventPayload {
   const childOwnerId = activeChildOf(first)?.resource.ownerUserId ?? null;
@@ -282,9 +283,10 @@ export function buildBookingCreatedPayload(
     createdById: first.createdById,
     resourceOwnerId: first.resource.ownerUserId,
     linkedResourceOwnerId: childOwnerId,
-    ...(options.approvalManagerUserIds
+    ...(options.approvalManagerUserIds !== undefined
       ? { approvalManagerUserIds: options.approvalManagerUserIds }
       : {}),
+    ...(options.approvalRequested ? { approvalRequested: true } : {}),
     title: first.title,
     startsAt: first.startsAt.toISOString(),
     endsAt: first.endsAt ? first.endsAt.toISOString() : null,

@@ -4,6 +4,7 @@ import type { ChatMessage } from '@nodus/contracts';
 
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { scrollMessageIntoView } from './scroll-jump.js';
+import { releaseScrollOwner } from './scroll-owner.js';
 import { findFirstUnreadId } from './unread-divider.js';
 import { resolveUnreadAnchorScroll, unreadDividerContextMargin } from './unread-scroll-margin.js';
 import type { FeedWindowApi } from './use-feed-window.js';
@@ -86,17 +87,35 @@ export function UnreadAnchor({
     });
   }, []);
 
-  // Строго `useEffect`, не `useLayoutEffect`: при холодном входе `MessageScroller`
-  // монтируется со скелетоном, и его `MutationObserver` применяет дефолтный
-  // прыжок «в конец» микрозадачей ПОСЛЕ `useLayoutEffect`, но ДО `useEffect`
-  // (docs/gotchas/chat-feed.md). `useEffect` гарантированно срабатывает позже
-  // и побеждает прыжок в конец.
+  // Строго `useEffect`, не `useLayoutEffect`: при тёплом входе `MessageScroller`
+  // применяет стартовый прыжок «в конец» в `useLayoutEffect` провайдера, а при
+  // холодном входе `FeedLoadingPlaceholder` завершает этот прыжок ещё на маунте
+  // до прихода данных (#1868 — в React 19 `SyncLane` `flushPassiveEffects`
+  // выполняется синхронно ДО `MutationObserver`, поэтому отложенный прыжок
+  // примитива перетирал бы якорь). Если цель не найдена (прочитано на другом
+  // устройстве, удалено или старше загруженного окна), якорь сам ставит ленту на дно.
   useEffect(() => {
     // Ждём готовые данные: устаревший кэш (isLoading=false, isFetching=true)
     // не содержит нового сообщения — фиксация на нём теряла якорь (#880).
     if (settled.current || isLoading || isFetching) return;
     settled.current = true;
     const viewport = viewportRef.current;
+    // Безопасный fallback на дно без синхронного `flushSync` внутри `useEffect` (#1868).
+    const scrollToBottom = (): void => {
+      if (!viewport || items.length === 0) return;
+      releaseScrollOwner(viewport);
+      if (!feedWindow.isTailMounted()) {
+        feedWindow.revealTail(() => {
+          const current = viewportRef.current;
+          if (current) {
+            current.scrollTop = Math.max(0, current.scrollHeight - current.clientHeight);
+          }
+        });
+        return;
+      }
+      viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      scheduleAfterScroll();
+    };
     const scrollTo = (
       messageId: string,
       align: 'start' | 'center',
@@ -155,28 +174,38 @@ export function UnreadAnchor({
     };
     if (jump !== null) {
       // Цель в окне — запрос исполнен здесь (исполнитель прыжка молчит),
-      // вспышка как у обычного прыжка. Цели нет — оставляем исполнителю:
-      // он догрузит историю или покажет тост «недоступно».
+      // вспышка как у обычного прыжка. Цели нет — до бэкфилла `JumpResponder`
+      // держим низ ленты, затем он догрузит историю или покажет тост «недоступно».
       if (scrollTo(jump.messageId, 'center')) {
         useJumpStore.getState().consume(jump.nonce);
         useFlashStore.getState().flash(jump.messageId);
+      } else {
+        scrollToBottom();
       }
       onAnchored();
       return;
     }
     // Непрочитанные исчезли/неизвестны или лента пуста (прочитано с другого
-    // устройства, вычищенные данные) — якоря нет, снимаем блокировку
-    // autoScroll немедленно.
+    // устройства, вычищенные данные) — открываем ленту точно на дне и снимаем
+    // блокировку autoScroll немедленно.
     if (anchorSeq === null || items.length === 0) {
+      scrollToBottom();
       onAnchored();
       return;
     }
     const firstUnreadId = findFirstUnreadId(items, anchorSeq, meId);
-    if (firstUnreadId) {
-      const margin = unreadDividerContextMargin(viewport?.clientHeight ?? 0);
-      scrollTo(firstUnreadId, 'start', margin, true);
+    const anchored =
+      firstUnreadId !== null &&
+      scrollTo(
+        firstUnreadId,
+        'start',
+        unreadDividerContextMargin(viewport?.clientHeight ?? 0),
+        true,
+      );
+    // Нет цели в окне (все непрочитанные свои/удалены или старше кэша) — ставим дно.
+    if (!anchored) {
+      scrollToBottom();
     }
-    // Нет цели в окне — дефолт (низ) уже применён примитивом; якорь завершён.
     onAnchored();
   }, [
     items,

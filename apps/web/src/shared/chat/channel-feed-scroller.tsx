@@ -11,7 +11,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { DayBubble } from './day-bubble.js';
 import { FeedScrollerButton } from './feed-scroller-button.js';
-import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { FeedLoadingPlaceholder, FeedWindowBlocks } from './feed-window-blocks.js';
 import { ChatGalleryScopeContext, type ChatGalleryScopeConfig } from './media-lightbox-store.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 import { ConversationViewsLine } from './views-line.js';
@@ -63,7 +63,9 @@ export function ChannelFeedScroller({
             (selectionActive || boxActive) && 'select-none',
           )}
         >
-          {isLoading ? null : roots.length === 0 ? (
+          {isLoading ? (
+            <FeedLoadingPlaceholder />
+          ) : roots.length === 0 ? (
             <div className="flex h-full items-center justify-center">
               <Empty>
                 <EmptyTitle>{ui.chat.feedEmpty}</EmptyTitle>

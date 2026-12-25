@@ -33,6 +33,7 @@ import {
   availabilityRequest,
   meetingDraft,
   missingResourceField,
+  resourceFormIssue,
   sameRecurrence,
   type PatchMeeting,
 } from '../../lib/meeting-draft.js';
@@ -70,8 +71,11 @@ export function MeetingFormDialog({
     return map;
   });
   const save = useMeetingMutation();
-  const { data: types = [] } = useResourceTypes();
-  const { data: resources = [] } = useResources();
+  const typesQuery = useResourceTypes();
+  const resourcesQuery = useResources();
+  const types = typesQuery.data ?? [];
+  const resources = resourcesQuery.data ?? [];
+  const catalogReady = !typesQuery.isPending && !resourcesQuery.isPending;
   const request = availabilityRequest(draft, meeting);
   const availability = useMeetingAvailability(request);
   const patch: PatchMeeting = (value) => {
@@ -93,8 +97,8 @@ export function MeetingFormDialog({
   }
   const organizerId = meeting?.organizer.id ?? me?.id ?? '';
 
-  // У серии охват правки спрашивает кнопка сохранения. Новое правило повтора к одной встрече
-  // не применить, а унести за дату окончания повторов можно только одну встречу.
+  // У серии охват правки спрашивает кнопка сохранения. При добавлении повтора к одиночной встрече
+  // отправляется `scope: 'all'`, а унести за дату окончания повторов можно только одно вхождение.
   const rule = meeting?.recurrence;
   const ruleChanged = !!rule && !sameRecurrence(draft.recurrence, rule);
   const startMs = Date.parse(draft.startsAt);
@@ -112,11 +116,16 @@ export function MeetingFormDialog({
       : ['this', 'following', 'all'];
   const checked = availability.stale ? undefined : availability.data;
   const busy = checked?.resources.some((r) => !r.available || r.linked?.available === false);
+  const resourceIssue = catalogReady ? resourceFormIssue(draft, resources, types) : null;
   const issue = invalidDate
     ? t.invalidPeriod
     : invalidRepeat && (!rule || ruleChanged)
       ? t.invalidRepeat
-      : null;
+      : resourceIssue === 'unavailable'
+        ? t.resourceUnavailableHint
+        : resourceIssue === 'missing_fields'
+          ? t.missingResourceFields
+          : null;
   const canSkip = !!draft.recurrence && (busy || conflict);
   const disabled =
     !draft.title.trim() ||
@@ -127,14 +136,18 @@ export function MeetingFormDialog({
   /** Валидирует форму по схеме создания/правки и отправляет мутацию встречи. */
   function submit(conflictPolicy: 'skip' | 'fail', scope: ResourceBookingScope) {
     if (meeting) {
-      // При правке одного вхождения или неизменном правиле повтора не шлём `recurrence`,
+      // При добавлении правила повторения к одиночной встрече отправляем `recurrence` с `scope: 'all'`.
+      // При правке одного вхождения серии или неизменном правиле не шлём `recurrence`,
       // чтобы перенос отдельного дня за `until` серии проходил валидацию без сбоя.
       const { recurrence: draftRecurrence, ...rest } = draft;
+      const addingRecurrence = !rule && draftRecurrence !== null;
+      const effectiveScope: ResourceBookingScope = addingRecurrence ? 'all' : scope;
+      const includeRecurrence = addingRecurrence || (effectiveScope !== 'this' && ruleChanged);
       const candidate = {
         ...rest,
-        ...(scope !== 'this' && (ruleChanged || !rule) ? { recurrence: draftRecurrence } : {}),
+        ...(includeRecurrence ? { recurrence: draftRecurrence } : {}),
         conflictPolicy,
-        scope,
+        scope: effectiveScope,
         occurrenceStart: meeting.occurrenceStart,
       };
       const parsed = updateMeetingBodySchema.safeParse(candidate);
@@ -218,6 +231,7 @@ export function MeetingFormDialog({
               draft={draft}
               patch={patch}
               catalog={{ types, resources }}
+              catalogReady={catalogReady}
               meeting={meeting}
             />
             <MeetingReminders

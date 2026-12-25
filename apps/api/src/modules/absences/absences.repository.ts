@@ -137,6 +137,8 @@ export class AbsencesRepository {
       excludeStatus?: AbsenceStatus;
       /** Исключить записи уволенных/неактивных сотрудников (`user.status = 'active'`). */
       activeUsersOnly?: boolean;
+      /** Конкретные сотрудники (в т.ч. уволенные), явно выбранные в фильтре графика (#1873). */
+      includeUserIds?: readonly string[];
     } = {},
     tx?: TransactionClient,
   ): Promise<AbsenceRecord[]> {
@@ -145,15 +147,30 @@ export class AbsencesRepository {
       : filter.excludeStatus
         ? { status: { not: filter.excludeStatus } }
         : {};
+    const hasIncludeIds = Boolean(filter.activeUsersOnly && filter.includeUserIds?.length);
     const rows = await (tx ?? this.prisma).absence.findMany({
       where: {
         startDate: { lte: toAbsenceDate(to) },
-        OR: [{ endDate: null }, { endDate: { gte: toAbsenceDate(from) } }],
+        ...(hasIncludeIds
+          ? {
+              AND: [
+                { OR: [{ endDate: null }, { endDate: { gte: toAbsenceDate(from) } }] },
+                {
+                  OR: [
+                    { user: { status: 'active' } },
+                    { userId: { in: [...filter.includeUserIds!] } },
+                  ],
+                },
+              ],
+            }
+          : {
+              OR: [{ endDate: null }, { endDate: { gte: toAbsenceDate(from) } }],
+              ...(filter.activeUsersOnly ? { user: { status: 'active' } } : {}),
+            }),
         ...(filter.userId ? { userId: filter.userId } : {}),
         ...(filter.userIds ? { userId: { in: [...filter.userIds] } } : {}),
         ...statusWhere,
         ...(filter.type ? { type: filter.type } : {}),
-        ...(filter.activeUsersOnly ? { user: { status: 'active' } } : {}),
       },
       orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
       select: absenceSelect,

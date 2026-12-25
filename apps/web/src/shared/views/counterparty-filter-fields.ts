@@ -61,6 +61,7 @@ export function counterpartyFilterDefs(): FilterFieldDef<CounterpartyListItem>[]
       label: ui.counterparties.showArchived,
       type: 'select',
       booleanValue: true,
+      placeholder: ui.customFields.value.no,
       options: [
         { value: 'true', label: ui.customFields.value.yes },
         { value: 'false', label: ui.customFields.value.no },

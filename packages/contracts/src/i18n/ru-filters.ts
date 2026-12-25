@@ -167,6 +167,8 @@ export const filtersStrings = {
     },
     currentUserMe: 'Текущий пользователь (Я)',
     recentHeading: 'Недавние',
+    /** Заголовок блока уволенных в результатах поиска `SubjectPicker` (#1873). */
+    deactivatedHeading: 'Уволенные',
     departmentHead: 'Руководитель отдела',
     departmentOnly: 'Отдел',
     departmentWithSubs: 'Отдел и подотделы',

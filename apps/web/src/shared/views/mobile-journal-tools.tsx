@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { filtersStrings, ui } from '@nodus/contracts';
 
-import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
-import { filterValueLabel, isActiveFilter } from './list-filters.js';
+import { isActiveFilter } from './list-filters.js';
+import { resolveToolbarChips } from './list-toolbar-chips.js';
 import type {
   MobileFilterSheet as MobileFilterSheetType,
   MobileFilterSheetProps,
@@ -36,12 +36,14 @@ export function MobileJournalTools<T>({
   showControls = true,
   ...props
 }: Props<T>) {
-  const { toolbar, defs, workspace } = props;
+  const { toolbar, defs, builtinPresets, workspace } = props;
   const [open, setOpen] = useState(false);
   const active = defs.filter(
     (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
   );
-  const activeCount = active.length + (workspace?.hasComplexTree ? 1 : 0);
+  const chips = resolveToolbarChips({ toolbar, activeDefs: active, builtinPresets, workspace });
+  const activeCount =
+    (chips.named ? 1 : 0) + (chips.complexAnonymous ? 1 : 0) + chips.conditions.length;
   const filterButton =
     hasPanel && showControls ? (
       <button
@@ -65,36 +67,46 @@ export function MobileJournalTools<T>({
       {(children || activeCount > 0 || toolbar.query) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2 pb-1">
           {children}
-          {workspace?.hasComplexTree ? (
+          {chips.named ? (
+            <button
+              type="button"
+              title={chips.named.title}
+              aria-label={`${ui.filters.reset}: ${chips.named.label}`}
+              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
+              onClick={() => {
+                if (chips.named?.resetFieldId)
+                  toolbar.setFilter(chips.named.resetFieldId, undefined);
+                else if (workspace) workspace.resetAll();
+                else toolbar.resetAll();
+              }}
+            >
+              <span className="truncate">{chips.named.label}</span>
+              <X className="size-3 shrink-0" />
+            </button>
+          ) : null}
+          {chips.complexAnonymous ? (
             <button
               type="button"
               aria-label={`${ui.filters.reset}: ${filtersStrings.panel.advancedFilterLink}`}
               className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
-              onClick={() => workspace.applyAdvancedTree(null)}
+              onClick={() => workspace?.applyAdvancedTree(null)}
             >
               <span className="truncate">{filtersStrings.panel.advancedFilterLink}</span>
               <X className="size-3 shrink-0" />
             </button>
           ) : null}
-          {active.map((d) => {
-            const rawVal = toolbar.filters[d.id];
-            const chipText =
-              d.id === CLOSED_SLICE_FIELD_ID && rawVal === '14'
-                ? filtersStrings.panel.builtinRecent14dChip
-                : `${d.label}: ${filterValueLabel(d, rawVal, workspace?.actorLabels)}`;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                aria-label={`${ui.filters.reset}: ${d.label}`}
-                className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
-                onClick={() => toolbar.setFilter(d.id, undefined)}
-              >
-                <span className="truncate">{chipText}</span>
-                <X className="size-3 shrink-0" />
-              </button>
-            );
-          })}
+          {chips.conditions.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              aria-label={`${ui.filters.reset}: ${chip.label}`}
+              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
+              onClick={() => toolbar.setFilter(chip.id, undefined)}
+            >
+              <span className="truncate">{chip.text}</span>
+              <X className="size-3 shrink-0" />
+            </button>
+          ))}
           {toolbar.query && (
             <button
               type="button"

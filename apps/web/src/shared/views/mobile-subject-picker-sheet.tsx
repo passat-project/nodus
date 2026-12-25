@@ -15,7 +15,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
 import { useRoles } from '../api/roles.js';
-import { useActiveUsersList } from '../api/users-list.js';
+import { useUsersList } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { SubjectSelectedStrip } from '../ui/subject-picker/subject-picker-trigger.js';
@@ -56,7 +56,7 @@ export function MobileSubjectPickerSheet({
   // Догружаем справочники при открытии листа или при наличии уже выбранных токенов соответствующего типа.
   const hasDeptToken = tokens.some((t) => t.kind === 'department' || t.kind === 'department_head');
   const hasRoleToken = tokens.some((t) => t.kind === 'role');
-  const usersQuery = useActiveUsersList({ enabled: open });
+  const usersQuery = useUsersList({ enabled: open || tokens.some((t) => t.kind === 'user') });
   const deptTreeQuery = useDepartmentTreeManagement({
     enabled: (open || hasDeptToken) && canSeeOrg,
   });
@@ -66,8 +66,14 @@ export function MobileSubjectPickerSheet({
     if (open) setRecent(loadRecentSubjects());
   }, [open]);
 
-  const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
-  const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const allUsers = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data?.items]);
+  // Вкладки показывают только активных; уволенные находятся исключительно по поиску ФИО (#1873).
+  const users = useMemo(() => allUsers.filter((u) => u.status === 'active'), [allUsers]);
+  const deactivatedUsers = useMemo(
+    () => allUsers.filter((u) => u.status === 'deactivated'),
+    [allUsers],
+  );
+  const usersById = useMemo(() => new Map(allUsers.map((u) => [u.id, u])), [allUsers]);
   const deptNodes = useMemo(() => deptTreeQuery.data ?? [], [deptTreeQuery.data]);
   const flatDepts = useMemo(() => flattenDepartments(deptNodes), [deptNodes]);
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
@@ -85,18 +91,27 @@ export function MobileSubjectPickerSheet({
 
   const resolvedLabels = useMemo(() => {
     const next: Record<string, string> = { ...(labels ?? {}) };
-    for (const u of users) next[`user:${u.id}`] = u.displayName;
+    for (const u of allUsers) next[`user:${u.id}`] = u.displayName;
     for (const d of flatDepts) {
       next[`dept:${d.id}`] = d.name;
       next[`head:${d.id}`] = d.name;
     }
     for (const r of roles) next[`role:${r.id}`] = r.name;
     return next;
-  }, [flatDepts, labels, roles, users]);
+  }, [allUsers, flatDepts, labels, roles]);
 
   const selectedKeys = useMemo(() => new Set(tokens.map(actorTokenKey)), [tokens]);
+  const activeRecent = useMemo(
+    () =>
+      recent.filter((entry) => {
+        if (entry.token.kind !== 'user') return true;
+        if (allUsers.length === 0) return true;
+        return usersById.get(entry.token.id)?.status === 'active';
+      }),
+    [allUsers.length, recent, usersById],
+  );
 
-  /** Переключает присутствие субъекта в выбранном наборе. */
+  /** Переключает присутствие субъекта в выбранном наборе (уволенные не пишутся в недавние). */
   const toggleToken = (token: ActorToken, label: string) => {
     const key = actorTokenKey(token);
     const nextLabels = { ...resolvedLabels };
@@ -112,7 +127,10 @@ export function MobileSubjectPickerSheet({
       );
       return;
     }
-    setRecent(pushRecentSubject({ token, label }));
+    const isDeactivatedUser = token.kind === 'user' && usersById.get(token.id)?.status !== 'active';
+    if (!isDeactivatedUser) {
+      setRecent(pushRecentSubject({ token, label }));
+    }
     onChange([...tokens, token], nextLabels);
   };
 
@@ -130,6 +148,20 @@ export function MobileSubjectPickerSheet({
           )
         : users,
     [q, users],
+  );
+  const filteredDeactivatedUsers = useMemo(
+    () =>
+      q
+        ? filterWithLayoutFallback(
+            deactivatedUsers,
+            q,
+            (u, needle) =>
+              u.displayName.toLowerCase().includes(needle) ||
+              (u.positionName?.toLowerCase().includes(needle) ?? false) ||
+              (u.departmentName?.toLowerCase().includes(needle) ?? false),
+          )
+        : [],
+    [deactivatedUsers, q],
   );
   const filteredDepts = useMemo(
     () =>
@@ -246,12 +278,13 @@ export function MobileSubjectPickerSheet({
             canSeeOrg={canSeeOrg}
             users={users}
             filteredUsers={filteredUsers}
+            filteredDeactivatedUsers={filteredDeactivatedUsers}
             filteredDepts={filteredDepts}
             filteredRoles={filteredRoles}
             deptNodes={deptNodes}
             usersByDept={usersByDept}
             roles={roles}
-            recent={recent}
+            recent={activeRecent}
             selectedKeys={selectedKeys}
             resolvedLabels={resolvedLabels}
             onToggle={toggleToken}

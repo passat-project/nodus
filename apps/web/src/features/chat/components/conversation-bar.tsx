@@ -17,7 +17,8 @@ import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { avatarIssueMessage, validateAvatarFile } from '../../../shared/chat/avatar-upload.js';
 import { openEmployeeCardFromChat } from '../../../shared/chat/employee-card-nav.js';
 import { AbsenceStatusOr } from '../../../shared/absences/absence-badge.js';
-import { buildSubtitle, findPeer, memberName } from '../../../shared/chat/conversation-subtitle.js';
+import { buildSubtitle, findPeer } from '../../../shared/chat/conversation-subtitle.js';
+import { buildTypingLabel } from '../../../shared/chat/typing-label.js';
 import {
   canAddMembers,
   canChangeInfo,
@@ -81,8 +82,7 @@ export function ConversationBar({
   const isMobile = useIsMobile();
   const meId = useAuthStore((s) => s.user?.id);
   const openCard = useOpenCard();
-  const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
-  const typingVisible = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
+  const typing = useTypingStore((s) => s.entries[conversation.id]);
   const peer = conversation.type === 'direct' ? findPeer(conversation, meId) : null;
   const peerStatus = usePresenceStatus(peer?.id);
 
@@ -127,7 +127,7 @@ export function ConversationBar({
     rename.mutate({ id: conversation.id, title: next });
   }
 
-  const typingName = typingVisible ? memberName(conversation, typing.userId) : null;
+  const typingLabel = buildTypingLabel(typing, { conversation, meId });
   const isFavorites = isNotesConversation(conversation, meId);
   // Личный чат (кроме «Избранного»): шапка «аватар + имя + статус» — один
   // переход в карточку собеседника (#972, #1618), стартовая вкладка — «Задачи».
@@ -269,13 +269,13 @@ export function ConversationBar({
           {/* Собеседника нет на месте (#1097): под именем — «В отпуске с 1 по
               24 декабря» и кто замещает; «печатает…» важнее и остаётся. */}
           <AbsenceStatusOr
-            userId={typingName ? null : peerLink?.id}
+            userId={typingLabel ? null : peerLink?.id}
             activeOnly
             full
             className="text-xs font-medium"
           >
             {buildSubtitle(conversation, meId, {
-              typingName,
+              typingLabel,
               peerStatus,
               onOpenMembers,
             })}

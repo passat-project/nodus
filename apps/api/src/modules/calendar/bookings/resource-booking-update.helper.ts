@@ -71,6 +71,7 @@ export interface PlannedBookingUpdate {
   primarySlot: number;
   nextStatus: 'pending' | 'confirmed';
   resetDecision: boolean;
+  notifyApproval: boolean;
   linkedAction:
     | { kind: 'none' }
     | { kind: 'cancel'; childId: string }
@@ -278,7 +279,7 @@ export function planTargetsSlots(input: {
         : { kind: 'create', resourceId: pickedId, slot: pickedSlot };
     }
 
-    const { nextStatus, resetDecision } = resolveUpdateStatusAndLinkedAccess({
+    const { nextStatus, resetDecision, notifyApproval } = resolveUpdateStatusAndLinkedAccess({
       item,
       activeChild,
       itemRow,
@@ -312,6 +313,7 @@ export function planTargetsSlots(input: {
       primarySlot,
       nextStatus,
       resetDecision,
+      notifyApproval,
       linkedAction,
     });
   }

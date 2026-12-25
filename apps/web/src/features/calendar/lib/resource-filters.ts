@@ -9,6 +9,7 @@ import {
 } from '@nodus/contracts';
 
 import { coerceBooleanFilterTree } from '../../../shared/views/coerce-boolean-filter-tree.js';
+import { isDeactivatedUser } from '../../../shared/ui/user-deactivated-badge.js';
 import type {
   FilterFieldDef,
   FilterOption,
@@ -116,7 +117,7 @@ export function resourceFilters(input: {
 
   const ownerMap = new Map<string, FilterOption>();
   for (const res of input.resources) {
-    if (res.owner && !ownerMap.has(res.owner.id)) {
+    if (res.owner && !isDeactivatedUser(res.owner) && !ownerMap.has(res.owner.id)) {
       ownerMap.set(res.owner.id, {
         value: res.owner.id,
         label: res.owner.displayName,

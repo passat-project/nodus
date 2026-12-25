@@ -151,6 +151,23 @@ describe('listAbsencesQuerySchema', () => {
     expect(listAbsencesQuerySchema.safeParse({ ...ok, to: '2027-06-01' }).success).toBe(false);
     expect(listAbsencesQuerySchema.safeParse({ ...ok, userId: 'x' }).success).toBe(false);
   });
+
+  it('парсит includeDeactivated из строки и boolean (#1873)', () => {
+    const ok = { from: '2026-01-01', to: '2026-01-31' };
+    expect(listAbsencesQuerySchema.parse(ok).includeDeactivated).toBeUndefined();
+    expect(
+      listAbsencesQuerySchema.parse({ ...ok, includeDeactivated: 'true' }).includeDeactivated,
+    ).toBe(true);
+    expect(
+      listAbsencesQuerySchema.parse({ ...ok, includeDeactivated: 'false' }).includeDeactivated,
+    ).toBe(false);
+    expect(
+      listAbsencesQuerySchema.parse({ ...ok, includeDeactivated: true }).includeDeactivated,
+    ).toBe(true);
+    expect(
+      listAbsencesQuerySchema.safeParse({ ...ok, includeDeactivated: 'invalid' }).success,
+    ).toBe(false);
+  });
 });
 
 describe('absenceHistorySnapshotSchema и absenceHistoryQuerySchema', () => {

@@ -77,6 +77,7 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
   /** Подтверждённый перенос в полёте — держит полосу на новом месте до ответа сервера. */
   const [committingDrag, setCommittingDrag] = useState<BookingPreviewState | null>(null);
   const pendingDragRef = useRef(false);
+  const submittingDragRef = useRef(false);
   useEffect(() => {
     pendingDragRef.current = pendingDrag !== null;
   }, [pendingDrag]);
@@ -210,12 +211,15 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
           booking={pendingDrag.booking}
           nextStartsAt={pendingDrag.startsAt}
           nextEndsAt={pendingDrag.endsAt}
+          pending={updateBooking.isPending}
           onCancel={() => {
             pendingDragRef.current = false;
             setPendingDrag(null);
             settleGestures();
           }}
           onConfirm={() => {
+            if (submittingDragRef.current || updateBooking.isPending) return;
+            submittingDragRef.current = true;
             const current = pendingDrag;
             pendingDragRef.current = false;
             setCommittingDrag({
@@ -234,7 +238,10 @@ function ResourcesScheduleView({ search }: { search: Record<string, unknown> }) 
                   settleGestures();
                   toast.error(err instanceof ApiError ? err.message : ui.common.saveError);
                 },
-                onSettled: () => setCommittingDrag(null),
+                onSettled: () => {
+                  submittingDragRef.current = false;
+                  setCommittingDrag(null);
+                },
               },
             );
             setPendingDrag(null);

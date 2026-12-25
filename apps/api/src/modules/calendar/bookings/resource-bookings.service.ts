@@ -17,6 +17,10 @@ import {
   type FilterActorResolver,
 } from '../../../core/ports/filter-actor-resolver.port.js';
 import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
@@ -41,21 +45,16 @@ import {
   bookingConflictException,
   isExclusionViolation,
 } from './booking-conflict.helpers.js';
-import {
-  assertCreateBookingAccess,
-  resolveInitialBookingStatus,
-  resolvePendingApprovalManagers,
-} from './booking-events.helper.js';
+import { resolveApprovalManagersForBookingIds } from './booking-approval.helper.js';
+import { extractCreateConflictContext } from './booking-lock.helper.js';
+import { planCreateOccurrences } from './booking-create-plan.helper.js';
+import { assertActiveBookingHolder, assertCreateBookingAccess } from './booking-events.helper.js';
 import { BookingPresenterService } from './booking-presenter.service.js';
 import {
   buildBookingCreatedPayload,
   expandBookingOccurrences,
   groupBusyByResource,
   persistBookingBatch,
-  pickFreeResourcePair,
-  recordBusySlot,
-  usedSlotsForInterval,
-  type PlannedBookingOccurrence,
 } from './booking-slot-picker.helper.js';
 import { ResourceBookingsRepository } from './resource-bookings.repository.js';
 
@@ -77,6 +76,7 @@ export class ResourceBookingsService {
     private readonly events: EventBus,
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
+    @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Optional() private readonly reminders?: CalendarRemindersService,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
@@ -148,172 +148,148 @@ export class ResourceBookingsService {
     } = { current: null };
 
     try {
-      const result = await this.txRunner.runRetryable(async (tx) => {
-        const { type, linkedType, primaryIds, linkedIds } =
-          await this.availability.resolveCandidates(
-            body.selection,
-            withLinked,
-            body.linkedResourceId,
-            tx,
-          );
-        const viewer = this.access.viewerFor(type.accessJson, actor);
-        const needLinked = Boolean(withLinked && type.linkedResourceTypeId);
-        const linkedViewer = linkedType
-          ? this.access.viewerFor(linkedType.accessJson, actor)
-          : null;
-        const holderUserId = body.holderUserId ?? user.id;
-        assertCreateBookingAccess({
-          userId: user.id,
-          holderUserId,
-          endsAt: body.endsAt,
-          needLinked,
-          actor,
-          viewer,
-          linkedViewer,
-          allowOpenEnded: type.allowOpenEnded,
-        });
-
-        const lockIds = [...new Set([...primaryIds, ...linkedIds])];
-        if (primaryIds.length === 0 || (needLinked && linkedIds.length === 0)) {
-          throw new DomainException(
-            ErrorCode.RESOURCE_UNAVAILABLE,
-            'Нет доступных ресурсов выбранного типа',
-          );
-        }
-
-        const lockedRows = await this.resourcesRepo.lockByIdsForUpdate(lockIds, tx);
-        const lockedMap = new Map(lockedRows.map((r) => [r.id, r]));
-
-        const preparedFields = await this.cfRegistry.prepareCreate(
-          {
-            target: { kind: 'resource_type', id: type.id },
-            input: body.customFields ?? {},
-            authorId: user.id,
-            actor: user,
-          },
-          tx,
-        );
-        assertRequiredFormSlots(parseResourceTypeForm(type.formJson), preparedFields);
-
-        // Один запрос занятости на весь диапазон серии вместо N+1 внутри FOR UPDATE-транзакции.
-        const minStart = new Date(occurrences[0]!.startsAt);
-        const lastEndRaw = occurrences[occurrences.length - 1]!.endsAt;
-        const maxEnd = lastEndRaw ? new Date(lastEndRaw) : null;
-        const busyRows = await this.bookingsRepo.findBusyInRange(
-          lockIds,
-          minStart,
-          maxEnd,
-          undefined,
-          tx,
-        );
-        const busyByRes = groupBusyByResource(busyRows);
-
-        const planned: PlannedBookingOccurrence[] = [];
-        const skippedDates: string[] = [];
-
-        for (const occ of occurrences) {
-          const occStart = new Date(occ.startsAt);
-          const occEnd = occ.endsAt ? new Date(occ.endsAt) : null;
-          conflictRef.current = {
-            startsAt: occStart,
-            endsAt: occEnd,
-            primaryIds,
-            linkedIds: needLinked ? linkedIds : [],
-          };
-
-          const usedByRes = usedSlotsForInterval(busyByRes, lockIds, occStart, occEnd);
-          const { primary: chosenPrimary, linked: chosenLinked } = pickFreeResourcePair({
-            primaryIds,
-            linkedIds,
+      const result = await this.txRunner.runRetryable(
+        async (tx) => {
+          const { type, linkedType, primaryIds, linkedIds } =
+            await this.availability.resolveCandidates(
+              body.selection,
+              withLinked,
+              body.linkedResourceId,
+              tx,
+              { lockTypesForShare: true },
+            );
+          const viewer = this.access.viewerFor(type.accessJson, actor);
+          const needLinked = Boolean(withLinked && type.linkedResourceTypeId);
+          const linkedViewer = linkedType
+            ? this.access.viewerFor(linkedType.accessJson, actor)
+            : null;
+          const holderUserId = body.holderUserId ?? user.id;
+          assertCreateBookingAccess({
+            userId: user.id,
+            holderUserId,
+            endsAt: body.endsAt,
             needLinked,
-            lockedMap,
-            usedByRes,
+            actor,
+            viewer,
+            linkedViewer,
+            allowOpenEnded: type.allowOpenEnded,
           });
+          await assertActiveBookingHolder(this.users, holderUserId, user.id, tx);
 
-          if (!chosenPrimary || (needLinked && !chosenLinked)) {
-            if (conflictPolicy === 'skip') {
-              skippedDates.push(occ.startsAt);
-              continue;
-            }
-            throw new BookingSlotConflictSignal(
-              occStart,
-              occEnd,
-              primaryIds,
-              needLinked ? linkedIds : [],
+          const lockIds = [...new Set([...primaryIds, ...linkedIds])];
+          if (primaryIds.length === 0 || (needLinked && linkedIds.length === 0)) {
+            throw new DomainException(
+              ErrorCode.RESOURCE_UNAVAILABLE,
+              'Нет доступных ресурсов выбранного типа',
             );
           }
 
-          // Автоподтверждение: владелец связанного ресурса НЕ обходит согласование основного типа.
-          const status = resolveInitialBookingStatus({
+          const lockedRows = await this.resourcesRepo.lockByIdsForUpdate(lockIds, tx);
+          const lockedMap = new Map(lockedRows.map((r) => [r.id, r]));
+
+          const preparedFields = await this.cfRegistry.prepareCreate(
+            {
+              target: { kind: 'resource_type', id: type.id },
+              input: body.customFields ?? {},
+              authorId: user.id,
+              actor: user,
+            },
+            tx,
+          );
+          assertRequiredFormSlots(parseResourceTypeForm(type.formJson), preparedFields);
+
+          // Один запрос занятости на весь диапазон серии вместо N+1 внутри FOR UPDATE-транзакции.
+          const minStart = new Date(occurrences[0]!.startsAt);
+          const lastEndRaw = occurrences[occurrences.length - 1]!.endsAt;
+          const maxEnd = lastEndRaw ? new Date(lastEndRaw) : null;
+          const busyRows = await this.bookingsRepo.findBusyInRange(
+            lockIds,
+            minStart,
+            maxEnd,
+            undefined,
+            tx,
+          );
+          const busyByRes = groupBusyByResource(busyRows);
+
+          const { planned, skippedDates } = planCreateOccurrences({
+            occurrences,
+            primaryIds,
+            linkedIds,
+            needLinked,
+            lockIds,
+            conflictPolicy,
+            lockedMap,
+            busyByRes,
             access: this.access,
             actor,
             viewer,
             linkedViewer,
             typeRequiresApproval: type.requiresApproval,
             linkedRequiresApproval: needLinked && Boolean(linkedType?.requiresApproval),
-            primaryOwnerId: chosenPrimary.ownerUserId,
-            linkedOwnerId: chosenLinked?.ownerUserId ?? null,
+            onAttempt: (occStart, occEnd) => {
+              conflictRef.current = {
+                startsAt: occStart,
+                endsAt: occEnd,
+                primaryIds,
+                linkedIds: needLinked ? linkedIds : [],
+              };
+            },
           });
 
-          recordBusySlot(busyByRes, chosenPrimary.id, occStart, occEnd, chosenPrimary.slot);
-          if (chosenLinked) {
-            recordBusySlot(busyByRes, chosenLinked.id, occStart, occEnd, chosenLinked.slot);
+          if (planned.length === 0) {
+            throw new BookingSlotConflictSignal(
+              new Date(body.startsAt),
+              body.endsAt ? new Date(body.endsAt) : null,
+              primaryIds,
+              needLinked ? linkedIds : [],
+            );
           }
-          planned.push({ occStart, occEnd, primary: chosenPrimary, linked: chosenLinked, status });
-        }
 
-        if (planned.length === 0) {
-          throw new BookingSlotConflictSignal(
-            new Date(body.startsAt),
-            body.endsAt ? new Date(body.endsAt) : null,
-            primaryIds,
-            needLinked ? linkedIds : [],
+          const { firstParentId, seriesId, parentRows } = await persistBookingBatch(
+            this.bookingsRepo,
+            tx,
+            { body, userId: user.id, holderUserId, planned, preparedFields },
           );
-        }
-
-        const { firstParentId, seriesId, parentRows } = await persistBookingBatch(
-          this.bookingsRepo,
-          tx,
-          { body, userId: user.id, holderUserId, planned, preparedFields },
-        );
-        const first = (await this.bookingsRepo.findById(firstParentId, tx))!;
-        await syncReturnRemindersFromCreateRowsTx(tx, this.reminders, parentRows);
-        const approvalManagers = await resolvePendingApprovalManagers({
-          first,
-          type,
-          linkedType,
-          access: this.access,
-          tx,
-        });
-
-        await this.events.emit(
-          tx,
-          RESOURCE_EVENTS.BOOKING_CREATED,
-          buildBookingCreatedPayload(first, {
-            seriesId,
-            occurrencesCount: planned.length,
-            approvalManagerUserIds: approvalManagers,
-          }),
-          { actorId: user.id, aggregateType: 'resource_booking', aggregateId: first.id },
-        );
-
-        return { first, createdCount: planned.length, skippedDates };
-      });
+          const first = (await this.bookingsRepo.findById(firstParentId, tx))!;
+          await syncReturnRemindersFromCreateRowsTx(tx, this.reminders, parentRows);
+          const pendingIds = parentRows
+            .filter((r) => r.status === 'pending' && typeof r.id === 'string')
+            .map((r) => r.id!);
+          const approvalManagers = await resolveApprovalManagersForBookingIds({
+            pendingIds,
+            firstRow: first,
+            firstRowId: firstParentId,
+            bookingsRepo: this.bookingsRepo,
+            type,
+            linkedType,
+            access: this.access,
+            tx,
+          });
+          await this.events.emit(
+            tx,
+            RESOURCE_EVENTS.BOOKING_CREATED,
+            buildBookingCreatedPayload(first, {
+              seriesId,
+              occurrencesCount: planned.length,
+              approvalManagerUserIds: approvalManagers,
+              approvalRequested: pendingIds.length > 0,
+            }),
+            { actorId: user.id, aggregateType: 'resource_booking', aggregateId: first.id },
+          );
+          return { first, createdCount: planned.length, skippedDates };
+        },
+        { attempts: 4 },
+      );
 
       const booking = await this.presenter.presentOne(result.first, user, actor);
       return { booking, createdCount: result.createdCount, skippedDates: result.skippedDates };
     } catch (err) {
-      const ctx =
-        err instanceof BookingSlotConflictSignal
-          ? {
-              startsAt: err.conflictStartsAt,
-              endsAt: err.conflictEndsAt,
-              primaryIds: err.candidateIds,
-              linkedIds: err.linkedIds,
-            }
-          : isExclusionViolation(err)
-            ? conflictRef.current
-            : null;
+      const ctx = extractCreateConflictContext(
+        err,
+        conflictRef.current,
+        (e): e is BookingSlotConflictSignal => e instanceof BookingSlotConflictSignal,
+        isExclusionViolation,
+      );
       if (ctx) {
         const report = await this.presenter.buildConflictReport({
           candidateResourceIds: ctx.primaryIds,

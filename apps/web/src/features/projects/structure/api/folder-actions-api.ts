@@ -53,7 +53,7 @@ export function useExecuteFolderAction(projectId: string) {
         {
           method: 'POST',
           body: vars.body,
-          ...(vars.idempotencyKey ? { headers: { 'Idempotency-Key': vars.idempotencyKey } } : {}),
+          ...(vars.idempotencyKey ? { idempotencyKey: vars.idempotencyKey } : {}),
         },
       ),
     onSuccess: (res, vars) => {

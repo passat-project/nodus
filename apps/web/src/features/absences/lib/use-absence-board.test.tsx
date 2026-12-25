@@ -12,6 +12,7 @@ const timeline = buildTimeline('month', TODAY);
 const view = { scale: 'month', anchor: TODAY, plan: false } as const;
 
 const DEPT_1_UUID = '00000000-0000-4000-8000-0000000000d1';
+const U3_UUID = '00000000-0000-4000-8000-000000000003';
 
 const users = [
   {
@@ -39,10 +40,10 @@ const users = [
     position: null,
   },
   {
-    id: 'u3',
+    id: U3_UUID,
     displayName: 'Уволенный Сотрудник',
     avatarUrl: null,
-    status: 'inactive',
+    status: 'deactivated',
     departmentId: DEPT_1_UUID,
     position: null,
   },
@@ -50,7 +51,15 @@ const users = [
     id: 'u4',
     displayName: 'Уволенный Без Записей',
     avatarUrl: null,
-    status: 'inactive',
+    status: 'deactivated',
+    departmentId: DEPT_1_UUID,
+    position: null,
+  },
+  {
+    id: 'u6',
+    displayName: 'Приглашённый Новичок',
+    avatarUrl: null,
+    status: 'invited',
     departmentId: DEPT_1_UUID,
     position: null,
   },
@@ -160,7 +169,7 @@ vi.mock('../api/absences-api.js', () => ({
         }),
         absence({
           id: 'a3',
-          userId: 'u3',
+          userId: U3_UUID,
           type: 'vacation',
           startDate: '2026-12-01',
           endDate: '2026-12-05',
@@ -184,16 +193,41 @@ afterEach(() => {
   h.filters = {};
 });
 
-describe('доска отсутствий (#1097)', () => {
-  it('группирует по подразделениям, считает дорожки, права и показывает уволенных с отсутствиями', () => {
+describe('доска отсутствий (#1097, #1873)', () => {
+  it('группирует по подразделениям, считает дорожки, права и по умолчанию скрывает уволенных и приглашённых', () => {
     const { result } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
     expect(result.current.groups.length).toBeGreaterThan(0);
     const group = result.current.groups.find((item) => item.id === DEPT_1_UUID);
-    expect(group?.rows.map((row) => row.user.id)).toEqual(['u5', 'u1', 'u3']);
+    expect(group?.rows.map((row) => row.user.id)).toEqual(['u5', 'u1']);
     expect(group?.rows[1]?.laneCount).toBe(2);
     expect(result.current.scope.all).toBe(true);
     expect(result.current.isLoading).toBe(false);
     expect(result.current.isError).toBe(false);
+  });
+
+  it('фильтр «Уволенные» включает уволенных с отсутствиями («Включая» и «Только уволенные») без приглашённых (#1873)', () => {
+    h.filters = { deactivated: 'include' };
+    const { result: inc } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
+    const incGroup = inc.current.groups.find((item) => item.id === DEPT_1_UUID);
+    expect(incGroup?.rows.map((row) => row.user.id)).toEqual(['u5', 'u1', U3_UUID]);
+
+    h.filters = { deactivated: 'only' };
+    const { result: only } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
+    const onlyGroup = only.current.groups.find((item) => item.id === DEPT_1_UUID);
+    expect(onlyGroup?.rows.map((row) => row.user.id)).toEqual([U3_UUID]);
+  });
+
+  it('явный выбор уволенного по фамилии в фильтре «Сотрудник» показывает его строку на графике (#1873)', () => {
+    h.filters = {
+      user: {
+        __cond: true,
+        op: 'in',
+        value: [{ kind: 'user', id: U3_UUID }],
+      },
+    };
+    const { result } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
+    const group = result.current.groups.find((item) => item.id === DEPT_1_UUID);
+    expect(group?.rows.map((row) => row.user.id)).toEqual([U3_UUID]);
   });
 
   it('фильтр «Сотрудник» с отделом показывает всех активных сотрудников отдела, включая без отсутствий', () => {

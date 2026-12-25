@@ -79,7 +79,7 @@ describe('ResourcesService', () => {
     runRetryable: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(txObj)),
   };
   const events = { emit: vi.fn() };
-  const users = { findRefs: vi.fn() };
+  const users = { findRefs: vi.fn(), filterActiveUserIds: vi.fn() };
   let service: ResourcesService;
 
   beforeEach(() => {
@@ -96,6 +96,7 @@ describe('ResourcesService', () => {
     repo.findMaxActiveSlotIndex.mockResolvedValue(2);
     repo.countActiveNowByResource.mockResolvedValue(new Map([[RES_ID, 1]]));
     users.findRefs.mockResolvedValue([{ id: OWNER_ID, displayName: 'Водитель', avatarUrl: null }]);
+    users.filterActiveUserIds.mockImplementation(async (ids: string[]) => [...ids]);
     events.emit.mockResolvedValue(undefined);
     service = new ResourcesService(
       repo as never,
@@ -160,13 +161,19 @@ describe('ResourcesService', () => {
   });
 
   it('update проверяет 404/403/пул, переупаковывает слоты или бросает RESOURCE_CAPACITY_IN_USE', async () => {
+    repo.findById.mockResolvedValueOnce(null);
+    await expect(service.update(makeUser(), RES_ID, { name: 'X' })).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+
+    repo.findById.mockResolvedValueOnce(makeResourceRow());
     repo.lockByIdsForUpdate.mockResolvedValueOnce([]);
     await expect(service.update(makeUser(), RES_ID, { name: 'X' })).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
 
     repo.lockByIdsForUpdate.mockResolvedValue([{ id: RES_ID }]);
-    repo.findById.mockResolvedValueOnce(null);
+    repo.findById.mockResolvedValueOnce(makeResourceRow()).mockResolvedValueOnce(null);
     await expect(service.update(makeUser(), RES_ID, { name: 'X' })).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
@@ -247,7 +254,7 @@ describe('ResourcesService', () => {
       code: ErrorCode.RESOURCE_HAS_ACTIVE_BOOKINGS,
     });
 
-    repo.findActiveFutureBookings.mockResolvedValueOnce(active);
+    repo.findActiveFutureBookings.mockResolvedValueOnce(active).mockResolvedValueOnce(active);
     repo.update.mockResolvedValueOnce(
       makeResourceRow({ status: 'archived', archivedAt: new Date() }),
     );
@@ -266,5 +273,31 @@ describe('ResourcesService', () => {
       expect.any(Object),
     );
     expect(archived.status).toBe('archived');
+  });
+
+  it('create и update отклоняют уволенного или неактивного ответственного ownerUserId (#1873)', async () => {
+    typesRepo.findById.mockResolvedValue(makeType());
+    users.filterActiveUserIds.mockResolvedValueOnce([]);
+    await expect(
+      service.create(makeUser(), {
+        typeId: TYPE_ID,
+        name: 'Прибор',
+        ownerUserId: OWNER_ID,
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { field: 'ownerUserId', reason: 'inactive' },
+    });
+
+    const newOwner = '00000000-0000-4000-8000-000000000099';
+    repo.findById.mockResolvedValue(makeResourceRow({ ownerUserId: OWNER_ID }));
+    repo.lockByIdsForUpdate.mockResolvedValue([makeResourceRow({ ownerUserId: OWNER_ID })]);
+    users.filterActiveUserIds.mockResolvedValueOnce([]);
+    await expect(
+      service.update(makeUser(), RES_ID, { ownerUserId: newOwner }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { field: 'ownerUserId', reason: 'inactive' },
+    });
   });
 });

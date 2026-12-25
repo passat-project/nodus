@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import type { DataTableField } from '../../../shared/views/data-table.js';
+import { EMPLOYEE_BUILTIN_PRESETS } from '../../../shared/views/employee-filter-fields.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
@@ -76,6 +77,7 @@ export function EmployeesPageHeader({
           toolbar={toolbar}
           workspace={toolbar}
           defs={filterDefs}
+          builtinPresets={EMPLOYEE_BUILTIN_PRESETS}
           mobileJournal
           mobileCount={staffCount}
         />
@@ -96,6 +98,7 @@ export function EmployeesPageHeader({
         toolbar={toolbar}
         workspace={toolbar}
         defs={filterDefs}
+        builtinPresets={EMPLOYEE_BUILTIN_PRESETS}
         left={
           canManage ? (
             <Button onClick={onInvite}>

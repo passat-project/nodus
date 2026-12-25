@@ -11,6 +11,7 @@ import type {
 export function validateMeetingReminderRow(
   row: LockedCalendarReminderRow,
   event: ReminderEventWithDetails | undefined,
+  now?: Date,
 ): {
   eventId: string;
   occurrenceStart: string;
@@ -31,6 +32,16 @@ export function validateMeetingReminderRow(
     return null;
   }
   const effectiveStart = ex?.overrideStartsAt ?? row.occurrence_start;
+  const effectiveEnd =
+    ex?.overrideEndsAt ??
+    (event.endsAt && event.startsAt
+      ? new Date(
+          effectiveStart.getTime() +
+            Math.max(60_000, event.endsAt.getTime() - event.startsAt.getTime()),
+        )
+      : null);
+  // Просроченные напоминания по уже завершившимся встречам отменяются без отправки (защита от шторма после простоя).
+  if (now && effectiveEnd && effectiveEnd.getTime() <= now.getTime()) return null;
   const reminderMinutes = ex?.overrideRemindersSet
     ? ex.overrideReminderMinutes
     : (event.reminderMinutes ?? []);

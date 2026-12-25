@@ -89,6 +89,8 @@ export function ResourceTypeSettingsDialog({
   const updateType = useUpdateResourceType();
   const archiveType = useArchiveResourceType();
   const restoreType = useRestoreResourceType();
+  const submittingRef = useRef(false);
+  const isMutating = updateType.isPending || archiveType.isPending || restoreType.isPending;
 
   const typeRef = useRef(resourceType);
   typeRef.current = resourceType;
@@ -108,14 +110,16 @@ export function ResourceTypeSettingsDialog({
   const isArchived = resourceType.archivedAt !== null;
   const isSystemType = resourceType.code === 'meeting_rooms';
 
-  /** Сохраняет изменения правил, формы бронирования и доступа типа ресурса. */
+  /** Сохраняет изменения правил, формы бронирования и доступа типа ресурса с общим замком. */
   const handleSave = async () => {
+    if (submittingRef.current || isMutating) return;
     const trimmed = rulesDraft.name.trim();
     if (!trimmed) {
       setSection('rules');
       setError(t.fields.namePlaceholder);
       return;
     }
+    submittingRef.current = true;
     setError(null);
     try {
       await updateType.mutateAsync({
@@ -135,11 +139,15 @@ export function ResourceTypeSettingsDialog({
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
-  /** Переносит тип ресурса в архив или восстанавливает его. */
+  /** Переносит тип ресурса в архив или восстанавливает его с общим замком мутации. */
   const handleArchiveToggle = async (restore: boolean) => {
+    if (submittingRef.current || isMutating) return;
+    submittingRef.current = true;
     setError(null);
     try {
       if (restore) {
@@ -152,6 +160,8 @@ export function ResourceTypeSettingsDialog({
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : ui.common.saveError);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -231,7 +241,7 @@ export function ResourceTypeSettingsDialog({
                           variant="ghost"
                           size="default"
                           className="gap-1.5"
-                          disabled={restoreType.isPending}
+                          disabled={isMutating}
                           onClick={() => void handleArchiveToggle(true)}
                         >
                           <ArchiveRestore className="size-4" strokeWidth={1.75} />
@@ -243,7 +253,7 @@ export function ResourceTypeSettingsDialog({
                           variant="ghost"
                           size="default"
                           className="gap-1.5 text-danger hover:text-danger"
-                          disabled={archiveType.isPending}
+                          disabled={isMutating}
                           onClick={() => void handleArchiveToggle(false)}
                         >
                           <Archive className="size-4" strokeWidth={1.75} />
@@ -275,7 +285,7 @@ export function ResourceTypeSettingsDialog({
             <Button
               type="button"
               size="default"
-              disabled={updateType.isPending}
+              disabled={isMutating}
               onClick={() => void handleSave()}
             >
               {ui.common.save}

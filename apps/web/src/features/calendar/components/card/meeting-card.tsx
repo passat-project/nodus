@@ -180,7 +180,7 @@ export function MeetingCard({
                 <ScopeButton
                   variant="destructive"
                   disabled={cancel.isPending || !canCancel}
-                  repeating={!!meeting?.repeating}
+                  repeating={Boolean(meeting?.repeating || (data.opaqueBusy && data.repeating))}
                   question={t.seriesCancel}
                   onPick={(scope) =>
                     cancel.mutate(
@@ -190,8 +190,7 @@ export function MeetingCard({
                         body: {
                           reason,
                           scope,
-                          occurrenceStart:
-                            meeting?.occurrenceStart ?? occurrenceStart ?? data.startsAt,
+                          occurrenceStart: data.occurrenceStart ?? occurrenceStart ?? data.startsAt,
                         },
                       },
                       { onSuccess: onClose },

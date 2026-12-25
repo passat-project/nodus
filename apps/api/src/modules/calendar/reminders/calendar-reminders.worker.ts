@@ -48,13 +48,22 @@ export class CalendarRemindersWorker implements OnModuleInit, OnModuleDestroy {
         }
         await this.reminders.sweepOnce();
       },
-      { connection: this.connection, prefix: CALENDAR_REMINDERS_PREFIX, concurrency: 1 },
+      {
+        connection: this.connection,
+        prefix: CALENDAR_REMINDERS_PREFIX,
+        concurrency: 1,
+        lockDuration: 120_000,
+        stalledInterval: 30_000,
+      },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
         { jobId: job?.id, kind: job?.data?.kind, err: error },
         'Ошибка обработки напоминаний календаря',
       );
+    });
+    this.worker.on('stalled', (jobId) => {
+      this.logger.warn({ jobId }, 'Задача напоминаний календаря зависла (stalled)');
     });
     this.worker.on('error', (error) => {
       this.logger.warn({ err: error }, 'Ошибка воркера напоминаний календаря');

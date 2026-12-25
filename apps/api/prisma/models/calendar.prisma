@@ -64,7 +64,7 @@ model Resource {
   quantity         Int       @default(1) @db.SmallInt
   /// Ответственный за ресурс / водитель (plain UUID без FK, I3).
   ownerUserId      String?   @map("owner_user_id") @db.Uuid
-  /// Статус ресурса: available | maintenance | archived.
+  /// Статус ресурса: available | maintenance | archived (CHECK синхронности с archived_at в миграции).
   status           String    @default("available") @db.VarChar(24)
   statusReason     String?   @map("status_reason") @db.VarChar(300)
   unavailableUntil DateTime? @map("unavailable_until") @db.Timestamptz()

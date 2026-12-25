@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { updateMyProfileSchema, updateUserSchema, userCardSchema } from './user.schemas.js';
+import {
+  listUsersQuerySchema,
+  updateMyProfileSchema,
+  updateUserSchema,
+  userCardSchema,
+} from './user.schemas.js';
 
 const FIELD = '10000000-0000-4000-8000-000000000001';
 
@@ -79,5 +84,13 @@ describe('карточка сотрудника и кастомные атриб
     // Strict-allowlist не расширен: ставка/роли в /me не проходят.
     expect(updateMyProfileSchema.safeParse({ workRate: 0.5 }).success).toBe(false);
     expect(updateMyProfileSchema.safeParse({ roleIds: [FIELD] }).success).toBe(false);
+  });
+
+  it('listUsersQuerySchema парсит includeInactive из строки и boolean (#1873)', () => {
+    expect(listUsersQuerySchema.parse({}).includeInactive).toBeUndefined();
+    expect(listUsersQuerySchema.parse({ includeInactive: 'true' }).includeInactive).toBe(true);
+    expect(listUsersQuerySchema.parse({ includeInactive: 'false' }).includeInactive).toBe(false);
+    expect(listUsersQuerySchema.parse({ includeInactive: true }).includeInactive).toBe(true);
+    expect(listUsersQuerySchema.safeParse({ includeInactive: 'yes' }).success).toBe(false);
   });
 });

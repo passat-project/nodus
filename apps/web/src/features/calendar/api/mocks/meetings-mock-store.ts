@@ -49,6 +49,16 @@ const byTime = (a: Occurrence, b: Occurrence) =>
   a.series.id.localeCompare(b.series.id) ||
   a.occurrenceStart.localeCompare(b.occurrenceStart);
 
+/** Дополнительные поля приватного слота, позволяющие администратору отменить вхождение или серию. */
+function adminOpaqueBusy(entry: Occurrence) {
+  return {
+    id: entry.series.id,
+    occurrenceStart: entry.occurrenceStart,
+    repeating: Boolean(entry.body.recurrence),
+    canAdminCancel: true as const,
+  };
+}
+
 export class MeetingsMockStore {
   private series = new Map<string, MeetingSeries>();
   constructor(readonly resources: ResourcesMockStore) {}
@@ -88,7 +98,7 @@ export class MeetingsMockStore {
     const items: MeetingItem[] = [];
     const search = query.search?.trim().toLowerCase();
     for (const entry of this.window(query)) {
-      const { series, body, attendees } = entry;
+      const { body, attendees } = entry;
       const mine = attendees.some((a) => a.user.id === actor.id);
       const colleague = attendees.some(
         (a) => a.user.id === query.colleagueId && a.status !== 'declined',
@@ -104,9 +114,7 @@ export class MeetingsMockStore {
             opaqueBusy: true,
             startsAt: body.startsAt,
             endsAt: body.endsAt,
-            ...(actor.canManageAll && body.visibility === 'private'
-              ? { id: series.id, canAdminCancel: true }
-              : {}),
+            ...(actor.canManageAll && body.visibility === 'private' ? adminOpaqueBusy(entry) : {}),
           });
         continue;
       }
@@ -127,10 +135,9 @@ export class MeetingsMockStore {
       if (body.visibility === 'private') {
         return {
           opaqueBusy: true,
-          id,
           startsAt: body.startsAt,
           endsAt: body.endsAt,
-          canAdminCancel: true,
+          ...adminOpaqueBusy(entry),
         };
       }
     }

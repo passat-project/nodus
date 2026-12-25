@@ -67,6 +67,7 @@ export function ProjectSchemeDialog({
   const [draft, setDraft] = useState<ProjectSchemeDocument | null>(null);
   const [savedBaseline, setSavedBaseline] = useState<ProjectSchemeDocument | null>(null);
   const [syncedKey, setSyncedKey] = useState('');
+  const [hasExternalConflict, setHasExternalConflict] = useState(false);
   const [reason, setReason] = useState('');
   const [errorCount, setErrorCount] = useState(0);
   const submittingRef = useRef(false);
@@ -79,21 +80,33 @@ export function ProjectSchemeDialog({
       savedBaseline !== null &&
       projectSchemeStructureKey(draft) === projectSchemeStructureKey(savedBaseline);
     setSyncedKey(serverKey);
-    setSavedBaseline(data.scheme);
     if (!sameProject || !draft) {
+      setSavedBaseline(data.scheme);
       setDraft(data.scheme);
       setReason('');
+      setHasExternalConflict(false);
     } else if (structUntouched) {
       const pendingPatch = extractProjectSchemeLayoutPatch(draft, savedBaseline!);
+      setSavedBaseline(data.scheme);
+      setHasExternalConflict(false);
       setDraft(pendingPatch ? mergeProjectSchemeLayout(data.scheme, pendingPatch) : data.scheme);
+    } else {
+      // Не сдвигаем `savedBaseline` молча поверх несохранённых структурных правок — показываем баннер конфликта.
+      setHasExternalConflict(true);
     }
   }
 
   const activeScheme = draft ?? data?.scheme ?? null;
   const baseline = savedBaseline ?? data?.scheme ?? null;
+  const dirty = Boolean(
+    data &&
+    activeScheme &&
+    baseline &&
+    projectSchemeStructureKey(activeScheme) !== projectSchemeStructureKey(baseline),
+  );
   const saveLayout = useCallback(
-    (patch: Parameters<typeof saveProjectInstanceSchemeLayout>[1]) =>
-      saveProjectInstanceSchemeLayout(projectId, patch),
+    (patch: Parameters<typeof saveProjectInstanceSchemeLayout>[1], signal?: AbortSignal) =>
+      saveProjectInstanceSchemeLayout(projectId, patch, signal),
     [projectId],
   );
   const handleLayoutSaved = useCallback(
@@ -106,19 +119,15 @@ export function ProjectSchemeDialog({
   );
   const { cancelPending: cancelPendingLayout } = useSchemeLayoutAutosave({
     scopeKey: `project:${projectId}`,
-    enabled: Boolean(open && data?.canEdit),
+    enabled: Boolean(
+      open && data?.canEdit && !dirty && !saveScheme.isPending && !hasExternalConflict,
+    ),
     draft: activeScheme,
     baseline,
     save: saveLayout,
     onSaved: handleLayoutSaved,
   });
 
-  const dirty = Boolean(
-    data &&
-    activeScheme &&
-    baseline &&
-    projectSchemeStructureKey(activeScheme) !== projectSchemeStructureKey(baseline),
-  );
   const reasonValid = reason.trim().length >= PROJECT_SCHEME_LIMITS.reasonMin;
   const canSave = Boolean(
     data?.canEdit &&
@@ -129,18 +138,23 @@ export function ProjectSchemeDialog({
     !saveScheme.isPending,
   );
 
-  /** Сохраняет изменения схемы этого проекта с указанной причиной (защита от двойного клика). */
+  /** Сохраняет изменения схемы этого проекта с указанной причиной и проверкой `baseVersion`. */
   function handleSave() {
-    if (!canSave || !activeScheme || submittingRef.current) return;
+    if (!canSave || !activeScheme || !data || submittingRef.current) return;
     cancelPendingLayout();
     submittingRef.current = true;
     saveScheme.mutate(
       {
         reason: reason.trim(),
         scheme: activeScheme,
+        baseVersion: data.workflow.version,
       },
       {
-        onSuccess: () => {
+        onSuccess: (updated) => {
+          setDraft(updated.scheme);
+          setSavedBaseline(updated.scheme);
+          setSyncedKey(`${updated.projectId}:${JSON.stringify(updated.scheme)}`);
+          setHasExternalConflict(false);
           setReason('');
         },
         onSettled: () => {
@@ -196,6 +210,30 @@ export function ProjectSchemeDialog({
           </div>
         </DialogHeader>
 
+        {hasExternalConflict && data ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-5 py-2 text-xs text-foreground">
+            <span>{s.conflictBanner}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  cancelPendingLayout();
+                  setDraft(data.scheme);
+                  setSavedBaseline(data.scheme);
+                  setSyncedKey(serverKey);
+                  setHasExternalConflict(false);
+                }}
+              >
+                {s.conflictReload}
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setHasExternalConflict(false)}>
+                {s.conflictOverwrite}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {schemeQuery.isError ? (
             <div className="flex flex-1 items-center justify-center p-6 text-sm text-danger">
@@ -208,7 +246,7 @@ export function ProjectSchemeDialog({
             </div>
           ) : (
             <ProjectSchemeEditor
-              fitKey={`instance-scheme:${data.projectId}:${data.workflow.version}`}
+              fitKey={`instance-scheme:${data.projectId}`}
               projectTypeId={data.typeId}
               workflow={data.workflow.document}
               folderTree={data.folderTree}

@@ -36,6 +36,7 @@ import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations
 import { useTogglePinProject } from '../api/project-pin-mutations.js';
 import { useProjectGroups, useProjectsJournal } from '../api/projects-api.js';
 import { MobileProjectCardList } from '../components/mobile-project-card-list.js';
+import { ProjectErrorState } from '../components/project-error-state.js';
 import { ProjectsPageDialogs } from '../components/projects-page-dialogs.js';
 import { ProjectsPageHeader } from '../components/projects-page-header.js';
 import {
@@ -139,9 +140,11 @@ export function ProjectsPage({
       toolbar.serverFilter.viewId,
     ],
   );
-  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
-    useProjectsJournal(filters);
-  const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data]);
+  const journal = useProjectsJournal(filters);
+  const items = useMemo(
+    () => journal.data?.pages.flatMap((page) => page.items) ?? [],
+    [journal.data],
+  );
   const openCard = useOpenCard();
   const archiveMutation = useArchiveProject();
   const unarchiveMutation = useUnarchiveProject();
@@ -234,7 +237,7 @@ export function ProjectsPage({
         isActiveTab={isActiveTab}
         mobileOverlayHost={mobileOverlayHost}
         itemsCount={items.length}
-        hasNextPage={hasNextPage}
+        hasNextPage={journal.hasNextPage}
         toolbar={toolbar}
         filterDefs={filterDefs}
         builtinPresets={projectBuiltinPresets}
@@ -255,13 +258,19 @@ export function ProjectsPage({
       />
 
       <div className="min-h-0 flex-1">
-        {isMobile ? (
+        {journal.isError && items.length === 0 ? (
+          <ProjectErrorState
+            error={journal.error}
+            fallbackMessage={ui.projects.journalLoadError}
+            onRetry={() => void journal.refetch()}
+          />
+        ) : isMobile ? (
           <MobileProjectCardList
             projects={items}
-            isLoading={isLoading}
-            hasNextPage={hasNextPage}
-            isFetchingNextPage={isFetchingNextPage}
-            onLoadMore={() => void fetchNextPage()}
+            isLoading={journal.isLoading}
+            hasNextPage={journal.hasNextPage}
+            isFetchingNextPage={journal.isFetchingNextPage}
+            onLoadMore={() => void journal.fetchNextPage()}
             onOpenProject={(projectId) => openCard({ kind: 'project', id: projectId })}
             onTogglePin={handleTogglePin}
             emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
@@ -272,10 +281,10 @@ export function ProjectsPage({
             defs={fields}
             rows={items}
             rowKey={projectRowKey}
-            isLoading={isLoading}
-            hasNextPage={hasNextPage}
-            isFetchingNextPage={isFetchingNextPage}
-            onLoadMore={() => void fetchNextPage()}
+            isLoading={journal.isLoading}
+            hasNextPage={journal.hasNextPage}
+            isFetchingNextPage={journal.isFetchingNextPage}
+            onLoadMore={() => void journal.fetchNextPage()}
             onOpenRow={handleOpenProjectRow}
             rowMenu={rowMenu}
             getRowClassName={projectRowClassName}

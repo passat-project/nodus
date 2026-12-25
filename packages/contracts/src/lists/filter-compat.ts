@@ -10,6 +10,16 @@ import type { ListEntity, SavedView } from './list-view.schemas.js';
 /** Встроенный пресет Задач «Открытые + завершённые за последние 14 дней». */
 export const BUILTIN_TASK_RECENT_14D_ID = 'recent_14d';
 
+/** Встроенный пресет Сотрудников «Работающие» (`status = active`, #1873). */
+export const BUILTIN_EMPLOYEE_ACTIVE_ID = 'active';
+
+/** Дерево условий системного дефолта Сотрудников `active` (`status = active`, #1873). */
+export const BUILTIN_EMPLOYEE_ACTIVE_TREE: FilterGroup = {
+  kind: 'group',
+  logic: 'and',
+  items: [{ kind: 'rule', field: 'status', op: 'eq', value: 'active' }],
+};
+
 /** Дерево условий системного дефолта Задач `recent_14d`. */
 export const BUILTIN_TASK_RECENT_14D_TREE: FilterGroup = {
   kind: 'group',
@@ -58,8 +68,8 @@ export const BUILTIN_FILTER_IDS: Record<ListEntity, readonly string[]> = {
   folder: [],
   registry_row: [],
   project: ['attention', 'mine', 'managing', 'open', 'secret', 'archived'],
-  employee: [],
-  absence: ['absent', 'vacations', 'sick', 'trips', 'no-vacation'],
+  employee: [BUILTIN_EMPLOYEE_ACTIVE_ID, 'invited', 'deactivated', 'all'],
+  absence: ['absent', 'vacations', 'sick', 'trips', 'no-vacation', 'with-deactivated'],
   counterparty: [],
   meeting: ['standard', 'mine', 'company', 'all'],
   resource_booking: ['all', 'my_bookings', 'my_trips'],
@@ -93,12 +103,16 @@ export function systemBuiltinDefaultForViewKey(viewKey: string): string | null {
   ) {
     return BUILTIN_TASK_RECENT_14D_ID;
   }
+  if (viewKey === 'directory.employees') {
+    return BUILTIN_EMPLOYEE_ACTIVE_ID;
+  }
   return null;
 }
 
 /** Возвращает дерево условий встроенного пресета по его id, если он известен. */
 export function builtinFilterTreeById(builtinId: string): FilterGroup | null {
   if (builtinId === BUILTIN_TASK_RECENT_14D_ID) return BUILTIN_TASK_RECENT_14D_TREE;
+  if (builtinId === BUILTIN_EMPLOYEE_ACTIVE_ID) return BUILTIN_EMPLOYEE_ACTIVE_TREE;
   return null;
 }
 

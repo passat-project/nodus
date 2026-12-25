@@ -63,6 +63,8 @@ export const resourceBookingEventPayloadSchema = z
     createdById: z.uuid(),
     resourceOwnerId: z.uuid().nullable().optional(),
     linkedResourceOwnerId: z.uuid().nullable().optional(),
+    /** Владельцы связанных ресурсов, снятые или заменённые при редактировании брони. */
+    removedLinkedResourceOwnerIds: z.array(z.uuid()).optional(),
     /** Получатели согласования, вычисленные модулем `calendar` по контурам с `requiresApproval`. */
     approvalManagerUserIds: z.array(z.uuid()).optional(),
     /** Признак повторного перевода в `pending` при `PATCH` (требует уведомления согласующим). */

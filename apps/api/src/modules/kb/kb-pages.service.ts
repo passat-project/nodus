@@ -178,7 +178,10 @@ export class KbPagesService {
     if (existing.kind === 'folder' && input.status === 'draft') {
       throw new DomainException(ErrorCode.KB_FOLDER_STATUS_INVALID, 'Folder cannot be draft');
     }
-    if (input.curatorId) await assertKbUserExists(this.users, input.curatorId);
+    // Активность куратора проверяем только при смене куратора, чтобы не блокировать правку статьи (#1873).
+    if (input.curatorId && input.curatorId !== existing.curatorId) {
+      await assertKbUserExists(this.users, input.curatorId);
+    }
 
     const updated = await this.txRunner.run(async (tx) => {
       if (input.title !== undefined || input.status !== undefined) {

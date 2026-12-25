@@ -163,5 +163,20 @@ export async function assertValidLinkedResourceType(
   }
 }
 
+/** Захватывает advisory-лок графа связей и `resource_types FOR UPDATE` в каноническом порядке. */
+export async function lockResourceTypesTx(
+  repo: ResourceTypesRepository,
+  tx: TransactionClient,
+  ids: readonly string[],
+  lockGraph: boolean,
+): Promise<void> {
+  if (lockGraph && typeof repo.lockGraphAdvisory === 'function') {
+    await repo.lockGraphAdvisory(tx);
+  }
+  if (ids.length > 0 && typeof repo.lockByIdsForUpdate === 'function') {
+    await repo.lockByIdsForUpdate(ids, tx);
+  }
+}
+
 /** Реэкспорт типа контекста актёра для удобства сервисов типов ресурсов. */
 export type { ResourceAccessActor };

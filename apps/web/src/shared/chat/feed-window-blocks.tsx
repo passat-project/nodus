@@ -93,6 +93,18 @@ function groupVisibleBlocks(slice: readonly FeedBlock[]): BlockSliceItem[] {
 }
 
 /**
+ * Невидимый 0px-узел внутри `MessageScrollerContent` на время первичной
+ * загрузки (`isLoading`): примитив `@shadcn/react/message-scroller` видит
+ * дочерний элемент на маунте, завершает одноразовый `defaultScrollPosition`
+ * синхронно в `useLayoutEffect` и не запускает отложенный прыжок «в конец»
+ * в `MutationObserver` поверх `UnreadAnchor` / `JumpResponder` после
+ * синхронного `flushPassiveEffects` React 19 (#1868).
+ */
+export function FeedLoadingPlaceholder(): ReactNode {
+  return <div aria-hidden="true" data-feed-loading="" />;
+}
+
+/**
  * Распорки и блоки окна — вставляется в колонку ленты между сентинелом и
  * меткой просмотров. Распорки рендерятся из состояния окна тем же коммитом,
  * что и блоки: убранные блоки сразу заменяются распоркой, высота прокрутки не

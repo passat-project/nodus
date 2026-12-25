@@ -9,6 +9,7 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { CalendarAccessService } from '../calendar-access.service.js';
+import { serializationRetryError } from '../meetings/meetings-write.helpers.js';
 import { ResourceTypesRepository } from '../resource-types/resource-types.repository.js';
 import { ResourcesRepository } from '../resources/resources.repository.js';
 import { findFirstFreeSlot } from './booking-conflict.helpers.js';
@@ -35,6 +36,7 @@ export class BookingAvailabilityService {
     withLinked: boolean,
     linkedResourceId: string | null | undefined,
     tx?: TransactionClient,
+    opts?: { lockTypesForShare?: boolean },
   ) {
     let typeId: string;
     let primaryIds: string[];
@@ -53,9 +55,28 @@ export class BookingAvailabilityService {
       primaryIds = list.map((r) => r.id);
     }
 
+    let lockedTypeSet: Set<string> | null = null;
+    if (opts?.lockTypesForShare && tx && typeof this.typesRepo.lockByIdsForShare === 'function') {
+      const preType = await this.typesRepo.findById(typeId, tx);
+      const lockTypeIds = [
+        typeId,
+        ...(withLinked && preType?.linkedResourceTypeId ? [preType.linkedResourceTypeId] : []),
+      ];
+      await this.typesRepo.lockByIdsForShare(lockTypeIds, tx);
+      lockedTypeSet = new Set(lockTypeIds);
+    }
+
     const type = await this.typesRepo.findById(typeId, tx);
     if (!type || type.archivedAt !== null) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Тип ресурса не найден');
+    }
+    if (
+      lockedTypeSet &&
+      withLinked &&
+      type.linkedResourceTypeId &&
+      !lockedTypeSet.has(type.linkedResourceTypeId)
+    ) {
+      throw serializationRetryError();
     }
 
     let linkedType = null;

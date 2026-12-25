@@ -25,9 +25,9 @@ import { cn } from '@nodus/ui/lib/utils';
 import { localDay } from '../../../shared/absences/absence-status-store.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
-import { PeoplePicker } from '../../../shared/ui/people-picker.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { SegmentedControl } from '../../../shared/ui/segmented-control.js';
+import { SubjectPicker } from '../../../shared/ui/subject-picker/subject-picker-popover.js';
 import { useAbsenceHistory } from '../api/absences-api.js';
 import { AbsenceHistoryEntryRow } from './absence-history-entry.js';
 
@@ -149,33 +149,38 @@ export function AbsencesHistoryDialog({
           {employeeFilterMode === 'all' ? (
             <FilterBlock label={ui.absences.fieldEmployee} className="min-w-44 flex-1">
               <div className="relative">
-                <PeoplePicker
-                  selectedIds={userId ? [userId] : []}
+                <SubjectPicker
+                  mode="users_only"
+                  tokens={userId ? [{ kind: 'user', id: userId }] : []}
                   ariaLabel={ui.absences.fieldEmployee}
-                  onToggle={(id) => setUserId(id === userId ? null : id)}
-                >
-                  <Button variant="outline" className={cn(FIELD, 'w-full', userId && 'pr-8')}>
-                    {person ? (
-                      <PersonAvatar
-                        name={person.displayName}
-                        avatarUrl={person.avatarUrl}
-                        decorative
-                        title=""
-                        className="size-4 shrink-0"
-                      />
-                    ) : null}
-                    <span
-                      className={cn(
-                        'min-w-0 flex-1 truncate text-left',
-                        !person && 'text-muted-foreground',
-                      )}
-                    >
-                      {person
-                        ? withoutPatronymic(person.displayName)
-                        : ui.absences.historyAllEmployees}
-                    </span>
-                  </Button>
-                </PeoplePicker>
+                  onChange={(nextTokens) => {
+                    const last = [...nextTokens].reverse().find((t) => t.kind === 'user');
+                    setUserId(last?.kind === 'user' ? last.id : null);
+                  }}
+                  trigger={
+                    <Button variant="outline" className={cn(FIELD, 'w-full', userId && 'pr-8')}>
+                      {person ? (
+                        <PersonAvatar
+                          name={person.displayName}
+                          avatarUrl={person.avatarUrl}
+                          decorative
+                          title=""
+                          className="size-4 shrink-0"
+                        />
+                      ) : null}
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 truncate text-left',
+                          !person && 'text-muted-foreground',
+                        )}
+                      >
+                        {person
+                          ? withoutPatronymic(person.displayName)
+                          : ui.absences.historyAllEmployees}
+                      </span>
+                    </Button>
+                  }
+                />
                 {userId ? (
                   <button
                     type="button"

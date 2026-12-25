@@ -139,7 +139,7 @@ export function useDeleteCustomFields() {
       void queryClient.invalidateQueries({ queryKey: registryKeys.all });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.detailsAll() });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.lists() });
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.typesAll() });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.detailsAll() });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.journals() });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.structures() });
