@@ -108,6 +108,7 @@ export function useCreateResource() {
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: calendarKeys.resourcesRoot() });
       void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
+      void qc.invalidateQueries({ queryKey: calendarKeys.availabilityRoot() });
       settleApprovalCounters(qc);
     },
   });
@@ -152,6 +153,7 @@ export function useArchiveResource() {
       void qc.invalidateQueries({ queryKey: calendarKeys.bookingsRoot() });
       void qc.invalidateQueries({ queryKey: calendarKeys.bookingDetailRoot() });
       void qc.invalidateQueries({ queryKey: calendarKeys.typesRoot() });
+      void qc.invalidateQueries({ queryKey: calendarKeys.availabilityRoot() });
       settleApprovalCounters(qc);
     },
   });

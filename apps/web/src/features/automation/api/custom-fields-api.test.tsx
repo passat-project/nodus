@@ -231,7 +231,8 @@ describe('useDeleteCustomFields', () => {
     qc.setQueryData(registryKeys.list(), []);
     qc.setQueryData(lettersKeys.lists(), []);
     qc.setQueryData(lettersKeys.detail('l-1'), {});
-    qc.setQueryData(projectsKeys.types(), []);
+    qc.setQueryData(projectsKeys.types(false), []);
+    qc.setQueryData(projectsKeys.types(true), []);
     qc.setQueryData(projectsKeys.detail('p-1'), {});
     qc.setQueryData(projectsKeys.journals(), []);
     qc.setQueryData(projectsKeys.structures(), []);
@@ -248,7 +249,8 @@ describe('useDeleteCustomFields', () => {
     expect(qc.getQueryState(registryKeys.list())?.isInvalidated).toBe(true);
     expect(qc.getQueryState(lettersKeys.lists())?.isInvalidated).toBe(true);
     expect(qc.getQueryState(lettersKeys.detail('l-1'))?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(projectsKeys.types())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectsKeys.types(false))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectsKeys.types(true))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(projectsKeys.detail('p-1'))?.isInvalidated).toBe(true);
     expect(qc.getQueryState(projectsKeys.journals())?.isInvalidated).toBe(true);
     expect(qc.getQueryState(projectsKeys.structures())?.isInvalidated).toBe(true);

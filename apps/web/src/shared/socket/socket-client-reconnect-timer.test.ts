@@ -3,7 +3,9 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { absencesKeys } from '../absences/absences-keys.js';
+import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { calendarKeys } from '../calendar/calendar-keys.js';
 import { chatKeys } from '../chat/chat-keys.js';
 
 /**
@@ -107,21 +109,34 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
     expect(keys).toContainEqual(absencesKeys.settings());
   });
 
-  it('событие window online перечитывает открытую беседу и переподключает сокет (догон после офлайна)', () => {
+  it('событие window online перечитывает открытую беседу, проекты и календарь с джиттером и переподключает сокет', () => {
     joinConversation('conv-1');
     fakeSocket.connected = false;
     window.dispatchEvent(new Event('online'));
     expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+    // До срабатывания джиттера залпа инвалидаций нет.
+    expect(invalidate).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(6_500);
     const keys = invalidate.mock.calls.map(
       (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
     );
     expect(keys).toContainEqual(chatKeys.messages('conv-1'));
     expect(keys).toContainEqual(chatKeys.threadStates('conv-1'));
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: projectsKeys.all,
+      refetchType: 'active',
+    });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: calendarKeys.all,
+      refetchType: 'active',
+    });
 
     // После disconnect слушатель снимается (без утечек).
     disconnectChatSocket();
     invalidate.mockClear();
     window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(6_500);
     expect(invalidate).not.toHaveBeenCalled();
   });
 
@@ -133,9 +148,29 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
 
     window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(6_500);
 
     expect(fakeSocket.disconnect).toHaveBeenCalledTimes(1);
     expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.messages('conv-1') });
+  });
+
+  it('online + быстрый WS reconnect схлопываются в одну волну инвалидации без двойного залпа', () => {
+    joinConversation('conv-1');
+    // Первый connect помечает сокет как ранее подключённый.
+    handlers.get('connect')!();
+    vi.advanceTimersByTime(6_500);
+    invalidate.mockClear();
+
+    window.dispatchEvent(new Event('online'));
+    handlers.get('connect')!();
+    vi.advanceTimersByTime(6_500);
+
+    const projectCalls = invalidate.mock.calls.filter(
+      (call: unknown[]) =>
+        JSON.stringify((call[0] as { queryKey: unknown }).queryKey) ===
+        JSON.stringify(projectsKeys.all),
+    );
+    expect(projectCalls).toHaveLength(1);
   });
 });

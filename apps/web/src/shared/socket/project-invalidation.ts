@@ -42,7 +42,7 @@ export function pushProjectKeys(
         (f) => f === 'archivedAt' || f === 'status' || f === 'typeId' || f === 'visibility',
       ))
   ) {
-    batcher.push([...projectsKeys.all, 'types'], 'list');
+    batcher.push(projectsKeys.typesAll(), 'list');
   }
   const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
   if (projectId) {

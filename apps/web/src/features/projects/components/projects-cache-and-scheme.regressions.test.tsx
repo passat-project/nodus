@@ -156,10 +156,10 @@ describe('Projects & Realtime Web regressions', () => {
       expect.objectContaining({ queryKey: projectsKeys.all, refetchType: 'active' }),
     );
     expect(invSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: projectsKeys.counters() }),
+      expect.objectContaining({ queryKey: calendarKeys.all, refetchType: 'active' }),
     );
-    expect(invSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: calendarKeys.counters() }),
+    expect(invSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: projectsKeys.counters() }),
     );
 
     invSpy.mockClear();
@@ -167,7 +167,7 @@ describe('Projects & Realtime Web regressions', () => {
     expect(invSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: calendarKeys.all }));
   });
 
-  it('useSchemeLayoutAutosave отменяет устаревший PUT по cancelPending, а useProjectTypeSchemeDraft фиксирует внешний конфликт без сдвига baseline', async () => {
+  it('useSchemeLayoutAutosave отменяет устаревший PUT по cancelPending и при переходе enabled: true -> false, а useProjectTypeSchemeDraft фиксирует внешний конфликт без сдвига baseline', async () => {
     vi.useFakeTimers();
     let resolveSave!: (v: { scheme: ProjectSchemeDocument }) => void;
     let capturedSignal: AbortSignal | undefined;
@@ -182,15 +182,17 @@ describe('Projects & Realtime Web regressions', () => {
 
     const base = makeScheme(10);
     const moved = makeScheme(80);
-    const { result } = renderHook(() =>
-      useSchemeLayoutAutosave({
-        scopeKey: 'type:t1',
-        enabled: true,
-        draft: moved,
-        baseline: base,
-        save,
-        onSaved,
-      }),
+    const { result, rerender: rerenderAutosave } = renderHook(
+      ({ enabled }) =>
+        useSchemeLayoutAutosave({
+          scopeKey: 'type:t1',
+          enabled,
+          draft: moved,
+          baseline: base,
+          save,
+          onSaved,
+        }),
+      { initialProps: { enabled: true } },
     );
 
     act(() => {
@@ -207,6 +209,39 @@ describe('Projects & Realtime Web regressions', () => {
       resolveSave({ scheme: moved });
     });
     expect(onSaved).not.toHaveBeenCalled();
+
+    // При выключении enabled во время in-flight PUT запрос также отменяется и onSaved не вызывается.
+    const moved2 = makeScheme(120);
+    const save2 = vi.fn(
+      (_patch: unknown, signal?: AbortSignal) =>
+        new Promise<{ scheme: ProjectSchemeDocument }>((res) => {
+          capturedSignal = signal;
+          resolveSave = res;
+        }),
+    );
+    const { rerender: rerenderEnabled } = renderHook(
+      ({ enabled }) =>
+        useSchemeLayoutAutosave({
+          scopeKey: 'type:t2',
+          enabled,
+          draft: moved2,
+          baseline: base,
+          save: save2,
+          onSaved,
+        }),
+      { initialProps: { enabled: true } },
+    );
+    act(() => {
+      vi.advanceTimersByTime(650);
+    });
+    expect(save2).toHaveBeenCalledTimes(1);
+    rerenderEnabled({ enabled: false });
+    expect(capturedSignal?.aborted).toBe(true);
+    await act(async () => {
+      resolveSave({ scheme: moved2 });
+    });
+    expect(onSaved).not.toHaveBeenCalled();
+    void rerenderAutosave;
 
     // Внешнее обновление схемы при грязном черновике выставляет hasExternalConflict и не сдвигает savedBaseline.
     const { wrapper } = makeWrapper();

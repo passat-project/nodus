@@ -93,20 +93,14 @@ function clearAuthRetry(): void {
   authRetryTimer = null;
 }
 
-export function getChatSocket(): Socket | null {
-  return socket;
-}
+export const getChatSocket = (): Socket | null => socket;
 
 export function connectChatSocket(queryClient: QueryClient): void {
-  if (isDomainMocked('chat')) {
-    return;
-  }
+  if (isDomainMocked('chat')) return;
   const currentUserId = useAuthStore.getState().user?.id ?? null;
   if (socket !== null) {
     // Сменился аккаунт — принудительно закрываем сокет прежнего пользователя (W1-01).
-    if (socketUserId === currentUserId) {
-      return;
-    }
+    if (socketUserId === currentUserId) return;
     disconnectChatSocket();
   }
   const client = io({
@@ -132,15 +126,26 @@ export function connectChatSocket(queryClient: QueryClient): void {
   presenceReporter = createPresenceReporter(client);
   const status = useSocketStatusStore.getState();
 
+  /** Планирует джиттерованную синхронизацию кэша (сбрасывает предыдущий таймер, исключая залп и двойную волну). */
+  const scheduleReconnectSync = (sync: () => void) => {
+    clearReconnectSync();
+    const delay = Math.floor(Math.random() * RECONNECT_JITTER_MAX_MS);
+    reconnectSyncTimer = setTimeout(() => {
+      reconnectSyncTimer = null;
+      if (socket !== client) return;
+      sync();
+    }, delay);
+  };
+
   // Выход из кратковременного офлайна (`window` `'offline'` → `'online'`, #1622):
-  // сбрасываем backoff, перезапускаем half-open WS и перечитываем открытые беседы.
+  // сбрасываем backoff, перезапускаем half-open WS и планируем джиттерованный догон (снимается при `'connect'`).
   onlineCleanup = bindWindowOnlineReconnect(
     client,
     () => socket === client,
     () => {
       authRetryAttempt = 0;
       clearAuthRetry();
-      invalidateAfterOnline(queryClient);
+      scheduleReconnectSync(() => invalidateAfterOnline(queryClient));
     },
   );
   // Внешнее обновление `accessToken` (HTTP-клиент / другая вкладка) будит WS из cooldown,
@@ -187,13 +192,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     invalidator?.flush();
     rejoinAllConversations(getChatSocket);
     if (isReconnect) {
-      clearReconnectSync();
-      const delay = Math.floor(Math.random() * RECONNECT_JITTER_MAX_MS);
-      reconnectSyncTimer = setTimeout(() => {
-        reconnectSyncTimer = null;
-        if (socket !== client) return;
-        invalidateAfterReconnect(queryClient);
-      }, delay);
+      scheduleReconnectSync(() => invalidateAfterReconnect(queryClient));
     }
   });
   // SEC-06 / SEC-18: сервер уведомил о смене прав или ротации пароля перед разрывом —
@@ -332,9 +331,7 @@ export function disconnectChatSocket(): void {
   lastHandshakeToken = null;
   isSocketRefreshing = false;
   halfOpenRefreshed = false;
-  if (prevSocket === null) {
-    return;
-  }
+  if (prevSocket === null) return;
   onlineCleanup?.();
   onlineCleanup = null;
   authTokenUnsubscribe?.();

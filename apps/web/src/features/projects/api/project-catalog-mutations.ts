@@ -74,6 +74,7 @@ export function useCreateProjectType() {
     mutationFn: (body: ProjectTypeCreateBody) =>
       api<ProjectType>('/projects/types', { method: 'POST', body }),
     onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: projectsKeys.typesAll() });
       const snapshot = snapshotTypes(queryClient);
       const temp: ProjectType = {
         id: `temp-${crypto.randomUUID()}`,
@@ -127,6 +128,7 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
         },
       }),
     onMutate: async (vars) => {
+      await queryClient.cancelQueries({ queryKey: projectsKeys.typesAll() });
       const snapshot = snapshotTypes(queryClient);
       patchTypes(queryClient, (items) =>
         items.map((row) =>
@@ -172,6 +174,7 @@ export function useSetProjectTypeArchived() {
         method: archived ? 'DELETE' : 'POST',
       }),
     onMutate: async ({ id, archived }) => {
+      await queryClient.cancelQueries({ queryKey: projectsKeys.typesAll() });
       const snapshot = snapshotTypes(queryClient);
       patchTypes(queryClient, (items) =>
         items.map((row) =>

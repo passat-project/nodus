@@ -152,11 +152,17 @@ export function applyResourceSelection(
   };
 }
 
-/** Проверяет корректность интервала бронирования в часовом поясе `Europe/Minsk`. */
+/** Проверяет корректность интервала и границы повторения бронирования в часовом поясе `Europe/Minsk`. */
 export function hasValidBookingInterval(draft: BookingFormDraft, openEnded: boolean): boolean {
   if (!draft.startsAt) return false;
   if (openEnded) return true;
-  return Boolean(draft.endsAt && minskPickerIso(draft.endsAt) > minskPickerIso(draft.startsAt));
+  if (!draft.endsAt || minskPickerIso(draft.endsAt) <= minskPickerIso(draft.startsAt)) {
+    return false;
+  }
+  if (draft.recurrenceFreq !== RECURRENCE_NONE && draft.recurrenceUntil) {
+    return minskLocalIsoDay(draft.recurrenceUntil) >= minskLocalIsoDay(draft.startsAt);
+  }
+  return true;
 }
 
 /** Преобразует строковый `selectionKey` в контрактный объект `selection`. */

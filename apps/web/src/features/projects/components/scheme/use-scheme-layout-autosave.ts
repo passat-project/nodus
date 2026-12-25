@@ -133,7 +133,11 @@ export function useSchemeLayoutAutosave({
   }, []);
 
   useEffect(() => {
-    if (!enabled || !draft || !baseline) return;
+    if (!enabled) {
+      if (pendingRef.current?.scopeKey === scopeKey || abortRef.current) cancelPending();
+      return;
+    }
+    if (!draft || !baseline) return;
     const patch = extractProjectSchemeLayoutPatch(draft, baseline);
     if (!patch) {
       if (pendingRef.current?.scopeKey === scopeKey) cancelPending();
