@@ -8,7 +8,7 @@ import {
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { InlineEntityText } from '../../../shared/chat/message-text.js';
-import { withoutPatronymic } from '../../../shared/lib/format.js';
+import { buildTypingLabel } from '../../../shared/chat/typing-label.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 
 /** Подписи превью вложений в списке бесед по типу файла. */
@@ -58,14 +58,9 @@ export function ConversationRowPreview({
   singleLine?: boolean;
 }) {
   const meId = useAuthStore((s) => s.user?.id);
-  const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
-  const typingAlive = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
-  if (typingAlive) {
-    const name = conversation.membersPreview.find((m) => m.id === typing.userId)?.displayName;
-    const label =
-      conversation.type === 'direct' || !name
-        ? ui.chat.typing
-        : `${withoutPatronymic(name)} ${ui.chat.typing}`;
+  const typing = useTypingStore((s) => s.entries[conversation.id]);
+  const typingLabel = buildTypingLabel(typing, { conversation, meId });
+  if (typingLabel !== null) {
     return (
       <span
         className={
@@ -74,7 +69,7 @@ export function ConversationRowPreview({
             : 'h-[2.7em] truncate text-[13px] leading-[1.35] italic text-info md:h-[2.8em] md:text-xs md:leading-[1.4]'
         }
       >
-        {label}
+        {typingLabel}
       </span>
     );
   }

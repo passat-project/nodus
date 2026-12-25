@@ -9,7 +9,11 @@ vi.mock('./chat-queries.js', () => ({
       items: [
         {
           id: 'conv-1',
-          membersPreview: [{ id: 'user-2', displayName: 'Петров Пётр Петрович' }],
+          membersPreview: [
+            { id: 'user-2', displayName: 'Петров Пётр Петрович' },
+            { id: 'user-3', displayName: 'Сидоров Сидор Сидорович' },
+            { id: 'user-4', displayName: 'Кузнецов Илья Ильич' },
+          ],
         },
       ],
     },
@@ -53,10 +57,35 @@ describe('«печатает в обсуждении…» (#104, #496)', () => {
       user: { id: 'user-1', displayName: 'Я', permissions: [] },
     } as never);
     useTypingStore.setState({
-      entries: { 'conv-1:root-1': { userId: 'user-2', expiresAt: Date.now() - 1 } },
+      entries: { 'conv-1:root-1': { 'user-2': Date.now() - 1 } },
     });
     const stale = renderHook(() => useThreadTyping('conv-1', 'root-1'));
     expect(stale.result.current).toBeNull();
+  });
+
+  it('несколько печатающих в обсуждении: 2 имени и число при 3+ (#1838)', () => {
+    useAuthStore.setState({
+      user: { id: 'user-1', displayName: 'Я', permissions: [] },
+    } as never);
+    const now = Date.now() + 10_000;
+    useTypingStore.setState({
+      entries: {
+        'conv-1:root-1': { 'user-2': now, 'user-3': now },
+      },
+    });
+    const two = renderHook(() => useThreadTyping('conv-1', 'root-1'));
+    expect(two.result.current).toBe(
+      `Петров Пётр ${ui.chat.andConjunction} Сидоров Сидор ${ui.chat.typingThreadMany}`,
+    );
+    two.unmount();
+
+    useTypingStore.setState({
+      entries: {
+        'conv-1:root-1': { 'user-2': now, 'user-3': now, 'user-4': now },
+      },
+    });
+    const three = renderHook(() => useThreadTyping('conv-1', 'root-1'));
+    expect(three.result.current).toBe(`3 ${ui.chat.typingThreadMany}`);
   });
 
   it('имени в составе беседы нет — только подпись', () => {

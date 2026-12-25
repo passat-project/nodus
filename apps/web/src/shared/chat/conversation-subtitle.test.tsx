@@ -51,6 +51,23 @@ function makeDirect(peerId: string = PEER): ConversationListItem {
   };
 }
 
+function makeGroup(...memberIds: string[]): ConversationListItem {
+  const base = makeDirect();
+  const members = [
+    { id: ME, displayName: 'Я Сам', avatarUrl: null },
+    { id: 'u1', displayName: 'Иванов Иван Иванович', avatarUrl: null },
+    { id: 'u2', displayName: 'Петров Пётр Петрович', avatarUrl: null },
+    { id: 'u3', displayName: 'Сидоров Сидор Сидорович', avatarUrl: null },
+  ].filter((m) => m.id === ME || memberIds.includes(m.id));
+  return {
+    ...base,
+    type: 'group',
+    title: 'Группа',
+    membersPreview: members,
+    membersCount: members.length,
+  };
+}
+
 describe('conversation-subtitle: presence online/away/offline (#772)', () => {
   beforeEach(() => {
     usePresenceStore.getState().reset();
@@ -67,16 +84,19 @@ describe('conversation-subtitle: presence online/away/offline (#772)', () => {
 
   it('buildSubtitle возвращает «онлайн», «отошёл», «не в сети» и приоритет «печатает…»', () => {
     const conv = makeDirect();
-    expect(buildSubtitle(conv, ME, { typingName: null, peerStatus: 'online' })).toBe(
+    expect(buildSubtitle(conv, ME, { typingLabel: null, peerStatus: 'online' })).toBe(
       ui.common.online,
     );
-    expect(buildSubtitle(conv, ME, { typingName: null, peerStatus: 'away' })).toBe(ui.chat.away);
-    expect(buildSubtitle(conv, ME, { typingName: null, peerStatus: 'offline' })).toBe(
+    expect(buildSubtitle(conv, ME, { typingLabel: null, peerStatus: 'away' })).toBe(ui.chat.away);
+    expect(buildSubtitle(conv, ME, { typingLabel: null, peerStatus: 'offline' })).toBe(
       ui.chat.offline,
     );
-    expect(buildSubtitle(conv, ME, { typingName: 'Коллега', peerStatus: 'away' })).toBe(
-      ui.chat.typing,
-    );
+    expect(
+      buildSubtitle(conv, ME, {
+        typingLabel: `Коллега ${ui.chat.typing}`,
+        peerStatus: 'away',
+      }),
+    ).toBe(`Коллега ${ui.chat.typing}`);
   });
 
   it('useConversationSubtitle читает статус из presence-store', () => {
@@ -88,5 +108,28 @@ describe('conversation-subtitle: presence online/away/offline (#772)', () => {
 
     usePresenceStore.getState().setStatus(PEER, 'online');
     expect(renderHook(() => useConversationSubtitle(conv)).result.current).toBe(ui.common.online);
+  });
+
+  it('useConversationSubtitle показывает нескольких печатающих без чередования (#1838)', () => {
+    const conv = makeGroup('u1', 'u2', 'u3');
+    useTypingStore.setState({
+      entries: { [conv.id]: { u1: Date.now() + 10_000, u2: Date.now() + 10_000 } },
+    });
+    expect(renderHook(() => useConversationSubtitle(conv)).result.current).toBe(
+      `Иванов Иван ${ui.chat.andConjunction} Петров Пётр ${ui.chat.typingMany}`,
+    );
+
+    useTypingStore.setState({
+      entries: {
+        [conv.id]: {
+          u1: Date.now() + 10_000,
+          u2: Date.now() + 10_000,
+          u3: Date.now() + 10_000,
+        },
+      },
+    });
+    expect(renderHook(() => useConversationSubtitle(conv)).result.current).toBe(
+      `3 ${ui.chat.typingMany}`,
+    );
   });
 });
