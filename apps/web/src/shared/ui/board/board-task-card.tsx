@@ -83,11 +83,11 @@ function BoardTaskCardInner({
 
   const commentsCount = useCommentsCount(task);
   const attachmentsCount = task.attachmentsCount ?? 0;
-  const coexecutors = task.participants;
+  const coexecutors = task.participants ?? [];
   const observers = task.observers ?? [];
 
-  const showCreator = isVisible('creator');
-  const showAssignee = isVisible('assignee') && task.assignee !== null;
+  const showCreator = isVisible('creator') && Boolean(task.creator);
+  const showAssignee = isVisible('assignee') && Boolean(task.assignee);
   const showCoexecutors = isVisible('coexecutors') && coexecutors.length > 0;
   const showObservers = isVisible('observers') && observers.length > 0;
   const hasPeople = showCreator || showAssignee || showCoexecutors || showObservers;

@@ -150,8 +150,8 @@ export function BoardCardPeopleCluster({
   showObservers,
   viewerId,
 }: {
-  creator: UserRef;
-  assignee: UserRef | null;
+  creator: UserRef | null | undefined;
+  assignee: UserRef | null | undefined;
   coexecutors: readonly UserRef[];
   observers: readonly UserRef[];
   showCreator: boolean;
@@ -160,9 +160,10 @@ export function BoardCardPeopleCluster({
   showObservers: boolean;
   viewerId: string | null | undefined;
 }) {
-  const hasCreator = showCreator;
-  const hasAssignee = showAssignee && assignee !== null;
-  const isSelf = hasCreator && hasAssignee && assignee !== null && creator.id === assignee.id;
+  const hasCreator = showCreator && Boolean(creator);
+  const hasAssignee = showAssignee && Boolean(assignee);
+  const isSelf =
+    hasCreator && hasAssignee && Boolean(creator && assignee && creator.id === assignee.id);
 
   const sortedCoexec = showCoexecutors ? prioritizeViewerFirst(coexecutors, viewerId) : [];
   const sortedObs = showObservers ? prioritizeViewerFirst(observers, viewerId) : [];
@@ -196,7 +197,7 @@ export function BoardCardPeopleCluster({
           </BoardNonStickyTooltip>
         ) : (
           <span className="inline-flex h-[22px] shrink-0 items-center gap-0.5">
-            {hasCreator ? (
+            {hasCreator && creator ? (
               <BoardRoleAvatar
                 person={creator}
                 roleLabel={ui.tasks.creator}
