@@ -74,8 +74,12 @@ function TaskEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
+      {/* Без `key={id}` на `LazyTaskCard` (#1879): при переходе по подзадачам
+          через `replaceTopCard` сохраняются `useTaskBranchNav` и левая панель
+          `CardBranchSlot`; сброс состояния тела задачи (W16-06) выполняется
+          внутри `TaskCard` по `key={taskId}` на правой зоне. */}
       <Suspense fallback={null}>
-        <LazyTaskCard key={id} taskId={id} />
+        <LazyTaskCard taskId={id} />
       </Suspense>
     </SliderPanel>
   );
@@ -352,7 +356,8 @@ export function CardStackHost() {
     // index+kind в ключе (без id): одна сущность может встречаться в стеке
     // дважды (цепочка задача → подзадача); замена верхней (режим «Навигация»
     // ветки, useReplaceTopCard) подменяет id БЕЗ ремаунта панели — карточка
-    // стоит на месте, меняется только содержимое (заголовки и тела имеют `key={id}`, W16-06).
+    // стоит на месте, меняется только содержимое (`TaskCard` сбрасывает тело
+    // по `key={taskId}`, сохраняя панель ветки, #1879).
     <CardStackEntry
       key={`${index}:${cardRef.kind}`}
       cardRef={cardRef}

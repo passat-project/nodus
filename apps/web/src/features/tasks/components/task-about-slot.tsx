@@ -31,7 +31,13 @@ export function TaskAboutSlot({
     >
       <div className="h-full" style={{ width }}>
         {mounted ? (
-          <TaskAboutDrawer task={task} open={open} onJumpToChat={onJumpToChat} onClose={onClose} />
+          <TaskAboutDrawer
+            key={task.id}
+            task={task}
+            open={open}
+            onJumpToChat={onJumpToChat}
+            onClose={onClose}
+          />
         ) : null}
       </div>
     </div>

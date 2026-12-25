@@ -7,6 +7,7 @@ import type {
 import { customFieldIdOfKey, isFinalState, isReviewState, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { isTempTaskId } from '../../api/task-subtask-optimistic.js';
 import { openCardViaBridge, openProjectFolderViaBridge } from '../../lib/card-bridge.js';
 import { plural } from '../../lib/format.js';
 import { moreRecordsText, overflowText } from '../../tasks/transition-error.js';
@@ -80,25 +81,29 @@ export function OpenSubtasksList({
   return (
     <ul className="flex max-h-56 flex-col overflow-y-auto overscroll-contain">
       {open.map((task) => {
+        const pending = isTempTaskId(task.id);
         const row = (
           <>
             <span className="w-10 shrink-0 pt-px font-mono text-label-sm text-muted-foreground tabular-nums">
-              {task.number}
+              {pending ? '…' : task.number}
             </span>
             <span className="min-w-0 flex-1 text-sm">{task.title}</span>
             <TaskStatusBadge stage={task.stage} className="mt-0.5" />
           </>
         );
-        const rowClass =
-          '-mx-1.5 flex w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left';
+        const rowClass = cn(
+          '-mx-1.5 flex w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left',
+          pending && 'cursor-default opacity-70',
+        );
         return (
           <li key={task.id}>
             {onOpen ? (
               <button
                 type="button"
-                title={ui.tasks.window.openSubtask}
+                disabled={pending}
+                title={pending ? undefined : ui.tasks.window.openSubtask}
                 onClick={() => onOpen(task.id)}
-                className={cn(rowClass, 'hover:bg-accent/40')}
+                className={cn(rowClass, !pending && 'hover:bg-accent/40')}
               >
                 {row}
               </button>

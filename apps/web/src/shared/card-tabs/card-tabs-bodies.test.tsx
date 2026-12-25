@@ -93,6 +93,12 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
       title: 'Подзадача',
       stage: { name: 'В работе' },
     } as unknown as TaskListItem;
+    const tempSubtask = {
+      id: 'temp-sub-2',
+      number: 0,
+      title: 'Оптимистичная подзадача',
+      stage: { name: 'Новая' },
+    } as unknown as TaskListItem;
     const { rerender } = render(
       <CardRelatedRecordsTab
         hostKind="task"
@@ -105,7 +111,7 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
             direction: 'outgoing',
           },
         ]}
-        subtasks={[subtask]}
+        subtasks={[subtask, tempSubtask]}
       />,
     );
 
@@ -113,6 +119,13 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
     expect(mocks.openCard).toHaveBeenCalledWith({ kind: 'task', id: 'rel-1' }, expect.anything());
     fireEvent.click(screen.getByText('Подзадача'));
     expect(mocks.openCard).toHaveBeenCalledWith({ kind: 'task', id: 'sub-1' }, expect.anything());
+    const tempBtn = screen.getByText('Оптимистичная подзадача').closest('button')!;
+    expect(tempBtn.disabled).toBe(true);
+    expect(tempBtn.textContent).toContain('…');
+    expect(tempBtn.textContent).not.toContain('#0');
+    mocks.openCard.mockClear();
+    fireEvent.click(tempBtn);
+    expect(mocks.openCard).not.toHaveBeenCalled();
 
     const letter = {
       id: 'l-1',

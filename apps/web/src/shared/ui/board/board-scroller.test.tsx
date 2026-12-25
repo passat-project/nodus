@@ -237,6 +237,7 @@ describe('BoardScroller и EdgeHints — Shift+wheel, клик по стрелк
   it('клик по кнопке-стрелке EdgeHints плавно листает на ~75% ширины', () => {
     const { el, rightHint } = mount();
     const rightBtn = rightHint.querySelector('button')!;
+    fireEvent.pointerDown(rightBtn, { clientX: 980, pointerType: 'mouse' });
     fireEvent.click(rightBtn);
     expect(el.scrollLeft).toBe(750);
   });

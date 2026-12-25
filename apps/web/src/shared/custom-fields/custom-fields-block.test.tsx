@@ -128,6 +128,21 @@ describe('CustomFieldsBlock', () => {
     // Значение показывается (без правки — строка значения).
     expect(screen.getByText('№ 5')).toBeTruthy();
   });
+
+  it('длинное однострочное поле ограничено шириной колонки и раскрывает полный текст в title (#1895)', () => {
+    const longText =
+      'СТРОЙПРОФИ (замена СтройДОК Online). Пакет доступа "ТНПА Минстройархитектуры"';
+    queryMock.mockReturnValue({ isLoading: false, data: [BOUND] } as never);
+    block({ canEdit: true, values: { [BOUND.id]: longText } });
+
+    const valueNode = screen.getByText(longText);
+    expect(valueNode.getAttribute('title')).toBe(longText);
+    const trigger = screen.getByRole('button', { name: BOUND.name });
+    // Inline-триггер обязан ограничивать ширину, чтобы truncate не вылезал на правую колонку.
+    expect(trigger.className).toContain('max-w-[calc(100%+0.5rem)]');
+    const row = trigger.closest('.grid > div');
+    expect(row?.className).toContain('min-w-0');
+  });
 });
 
 /**

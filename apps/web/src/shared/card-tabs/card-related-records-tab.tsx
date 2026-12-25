@@ -2,7 +2,9 @@ import { ArrowLeft, ArrowRight, FileText, Link2, ListTodo } from 'lucide-react';
 import { ui, type LetterAssignment, type LetterDetail, type TaskListItem } from '@nodus/contracts';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import { cn } from '@nodus/ui/lib/utils';
 
+import { isTempTaskId } from '../api/task-subtask-optimistic.js';
 import { openCardViaBridge } from '../lib/card-bridge.js';
 import type { CardTabRelatedTask } from './card-tabs-model.js';
 
@@ -95,35 +97,44 @@ export function CardRelatedRecordsTab(props: CardRelatedRecordsTabProps) {
             <section className="flex min-w-0 flex-col gap-2">
               <NodeLabel label={ui.cardSourceTabs.relatedRecords.subtasksGroup} />
               <div className="flex min-w-0 flex-col divide-y divide-border/60 rounded-xl border border-border bg-background">
-                {props.subtasks.map((subtask) => (
-                  <button
-                    key={subtask.id}
-                    type="button"
-                    onClick={(event) =>
-                      openCardViaBridge(
-                        { kind: 'task', id: subtask.id },
-                        event.currentTarget.getBoundingClientRect(),
-                      )
-                    }
-                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50 active:bg-accent max-md:min-h-12"
-                  >
-                    <ListTodo
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      strokeWidth={1.75}
-                    />
-                    <span className="shrink-0 font-mono text-label-sm leading-none pt-px text-muted-foreground tabular-nums">
-                      #{subtask.number}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                      {subtask.title}
-                    </span>
-                    {subtask.stage.name ? (
-                      <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-xs leading-none pt-px text-muted-foreground">
-                        {subtask.stage.name}
+                {props.subtasks.map((subtask) => {
+                  const pending = isTempTaskId(subtask.id);
+                  return (
+                    <button
+                      key={subtask.id}
+                      type="button"
+                      disabled={pending}
+                      onClick={(event) =>
+                        openCardViaBridge(
+                          { kind: 'task', id: subtask.id },
+                          event.currentTarget.getBoundingClientRect(),
+                        )
+                      }
+                      className={cn(
+                        'flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl max-md:min-h-12',
+                        pending
+                          ? 'cursor-default opacity-70'
+                          : 'hover:bg-accent/50 active:bg-accent',
+                      )}
+                    >
+                      <ListTodo
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        strokeWidth={1.75}
+                      />
+                      <span className="shrink-0 font-mono text-label-sm leading-none pt-px text-muted-foreground tabular-nums">
+                        {pending ? '…' : `#${subtask.number}`}
                       </span>
-                    ) : null}
-                  </button>
-                ))}
+                      <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                        {subtask.title}
+                      </span>
+                      {subtask.stage.name ? (
+                        <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-xs leading-none pt-px text-muted-foreground">
+                          {subtask.stage.name}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
             </section>
           ) : null}

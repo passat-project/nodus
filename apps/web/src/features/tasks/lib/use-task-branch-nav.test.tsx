@@ -54,4 +54,45 @@ describe('useTaskBranchNav', () => {
     act(() => result.current.toggleBranch());
     expect(result.current.branchOpen).toBe(true);
   });
+
+  it('корректно обрабатывает быструю серию переходов и двойной клик «Назад» без гонок (#1879)', () => {
+    const { result, rerender } = renderHook(({ id }) => useTaskBranchNav(id), {
+      initialProps: { id: 't-1' },
+    });
+
+    act(() => result.current.navigateInCard('t-2'));
+    rerender({ id: 't-2' });
+    act(() => result.current.navigateInCard('t-3'));
+    rerender({ id: 't-3' });
+    expect(result.current.history).toEqual(['t-1', 't-2']);
+
+    // Два быстрых вызова «Назад» подряд в одном act возвращают t-2, затем t-1.
+    act(() => {
+      result.current.navigateBack();
+      result.current.navigateBack();
+    });
+    expect(h.replaceTopCard).toHaveBeenNthCalledWith(3, { kind: 'task', id: 't-2' });
+    expect(h.replaceTopCard).toHaveBeenNthCalledWith(4, { kind: 'task', id: 't-1' });
+    expect(result.current.history).toEqual([]);
+  });
+
+  it('не дублирует запись в истории при быстром двойном клике по одной подзадаче до коммита роутера (#1879)', () => {
+    const { result, rerender } = renderHook(({ id }) => useTaskBranchNav(id), {
+      initialProps: { id: 't-1' },
+    });
+
+    act(() => {
+      result.current.navigateInCard('t-2');
+      result.current.navigateInCard('t-2');
+    });
+    expect(h.replaceTopCard).toHaveBeenCalledTimes(1);
+    expect(result.current.history).toEqual(['t-1']);
+
+    rerender({ id: 't-2' });
+    act(() => {
+      result.current.navigateBack();
+    });
+    expect(h.replaceTopCard).toHaveBeenLastCalledWith({ kind: 'task', id: 't-1' });
+    expect(result.current.history).toEqual([]);
+  });
 });
