@@ -6,7 +6,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { ConversationPermissions, EntityMentionKind } from '@nodus/contracts';
 import { mergePermissions } from '../permissions.js';
 
-/** Снимок данных беседы перед полным удалением администратором (#1688). */
+/** Снимок данных беседы перед полным удалением владельцем или администратором (#1688, #1876). */
 export interface ConversationDeletionSnapshot {
   id: string;
   type: string;

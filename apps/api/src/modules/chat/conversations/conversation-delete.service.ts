@@ -59,11 +59,28 @@ export class ConversationDeleteService {
   /** Полностью удаляет беседу, если актор — администратор портала или её владелец. */
   async delete(actor: Pick<AuthUser, 'id' | 'permissions'>, conversationId: string): Promise<void> {
     const isCoreAdmin = actor.permissions.includes(Permission.CORE_ADMIN);
+    // Быстрая предварительная проверка без блокировки строки conversations:
+    // неучастник и участник без прав (member/admin без core.admin) не захватывают
+    // FOR UPDATE и не сканируют вложения/ссылки. Под lockConversation проверка
+    // повторяется для защиты от TOCTOU (параллельный выход или смена роли).
+    const preMembership = await this.repo.findMembership(conversationId, actor.id);
+    if (!preMembership) throw DomainException.notFound('Conversation not found');
+    if (!isCoreAdmin && preMembership.role !== 'owner') {
+      throw DomainException.forbidden(
+        'Only portal admin or conversation owner can delete this conversation',
+      );
+    }
+
     const snapshot = await this.txRunner.run<ConversationDeletionSnapshot>(async (tx) => {
       await this.writer.lockConversation(conversationId, tx);
 
       const membership = await this.repo.findMembership(conversationId, actor.id, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
+      if (!isCoreAdmin && membership.role !== 'owner') {
+        throw DomainException.forbidden(
+          'Only portal admin or conversation owner can delete this conversation',
+        );
+      }
 
       const snap = await this.writer.collectDeletionSnapshot(conversationId, tx);
       if (!snap) throw DomainException.notFound('Conversation not found');

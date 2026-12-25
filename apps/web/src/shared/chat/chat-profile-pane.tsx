@@ -117,6 +117,16 @@ export function ChatProfilePane({
     setDeleteOpen(false);
   }, [item?.id]);
 
+  // Сбрасываем флаги диалогов при живом отзыве права (смена роли по WS или
+  // прав в authStore), чтобы диалог не открылся самопроизвольно при возврате права.
+  useEffect(() => {
+    if (!canLeave) setLeaveOpen(false);
+  }, [canLeave]);
+
+  useEffect(() => {
+    if (!canDelete) setDeleteOpen(false);
+  }, [canDelete]);
+
   function toggleMute() {
     if (!item) return;
     update.mutate({ id: item.id, body: { muted: !item.muted } });

@@ -178,6 +178,40 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     expect(screen.queryByRole('button', { name: 'Удалить чат полностью' })).toBeNull();
   });
 
+  it('сбрасывает открытый диалог удаления при живом отзыве права owner, чтобы он не открылся при возврате права (#1876)', async () => {
+    const ownerGroup = {
+      ...h.conversation,
+      id: 'c-group-live',
+      type: 'group',
+      systemKey: null,
+      myRole: 'owner',
+    } as ConversationListItem;
+    const memberGroup = { ...ownerGroup, myRole: 'member' } as ConversationListItem;
+
+    useAuthStore.setState({ user: { id: 'me', permissions: [] } as never });
+    const { rerender } = render(
+      <ChatProfilePane conversationId={ownerGroup.id} conversation={ownerGroup} showChatActions />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить чат полностью' }));
+    expect(await screen.findByText('Удалить чат полностью?')).toBeTruthy();
+
+    rerender(
+      <ChatProfilePane
+        conversationId={memberGroup.id}
+        conversation={memberGroup}
+        showChatActions
+      />,
+    );
+    expect(screen.queryByText('Удалить чат полностью?')).toBeNull();
+
+    // При возврате роли owner диалог НЕ должен открываться самопроизвольно.
+    rerender(
+      <ChatProfilePane conversationId={ownerGroup.id} conversation={ownerGroup} showChatActions />,
+    );
+    expect(screen.queryByText('Удалить чат полностью?')).toBeNull();
+  });
+
   it('строка «Избранное» скрыта при 0 и открывается при наличии закладок', () => {
     const onOpenFavorites = vi.fn();
     const { rerender } = render(

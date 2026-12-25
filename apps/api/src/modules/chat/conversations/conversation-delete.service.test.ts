@@ -231,24 +231,37 @@ describe('ConversationDeleteService (#1688, #1876)', () => {
     expect(s.audit.append).not.toHaveBeenCalled();
   });
 
-  it('участник без прав (member или модератор беседы) получает 403', async () => {
+  it('участник без прав (member или модератор беседы) получает 403 без захвата блокировки и скана снимка', async () => {
     for (const role of ['member', 'admin']) {
       const s = makeService(role);
-      s.writer.collectDeletionSnapshot.mockResolvedValueOnce(
-        makeSnapshot({ type: 'group', systemKey: null }),
-      );
       await expect(s.service.delete(NO_PERM_ACTOR, CONV)).rejects.toMatchObject({
         code: ErrorCode.FORBIDDEN,
       });
+      expect(s.writer.lockConversation).not.toHaveBeenCalled();
+      expect(s.writer.collectDeletionSnapshot).not.toHaveBeenCalled();
       expect(s.writer.deleteConversationCascade).not.toHaveBeenCalled();
     }
   });
 
-  it('возвращает NOT_FOUND неучастнику беседы (без права узнавать о существовании)', async () => {
+  it('TOCTOU: если роль владельца сняли между pre-check и lockConversation, получает 403 до скана снимка', async () => {
+    const s = makeService('owner');
+    s.repo.findMembership
+      .mockResolvedValueOnce({ userId: ACTOR_ID, role: 'owner' })
+      .mockResolvedValueOnce({ userId: ACTOR_ID, role: 'member' });
+    await expect(s.service.delete(OWNER_ACTOR, CONV)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+    expect(s.writer.lockConversation).toHaveBeenCalledWith(CONV, TX);
+    expect(s.writer.collectDeletionSnapshot).not.toHaveBeenCalled();
+    expect(s.writer.deleteConversationCascade).not.toHaveBeenCalled();
+  });
+
+  it('возвращает NOT_FOUND неучастнику беседы без захвата блокировки (без права узнавать о существовании)', async () => {
     const s = makeService(null);
     await expect(s.service.delete(OWNER_ACTOR, CONV)).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+    expect(s.writer.lockConversation).not.toHaveBeenCalled();
     expect(s.writer.collectDeletionSnapshot).not.toHaveBeenCalled();
     expect(s.writer.deleteConversationCascade).not.toHaveBeenCalled();
   });
