@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui, type SavedView } from '@nodus/contracts';
 
@@ -72,6 +72,61 @@ describe('CardSavedViewTab и useCardSourceTabs (#637)', () => {
       const taskCall = apiMock.mock.calls.find(([u]) => String(u).startsWith('/tasks'));
       expect(taskCall?.[0]).toContain('projectId=p1');
       expect(taskCall?.[0]).toContain('nodeId=n1');
+    });
+  });
+
+  it('CardSavedViewTab (filterTree): встроенные пресеты задач уходят query-параметрами, не в filterTree (#1919)', async () => {
+    const viewWithTree: SavedView = {
+      ...VIEW_TASK,
+      id: '00000000-0000-4000-8000-000000000029',
+      filter: [],
+      filterTree: {
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: 'systemState', op: 'eq', value: 'active' }],
+      },
+    };
+    apiMock.mockImplementation(async (url: string) => {
+      if (url === `/views/${viewWithTree.id}`) return viewWithTree;
+      if (url.startsWith('/custom-fields/') || url.startsWith('/tasks/stages')) return [];
+      if (url.startsWith('/tasks')) return { items: [], nextCursor: null };
+      return [];
+    });
+
+    render(
+      withClient(<CardSavedViewTab viewId={viewWithTree.id} scope="project" projectId="p1" />),
+    );
+    // Открываем панель фильтров через строку поиска.
+    const searchInput = await screen.findByRole('textbox');
+    fireEvent.click(searchInput);
+
+    // Кликаем «Просрочены» → overdue=true и никаких `overdue` внутри filterTree.
+    fireEvent.click(await screen.findByRole('button', { name: ui.tasks.presetOverdue }));
+    await waitFor(() => {
+      const urls = apiMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/tasks'));
+      const hit = urls.find((u) => u.includes('overdue=true'));
+      expect(hit).toBeTruthy();
+      expect(decodeURIComponent(hit!)).not.toContain('"field":"overdue"');
+    });
+
+    // Кликаем «Ждут моего утверждения» → role=creator + filterTree только с systemState=done.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.presetAwaiting }));
+    await waitFor(() => {
+      const urls = apiMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/tasks'));
+      const hit = urls.find((u) => u.includes('role=creator'));
+      expect(hit).toBeTruthy();
+      const decoded = decodeURIComponent(hit!);
+      expect(decoded).toContain('"field":"systemState"');
+      expect(decoded).not.toContain('"field":"role"');
+    });
+
+    // Кликаем «Требует действия» → mode=my_actions и никаких `scope` в filterTree.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.presetAttention }));
+    await waitFor(() => {
+      const urls = apiMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/tasks'));
+      const hit = urls.find((u) => u.includes('mode=my_actions'));
+      expect(hit).toBeTruthy();
+      expect(decodeURIComponent(hit!)).not.toContain('"field":"scope"');
     });
   });
 

@@ -230,6 +230,18 @@ describe('filter-tree-cf-ops: ancestor.* и ind.* (#1319)', () => {
     expect(sql).toContain('ILIKE');
     expect(sql).toContain('currencyId');
 
+    // Числовое сравнение денежного показателя и денежного кастомного поля по `amount` без 422 (#1919).
+    const moneyNumSql = run([
+      { kind: 'rule', field: `ind.${IND_MONEY}`, op: 'eq', value: 100 },
+      { kind: 'rule', field: `ind.${IND_MONEY}`, op: 'gte', value: 50 },
+      { kind: 'rule', field: `ind.${IND_MONEY}`, op: 'between', value: { from: 10, to: 500 } },
+    ]);
+    expect(moneyNumSql.sql).toContain("amount')::numeric) =");
+    expect(moneyNumSql.sql).toContain("amount')::numeric) >=");
+    expect(moneyNumSql.sql).toContain("amount')::numeric) <=");
+    expect(moneyNumSql.values).toContain(100);
+    expect(moneyNumSql.values).toContain(50);
+
     try {
       run([{ kind: 'rule', field: `ind.${U1}`, op: 'eq', value: 'x' }], false);
       expect.unreachable('expected 422');
@@ -240,7 +252,10 @@ describe('filter-tree-cf-ops: ancestor.* и ind.* (#1319)', () => {
       '(true)',
     );
     expect(() =>
-      run([{ kind: 'rule', field: `ind.${IND_MONEY}`, op: 'eq', value: 10 }]),
+      run([{ kind: 'rule', field: `ind.${IND_MONEY}`, op: 'eq', value: 'bad' }]),
+    ).toThrowError(DomainException);
+    expect(() =>
+      run([{ kind: 'rule', field: `ind.${IND_MONEY}`, op: 'gte', value: Number.NaN }]),
     ).toThrowError(DomainException);
     expect(() =>
       run([{ kind: 'rule', field: `ind.${IND_NUM}`, op: 'eq', value: 'bad' }]),

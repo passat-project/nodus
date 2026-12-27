@@ -32,7 +32,11 @@ import type { FilterState } from '../views/list-filters.js';
 import { useTaskFilterDefs } from '../views/task-filter-fields.js';
 import { useTaskTableFields } from '../views/task-table-fields.js';
 import { useFilteredList } from '../views/use-list-toolbar.js';
-import { useScopedFolderPages, useScopedTaskPages } from './card-saved-view-queries.js';
+import {
+  useScopedFolderPages,
+  useScopedTaskPages,
+  type ScopedTaskFilterParams,
+} from './card-saved-view-queries.js';
 
 /** Общие пропсы таблиц вкладки «Сохранённый список» в принудительной рамке (#637). */
 export interface ScopedViewTableProps {
@@ -40,6 +44,7 @@ export interface ScopedViewTableProps {
   nodeId?: string | null;
   search?: string;
   extParams: ListExtParams;
+  taskFilter?: ScopedTaskFilterParams;
   viewKey: string;
   serverSort: ViewSort | null;
   ext: ReturnType<typeof useListExt>;
@@ -53,13 +58,14 @@ export function ScopedTasksTable({
   nodeId,
   search,
   extParams,
+  taskFilter,
   viewKey,
   serverSort,
   ext,
   clientDefs,
   filterState,
 }: ScopedViewTableProps) {
-  const query = useScopedTaskPages({ projectId, nodeId }, search, extParams);
+  const query = useScopedTaskPages({ projectId, nodeId }, search, extParams, taskFilter);
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
   const defs = useTaskFilterDefs({ projectVisible: false });
   const rows = useFilteredList<TaskListItem>(items, {

@@ -64,6 +64,17 @@ function filter(
   return applyListFilters(rows, [def!], state, '').map((row) => row.id);
 }
 
+/** Короткий хелпер для построения одного фильтра без справочников. */
+const defOf = (type: CustomFieldDefinition['type'], extra?: Partial<CustomFieldDefinition>) =>
+  customFieldFilterDef<Row>(
+    definition(type, extra),
+    (r) => r.customFields ?? {},
+    [],
+    [],
+    [],
+    [],
+  )[0]!;
+
 describe('фильтры кастомных полей (#431, Р8)', () => {
   it('текст: «содержит», пусто — все', () => {
     expect(filter('text', '118')).toEqual(['a']);
@@ -71,76 +82,55 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
   });
 
   it('текст: автосмена раскладки работает для положительного поиска и не ломает ne/not_contains (#1807)', () => {
-    const [def] = customFieldFilterDef<Row>(
-      definition('text'),
-      (row) => row.customFields ?? {},
-      [],
-      [],
-      [],
-      [],
-    );
+    const def = defOf('text');
     const data: Row[] = [
       { id: 'ru', customFields: { [FIELD]: 'Проектирование' } },
       { id: 'other', customFields: { [FIELD]: 'Согласование' } },
     ];
+    const runText = (v: FilterState[string]) =>
+      applyListFilters(data, [def], { [def.id]: v }, '').map((r) => r.id);
     // 'ghjtrn' в QWERTY = 'проект' в ЙЦУКЕН.
-    expect(applyListFilters(data, [def!], { [def!.id]: 'ghjtrn' }, '').map((r) => r.id)).toEqual([
-      'ru',
-    ]);
-    expect(
-      applyListFilters(
-        data,
-        [def!],
-        { [def!.id]: { __cond: true, op: 'contains', value: 'ghjtrn' } },
-        '',
-      ).map((r) => r.id),
-    ).toEqual(['ru']);
+    expect(runText('ghjtrn')).toEqual(['ru']);
+    expect(runText({ __cond: true, op: 'contains', value: 'ghjtrn' })).toEqual(['ru']);
     // Отрицательные операторы работают строго по введённому значению без переключения раскладки.
-    expect(
-      applyListFilters(
-        data,
-        [def!],
-        { [def!.id]: { __cond: true, op: 'not_contains', value: 'ghjtrn' } },
-        '',
-      ).map((r) => r.id),
-    ).toEqual(['ru', 'other']);
-    expect(
-      applyListFilters(
-        data,
-        [def!],
-        { [def!.id]: { __cond: true, op: 'not_contains', value: 'проект' } },
-        '',
-      ).map((r) => r.id),
-    ).toEqual(['other']);
-    expect(
-      applyListFilters(
-        data,
-        [def!],
-        { [def!.id]: { __cond: true, op: 'ne', value: 'ghjtrn' } },
-        '',
-      ).map((r) => r.id),
-    ).toEqual(['ru', 'other']);
+    expect(runText({ __cond: true, op: 'not_contains', value: 'ghjtrn' })).toEqual(['ru', 'other']);
+    expect(runText({ __cond: true, op: 'not_contains', value: 'проект' })).toEqual(['other']);
+    expect(runText({ __cond: true, op: 'ne', value: 'ghjtrn' })).toEqual(['ru', 'other']);
   });
 
   it('ссылка ищется как текст (URL/путь)', () => {
     expect(filter('link', 'srv')).toEqual([]);
   });
 
-  it('число и деньги: диапазон', () => {
-    const [number] = customFieldFilterDef<Row>(
-      definition('number', { settings: { precision: 2 } }),
-      (row) => row.customFields ?? {},
-      [],
-      [],
-      [],
-      [],
-    );
+  it('число и деньги: диапазон и операторы условий (#1919)', () => {
+    const number = defOf('number', { settings: { precision: 2 } });
     const data: Row[] = [
       { id: 'x', customFields: { [FIELD]: 5 } },
       { id: 'y', customFields: { [FIELD]: 50 } },
     ];
-    const state: FilterState = { [number!.id]: { from: 10, to: 100 } };
-    expect(applyListFilters(data, [number!], state, '').map((r) => r.id)).toEqual(['y']);
+    expect(
+      applyListFilters(data, [number], { [number.id]: { from: 10, to: 100 } }, '').map((r) => r.id),
+    ).toEqual(['y']);
+
+    // Денежное поле поддерживает операторы конструктора условий с числом и с валютой (#1919).
+    const money = defOf('money');
+    const curByn = '50000000-0000-4000-8000-000000000010';
+    const curUsd = '50000000-0000-4000-8000-000000000011';
+    const moneyData: Row[] = [
+      { id: 'm1', customFields: { [FIELD]: { amount: 50, currencyId: curByn } } },
+      { id: 'm2', customFields: { [FIELD]: { amount: 150, currencyId: curByn } } },
+      { id: 'm3', customFields: { [FIELD]: { amount: 150, currencyId: curUsd } } },
+      { id: 'm4', customFields: {} },
+    ];
+    const runMoney = (cond: FilterState[string]) =>
+      applyListFilters(moneyData, [money], { [money.id]: cond }, '').map((r) => r.id);
+    expect(runMoney({ __cond: true, op: 'gte', value: 100 })).toEqual(['m2', 'm3']);
+    expect(runMoney({ __cond: true, op: 'eq', value: 50 })).toEqual(['m1']);
+    expect(runMoney({ __cond: true, op: 'between', value: { from: 60, to: 200 } })).toEqual([
+      'm2',
+      'm3',
+    ]);
+    expect(runMoney({ __cond: true, op: 'empty' })).toEqual(['m4']);
   });
 
   it('продолжительность: диапазон в минутах', () => {

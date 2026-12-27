@@ -38,6 +38,7 @@ import {
   buildLetterConfidentialityWhere,
   buildLetterCrossFilterWhere,
   buildLettersRbacSql,
+  type LetterDashboardCrossFilters,
 } from './correspondence-dashboard-rbac.js';
 import {
   computeLettersByDirection,
@@ -75,7 +76,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
   /** Базовый фильтр видимых зарегистрированных писем с учётом кросс-фильтров полотна (I8). */
   private registeredWhere(
     actor: AuthUser,
-    filters?: { projectId?: string; letterDirection?: string; userId?: string },
+    filters?: LetterDashboardCrossFilters,
     deptUserIds?: readonly string[],
   ): Prisma.LetterWhereInput {
     return {
@@ -272,13 +273,14 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
         if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
         const stages = await this.catalog.stagesByIds(grouped.map((g) => g.stageId));
         const nameById = new Map(stages.map((s) => [s.id, s.name]));
-        const byName = new Map<string, number>();
-        for (const row of grouped) {
-          const name = nameById.get(row.stageId) ?? 'Статус';
-          byName.set(name, (byName.get(name) ?? 0) + row._count._all);
-        }
-        const points: ChartPoint[] = [...byName.entries()]
-          .map(([label, value]) => ({ key: label, label, value }))
+        // Отдаём реальный UUID `stageId` в `key`: `letters_by_stage` связан с `letterStageId: z.uuid()`,
+        // поэтому строковое название в `key` ломало кросс-фильтр соседних виджетов с HTTP 400 (#1919).
+        const points: ChartPoint[] = grouped
+          .map((row) => ({
+            key: row.stageId,
+            label: nameById.get(row.stageId) ?? 'Статус',
+            value: row._count._all,
+          }))
           .sort((a, b) => b.value - a.value);
         return {
           status: 'ok',

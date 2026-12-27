@@ -67,7 +67,9 @@ export function useReportPreviewScope(report: ReportDetail | undefined) {
     if (report.scopeKind === 'portfolio') {
       const pid =
         report.portfolioId ?? (previewPortfolioId === 'all' ? undefined : previewPortfolioId);
-      return { kind: 'portfolio', ...(pid ? { portfolioId: pid } : {}) };
+      // При дефолтном «Все портфели» передаём контекст компании (все доступные проекты/портфели),
+      // иначе `{ kind: 'portfolio' }` без `portfolioId` даёт на сервере `WHERE false` (#1919).
+      return pid ? { kind: 'portfolio', portfolioId: pid } : { kind: 'company' };
     }
     return { kind: 'company' };
   }, [effectivePreviewProjectId, previewPortfolioId, report]);

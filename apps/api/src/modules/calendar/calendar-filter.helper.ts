@@ -233,7 +233,15 @@ export const BOOKING_FILTER_EVAL_SPEC: FilterEvalSpec<BookingFilterTarget> = {
     title: { kind: 'scalar', get: (b) => b.dto.title },
     typeId: { kind: 'scalar', get: (b) => b.dto.resourceTypeId },
     resourceId: { kind: 'scalar', get: (b) => b.dto.resourceId },
-    status: { kind: 'scalar', get: (b) => b.dto.status },
+    status: {
+      kind: 'array',
+      // Активная выдача «До возврата» (`endsAt === null && status === 'confirmed'`) матчится
+      // как по `'confirmed'`, так и по `'open_ended'` во всех операторах (`eq`/`ne`/`in`/`not_in`, #1919).
+      get: (b) =>
+        b.dto.endsAt === null && b.dto.status === 'confirmed'
+          ? [b.dto.status, 'open_ended']
+          : [b.dto.status],
+    },
     holderUserId: { kind: 'actor', get: (b) => b.dto.holderUserId },
     ownerUserId: { kind: 'actor', get: (b) => b.ownerUserId },
     resourceStatus: { kind: 'scalar', get: (b) => b.resourceStatus },

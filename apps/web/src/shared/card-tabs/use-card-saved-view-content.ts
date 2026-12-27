@@ -4,9 +4,11 @@ import type { ListViewColumn, SavedView, ViewSort } from '@nodus/contracts';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import {
+  buildClosedSliceTree,
   filterStateToFilterTree,
   filterTreeToFilterState,
   isComplexFilterTree,
+  splitClosedSliceAndMainTree,
 } from '../views/filter-tree-codec.js';
 import { useFolderTableFields } from '../views/folder-table-fields.js';
 import { useLetterFilterDefs } from '../views/use-letter-filter-defs.js';
@@ -27,11 +29,16 @@ import { predicatesToFilterState } from '../views/list-ext/predicates-to-filter-
 import { useListExportAction } from '../views/list-ext/use-list-export-action.js';
 import { useListExt } from '../views/list-ext/use-list-ext.js';
 import type { FilterFieldDef } from '../views/list-filters.js';
-import { taskBuiltinPresets, useTaskFilterDefs } from '../views/task-filter-fields.js';
+import {
+  TASK_EXCLUDE_FROM_SERVER_TREE,
+  taskBuiltinPresets,
+  useTaskFilterDefs,
+} from '../views/task-filter-fields.js';
 import { useTaskTableFields } from '../views/task-table-fields.js';
 import { useListToolbar } from '../views/use-list-toolbar.js';
 import { useViewFields } from '../views/use-view-fields.js';
 import { useViewStore } from '../views/view-store.js';
+import type { ScopedTaskFilterParams } from './card-saved-view-queries.js';
 import { useCardFolderListMeta } from './use-card-folder-filters.js';
 
 /** Параметры подготовки состояния сохранённого списка в рамке карточки (#637). */
@@ -80,7 +87,7 @@ export function useCardSavedViewContent({
   const folderFields = useFolderTableFields();
   const fields = entity === 'task' ? taskFields : entity === 'letter' ? letterFields : folderFields;
 
-  const taskFilterDefs = useTaskFilterDefs({ projectVisible: false });
+  const taskFilterDefs = useTaskFilterDefs({ projectVisible: false, deciderVisible: true });
   const letterFilterDefs = useLetterFilterDefs({
     projectVisible: !projectId,
     enabled: entity === 'letter',
@@ -166,13 +173,59 @@ export function useCardSavedViewContent({
       ancestorKindIds,
     ],
   );
-  const panelTree = useMemo(
-    () =>
-      hasTree
-        ? filterStateToFilterTree(toolbar.filters, filterDefs as readonly FilterFieldDef<never>[])
-        : null,
-    [hasTree, toolbar.filters, filterDefs],
-  );
+  // Для задач исключаем служебные ключи пресетов (`scope`, `role`, `overdue`, `portfolio`)
+  // из `filterTree` — они передаются штатными query-параметрами `GET /tasks` (#1919).
+  const taskSplitTree = useMemo(() => {
+    if (!hasTree || entity !== 'task') return null;
+    return splitClosedSliceAndMainTree(
+      toolbar.filters,
+      filterDefs as readonly FilterFieldDef<never>[],
+      {
+        excludeFieldIds: TASK_EXCLUDE_FROM_SERVER_TREE,
+      },
+    );
+  }, [entity, filterDefs, hasTree, toolbar.filters]);
+  const panelTree = useMemo(() => {
+    if (!hasTree) return null;
+    if (entity === 'task' && taskSplitTree) {
+      if (taskSplitTree.closedSliceDays !== null && !taskSplitTree.mainTree) {
+        return buildClosedSliceTree(taskSplitTree.closedSliceDays);
+      }
+      return taskSplitTree.mainTree;
+    }
+    return filterStateToFilterTree(toolbar.filters, filterDefs as readonly FilterFieldDef<never>[]);
+  }, [entity, filterDefs, hasTree, taskSplitTree, toolbar.filters]);
+  const taskFilter = useMemo<ScopedTaskFilterParams | undefined>(() => {
+    if (entity !== 'task') return undefined;
+    const rawScope = toolbar.filters.scope;
+    const mode =
+      rawScope === 'my_actions' || rawScope === 'my_overdue' || rawScope === 'all'
+        ? rawScope
+        : undefined;
+    const rawRole = toolbar.filters.role;
+    const role =
+      rawRole === 'assignee' ||
+      rawRole === 'creator' ||
+      rawRole === 'coexecutor' ||
+      rawRole === 'observer' ||
+      rawRole === 'decider'
+        ? rawRole
+        : rawRole === 'participant'
+          ? 'coexecutor'
+          : undefined;
+    const overdue = toolbar.filters.overdue === 'yes' ? true : undefined;
+    const recentClosedDays =
+      taskSplitTree && taskSplitTree.closedSliceDays !== null && taskSplitTree.mainTree
+        ? taskSplitTree.closedSliceDays
+        : undefined;
+    if (!mode && !role && !overdue && !recentClosedDays) return undefined;
+    return {
+      ...(mode ? { mode } : {}),
+      ...(role ? { role } : {}),
+      ...(overdue ? { overdue } : {}),
+      ...(recentClosedDays ? { recentClosedDays } : {}),
+    };
+  }, [entity, taskSplitTree, toolbar.filters.overdue, toolbar.filters.role, toolbar.filters.scope]);
   const extParams = useMemo<ListExtParams>(
     () =>
       hasTree
@@ -185,10 +238,17 @@ export function useCardSavedViewContent({
         : { ...ext.params, filter: filterPredicates },
     [complexTree, ext.params, filterPredicates, hasTree, panelTree, view.id],
   );
-  const clientDefs = useMemo(
-    () => (hasTree ? [] : filterDefs.filter((def) => !split.serverFieldIds.has(def.id))),
-    [filterDefs, hasTree, split.serverFieldIds],
-  );
+  const clientDefs = useMemo(() => {
+    if (hasTree) {
+      // `scope`/`role`/`overdue` выполняются на сервере; из клиентских оставляем только `portfolio`.
+      return entity === 'task' ? filterDefs.filter((def) => def.id === 'portfolio') : [];
+    }
+    const serverHandledTaskKeys =
+      entity === 'task' ? new Set(['scope', 'role', 'overdue']) : new Set<string>();
+    return filterDefs.filter(
+      (def) => !split.serverFieldIds.has(def.id) && !serverHandledTaskKeys.has(def.id),
+    );
+  }, [entity, filterDefs, hasTree, split.serverFieldIds]);
   const groupFields = useMemo(
     () => groupFieldOptions(entity, definitionList, folderIndicators, nodeKinds),
     [entity, definitionList, folderIndicators, nodeKinds],
@@ -228,6 +288,7 @@ export function useCardSavedViewContent({
     split,
     filterPredicates,
     panelTree,
+    taskFilter,
     extParams,
     clientDefs,
     groupFields,

@@ -54,7 +54,10 @@ export function ChartWidget({
   const unit = data.unit ? ` ${data.unit}` : '';
   const filterDimension =
     widget.dataMode === 'builder'
-      ? getBuilderGroupFilterDimension(widget.builderQuery?.groupBy?.field)
+      ? getBuilderGroupFilterDimension(
+          widget.builderQuery?.groupBy?.field,
+          widget.builderQuery?.entity,
+        )
       : getMetricFilterDimension(widget.metric);
   const canCrossFilter = !isEditing && Boolean(filterDimension && onToggleCrossFilter);
   const activeKey = findActiveFilterValue(crossFilters, filterDimension);

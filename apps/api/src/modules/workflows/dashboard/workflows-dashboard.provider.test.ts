@@ -51,7 +51,10 @@ function makeProvider(options?: {
     $queryRaw: vi.fn().mockImplementation((first: unknown, ...rest: unknown[]) => {
       const captured = captureRaw(first, ...rest);
       txQueries.push(captured);
-      if (captured.sql.includes('SELECT DISTINCT ON')) {
+      if (
+        captured.sql.includes('SELECT DISTINCT ON') &&
+        !captured.sql.includes('COUNT(*) OVER()')
+      ) {
         return Promise.resolve(options?.distinctRows ?? []);
       }
       if (captured.sql.includes('WITH ordered') || captured.sql.includes('COUNT(*)::int AS cnt')) {
@@ -203,5 +206,75 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
     expect(schema).toHaveLength(1);
     expect(schema[0]?.entity).toBe('transitions');
     expect(schema[0]?.fields.map((f) => f.key)).toContain('recordKind');
+  });
+
+  it('возвращает фактический entityKind (task/project/letter) в таблице и drillDown transitions (#1919)', async () => {
+    const distinctRows = [
+      { entity_kind: 'task', entity_id: TASK_VIS },
+      { entity_kind: 'project', entity_id: PROJ_VIS },
+      { entity_kind: 'letter', entity_id: LETTER_VIS },
+    ];
+    const tableRows = [
+      { row_id: TASK_VIS, _total: 3, c_0: 'task' },
+      { row_id: PROJ_VIS, _total: 3, c_0: 'project' },
+      { row_id: LETTER_VIS, _total: 3, c_0: 'letter' },
+    ];
+    const { provider } = makeProvider({ distinctRows, txRows: tableRows });
+
+    const tableRes = await provider.executeBuilderQuery(
+      {
+        kind: 'table',
+        period: '30d',
+        limit: 10,
+        builderQuery: {
+          entity: 'transitions',
+          measures: [{ fn: 'count' }],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+          columns: ['entityKind'],
+        },
+      },
+      REGULAR_USER,
+    );
+    expect(tableRes.status).toBe('ok');
+    expect(tableRes.data?.kind).toBe('table');
+    if (tableRes.data?.kind === 'table') {
+      expect(tableRes.data.rows.map((r) => ({ id: r.id, entityKind: r.entityKind }))).toEqual([
+        { id: TASK_VIS, entityKind: 'task' },
+        { id: PROJ_VIS, entityKind: 'project' },
+        { id: LETTER_VIS, entityKind: 'letter' },
+      ]);
+    }
+
+    const drillProvider = makeProvider({
+      distinctRows,
+      txRows: [
+        { id: PROJ_VIS, title: 'Старт → В работе', subtitle: 'Иван', _total: 2 },
+        { id: LETTER_VIS, title: 'Новое → Зарегистрировано', subtitle: 'Ольга', _total: 2 },
+      ],
+    }).provider;
+    const drillRes = await drillProvider.drillDown(
+      {
+        query: {
+          kind: 'table',
+          period: '30d',
+          limit: 10,
+          builderQuery: {
+            entity: 'transitions',
+            measures: [{ fn: 'count' }],
+            where: [],
+            sortBy: 'value_desc',
+            limit: 10,
+          },
+        },
+        limit: 10,
+      },
+      REGULAR_USER,
+    );
+    expect(drillRes.items.map((item) => ({ id: item.id, entityKind: item.entityKind }))).toEqual([
+      { id: PROJ_VIS, entityKind: 'project' },
+      { id: LETTER_VIS, entityKind: 'letter' },
+    ]);
   });
 });

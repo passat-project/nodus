@@ -3,6 +3,7 @@ import type { DashboardWidget } from '@nodus/contracts';
 
 import {
   findActiveFilterValue,
+  getBuilderGroupFilterDimension,
   getMetricFilterDimension,
   normalizeCrossFilterValue,
   removeCrossFilter,
@@ -12,6 +13,8 @@ import {
 } from './cross-filter.js';
 
 const baseLayout = { x: 0, y: 0, w: 4, h: 4 };
+const PROJ_1 = '10000000-0000-4000-8000-000000000001';
+const STAGE_1 = '20000000-0000-4000-8000-000000000001';
 
 describe('cross-filter helpers (#1201)', () => {
   it('возвращает измерение кросс-фильтрации для кликабельных метрик', () => {
@@ -33,7 +36,7 @@ describe('cross-filter helpers (#1201)', () => {
     };
     const fProject: ActiveCrossFilter = {
       dimension: 'projectId',
-      value: 'p1',
+      value: PROJ_1,
       label: 'ЖК Северный',
       sourceWidgetId: 'chart-projects',
     };
@@ -52,7 +55,7 @@ describe('cross-filter helpers (#1201)', () => {
     // Ctrl + клик добавляет второе измерение, не сбрасывая первое.
     const two = toggleCrossFilters(one, fProject, true);
     expect(two).toEqual([fStatus, fProject]);
-    expect(findActiveFilterValue(two, 'projectId')).toBe('p1');
+    expect(findActiveFilterValue(two, 'projectId')).toBe(PROJ_1);
 
     // Ctrl + клик по другому значению того же измерения заменяет его, сохраняя остальные.
     const replaced = toggleCrossFilters(two, fStatusClosed, true);
@@ -62,7 +65,7 @@ describe('cross-filter helpers (#1201)', () => {
     expect(removeCrossFilter(replaced, 'projectId')).toEqual([fStatusClosed]);
   });
 
-  it('resolveWidgetFilters исключает фильтр виджета-источника, но применяет остальные активные фильтры', () => {
+  it('resolveWidgetFilters исключает фильтр виджета-источника, но применяет совместимые активные фильтры', () => {
     const fStatus: ActiveCrossFilter = {
       dimension: 'taskStatus',
       value: 'active',
@@ -71,7 +74,7 @@ describe('cross-filter helpers (#1201)', () => {
     };
     const fProject: ActiveCrossFilter = {
       dimension: 'projectId',
-      value: 'p1',
+      value: PROJ_1,
       label: 'ЖК Северный',
       sourceWidgetId: 'chart-projects',
     };
@@ -97,6 +100,26 @@ describe('cross-filter helpers (#1201)', () => {
       tone: 'chart-2',
       icon: 'tasks',
     };
+    const kbBuilderChart: DashboardWidget = {
+      id: 'chart-kb',
+      kind: 'chart',
+      title: 'Статьи БЗ',
+      layout: baseLayout,
+      dataMode: 'builder',
+      source: 'kb',
+      metric: 'tasks_by_status',
+      builderQuery: {
+        entity: 'kb_pages',
+        measures: [{ fn: 'count' }],
+        groupBy: { field: 'status' },
+        where: [],
+        sortBy: 'value_desc',
+        limit: 10,
+      },
+      chartType: 'bar',
+      period: 'inherit',
+      tone: 'chart-1',
+    };
     const banner: DashboardWidget = {
       id: 'banner-1',
       kind: 'banner',
@@ -107,20 +130,35 @@ describe('cross-filter helpers (#1201)', () => {
     };
 
     // Источник фильтра taskStatus НЕ фильтруется по taskStatus, но фильтруется по projectId!
-    expect(resolveWidgetFilters(sourceChart, [fStatus, fProject])).toEqual({ projectId: 'p1' });
+    expect(resolveWidgetFilters(sourceChart, [fStatus, fProject])).toEqual({ projectId: PROJ_1 });
     expect(resolveWidgetFilters(otherKpi, [fStatus, fProject])).toEqual({
       taskStatus: 'active',
-      projectId: 'p1',
+      projectId: PROJ_1,
+    });
+    // `taskStatus` не пробрасывается в виджет `kb_pages` (защита от несовместимых статусов, #1919).
+    expect(resolveWidgetFilters(kbBuilderChart, [fStatus, fProject])).toEqual({
+      projectId: PROJ_1,
     });
     expect(resolveWidgetFilters(banner, [fStatus, fProject])).toBeUndefined();
   });
 
-  it('нормализует __empty__ в no-department/no-portfolio и отбрасывает __empty__/__hidden_project__ для UUID-полей (#1616)', () => {
+  it('учитывает сущность в getBuilderGroupFilterDimension и отсекает невалидные значения (#1616, #1919)', () => {
+    expect(getBuilderGroupFilterDimension('status', 'kb_pages')).toBeUndefined();
+    expect(getBuilderGroupFilterDimension('status', 'letters')).toBeUndefined();
+    expect(getBuilderGroupFilterDimension('status', 'projects')).toBe('projectStatus');
+    expect(getBuilderGroupFilterDimension('status', 'tasks')).toBe('taskStatus');
+    expect(getBuilderGroupFilterDimension('stageId', 'tasks')).toBeUndefined();
+    expect(getBuilderGroupFilterDimension('stageId', 'letters')).toBe('letterStageId');
+
     expect(normalizeCrossFilterValue('departmentId', '__empty__')).toBe('no-department');
     expect(normalizeCrossFilterValue('portfolioId', '__empty__')).toBe('no-portfolio');
     expect(normalizeCrossFilterValue('userId', '__empty__')).toBeNull();
     expect(normalizeCrossFilterValue('projectId', '__empty__')).toBeNull();
     expect(normalizeCrossFilterValue('projectId', '__hidden_project__')).toBeNull();
+    // Не-UUID для `letterStageId` и невалидный enum для `taskStatus` отвергаются до запроса (без 400).
+    expect(normalizeCrossFilterValue('letterStageId', 'На рассмотрении')).toBeNull();
+    expect(normalizeCrossFilterValue('letterStageId', STAGE_1)).toBe(STAGE_1);
+    expect(normalizeCrossFilterValue('taskStatus', 'published')).toBeNull();
 
     // Клик по «Не назначен» (__empty__) на графике сотрудников не добавляет невалидный кросс-фильтр.
     const next = toggleCrossFilters(

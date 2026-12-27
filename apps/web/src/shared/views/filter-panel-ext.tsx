@@ -42,20 +42,26 @@ function TotalRow({
 }) {
   const t = ui.lists.panel;
   const fnValue = total.fn;
+  const hasNumeric = numericFields.length > 0;
+  const hasFilled = filledFields.length > 0;
   const activeFields = fnValue === 'filled' ? filledFields : numericFields;
   return (
     <div className="flex items-center gap-1.5">
       <Select
         value={fnValue}
         onValueChange={(fn) => {
-          if (fn === 'count') onChange({ fn });
-          else {
-            const list = fn === 'filled' ? filledFields : numericFields;
-            onChange({
-              fn: fn as 'sum' | 'min' | 'max' | 'filled',
-              field: fieldOf(list[0]?.value),
-            });
+          if (fn === 'count') {
+            onChange({ fn });
+            return;
           }
+          const list = fn === 'filled' ? filledFields : numericFields;
+          // Защита от отправки `field: ""` (HTTP 400): без доступного поля агрегат не выбирается (#1919).
+          const firstField = list[0]?.value;
+          if (!firstField) return;
+          onChange({
+            fn: fn as 'sum' | 'min' | 'max' | 'filled',
+            field: fieldOf(firstField),
+          });
         }}
       >
         <SelectTrigger aria-label={t.totals} className="h-8 w-28 shrink-0 min-w-0">
@@ -63,10 +69,26 @@ function TotalRow({
         </SelectTrigger>
         <SelectContent position="popper">
           <SelectItem value="count">{t.totalCount}</SelectItem>
-          <SelectItem value="filled">{t.filled}</SelectItem>
-          <SelectItem value="sum">{t.sum}</SelectItem>
-          <SelectItem value="min">{t.min}</SelectItem>
-          <SelectItem value="max">{t.max}</SelectItem>
+          {hasFilled || fnValue === 'filled' ? (
+            <SelectItem value="filled" disabled={!hasFilled}>
+              {t.filled}
+            </SelectItem>
+          ) : null}
+          {hasNumeric || fnValue === 'sum' ? (
+            <SelectItem value="sum" disabled={!hasNumeric}>
+              {t.sum}
+            </SelectItem>
+          ) : null}
+          {hasNumeric || fnValue === 'min' ? (
+            <SelectItem value="min" disabled={!hasNumeric}>
+              {t.min}
+            </SelectItem>
+          ) : null}
+          {hasNumeric || fnValue === 'max' ? (
+            <SelectItem value="max" disabled={!hasNumeric}>
+              {t.max}
+            </SelectItem>
+          ) : null}
         </SelectContent>
       </Select>
       {total.fn === 'count' ? (
@@ -76,7 +98,10 @@ function TotalRow({
           <FilterCombobox
             options={activeFields.map((f) => ({ value: f.value, label: f.label }))}
             value={total.field}
-            onChange={(v) => v && onChange({ fn: total.fn, field: fieldOf(v) })}
+            onChange={(v) => {
+              if (!v) return;
+              onChange({ fn: total.fn, field: fieldOf(v) });
+            }}
             ariaLabel={t.totalValue}
           />
         </div>
@@ -140,9 +165,10 @@ export function FilterPanelExtSections({
           total={total}
           numericFields={numericFields}
           filledFields={filledFields ?? groupFields}
-          onChange={(next) =>
-            state.setTotals(state.totals.map((item, i) => (i === index ? next : item)))
-          }
+          onChange={(next) => {
+            if (next.fn !== 'count' && !next.field) return;
+            state.setTotals(state.totals.map((item, i) => (i === index ? next : item)));
+          }}
           onRemove={() => state.setTotals(state.totals.filter((_, i) => i !== index))}
         />
       ))}

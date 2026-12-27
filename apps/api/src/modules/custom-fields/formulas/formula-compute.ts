@@ -46,6 +46,17 @@ export async function computeFormula(args: {
     if (definition.type === 'bool' && evaluation.value === false) {
       return { value: null, error: null };
     }
+    // Пустая (или пробельная) строка в текстовых и ссылочных полях — честный пустой
+    // результат (например `А & "-" & Б` при пустых А и Б), а не `type_mismatch` (#1919).
+    if (
+      (definition.type === 'text' ||
+        definition.type === 'long_text' ||
+        definition.type === 'link') &&
+      typeof evaluation.value === 'string' &&
+      evaluation.value.trim() === ''
+    ) {
+      return { value: null, error: null };
+    }
     return {
       value: null,
       error: {

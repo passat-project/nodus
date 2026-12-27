@@ -40,7 +40,7 @@ function evaluateOperation(
         arg.kind === 'literal' &&
         typeof arg.value === 'string' &&
         texts[index] !== '' &&
-        /^[-–—−]+$/.test(arg.value),
+        /^\s*[-–—−]+\s*$/.test(arg.value),
     );
     // Формула из одних литералов — текст как написан (`"-"` сам по себе —
     // литерал, а не разделитель). Если операнды-значения ЕСТЬ, но все пусты —

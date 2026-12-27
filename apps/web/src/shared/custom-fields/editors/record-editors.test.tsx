@@ -181,4 +181,22 @@ describe('TaskEditor (#631)', () => {
       expect.objectContaining({ kind: 'task', id: 't-1', name: 'Задача' }),
     ]);
   });
+
+  it('одиночные редакторы ссылок (задача/папка) позволяют очистить выбранное значение (#1919)', () => {
+    const onCommit = vi.fn();
+    render(
+      <TaskEditor
+        definition={{ ...definition, id: 'f-task', type: 'task', name: 'Задача' }}
+        value="t-1"
+        refs={[{ kind: 'task', id: 't-1', name: 'Задача', avatarUrl: null, archived: false }]}
+        disabled={false}
+        variant="form"
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Задача' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
+    expect(onCommit).toHaveBeenCalledWith(null, []);
+  });
 });

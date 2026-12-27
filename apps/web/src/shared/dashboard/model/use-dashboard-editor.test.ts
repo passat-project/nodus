@@ -44,6 +44,16 @@ describe('useDashboardEditor & helpers (#1201, #1466)', () => {
       expect(created.id).toContain(`w-${kind}-`);
       expect(created.layout.y).toBeGreaterThan(0);
     }
+    // Шаблоны Pivot и Table используют только валидные поля схемы `tasks` (#1919).
+    const pivot = createWidgetTemplate('pivot', base);
+    expect(pivot.kind === 'pivot' && pivot.builderQuery.groupBy?.field).toBe('creatorDepartment');
+    const table = createWidgetTemplate('table', base);
+    expect(table.kind === 'table' && table.builderQuery.columns).toEqual([
+      'title',
+      'status',
+      'assignee',
+      'deadline',
+    ]);
   });
 
   it('mergeGridLayouts ограничивает координаты сетки в v2-документе', () => {

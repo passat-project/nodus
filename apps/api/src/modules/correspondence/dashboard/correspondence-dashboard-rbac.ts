@@ -6,6 +6,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 export interface LetterDashboardCrossFilters {
   projectId?: string;
   letterDirection?: string;
+  letterStageId?: string;
   userId?: string;
 }
 
@@ -40,6 +41,7 @@ export function buildLetterCrossFilterWhere(
   ) {
     extra.push({ direction: filters.letterDirection });
   }
+  if (filters?.letterStageId) extra.push({ stageId: filters.letterStageId });
   if (filters?.userId) {
     extra.push({ OR: [{ addresseeId: filters.userId }, { registrarId: filters.userId }] });
   }
@@ -87,6 +89,9 @@ export function buildLettersRbacSql(
   if (filters?.projectId) parts.push(Prisma.sql`l."project_id" = ${filters.projectId}::uuid`);
   if (filters?.letterDirection === 'incoming' || filters?.letterDirection === 'outgoing') {
     parts.push(Prisma.sql`l."direction" = ${filters.letterDirection}`);
+  }
+  if (filters?.letterStageId) {
+    parts.push(Prisma.sql`l."stage_id" = ${filters.letterStageId}::uuid`);
   }
   if (filters?.userId) {
     parts.push(

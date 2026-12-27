@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import type { FolderListItem, ListResult, TaskListItem } from '@nodus/contracts';
+import type { FolderListItem, ListResult, TaskListItem, TaskListMode } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { projectsKeys } from '../api/projects-list.js';
@@ -9,6 +9,14 @@ import {
   hasListExtParams,
   type ListExtParams,
 } from '../views/list-ext/list-ext-query.js';
+
+/** Серверные параметры пресетов задач (передаются отдельными query-параметрами, не в `filterTree`, #1919). */
+export interface ScopedTaskFilterParams {
+  mode?: TaskListMode;
+  role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider';
+  overdue?: boolean;
+  recentClosedDays?: number;
+}
 
 /**
  * Запросы страниц для вкладки-источника «Сохранённый список» (#637) в слое `shared`:
@@ -21,10 +29,14 @@ export function useScopedTaskPages(
   scope: { projectId?: string | null; nodeId?: string | null },
   search?: string,
   ext?: ListExtParams,
+  taskFilter?: ScopedTaskFilterParams,
 ) {
   const query = search?.trim() ?? '';
   const extActive = ext !== undefined && hasListExtParams(ext);
   const extKey = extActive ? JSON.stringify(ext) : undefined;
+  const hasTaskFilter = Boolean(
+    taskFilter?.mode || taskFilter?.role || taskFilter?.overdue || taskFilter?.recentClosedDays,
+  );
   const enabled = Boolean(scope.projectId || scope.nodeId);
 
   return useInfiniteQuery({
@@ -36,11 +48,18 @@ export function useScopedTaskPages(
       'card-tab-scope',
       scope.nodeId ?? null,
       ...(extKey ? [{ ext: extKey }] : []),
+      ...(hasTaskFilter ? [{ taskFilter }] : []),
     ],
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ scope: 'all', limit: '100' });
       if (scope.projectId) params.set('projectId', scope.projectId);
       if (scope.nodeId) params.set('nodeId', scope.nodeId);
+      if (taskFilter?.mode) params.set('mode', taskFilter.mode);
+      if (taskFilter?.role) params.set('role', taskFilter.role);
+      if (taskFilter?.overdue) params.set('overdue', 'true');
+      if (taskFilter?.recentClosedDays) {
+        params.set('recentClosedDays', String(taskFilter.recentClosedDays));
+      }
       if (query) params.set('search', query);
       if (pageParam) params.set('cursor', pageParam);
       if (extActive) applyExtParams(params, ext!);

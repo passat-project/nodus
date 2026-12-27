@@ -19,6 +19,7 @@ import {
   isFilterConditionValue,
   type FilterFieldDef,
   type FilterOption,
+  type FilterValue,
 } from '../views/list-filters.js';
 import { useCustomFieldDefinitions } from './queries.js';
 
@@ -49,19 +50,9 @@ export function useCustomFieldFilterDefs<T>(
     }
     return list;
   }, [data, enabled, module, opts?.registryId]);
-  // Справочники пользователей, подразделений и проектов грузятся только при наличии таких атрибутов.
-  const hasUserField = useMemo(
-    () => enabled && definitions.some((d) => d.type === 'user'),
-    [definitions, enabled],
-  );
-  const hasDeptField = useMemo(
-    () => enabled && definitions.some((d) => d.type === 'department'),
-    [definitions, enabled],
-  );
-  const hasProjectField = useMemo(
-    () => enabled && definitions.some((d) => d.type === 'project'),
-    [definitions, enabled],
-  );
+  const hasUserField = enabled && definitions.some((d) => d.type === 'user');
+  const hasDeptField = enabled && definitions.some((d) => d.type === 'department');
+  const hasProjectField = enabled && definitions.some((d) => d.type === 'project');
   const { data: users } = useActiveUsersList({ enabled: hasUserField });
   const departments = useDepartmentsList({ enabled: hasDeptField });
   const projectsAvailableNow = projectsAvailable();
@@ -71,8 +62,8 @@ export function useCustomFieldFilterDefs<T>(
       [
         ...new Set(
           definitions
-            .map((definition) => definition.dictionary?.code)
-            .filter((code): code is string => typeof code === 'string'),
+            .map((d) => d.dictionary?.code)
+            .filter((c): c is string => typeof c === 'string'),
         ),
       ].sort(),
     [definitions],
@@ -102,45 +93,93 @@ export function useCustomFieldFilterDefs<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- версия данных покрывает справочники
   }, [dictionaryCodes, dictionaryVersion]);
 
-  return useMemo(
-    () =>
-      definitions.flatMap((definition) =>
-        customFieldFilterDef(
-          definition,
-          valuesOf,
-          itemsByCode.get(definition.dictionary?.code ?? '') ?? [],
-          (users?.items ?? []).map((user) => ({
-            value: user.id,
-            label: user.displayName,
-            avatarUrl: user.avatarUrl,
-          })),
-          departments.map((department) => ({ value: department.id, label: department.name })),
-          projectsAvailableNow
-            ? (projects?.items ?? []).map((project) => ({
-                value: project.id,
-                label: project.name,
-              }))
-            : [],
-        ),
+  return useMemo(() => {
+    const userOpts = (users?.items ?? []).map((u) => ({
+      value: u.id,
+      label: u.displayName,
+      avatarUrl: u.avatarUrl,
+    }));
+    const deptOpts = departments.map((d) => ({ value: d.id, label: d.name }));
+    const projOpts = projectsAvailableNow
+      ? (projects?.items ?? []).map((p) => ({ value: p.id, label: p.name }))
+      : [];
+    return definitions.flatMap((d) =>
+      customFieldFilterDef(
+        d,
+        valuesOf,
+        itemsByCode.get(d.dictionary?.code ?? '') ?? [],
+        userOpts,
+        deptOpts,
+        projOpts,
       ),
-    [definitions, valuesOf, itemsByCode, users, departments, projects, projectsAvailableNow],
-  );
+    );
+  }, [definitions, valuesOf, itemsByCode, users, departments, projects, projectsAvailableNow]);
 }
 
 /** Сравнение диапазона: пустые границы не ограничивают. */
 function inRange(value: number | undefined, range: { from?: number; to?: number }): boolean {
-  if (value === undefined) return false;
-  if (range.from !== undefined && value < range.from) return false;
-  if (range.to !== undefined && value > range.to) return false;
-  return true;
+  return (
+    value !== undefined &&
+    (range.from === undefined || value >= range.from) &&
+    (range.to === undefined || value <= range.to)
+  );
 }
 
-function numericOf(definition: CustomFieldDefinition, raw: unknown): number | undefined {
-  if (definition.type === 'money') {
-    const money = raw as { amount?: unknown } | undefined;
-    return typeof money?.amount === 'number' ? money.amount : undefined;
+/** Таблица числовых операторов фильтра. */
+const NUM_OPS: Record<string, (a: number, b: number) => boolean> = {
+  eq: (a, b) => a === b,
+  ne: (a, b) => a !== b,
+  gt: (a, b) => a > b,
+  gte: (a, b) => a >= b,
+  lt: (a, b) => a < b,
+  lte: (a, b) => a <= b,
+};
+
+/** Извлекает число (и валюту для денег) из значения поля или правила фильтра. */
+function moneyOrNum(raw: unknown): { amount: number; currencyId?: string } | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return { amount: raw };
+  if (typeof raw !== 'object' || raw === null || !('amount' in raw)) return null;
+  const m = raw as { amount?: unknown; currencyId?: unknown };
+  if (typeof m.amount !== 'number' || !Number.isFinite(m.amount)) return null;
+  return {
+    amount: m.amount,
+    currencyId: typeof m.currencyId === 'string' ? m.currencyId : undefined,
+  };
+}
+
+/** Клиентское сопоставление числовых/денежных/длительностных условий и диапазонов (#1919). */
+function matchNumericFilter(raw: unknown, value: FilterValue): boolean {
+  const actual = moneyOrNum(raw);
+  if (!isFilterConditionValue(value)) {
+    return typeof value === 'object' && value !== undefined
+      ? inRange(actual?.amount, value as { from?: number; to?: number })
+      : true;
   }
-  return typeof raw === 'number' ? raw : undefined;
+  if (value.op === 'empty') return actual === null;
+  if (value.op === 'not_empty') return actual !== null;
+  if (actual === null) return false;
+  if (value.op === 'between') {
+    const r = value.value as { from?: unknown; to?: unknown } | undefined;
+    if (!r || typeof r !== 'object') return true;
+    const from = r.from !== undefined ? moneyOrNum(r.from) : null;
+    const to = r.to !== undefined ? moneyOrNum(r.to) : null;
+    const sameCur = (t: { currencyId?: string }) =>
+      !t.currencyId || actual.currencyId === t.currencyId;
+    return (
+      (!from || (sameCur(from) && actual.amount >= from.amount)) &&
+      (!to || (sameCur(to) && actual.amount <= to.amount))
+    );
+  }
+  const target = moneyOrNum(value.value);
+  if (!target) return true;
+  if (target.currencyId && actual.currencyId !== target.currencyId) return value.op === 'ne';
+  return NUM_OPS[value.op]?.(actual.amount, target.amount) ?? true;
+}
+
+/** Сопоставление одиночного или множественного ID-значения со строковым выбором фильтра. */
+function matchIdValue(raw: unknown, value: FilterValue): boolean {
+  if (typeof value !== 'string') return true;
+  return Array.isArray(raw) ? raw.includes(value) : raw === value;
 }
 
 export function customFieldFilterDef<T>(
@@ -157,6 +196,10 @@ export function customFieldFilterDef<T>(
     label: definition.name,
     group: ui.filters.groupFields,
   };
+
+  const optionDef = (type: 'select' | 'person', options: FilterOption[]): FilterFieldDef<T>[] => [
+    { ...base, type, options, match: (i, v) => matchIdValue(read(i), v) },
+  ];
 
   switch (definition.type) {
     case 'text':
@@ -193,10 +236,7 @@ export function customFieldFilterDef<T>(
           ...base,
           type: 'numberRange',
           ...(definition.type === 'duration' ? { numberFormat: 'duration' as const } : {}),
-          match: (item, value) =>
-            typeof value === 'object' && value !== undefined
-              ? inRange(numericOf(definition, read(item)), value as { from?: number; to?: number })
-              : true,
+          match: (item, value) => matchNumericFilter(read(item), value),
         },
       ];
     case 'date':
@@ -240,58 +280,13 @@ export function customFieldFilterDef<T>(
         },
       ];
     case 'enum':
-      return [
-        {
-          ...base,
-          type: 'select',
-          options: dictionaryOptions,
-          match: (item, value) => {
-            if (typeof value !== 'string') return true;
-            const raw = read(item);
-            return Array.isArray(raw) ? raw.includes(value) : raw === value;
-          },
-        },
-      ];
+      return optionDef('select', dictionaryOptions);
     case 'user':
-      return [
-        {
-          ...base,
-          type: 'person',
-          options: userOptions,
-          match: (item, value) => {
-            if (typeof value !== 'string') return true;
-            const raw = read(item);
-            return Array.isArray(raw) ? raw.includes(value) : raw === value;
-          },
-        },
-      ];
+      return optionDef('person', userOptions);
     case 'department':
-      return [
-        {
-          ...base,
-          type: 'select',
-          options: departmentOptions,
-          match: (item, value) => {
-            if (typeof value !== 'string') return true;
-            const raw = read(item);
-            return Array.isArray(raw) ? raw.includes(value) : raw === value;
-          },
-        },
-      ];
+      return optionDef('select', departmentOptions);
     case 'project':
-      if (projectOptions.length === 0) return [];
-      return [
-        {
-          ...base,
-          type: 'select',
-          options: projectOptions,
-          match: (item, value) => {
-            if (typeof value !== 'string') return true;
-            const raw = read(item);
-            return Array.isArray(raw) ? raw.includes(value) : raw === value;
-          },
-        },
-      ];
+      return projectOptions.length === 0 ? [] : optionDef('select', projectOptions);
     // Ссылки на записи (контрагент, задача, письмо, папка, строка реестра, #1319 Р7, #1748).
     case 'counterparty':
     case 'task':
@@ -308,11 +303,7 @@ export function customFieldFilterDef<T>(
           type: 'entityRef',
           refKind: definition.type,
           ...(refRegistryId ? { refRegistryId } : {}),
-          match: (item, value) => {
-            if (typeof value !== 'string') return true;
-            const raw = read(item);
-            return Array.isArray(raw) ? raw.includes(value) : raw === value;
-          },
+          match: (i, v) => matchIdValue(read(i), v),
         },
       ];
     }
