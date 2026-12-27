@@ -91,7 +91,8 @@ export class MessagesController {
 
   @Get('lookup')
   @ApiOperation({
-    summary: 'Живые сообщения беседы по id (только участник; окно перехода #380)',
+    summary:
+      'Живые сообщения беседы по id (участник, решающий задачи или читатель «Ленты» проекта; #380, #1916)',
   })
   @ApiOkResponse({ standardSchema: messageLookupResultSchema })
   @ApiErrors(400, 401, 404)

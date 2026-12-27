@@ -88,24 +88,34 @@ const ATTACHMENT: MessageAttachment = {
 /** Unit-тесты целевого чата и запрета отправки стикера в read-only контексте (#1916, W1-10-1). */
 describe('StickerPackWindow + StickerSendContext (#1916, W1-10-1)', () => {
   afterEach(cleanup);
-  it('в «Избранном» отправляет стикер в текущий чат «Избранное» (с threadRootId=null), а не в чужой message.conversationId', () => {
+  it('в «Избранном» отправляет стикер в текущий чат «Избранное» (с threadRootId=null), а не в чужой message.conversationId', async () => {
     useSendStickerSpy.mockClear();
     sendStickerSpy.mockClear();
+    const onOpenChange = vi.fn();
 
     render(
       <StickerSendContext.Provider
         value={{ conversationId: 'notes-conv', threadRootId: null, canSend: true }}
       >
-        <StickerPackWindow message={MESSAGE} attachment={ATTACHMENT} open onOpenChange={vi.fn()} />
+        <StickerPackWindow
+          message={MESSAGE}
+          attachment={ATTACHMENT}
+          open
+          onOpenChange={onOpenChange}
+        />
       </StickerSendContext.Provider>,
     );
 
     expect(useSendStickerSpy).toHaveBeenCalledWith('notes-conv');
     const stickerBtn = screen.getByRole('button', { name: 'Стройка: 👍' });
     expect(stickerBtn.hasAttribute('disabled')).toBe(false);
-    // Открываем мини-меню кликом по стикеру (Radix DropdownMenu) — кнопка кликабельна.
-    fireEvent.pointerDown(stickerBtn);
-    fireEvent.click(stickerBtn);
+    // Открываем мини-меню Radix DropdownMenu и кликаем «Отправить в чат» — проверяем threadRootId=null.
+    fireEvent.pointerDown(stickerBtn, { button: 0, ctrlKey: false });
+    const sendItem = await screen.findByRole('menuitem', { name: /Отправить в чат/i });
+    fireEvent.click(sendItem);
+    expect(sendStickerSpy).toHaveBeenCalledTimes(1);
+    expect(sendStickerSpy).toHaveBeenCalledWith(MOCK_PACK, MOCK_PACK.stickers[0], null);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('в read-only чате или канале без права post отключает отправку стикера из окна пака', () => {

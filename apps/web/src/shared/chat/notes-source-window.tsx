@@ -194,6 +194,11 @@ export function NotesSourceWindow({
     return () => document.removeEventListener('keydown', onKey);
   }, [source, selection.selectionActive, onClose]);
 
+  const stickerSendContext = useMemo(
+    () => ({ conversationId, threadRootId: null as string | null, canSend: false }),
+    [conversationId],
+  );
+
   return (
     <div
       data-notes-source-open={source !== null ? 'true' : undefined}
@@ -239,9 +244,7 @@ export function NotesSourceWindow({
                         </Empty>
                       </div>
                     ) : (
-                      <StickerSendContext.Provider
-                        value={{ conversationId, threadRootId: null, canSend: false }}
-                      >
+                      <StickerSendContext.Provider value={stickerSendContext}>
                         <StaticMessagesGalleryProvider entries={filtered}>
                           <MessageGroup className="gap-3">
                             {runs.map((run, runIndex) => {

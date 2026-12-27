@@ -60,7 +60,7 @@ export function applyExtParams(params: URLSearchParams, ext: ListExtParams): URL
 /** Серверное поле списка из id колонки реестра: системные поля журнала
  *  называются как в контракте (совпадение id — прямое), атрибуты cf.<uuid>
  *  проходят насквозь; null — колонка сервером не сортируется/не группируется
- *  (численные агрегаты UI, «Постановщик», «Обновлено» — клиентские оси). */
+ *  (численные агрегаты UI и «Обновлено» — клиентские оси). */
 export function listFieldOfColumn(entityId: string, entity: ListEntity): string | null {
   if (entityId.startsWith('cf.')) return entityId;
   if (entity === 'folder' && (entityId.startsWith('ind.') || entityId.startsWith('ancestor.'))) {

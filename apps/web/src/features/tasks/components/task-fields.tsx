@@ -14,7 +14,7 @@ import {
   UserPen,
   Users,
 } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -118,6 +118,9 @@ export const TaskFields = memo(function TaskFields({
     !currentWorkflow.isLoading &&
     !currentStageIssued &&
     !currentStageReadOnly;
+  useEffect(() => {
+    if (!canChangeType) setChangeTypeOpen(false);
+  }, [canChangeType]);
   const typeChangeDisabledHint = task.access.canEdit
     ? currentStageIssued
       ? ui.automation.resultIssuedHint
