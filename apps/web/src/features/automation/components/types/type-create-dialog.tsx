@@ -109,12 +109,14 @@ export function ProcessTypeCreateDialog({
         color,
         // Письмо начинается копией маршрута своего направления: «простой»
         // маршрут письму не годится (нет регистрации, номеров и связи ответа).
+        // Для задачи используем `selectedBaseValue`, чтобы отправляемая основа всегда
+        // совпадала с отображаемой в селекте (#1920).
         base:
           category === 'letter'
             ? { kind: 'copy', typeId: letterBaseId ?? '' }
-            : base.kind === 'copy' && base.typeId
-              ? base
-              : { kind: 'simple' },
+            : selectedBaseValue === 'simple'
+              ? { kind: 'simple' }
+              : { kind: 'copy', typeId: selectedBaseValue },
       },
       {
         onSuccess: (type) => {

@@ -95,7 +95,7 @@ describe('AiProviderDialog — валидация заголовков, дефо
     expect(
       (screen.getByRole('button', { name: ui.common.save }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Укажите имя заголовка');
   });
 
   it('удаление дефолтной модели сбрасывает выбор и блокирует сохранение; ошибка PUT не закрывает окно', async () => {

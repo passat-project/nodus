@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   ASSISTANT_PROVIDER_PRESETS,
@@ -111,7 +111,15 @@ export function AiProviderDialog({
   const [rules, setRules] = useState(instructions);
   const [submitting, setSubmitting] = useState(false);
 
-  const patch = (next: Partial<FormState>) => setForm((current) => ({ ...current, ...next }));
+  const patch = useCallback(
+    (next: Partial<FormState>) => setForm((current) => ({ ...current, ...next })),
+    [],
+  );
+  /** Стабильный коллбэк смены списка моделей для `React.memo(AiProviderModels)` (#1920). */
+  const handleModelsChange = useCallback(
+    (models: ProviderDraft['models']) => setForm((current) => ({ ...current, models })),
+    [],
+  );
   const urlOk = assistantProviderUrlSchema.safeParse(form.baseUrl).success;
   const enabledModels = form.models.filter((model) => model.enabled);
   // Если выбранная модель по умолчанию была удалена или выключена — сбрасываем выбор,
@@ -301,7 +309,7 @@ export function AiProviderDialog({
                 headers={form.headers}
                 onHeaders={(headers) => patch({ headers })}
                 models={form.models}
-                onModels={(models) => patch({ models })}
+                onModels={handleModelsChange}
                 rules={rules}
                 onRules={setRules}
               />

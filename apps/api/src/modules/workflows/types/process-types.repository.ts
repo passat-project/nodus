@@ -60,9 +60,10 @@ export class ProcessTypesRepository {
     return this.prisma.processType.findFirst({ where: { id, archivedAt: null } });
   }
 
-  /** Тип по id, включая архивные (настройки, архивация/восстановление). */
-  findById(id: string) {
-    return this.prisma.processType.findUnique({ where: { id } });
+  /** Тип по id, включая архивные (настройки, архивация/восстановление; поддерживает активную tx). */
+  findById(id: string, tx?: TransactionClient) {
+    const client = tx ?? this.prisma;
+    return client.processType.findUnique({ where: { id } });
   }
 
   createType(tx: TransactionClient, data: Prisma.ProcessTypeUncheckedCreateInput) {
@@ -124,8 +125,10 @@ export class ProcessTypesRepository {
     return (last?.sortOrder ?? -1) + 1;
   }
 
-  async workflowIdOf(typeId: string): Promise<string> {
-    const entry = await this.prisma.workflowSchemeEntry.findFirst({
+  /** Идентификатор маршрута по типу процесса в схеме по умолчанию (поддерживает активную tx). */
+  async workflowIdOf(typeId: string, tx?: TransactionClient): Promise<string> {
+    const client = tx ?? this.prisma;
+    const entry = await client.workflowSchemeEntry.findFirst({
       where: { processTypeId: typeId, scheme: { isDefault: true } },
       select: { workflowId: true },
     });
@@ -219,7 +222,11 @@ export class ProcessTypesRepository {
       });
       idMap.set(stage.id, copy.id);
     }
-    const transitionIdMap = new Map<string, string>();
+    // Предгенерируем id всех переходов до цикла, чтобы self-ref и forward-ref
+    // `transitionId` внутри `transition.rules` перемапливались синхронно с `targetTypeId` (#1920).
+    const transitionIdMap = new Map<string, string>(
+      source.transitions.map((t) => [t.id, randomUUID()]),
+    );
     const refMap: WorkflowRefRemap = {
       stageIdMap: idMap,
       transitionIdMap,
@@ -227,10 +234,12 @@ export class ProcessTypesRepository {
       targetTypeId: def.targetTypeId,
     };
     for (const transition of source.transitions) {
+      const nextTransitionId = transitionIdMap.get(transition.id)!;
       const rules = parseRules(transition.rules);
       const remappedRules = remapWorkflowNode(rules, refMap);
-      const copy = await tx.workflowTransition.create({
+      await tx.workflowTransition.create({
         data: {
+          id: nextTransitionId,
           workflowId: created.id,
           code: null,
           name: transition.name,
@@ -249,7 +258,6 @@ export class ProcessTypesRepository {
             : Prisma.DbNull,
         },
       });
-      if (copy?.id) transitionIdMap.set(transition.id, copy.id);
     }
     // Действия без смены статуса (#633): копия типа работает как оригинал.
     for (const action of source.actions ?? []) {

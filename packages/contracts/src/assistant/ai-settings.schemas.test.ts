@@ -112,6 +112,26 @@ describe('assistantHeaderSchema: учётные данные не живут в 
       }
     },
   );
+
+  it('пустое имя и превышение длины отклоняются русским сообщением (I15, #1920)', () => {
+    const emptyName = assistantHeaderSchema.safeParse({ name: '', value: 'only-value' });
+    expect(emptyName.success).toBe(false);
+    if (!emptyName.success) {
+      expect(emptyName.error.issues[0]?.message).toBe('Укажите имя заголовка');
+    }
+
+    const longName = assistantHeaderSchema.safeParse({ name: 'X'.repeat(101), value: 'ok' });
+    expect(longName.success).toBe(false);
+    if (!longName.success) {
+      expect(longName.error.issues[0]?.message).toBe('Имя заголовка не длиннее 100 символов');
+    }
+
+    const longVal = assistantHeaderSchema.safeParse({ name: 'X-Test', value: 'v'.repeat(501) });
+    expect(longVal.success).toBe(false);
+    if (!longVal.success) {
+      expect(longVal.error.issues[0]?.message).toBe('Значение заголовка не длиннее 500 символов');
+    }
+  });
 });
 
 describe('assistantProviderUrlSchema: адрес провайдера', () => {

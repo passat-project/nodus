@@ -37,7 +37,8 @@ export function RuleEventEditor({
 }) {
   const r = ui.automation.rulesUi;
   const definitions = (useCustomFieldDefinitions(category).data ?? []) as CustomFieldDefinition[];
-  const nodeDefinitions = (useCustomFieldDefinitions('node').data ?? []) as CustomFieldDefinition[];
+  const nodeDefinitions = (useCustomFieldDefinitions('node', category === 'project').data ??
+    []) as CustomFieldDefinition[];
   const { data: rawNodeKinds = [] } = useNodeKinds({ enabled: category === 'project' });
   const nodeKinds = useMemo(
     () => rawNodeKinds.filter((kind) => kind.archivedAt === null),

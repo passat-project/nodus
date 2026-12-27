@@ -71,23 +71,23 @@ export function AiProvidersSection({
   const selection = useRowSelection(rowKeys);
 
   /** Один PUT на действие: черновик применяется сразу, при ошибке — откат
-   *  к серверной правде (канон оптимистичных мутаций I4); возвращает успех,
-   *  чтобы диалог закрывался только после подтверждения сервера (#1920). */
+   *  к серверной правде (канон оптимистичных мутаций I4) без сброса в `null`,
+   *  чтобы открытый диалог не размонтировался и не терял правки (#1920). */
   const persist = useCallback(
     async (next: AiSettingsBody): Promise<boolean> => {
       setDraft(next);
       try {
-        await save.mutateAsync(next);
+        const saved = await save.mutateAsync(next);
         toast.success(strings.saved);
-        setDraft(null);
+        setDraft(toDraft(saved));
         return true;
       } catch {
         toast.error(strings.saveError);
-        setDraft(null);
+        setDraft(query.data ? toDraft(query.data) : null);
         return false;
       }
     },
-    [save],
+    [save, query.data],
   );
 
   function createProvider(fields: {

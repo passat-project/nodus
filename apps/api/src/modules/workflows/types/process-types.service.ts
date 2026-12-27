@@ -172,11 +172,12 @@ export class ProcessTypesService {
     // Основа — только живой тип ТОЙ ЖЕ категории (как в диалоге создания):
     // архивный — вне употребления, его маршрут сначала восстанавливают;
     // маршрут задачи не может стать основой письма (карточки разные).
-    const base = await this.repo.findById(body.base.typeId);
+    // Чтения внутри активной транзакции `tx`, чтобы не нарушать снимок данных и не ловить pool-starvation.
+    const base = await this.repo.findById(body.base.typeId, tx);
     if (!base || base.archivedAt || base.category !== body.category) {
       throw DomainException.notFound('Base process type not found');
     }
-    const workflowId = await this.repo.workflowIdOf(body.base.typeId);
+    const workflowId = await this.repo.workflowIdOf(body.base.typeId, tx);
     const source = await this.workflows.load(workflowId, tx);
     // Копия типа работает как оригинал: форма создания и ссылки правил на свой тип едут вместе с маршрутом.
     const creation = await this.workflows.creationOf(workflowId, tx);

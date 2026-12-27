@@ -218,4 +218,28 @@ describe('ProcessTypeCreateDialog (#403)', () => {
       expect.anything(),
     );
   });
+
+  it('если defaultBaseTypeId нет среди активных типов задачи, отправляется основа simple (#1920)', () => {
+    processTypesRef.current = [
+      {
+        id: 't-archived',
+        name: 'Архивный тип',
+        category: 'task',
+        direction: null,
+        archivedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    render(<ProcessTypeCreateDialog defaultBaseTypeId="t-archived" onClose={() => void 0} />);
+    fireEvent.change(screen.getByPlaceholderText(ui.automation.fieldNamePlaceholder), {
+      target: { value: 'Новая задача' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.createSubmit }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'task',
+        base: { kind: 'simple' },
+      }),
+      expect.anything(),
+    );
+  });
 });

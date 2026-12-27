@@ -8,15 +8,19 @@ import { ProcessTypesRepository } from './process-types.repository.js';
  * `transitionId` в правилах и переносить `readOnlyFields` стадий.
  */
 describe('ProcessTypesRepository.copyWorkflow — ремап ссылок и readOnlyFields (W1-07-1, #1920)', () => {
-  it('перемапливает typeId, typeIds, stageId, transitionId в правилах и переносит readOnlyFields стадий', async () => {
+  it('перемапливает typeId, typeIds, stageId, transitionId (включая self-ref и forward-ref) и переносит readOnlyFields стадий', async () => {
     const SRC_TYPE = '00000000-0000-4000-8000-000000000101';
     const NEW_TYPE = '00000000-0000-4000-8000-000000000102';
     const OTHER_TYPE = '00000000-0000-4000-8000-000000000199';
+    const TR_SRC_1 = '00000000-0000-4000-8000-000000000201';
+    const TR_SRC_2 = '00000000-0000-4000-8000-000000000202';
     const stageCreate = vi
       .fn()
       .mockResolvedValueOnce({ id: 'stage-copy-1' })
       .mockResolvedValueOnce({ id: 'stage-copy-2' });
-    const transitionCreate = vi.fn(async () => ({ id: 'tr-copy-1' }));
+    const transitionCreate = vi.fn(async ({ data }: { data: { id: string; rules: unknown } }) => ({
+      id: data.id,
+    }));
     const workflow = {
       create: vi.fn(async () => ({ id: 'wf-copy' })),
       findUnique: vi.fn(async () => ({
@@ -42,7 +46,7 @@ describe('ProcessTypesRepository.copyWorkflow — ремап ссылок и rea
               {
                 kind: 'transition',
                 target: { subject: { kind: 'self' } },
-                to: { kind: 'button', typeId: SRC_TYPE, transitionId: 'tr-src-1' },
+                to: { kind: 'button', typeId: SRC_TYPE, transitionId: TR_SRC_1 },
               },
             ],
           },
@@ -93,13 +97,40 @@ describe('ProcessTypesRepository.copyWorkflow — ремап ссылок и rea
         ],
         transitions: [
           {
-            id: 'tr-src-1',
+            id: TR_SRC_1,
             name: 'Ждёт закрытия',
             fromStageId: 's1',
             toStageId: 's2',
             display: 'menu',
             intent: 'service',
             sortOrder: 0,
+            rules: {
+              conditions: [],
+              validators: [],
+              steps: [
+                // Self-ref на текущий переход и forward-ref на следующий переход в массиве.
+                {
+                  kind: 'transition',
+                  target: { subject: { kind: 'self' } },
+                  to: { kind: 'button', typeId: SRC_TYPE, transitionId: TR_SRC_1 },
+                },
+                {
+                  kind: 'transition',
+                  target: { subject: { kind: 'self' } },
+                  to: { kind: 'button', typeId: SRC_TYPE, transitionId: TR_SRC_2 },
+                },
+              ],
+            },
+            form: { enabled: false, sections: [] },
+          },
+          {
+            id: TR_SRC_2,
+            name: 'Закрыть',
+            fromStageId: 's2',
+            toStageId: 's2',
+            display: 'primary',
+            intent: 'primary',
+            sortOrder: 1,
             rules: { conditions: [], validators: [], steps: [] },
             form: { enabled: false, sections: [] },
           },
@@ -120,6 +151,24 @@ describe('ProcessTypesRepository.copyWorkflow — ремап ссылок и rea
         readOnlyFields: ['description', 'cf.11111111-1111-4111-8111-111111111111'],
       }),
     });
+    const tr1Data = transitionCreate.mock.calls[0]![0].data as {
+      id: string;
+      rules: { steps: Array<{ to: { typeId: string; transitionId: string } }> };
+    };
+    const tr2Data = transitionCreate.mock.calls[1]![0].data as { id: string };
+    expect(tr1Data.id).not.toBe(TR_SRC_1);
+    expect(tr2Data.id).not.toBe(TR_SRC_2);
+    expect(tr1Data.rules.steps[0]!.to).toEqual({
+      kind: 'button',
+      typeId: NEW_TYPE,
+      transitionId: tr1Data.id,
+    });
+    expect(tr1Data.rules.steps[1]!.to).toEqual({
+      kind: 'button',
+      typeId: NEW_TYPE,
+      transitionId: tr2Data.id,
+    });
+
     const updateArg = workflow.update.mock.calls[0]![0] as {
       data: { rules: Array<Record<string, unknown>> };
     };
@@ -135,7 +184,7 @@ describe('ProcessTypesRepository.copyWorkflow — ремап ссылок и rea
     expect(copiedRule.steps[0]!.to).toEqual({
       kind: 'button',
       typeId: NEW_TYPE,
-      transitionId: 'tr-copy-1',
+      transitionId: tr1Data.id,
     });
   });
 });
