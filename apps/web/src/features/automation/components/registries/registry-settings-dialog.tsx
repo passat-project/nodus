@@ -30,6 +30,7 @@ import { Textarea } from '@nodus/ui/components/textarea';
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
+  attributeFieldKey,
   attributeFromBuilder,
   attributeToBuilder,
   type AttributeExtra,
@@ -278,11 +279,16 @@ export function RegistrySettingsDialog({
                   registryId={registry.id}
                   boundDefinitions={boundDefinitions}
                   onUnbound={(fieldId) => {
-                    // Убираем отвязанное поле из локального черновика формы и заголовка.
+                    // Убираем отвязанное поле (`field:<id>`) из локального черновика формы, замков и заголовка.
+                    const fieldKey = attributeFieldKey(fieldId);
                     setFormValue((prev) => ({
                       ...prev,
                       items: prev.items.filter(
-                        (item) => item.kind !== 'field' || item.key !== fieldId,
+                        (item) =>
+                          item.kind !== 'field' || (item.key !== fieldKey && item.key !== fieldId),
+                      ),
+                      locks: prev.locks.filter(
+                        (lock) => lock.key !== fieldKey && lock.key !== fieldId,
                       ),
                     }));
                     setTitleFieldId((prev) => (prev === fieldId ? '__auto__' : prev));

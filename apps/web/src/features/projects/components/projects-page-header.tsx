@@ -90,10 +90,12 @@ export function ProjectsPageHeader({
         mobileShowControls={isActiveTab}
         left={
           <>
-            <Button type="button" onClick={onOpenCreate}>
-              <Plus data-icon="inline-start" />
-              {ui.common.create}
-            </Button>
+            {canCreate ? (
+              <Button type="button" onClick={onOpenCreate}>
+                <Plus data-icon="inline-start" />
+                {ui.common.create}
+              </Button>
+            ) : null}
             <PortfolioMenu
               tree={folders}
               selection={selection}

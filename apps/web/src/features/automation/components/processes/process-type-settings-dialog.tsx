@@ -15,6 +15,7 @@ import {
 
 import { useArchiveProcessType, useUpdateProcessTypeConfig } from '../../api/automation-api.js';
 import { numberingSummary } from '../../lib/type-settings-summary.js';
+import { useCanManageWorkflows } from '../../lib/use-can-manage-workflows.js';
 import { CardDefaultTabsEditor } from '../../../../shared/card-tabs/card-default-tabs-editor.js';
 import { PanelDanger, PanelField, PanelNote } from '../../../../shared/ui/panel/panel-kit.js';
 import { ArchiveWithUsageDialog } from '../../../../shared/ui/scheme-usage-warning.js';
@@ -65,10 +66,12 @@ export function ProcessTypeSettingsDialog({
   /** Тип ушёл в архив из этого окна: хост закрывает и окно, и карточку типа. */
   onArchived?: () => void;
 }) {
+  const canManage = useCanManageWorkflows();
   const archive = useArchiveProcessType(true);
   const updateConfig = useUpdateProcessTypeConfig(type.id);
   const task = type.category === 'task';
-  const locked = !task;
+  const readOnly = !canManage;
+  const locked = !task || readOnly;
   const sections = task ? TASK_SECTIONS : LETTER_SECTIONS;
   const [active, setActive] = useState<Section>('main');
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -88,19 +91,24 @@ export function ProcessTypeSettingsDialog({
         onActivate={(id) => setActive(id as Section)}
         onClose={onClose}
         danger={
-          <PanelDanger icon={Archive} onClick={() => setConfirmArchive(true)}>
-            {ui.common.typeSettings.archive}
-          </PanelDanger>
+          canManage && !type.isSystem ? (
+            <PanelDanger icon={Archive} onClick={() => setConfirmArchive(true)}>
+              {ui.common.typeSettings.archive}
+            </PanelDanger>
+          ) : undefined
         }
       >
         {active === 'main' ? <ProcessTypeMainSection type={type} readOnly={locked} /> : null}
-        {active === 'placement' ? <ProcessTypePlacementSection type={type} /> : null}
+        {active === 'placement' ? (
+          <ProcessTypePlacementSection type={type} readOnly={readOnly} />
+        ) : null}
         {active === 'access' ? <TypeAccessSection type={type} readOnly={locked} /> : null}
         {active === 'card' ? <TypeBlocksSection type={type} readOnly={locked} /> : null}
         {active === 'tabs' ? (
           <CardDefaultTabsEditor
             hostKind={task ? 'task' : 'letter'}
             tabs={defaultTabs}
+            readOnly={readOnly}
             onChange={(next) => updateConfig.mutate({ defaultTabs: next })}
           />
         ) : null}

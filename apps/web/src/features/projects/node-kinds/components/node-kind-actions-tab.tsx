@@ -71,13 +71,20 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
     });
   }
 
-  function handleSaveOne(item: FolderActionDef) {
+  async function handleSaveOne(item: FolderActionDef) {
     const exists = actions.some((entry) => entry.id === item.id);
     const next = exists
       ? actions.map((entry) => (entry.id === item.id ? item : entry))
       : [...actions, item];
-    saveList(next);
-    setEditing(null);
+    const normalized = next.map((entry, sortOrder) => ({ ...entry, sortOrder }));
+    try {
+      // Закрываем диалог только после успешного ответа сервера, чтобы при ошибке
+      // валидации пользователь не терял введённые настройки действия (#1920).
+      await update.mutateAsync({ id: kind.id, actions: normalized });
+      setEditing(null);
+    } catch {
+      // Сообщение об ошибке показывает `useUpdateNodeKind.onError` (`toastApiError`).
+    }
   }
 
   function handleRemove(id: string) {
@@ -183,6 +190,7 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
           action={editing.item}
           isExisting={editing.existing}
           canSetup={canSetup}
+          saving={update.isPending}
           onClose={() => setEditing(null)}
           onSave={handleSaveOne}
           onDelete={handleRemove}

@@ -13,10 +13,12 @@ export const ruleKeys = {
     [...ruleKeys.all, 'runs', workflowId, ruleId] as const,
 };
 
-export function useRuleStates(workflowId: string) {
+/** Состояния правил маршрута (`enabled=false` отключает фоновый запрос для пользователей без прав, I8). */
+export function useRuleStates(workflowId: string, enabled = true) {
   return useQuery({
     queryKey: ruleKeys.states(workflowId),
     queryFn: () => api<WorkflowRuleState[]>(`/workflows/${workflowId}/rules/states`),
+    enabled: enabled && Boolean(workflowId),
     staleTime: 15_000,
   });
 }

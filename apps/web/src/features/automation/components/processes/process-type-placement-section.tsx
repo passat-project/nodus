@@ -17,11 +17,22 @@ const ANY_FOLDER = '__any__';
  * создаётся», вторая сторона живёт во вкладке «Где создаётся» и в списках
  * типов проектов. Сохраняется сразу.
  */
-export function ProcessTypePlacementSection({ type }: { type: ProcessType }) {
+export function ProcessTypePlacementSection({
+  type,
+  readOnly = false,
+}: {
+  type: ProcessType;
+  /** Режим только чтение без права `workflow.manage` (I8, #1920). */
+  readOnly?: boolean;
+}) {
   const updateScope = useUpdateTypeCreation();
   const { data: kinds } = useNodeKinds();
   const scope = typeConfigOf(type).creation;
-  const setScope = (creation: CreationScope) => updateScope.mutate({ typeId: type.id, creation });
+  const disabled = readOnly || updateScope.isPending;
+  const setScope = (creation: CreationScope) => {
+    if (readOnly) return;
+    updateScope.mutate({ typeId: type.id, creation });
+  };
   const options = useMemo(() => {
     // Текущий тип папки мог уйти в архив — остаётся в списке, пока его не сменят.
     const current = kinds?.find((kind) => kind.id === scope.folderKindId);
@@ -40,7 +51,7 @@ export function ProcessTypePlacementSection({ type }: { type: ProcessType }) {
       <SwitchRow
         title={ui.automation.creationScope.withoutProject}
         checked={scope.withoutProject}
-        disabled={updateScope.isPending}
+        disabled={disabled}
         onChange={(withoutProject) => setScope({ ...scope, withoutProject })}
       />
       <PanelField label={ui.automation.creationScope.folderKind}>
@@ -48,7 +59,7 @@ export function ProcessTypePlacementSection({ type }: { type: ProcessType }) {
           value={scope.folderKindId ?? ANY_FOLDER}
           ariaLabel={ui.automation.creationScope.folderKind}
           options={options}
-          disabled={updateScope.isPending}
+          disabled={disabled}
           onSelect={(value) =>
             setScope({ ...scope, folderKindId: value === ANY_FOLDER ? null : value })
           }

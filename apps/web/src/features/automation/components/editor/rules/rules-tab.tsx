@@ -46,7 +46,9 @@ export function RulesTab({
   const rules = useMemo(() => document.rules ?? [], [document.rules]);
   const store = useRouteDocStore.getState;
   const userId = useAuthStore((state) => state.user?.id);
-  const statesQuery = useRuleStates(workflowId);
+  // Запрос состояний правил требует право настройки маршрута (`workflow.manage` / `project.setup.manage`):
+  // в режиме только чтения не шлём фоновый 403 (I8, #1920).
+  const statesQuery = useRuleStates(workflowId, !readOnly);
   const disabledIds = useMemo(
     () =>
       new Set(

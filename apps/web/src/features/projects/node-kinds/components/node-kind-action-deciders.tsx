@@ -141,20 +141,27 @@ export function NodeKindActionDecidersSection({
               </SelectContent>
             </Select>
           ) : decider.kind === 'employees' ? (
-            <PeopleField
-              selectedIds={decider.userIds}
-              placeholder={ui.automation.condition.overrideUsersEmpty}
-              ariaLabel={s.deciderEmployees}
-              disabled={!canSetup}
-              onToggle={(userId) =>
-                updateAt(idx, {
-                  kind: 'employees',
-                  userIds: decider.userIds.includes(userId)
-                    ? decider.userIds.filter((id) => id !== userId)
-                    : [...decider.userIds, userId],
-                })
-              }
-            />
+            <div className="flex flex-col gap-1">
+              <PeopleField
+                selectedIds={decider.userIds}
+                placeholder={ui.automation.condition.overrideUsersEmpty}
+                ariaLabel={s.deciderEmployees}
+                disabled={!canSetup}
+                onToggle={(userId) =>
+                  updateAt(idx, {
+                    kind: 'employees',
+                    userIds: decider.userIds.includes(userId)
+                      ? decider.userIds.filter((id) => id !== userId)
+                      : [...decider.userIds, userId],
+                  })
+                }
+              />
+              {decider.userIds.length === 0 ? (
+                <p role="alert" className="text-xs text-danger">
+                  {ui.automation.condition.overrideUsersEmpty}
+                </p>
+              ) : null}
+            </div>
           ) : decider.kind === 'field' ? (
             <Select
               value={decider.field}

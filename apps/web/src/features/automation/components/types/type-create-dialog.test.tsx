@@ -168,4 +168,54 @@ describe('ProcessTypeCreateDialog (#403)', () => {
     const trigger = screen.getByRole('combobox', { name: ui.automation.fieldBase });
     expect(trigger.textContent).toContain('Входящее');
   });
+
+  it('W1-08-4 (#1920): при копировании типа письма предвыбирает категорию «Письмо», направление и основу', () => {
+    processTypesRef.current = [
+      {
+        id: 't-existing',
+        name: 'Стандартный',
+        category: 'task',
+        direction: null,
+        archivedAt: null,
+      },
+      {
+        id: 'l-in',
+        name: 'Входящее письмо',
+        category: 'letter',
+        direction: 'incoming',
+        archivedAt: null,
+      },
+      {
+        id: 'l-out',
+        name: 'Исходящее письмо',
+        category: 'letter',
+        direction: 'outgoing',
+        archivedAt: null,
+      },
+    ];
+    render(
+      <ProcessTypeCreateDialog
+        defaultBaseTypeId="l-out"
+        defaultCategory="letter"
+        defaultDirection="outgoing"
+        onClose={() => void 0}
+      />,
+    );
+    const trigger = screen.getByRole('combobox', { name: ui.automation.fieldBase });
+    expect(trigger.textContent).toContain('Исходящее письмо');
+
+    fireEvent.change(screen.getByPlaceholderText(ui.automation.fieldNamePlaceholder), {
+      target: { value: 'Письмо заказчику' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.createSubmit }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Письмо заказчику',
+        category: 'letter',
+        direction: 'outgoing',
+        base: { kind: 'copy', typeId: 'l-out' },
+      }),
+      expect.anything(),
+    );
+  });
 });

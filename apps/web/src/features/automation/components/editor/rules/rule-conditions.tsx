@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import type { CustomFieldDefinition, ProcessCategory, StepCondition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { NodeLabel } from '@nodus/ui/components/node-label';
+import { Trash2 } from 'lucide-react';
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { TypeFormulaControl } from '../../../../../shared/custom-fields/formula/type-formula-control.js';
 import { newRecordsCondition } from '../../../model/step-model.js';
-import { AddRuleMenu, PhraseRow } from '../panel/condition-phrase.js';
+import { AddRuleMenu, PhraseGrid, PhraseRow } from '../panel/condition-phrase.js';
 import { ConditionQueryRows } from '../panel/condition-query-editor.js';
 
 /** «Если»: условия по записям или формулой, все — И. */
@@ -39,14 +42,37 @@ export function RuleConditions({
       ) : null}
       {conditions.map((condition, index) =>
         condition.kind === 'records' ? (
-          <ConditionQueryRows
+          <section
             key={`records:${index}`}
-            query={condition.query}
-            category={category}
-            typeId={typeId}
-            readOnly={readOnly}
-            onChange={(query) => set(index, { kind: 'records', query })}
-          />
+            aria-label={r.conditionRecords}
+            className="col-span-2 flex min-w-0 flex-col gap-3 rounded-xl bg-muted/50 p-4"
+          >
+            <div className="flex h-7 items-center justify-between gap-2">
+              <NodeLabel label={r.conditionRecords} />
+              {readOnly ? null : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:text-danger"
+                  aria-label={ui.automation.settings.removeRule}
+                  title={ui.automation.settings.removeRule}
+                  onClick={() => remove(index)}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              )}
+            </div>
+            <PhraseGrid>
+              <ConditionQueryRows
+                query={condition.query}
+                category={category}
+                typeId={typeId}
+                readOnly={readOnly}
+                onChange={(query) => set(index, { kind: 'records', query })}
+              />
+            </PhraseGrid>
+          </section>
         ) : (
           <PhraseRow key={`formula:${index}`} label={r.rowConditions}>
             <TypeFormulaControl

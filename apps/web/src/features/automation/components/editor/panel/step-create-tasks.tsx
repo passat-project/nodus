@@ -195,9 +195,13 @@ export function CreateTasksRows({
             { value: 'per_value', label: t.step.modes.per_value, hint: t.step.modeHints.per_value },
             { value: 'rows', label: t.step.modes.rows, hint: t.step.modeHints.rows },
           ]}
-          onChange={(kind) =>
+          onChange={(kind) => {
+            const { form: prevForm, ...rest } = step;
             onChange({
-              ...step,
+              ...rest,
+              // Тумблер «Дозаполнить задачу в окне» допустим только в режиме `single`:
+              // при переключении в `rows`/`per_value` сбрасываем `form`, чтобы скрытый флаг не блокировал публикацию.
+              ...(kind === 'single' && prevForm !== undefined ? { form: prevForm } : {}),
               mode:
                 kind === 'single' || kind === 'rows'
                   ? { kind }
@@ -207,8 +211,8 @@ export function CreateTasksRows({
                       // (список настройщик заполняет ниже), поле — по выбору.
                       source: { kind: 'departments', ids: [] },
                     },
-            })
-          }
+            });
+          }}
         />
         {step.mode.kind === 'per_value' ? (
           <Select

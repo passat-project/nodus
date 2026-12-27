@@ -219,4 +219,21 @@ describe('шаг «Создать задачи по шаблону» (#436)', ()
       t.step.places.project_root,
     ]);
   });
+
+  it('W1-08-8 (#1920): переключение из single (form=true) в rows/per_value сбрасывает form', () => {
+    const { onChange, current } = setup({ step: { mode: { kind: 'single' }, form: true } });
+    const { form: _dropped, ...withoutForm } = current;
+    void _dropped;
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(t.step.modes.rows) }));
+    expect(onChange).toHaveBeenCalledWith({
+      ...withoutForm,
+      mode: { kind: 'rows' },
+    });
+
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(t.step.modes.per_value) }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...withoutForm,
+      mode: { kind: 'per_value', source: { kind: 'departments', ids: [] } },
+    });
+  });
 });
