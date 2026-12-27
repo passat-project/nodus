@@ -90,11 +90,36 @@ export function isValidBuiltinFilterId(entity: ListEntity, builtinId: string): b
   return BUILTIN_FILTER_IDS[entity].includes(builtinId);
 }
 
+/** Строгий формат UUID в нижнем регистре (совместим с `filterViewKeySchema`, #1925). */
+const LOWER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Префикс per-type поверхности журнала задач (`tasks.list.type.<uuid>` / `tasks.kanban.type.<uuid>`, #1925). */
+const TASK_TYPE_JOURNAL_VIEW_KEY_RE =
+  /^tasks\.(?:list|kanban)\.type\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Формирует ключ поверхности журнала задач (список/канбан) с опциональной привязкой к типу задач (#1925).
+ * Приводит `typeId` к нижнему регистру и отбрасывает невалидные строки, чтобы ключ всегда соответствовал
+ * серверной схеме `filterViewKeySchema` (`/^[a-z0-9._-]+$/`).
+ */
+export function taskJournalViewKey(view: 'list' | 'kanban', typeId?: string): string {
+  const normalized = typeId?.trim().toLowerCase();
+  return normalized && LOWER_UUID_RE.test(normalized)
+    ? `tasks.${view}.type.${normalized}`
+    : `tasks.${view}`;
+}
+
+/** Проверяет, относится ли `viewKey` к отдельной поверхности конкретного типа задач в журнале (#1925). */
+export function isTaskTypeJournalViewKey(viewKey: string): boolean {
+  return TASK_TYPE_JOURNAL_VIEW_KEY_RE.test(viewKey);
+}
+
 /** Возвращает встроенный системный дефолт по `viewKey` (до переопределения администратором). */
 export function systemBuiltinDefaultForViewKey(viewKey: string): string | null {
   if (
     viewKey === 'tasks.list' ||
     viewKey === 'tasks.kanban' ||
+    isTaskTypeJournalViewKey(viewKey) ||
     viewKey === 'projects.tasks' ||
     viewKey === 'projects.kanban' ||
     viewKey === 'project.tasks.list' ||

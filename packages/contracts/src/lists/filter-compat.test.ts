@@ -14,12 +14,15 @@ import {
   builtinFilterTreeById,
   companyDayRangeToUtc,
   countFilterRules,
+  createListExportBodySchema,
+  createSavedViewBodySchema,
   effectiveFilterTree,
   extractActorTokens,
   filterGroupSchema,
   filterTreeBodySchema,
   filterTreeQueryParam,
   isActorToken,
+  isTaskTypeJournalViewKey,
   isValidBuiltinFilterId,
   legacyPredicatesToFilterTree,
   normalizeFilterTree,
@@ -27,6 +30,7 @@ import {
   resolveRelativeDateRange,
   startOfCompanyDayUtc,
   systemBuiltinDefaultForViewKey,
+  taskJournalViewKey,
 } from '../index.js';
 
 /** Тестовые UUID для сущностей и субъектов. */
@@ -170,6 +174,8 @@ describe('filter-compat: предикаты, системные дефолты �
     const taskViewKeys = [
       'tasks.list',
       'tasks.kanban',
+      taskJournalViewKey('list', UUID_1),
+      taskJournalViewKey('kanban', UUID_2),
       'projects.tasks',
       'projects.kanban',
       'project.tasks.list',
@@ -179,6 +185,43 @@ describe('filter-compat: предикаты, системные дефолты �
     for (const vk of taskViewKeys) {
       expect(systemBuiltinDefaultForViewKey(vk)).toBe(BUILTIN_TASK_RECENT_14D_ID);
     }
+    const uuidHex = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+    expect(taskJournalViewKey('list')).toBe('tasks.list');
+    expect(taskJournalViewKey('kanban')).toBe('tasks.kanban');
+    expect(taskJournalViewKey('list', UUID_1)).toBe(`tasks.list.type.${UUID_1}`);
+    expect(taskJournalViewKey('list', uuidHex.toUpperCase())).toBe(`tasks.list.type.${uuidHex}`);
+    expect(taskJournalViewKey('list', 'not-a-uuid')).toBe('tasks.list');
+    expect(taskJournalViewKey('kanban', UUID_2)).toBe(`tasks.kanban.type.${UUID_2}`);
+    expect(isTaskTypeJournalViewKey(`tasks.list.type.${UUID_1}`)).toBe(true);
+    expect(isTaskTypeJournalViewKey(`tasks.list.type.${uuidHex.toUpperCase()}`)).toBe(false);
+    expect(isTaskTypeJournalViewKey(`tasks.kanban.type.${UUID_2}`)).toBe(true);
+    expect(isTaskTypeJournalViewKey('tasks.list')).toBe(false);
+    expect(isTaskTypeJournalViewKey('tasks.list.type.not-a-uuid')).toBe(false);
+
+    // Сохранение UI-полей карточек/таблицы в SavedView допустимо, а в CSV-экспорте — запрещено (#1925).
+    expect(
+      createSavedViewBodySchema.safeParse({
+        name: 'Карточки переработок',
+        entity: 'task',
+        scope: { kind: 'journal', viewKey: taskJournalViewKey('kanban', UUID_1) },
+        includeColumns: true,
+        columns: [{ field: 'checklist' }, { field: 'spent' }, { field: `cf.${UUID_2}` }],
+      }).success,
+    ).toBe(true);
+    expect(
+      createListExportBodySchema.safeParse({
+        entity: 'task',
+        scope: { kind: 'type_default', typeId: UUID_1 },
+        columns: [{ field: 'checklist' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      createListExportBodySchema.safeParse({
+        entity: 'task',
+        scope: { kind: 'type_default', typeId: UUID_1 },
+        columns: [{ field: 'title' }, { field: `cf.${UUID_2}` }],
+      }).success,
+    ).toBe(true);
     expect(systemBuiltinDefaultForViewKey('directory.employees')).toBe(BUILTIN_EMPLOYEE_ACTIVE_ID);
     expect(systemBuiltinDefaultForViewKey('letters.list')).toBeNull();
     expect(builtinFilterTreeById(BUILTIN_TASK_RECENT_14D_ID)).toBe(BUILTIN_TASK_RECENT_14D_TREE);

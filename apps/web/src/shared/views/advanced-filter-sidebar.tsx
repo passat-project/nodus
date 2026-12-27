@@ -11,6 +11,7 @@ export function AdvancedFilterSidebar({
   workspace,
   editingViewId,
   editingBuiltin,
+  columnsMode = 'columns',
   onSelectBuiltinRecent14d,
   onSelectView,
   onStartNew,
@@ -18,6 +19,8 @@ export function AdvancedFilterSidebar({
   workspace: FilterWorkspaceState;
   editingViewId: string | null;
   editingBuiltin: string | null;
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   onSelectBuiltinRecent14d: () => void;
   onSelectView: (view: SavedView) => void;
   onStartNew: () => void;
@@ -70,7 +73,11 @@ export function AdvancedFilterSidebar({
                       strokeWidth={1.75}
                     />
                   </TooltipTrigger>
-                  <TooltipContent>{p.columnsBadgeTooltip}</TooltipContent>
+                  <TooltipContent>
+                    {columnsMode === 'card_fields'
+                      ? p.cardFieldsBadgeTooltip
+                      : p.columnsBadgeTooltip}
+                  </TooltipContent>
                 </Tooltip>
               ) : null}
               <button

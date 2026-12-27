@@ -25,14 +25,17 @@ export function ApplyDefaultsForAllDialog({
   open,
   onOpenChange,
   includeColumnsActive,
+  columnsMode = 'columns',
   target = { kind: 'clear' },
   busy = false,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Закреплён ли за текущим фильтром свой набор колонок (`includeColumns === true`). */
+  /** Закреплён ли за текущим фильтром свой набор колонок/полей карточек (`includeColumns === true`). */
   includeColumnsActive: boolean;
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   /** Вычисленная цель закрепления по умолчанию (для явного пояснения и защиты от сброса). */
   target?: ApplyDefaultsTarget;
   busy?: boolean;
@@ -143,7 +146,7 @@ export function ApplyDefaultsForAllDialog({
 
           {includeColumnsActive && applyDefaultFilter ? (
             <div className="rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-              {s.columnsNotice}
+              {columnsMode === 'card_fields' ? s.cardFieldsNotice : s.columnsNotice}
             </div>
           ) : null}
         </div>

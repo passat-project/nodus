@@ -65,9 +65,11 @@ export const filtersStrings = {
     saveFilter: 'Сохранить фильтр',
     saveFilterPlaceholder: 'Название фильтра',
     includeColumnsLabel: 'Запомнить также колонки и сортировку',
+    includeCardFieldsLabel: 'Запомнить также поля карточек',
     forAllEmployeesLabel: 'Для всех сотрудников',
     setAsDefaultForAllLabel: 'Сделать фильтром по умолчанию для всех',
     columnsBadgeTooltip: 'За этим фильтром закреплён свой набор колонок',
+    cardFieldsBadgeTooltip: 'За этим фильтром закреплён свой набор полей карточек',
     companyBadgeTooltip: 'Общий фильтр компании',
     addField: 'Добавить поле',
     addFieldSearch: 'Найти поле',
@@ -150,6 +152,8 @@ export const filtersStrings = {
     applyVisibleFieldsHint: 'Сотрудники смогут позже добавить нужные поля через «+ Добавить поле»',
     columnsNotice:
       'У выбранного фильтра закреплён свой набор колонок — колонки таблицы также применятся.',
+    cardFieldsNotice:
+      'У выбранного фильтра закреплён свой набор полей карточек — карточки канбана также обновятся.',
     confirm: 'Применить для всех',
     successToast: 'Настройки фильтров применены для всех сотрудников',
     errorToast: 'Не удалось применить настройки для всех',

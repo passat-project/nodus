@@ -104,12 +104,41 @@ export const listTotalSchema = z.discriminatedUnion('fn', [
 ]);
 export type ListTotal = z.infer<typeof listTotalSchema>;
 
-/** Колонка вида: поле + личная геометрия (ширина фиксируется персональными
- *  настройками пользователя, вид хранит состав и порядок). */
+/**
+ * Дополнительные UI-ключи полей таблицы и карточки канбана, которые не участвуют
+ * в серверных фильтрах/сортировке/CSV, но сохраняются в составе видимых полей
+ * сохранённого фильтра (`SavedView.columns`, #1925).
+ */
+export const VIEW_UI_FIELD_KEYS = [
+  'parent',
+  'source',
+  'priority',
+  'checklist',
+  'attachments',
+  'coexecutors',
+  'observers',
+  'comments',
+  'spent',
+  'updated',
+] as const;
+export const viewUiFieldKeySchema = z.enum(VIEW_UI_FIELD_KEYS);
+export type ViewUiFieldKey = z.infer<typeof viewUiFieldKeySchema>;
+
+/** Поле видимого состава сохранённого вида: серверное поле списка или UI-поле таблицы/карточки (#1925). */
+export const savedViewColumnFieldSchema = z.union([listFieldSchema, viewUiFieldKeySchema]);
+export type SavedViewColumnField = z.infer<typeof savedViewColumnFieldSchema>;
+
+/** Колонка/поле сохранённого вида: состав и порядок видимых колонок таблицы или блоков карточки канбана. */
 export const listViewColumnSchema = z.object({
-  field: listFieldSchema,
+  field: savedViewColumnFieldSchema,
 });
 export type ListViewColumn = z.infer<typeof listViewColumnSchema>;
+
+/** Колонка CSV-выгрузки: строго серверное поле списка (`listFieldSchema`, без UI-полей). */
+export const listExportColumnSchema = z.object({
+  field: listFieldSchema,
+});
+export type ListExportColumn = z.infer<typeof listExportColumnSchema>;
 
 /** Расширение запроса списка (#435): фильтр/сортировка/группировка/итоги
  *  поверх существующих курсорных списков задач/писем/папок. */
@@ -224,7 +253,7 @@ export const createListExportBodySchema = z.object({
   filterTree: filterTreeBodySchema.optional(),
   viewId: z.uuid().optional(),
   sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).default([]),
-  columns: z.array(listViewColumnSchema).min(1).max(LIST_VIEW_LIMITS.columns),
+  columns: z.array(listExportColumnSchema).min(1).max(LIST_VIEW_LIMITS.columns),
   /** Параметры журнала писем (#465): вкладка, пресет, поиск и фильтры. */
   letterJournal: letterJournalExportParamsSchema.optional(),
 });

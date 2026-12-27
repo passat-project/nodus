@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { BUILTIN_TASK_RECENT_14D_TREE, ui } from '@nodus/contracts';
 
 import { TasksPage } from './tasks-page.js';
 
@@ -11,30 +11,59 @@ import { TasksPage } from './tasks-page.js';
  * снова ограничится загруженной страницей/колонками.
  */
 
-const { listProps, kanbanProps, viewState, toolbar, widthState } = vi.hoisted(() => ({
+const {
+  listProps,
+  extTableProps,
+  kanbanProps,
+  toolbarProps,
+  workspaceCalls,
+  stagesCalls,
+  countersState,
+  viewState,
+  toolbar,
+  widthState,
+  extState,
+} = vi.hoisted(() => ({
   listProps: { current: null as Record<string, unknown> | null },
+  extTableProps: { current: null as Record<string, unknown> | null },
   kanbanProps: { current: null as Record<string, unknown> | null },
-  viewState: { view: 'list' },
+  toolbarProps: { current: null as Record<string, unknown> | null },
+  workspaceCalls: [] as Record<string, unknown>[],
+  stagesCalls: [] as Record<string, unknown>[],
+  countersState: { data: undefined as { actionRequired: number; overdue: number } | undefined },
+  viewState: { view: 'list', type: undefined as string | undefined },
   widthState: { below: false },
+  extState: {
+    group: undefined as { field: string } | undefined,
+    totals: [] as { fn: string; field?: string }[],
+  },
   toolbar: {
     query: 'Смета',
     filters: {},
     setFilter: vi.fn(),
+    setFilters: vi.fn(),
     serverFilter: {
-      filterTree: null,
-      fullTree: null,
-      closedSliceDays: null,
+      filterTree: null as unknown,
+      fullTree: null as unknown,
+      viewId: undefined as string | undefined,
+      closedSliceDays: null as number | null,
       exceedsUrlLimit: false,
     },
   },
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-  useSearch: () => ({ view: viewState.view }),
+  useSearch: () => ({ view: viewState.view, ...(viewState.type ? { type: viewState.type } : {}) }),
 }));
 vi.mock('../components/task-list.js', () => ({
   TaskList: (props: Record<string, unknown>) => {
     listProps.current = props;
+    return null;
+  },
+}));
+vi.mock('../components/tasks-ext-table.js', () => ({
+  TasksExtTable: (props: Record<string, unknown>) => {
+    extTableProps.current = props;
     return null;
   },
 }));
@@ -44,10 +73,29 @@ vi.mock('../components/task-kanban.js', () => ({
     return null;
   },
 }));
-vi.mock('../../../shared/views/list-toolbar.js', () => ({ ListToolbar: () => null }));
+vi.mock('../../../shared/views/list-toolbar.js', () => ({
+  ListToolbar: (props: Record<string, unknown>) => {
+    toolbarProps.current = props;
+    return null;
+  },
+}));
 vi.mock('../../../shared/views/view-settings.js', () => ({ ViewSettings: () => null }));
 vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
-  useFilterWorkspace: () => toolbar,
+  useFilterWorkspace: (args: Record<string, unknown>) => {
+    workspaceCalls.push(args);
+    return toolbar;
+  },
+}));
+vi.mock('../../../shared/views/list-ext/use-list-ext.js', () => ({
+  useListExt: () => ({
+    params: { filter: [], sort: [], group: extState.group, totals: extState.totals },
+    sort: [],
+    group: extState.group,
+    totals: extState.totals,
+    applyViewExt: vi.fn(),
+    reset: vi.fn(),
+    cycleColumnSort: vi.fn(),
+  }),
 }));
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
@@ -55,9 +103,14 @@ vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
 vi.mock('../../../shared/ui/use-element-width.js', () => ({
   useElementWidthBelow: () => ({ ref: { current: null }, below: widthState.below }),
 }));
-vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
+vi.mock('../../../shared/api/task-stages.js', () => ({
+  useTaskStages: (args: Record<string, unknown>) => {
+    stagesCalls.push(args);
+    return { data: [] };
+  },
+}));
 vi.mock('../../../shared/api/tasks-counters.js', () => ({
-  useTaskCounters: () => ({ data: undefined }),
+  useTaskCounters: () => ({ data: countersState.data }),
 }));
 vi.mock('../../../shared/api/projects-available.js', () => ({ projectsAvailable: () => true }));
 vi.mock('../../../shared/views/task-card-fields.js', () => ({ useTaskCardFields: () => [] }));
@@ -84,9 +137,26 @@ vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
 
 beforeEach(() => {
   listProps.current = null;
+  extTableProps.current = null;
   kanbanProps.current = null;
+  toolbarProps.current = null;
+  workspaceCalls.length = 0;
+  stagesCalls.length = 0;
+  countersState.data = undefined;
+  toolbar.setFilter.mockReset();
+  toolbar.setFilters.mockReset();
+  toolbar.serverFilter = {
+    filterTree: null,
+    fullTree: null,
+    viewId: undefined,
+    closedSliceDays: null,
+    exceedsUrlLimit: false,
+  };
   viewState.view = 'list';
+  viewState.type = undefined;
   widthState.below = false;
+  extState.group = undefined;
+  extState.totals = [];
 });
 
 afterEach(() => {
@@ -117,5 +187,82 @@ describe('TasksPage — серверный поиск (#956)', () => {
         name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`,
       }),
     ).toBeTruthy();
+  });
+
+  it('per-type viewKey в списке и канбане: подключает columnsBridge для канбана и card_fields (#1925)', () => {
+    const overtimeId = 'fffacc48-11db-441c-b465-2d9ce37effef';
+    viewState.view = 'list';
+    viewState.type = overtimeId;
+    render(<TasksPage />);
+
+    expect(workspaceCalls.at(-1)?.viewKey).toBe(`tasks.list.type.${overtimeId}`);
+    expect(listProps.current?.viewKey).toBe(`tasks.list.type.${overtimeId}`);
+    expect(listProps.current?.typeId).toBe(overtimeId);
+    expect(toolbarProps.current?.columnsMode).toBe('columns');
+    expect(workspaceCalls.at(-1)?.columnsBridge).toBeTruthy();
+
+    cleanup();
+    viewState.view = 'kanban';
+    viewState.type = overtimeId;
+    render(<TasksPage />);
+
+    expect(workspaceCalls.at(-1)?.viewKey).toBe(`tasks.kanban.type.${overtimeId}`);
+    expect(kanbanProps.current?.viewKey).toBe(`tasks.kanban.type.${overtimeId}`);
+    expect(kanbanProps.current?.typeId).toBe(overtimeId);
+    expect(toolbarProps.current?.columnsMode).toBe('card_fields');
+    expect(workspaceCalls.at(-1)?.columnsBridge).toBeTruthy();
+  });
+
+  it('при активных итогах без группировки рендерит TasksExtTable с per-type viewKey (#1925)', () => {
+    const overtimeId = 'fffacc48-11db-441c-b465-2d9ce37effef';
+    viewState.view = 'list';
+    viewState.type = overtimeId;
+    extState.totals = [{ fn: 'sum', field: 'cf.c882247e-0cb8-45f6-a830-32ff3891bc88' }];
+    render(<TasksPage />);
+
+    expect(listProps.current).toBeNull();
+    expect(extTableProps.current?.viewKey).toBe(`tasks.list.type.${overtimeId}`);
+    expect(extTableProps.current?.typeId).toBe(overtimeId);
+  });
+
+  it('при selectedTypeId не пробрасывает per-type фильтры в счётчики всех типов и применяет «Требует действия» после сброса типа (#1925)', () => {
+    const overtimeId = 'fffacc48-11db-441c-b465-2d9ce37effef';
+    const otherTypeId = '11111111-1111-4111-8111-111111111111';
+    viewState.view = 'list';
+    viewState.type = overtimeId;
+    toolbar.serverFilter = {
+      filterTree: {
+        kind: 'group',
+        logic: 'and',
+        items: [
+          { kind: 'rule', field: 'cf.d7dd45db-3b84-4180-95ef-30d31680e464', op: 'is_not_empty' },
+        ],
+      },
+      fullTree: null,
+      viewId: '00000000-0000-4000-8000-000000000999',
+      closedSliceDays: null,
+      exceedsUrlLimit: false,
+    };
+    const { rerender } = render(<TasksPage />);
+
+    // В запрос счётчиков всех типов уходит базовый срез, а не per-type filterTree/viewId.
+    expect(stagesCalls.at(-1)?.filterTree).toEqual(BUILTIN_TASK_RECENT_14D_TREE);
+    expect(stagesCalls.at(-1)?.viewId).toBeUndefined();
+
+    // Навигация по истории на другой `?type=...` синхронизирует selectedTypeId без размонтирования.
+    viewState.type = otherTypeId;
+    rerender(<TasksPage />);
+    expect(workspaceCalls.at(-1)?.viewKey).toBe(`tasks.list.type.${otherTypeId}`);
+
+    // Клик по «Требует действия» из per-type режима сбрасывает тип и применяет scope после смены viewKey.
+    countersState.data = { actionRequired: 3, overdue: 2 };
+    widthState.below = true;
+    rerender(<TasksPage />);
+    const attentionBtn = screen.getByRole('button', {
+      name: new RegExp(ui.tasks.summaryAttention),
+    });
+    fireEvent.click(attentionBtn);
+    expect(workspaceCalls.at(-1)?.viewKey).toBe('tasks.list');
+    expect(toolbar.setFilters).toHaveBeenCalledWith({ scope: 'my_actions' });
   });
 });

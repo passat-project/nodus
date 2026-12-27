@@ -1,5 +1,5 @@
 import { ChevronsDownUp, ChevronsUpDown, FolderPlus, SearchX } from 'lucide-react';
-import type { ListViewColumn, ProjectNode } from '@nodus/contracts';
+import type { ListExportColumn, ProjectNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -48,9 +48,9 @@ export function StructureToolbar({
 }) {
   const isMobile = useIsMobile();
   const exportCsv = useListExportAction();
-  const columns: ListViewColumn[] = (visibleFields ?? fields).flatMap((field) => {
+  const columns: ListExportColumn[] = (visibleFields ?? fields).flatMap((field) => {
     const listField = listFieldOfColumn(field.id, 'folder');
-    return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+    return listField === null ? [] : [{ field: listField as ListExportColumn['field'] }];
   });
 
   return (

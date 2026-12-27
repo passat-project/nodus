@@ -62,6 +62,7 @@ interface BoardSnapshot {
  *   загрузки новой и обновляется одним плавным кадром без скелетона и рывков.
  */
 export function TaskKanban({
+  viewKey = 'tasks.kanban',
   mode,
   role,
   typeId,
@@ -71,6 +72,8 @@ export function TaskKanban({
   onShowAllMine,
   search,
 }: {
+  /** Ключ поверхности видимости полей карточки (`tasks.kanban` или `tasks.kanban.type.<uuid>`, #1925). */
+  viewKey?: string;
   mode: TaskListMode;
   role?: MyTaskRole;
   /** Выбранный тип задачи (undefined = «Все типы»). */
@@ -124,7 +127,7 @@ export function TaskKanban({
     projectAvailable: projectsAvailable(),
     typeId: filterTypeId,
   });
-  const { isVisible, fields } = useViewFields('tasks.kanban', cardFields);
+  const { isVisible, fields } = useViewFields(viewKey, cardFields);
 
   const [countDelta, setCountDelta] = useState<Record<string, number>>({});
   const bump = (fromId: string, toId: string, d: 1 | -1) =>

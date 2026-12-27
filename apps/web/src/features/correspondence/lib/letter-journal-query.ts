@@ -2,7 +2,7 @@ import type {
   LetterBox,
   LetterListItem,
   LetterListPreset,
-  ListViewColumn,
+  ListExportColumn,
   ProcessType,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -65,10 +65,10 @@ export function columnIdOfServerField(field: string): string {
 }
 
 /** Колонки выгрузки CSV: только известные серверу поля из текущего списка. */
-export function visibleLetterColumnsOf(fields: readonly { id: string }[]): ListViewColumn[] {
+export function visibleLetterColumnsOf(fields: readonly { id: string }[]): ListExportColumn[] {
   return fields.flatMap((field) => {
     const listField = letterListFieldOfColumn(field.id);
-    return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+    return listField === null ? [] : [{ field: listField as ListExportColumn['field'] }];
   });
 }
 

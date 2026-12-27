@@ -59,6 +59,7 @@ export function WorkspaceSavedViewRow({
   pinned,
   canDelete,
   canEdit,
+  columnsMode = 'columns',
   onSelect,
   onTogglePin,
   onEdit,
@@ -69,6 +70,8 @@ export function WorkspaceSavedViewRow({
   pinned: boolean;
   canDelete: boolean;
   canEdit: boolean;
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   onSelect: () => void;
   onTogglePin: () => void;
   onEdit: () => void;
@@ -105,7 +108,9 @@ export function WorkspaceSavedViewRow({
           <TooltipTrigger asChild>
             <Columns3 className="size-3 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           </TooltipTrigger>
-          <TooltipContent>{p.columnsBadgeTooltip}</TooltipContent>
+          <TooltipContent>
+            {columnsMode === 'card_fields' ? p.cardFieldsBadgeTooltip : p.columnsBadgeTooltip}
+          </TooltipContent>
         </Tooltip>
       ) : null}
       <button

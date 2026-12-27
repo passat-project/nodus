@@ -1,18 +1,17 @@
 /* eslint-disable nodus-internal/max-lines-warn -- журнал задач: шапка + ext-панель #435 (виды, CSV, атрибуты сервером) одной страницей, как прежде */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearch } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import type { ListViewColumn, TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
+import { taskJournalViewKey, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { JournalCounterToggles } from '../../../shared/views/journal-counter-toggles.js';
-import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
+import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { useFilterWorkspace } from '../../../shared/views/use-filter-workspace.js';
-import { createViewStoreColumnsBridge } from '../../../shared/views/view-store-columns-bridge.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { KanbanViewSettings } from '../../../shared/views/kanban-view-settings.js';
@@ -42,7 +41,18 @@ import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
-import { resolveAllTypesStagesParams } from '../lib/task-type-filter.js';
+import {
+  aggregateTaskStageCounts,
+  buildQueueToggleFilters,
+  buildTaskExportBody,
+  buildTaskJournalColumnsBridge,
+  buildTaskJournalExtBridge,
+  excludeTaskTypeFromServerTree,
+  hideTypeDefWhenScoped,
+  resolveJournalAllTypesStagesParams,
+  resolveJournalEffectiveMode,
+  resolveJournalRole,
+} from '../lib/task-journal-helpers.js';
 import { TaskKanban } from '../components/task-kanban.js';
 import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
@@ -67,23 +77,40 @@ export function TasksPage({
   mobileOverlayHost?: HTMLElement | null;
 } = {}) {
   const isMobile = useIsMobile();
-  const search = useSearch({ strict: false }) as { view?: string };
+  const search = useSearch({ strict: false }) as { view?: string; type?: string };
   // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
   const view = isMobile ? 'list' : search.view === 'list' ? 'list' : 'kanban';
   const [mode, setMode] = useState<TaskListMode>('all_mine');
   const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
+  // Выбранный тип задачи хранится на уровне раздела: сохраняется при переключении
+  // Список ↔ Канбан и синхронизируется с `search.type` при навигации по истории (#1925).
+  // Приводим к нижнему регистру и валидируем UUID, чтобы ручной `?type=...` не вызывал 400 в views API.
+  const rawUrlType = typeof search.type === 'string' ? search.type.trim().toLowerCase() : '';
+  const urlTypeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    rawUrlType,
+  )
+    ? rawUrlType
+    : undefined;
+  const [prevUrlTypeId, setPrevUrlTypeId] = useState(urlTypeId);
+  const [selectedTypeId, setSelectedTypeId] = useState<string | undefined>(urlTypeId);
+  if (prevUrlTypeId !== urlTypeId) {
+    setPrevUrlTypeId(urlTypeId);
+    setSelectedTypeId(urlTypeId);
+  }
 
   return (
     <div className="relative flex h-full flex-col">
       {/* key по виду: у каждого представления — своя память фильтров (viewKey),
-          но выбранная роль («Все мои / Делаю / …») общая. */}
+          но выбранные роль («Все мои / Делаю / …») и тип задач общие (#1925). */}
       <TasksSection
         key={view}
         view={view}
         mode={mode}
         role={role}
+        selectedTypeId={selectedTypeId}
         onChangeMode={setMode}
         onChangeRole={setRole}
+        onChangeTypeId={setSelectedTypeId}
         isActiveTab={isActiveTab}
         mobileOverlayHost={mobileOverlayHost}
       />
@@ -95,52 +122,66 @@ function TasksSection({
   view,
   mode,
   role: desktopRole,
+  selectedTypeId,
   onChangeMode,
   onChangeRole,
+  onChangeTypeId,
   isActiveTab,
   mobileOverlayHost,
 }: {
   view: 'list' | 'kanban';
   mode: TaskListMode;
   role?: MyTaskRole;
+  selectedTypeId?: string;
   onChangeMode: (next: TaskListMode) => void;
   onChangeRole: (next: MyTaskRole | undefined) => void;
+  onChangeTypeId: (next: string | undefined) => void;
   isActiveTab: boolean;
   mobileOverlayHost?: HTMLElement | null;
 }) {
-  const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
-  const taskListFields = useTreeFields();
-  const flatFields = useTaskTableFields({ projectVisible: projectsAvailable() });
+  const viewKey = taskJournalViewKey(view, selectedTypeId);
+  const taskListFields = useTreeFields(selectedTypeId);
+  const flatFields = useTaskTableFields({
+    projectVisible: projectsAvailable(),
+    typeId: selectedTypeId,
+  });
+  /** Реестр блоков карточки канбана зависит от выбранного типа и доступности проектов (#1426, #1925). */
+  const cardFields = useTaskCardFields({
+    projectAvailable: projectsAvailable(),
+    typeId: selectedTypeId,
+  });
   const ext = useListExt();
-  const defs = useTaskFilterDefs({
+  const isMobile = useIsMobile();
+  const effectiveView = isMobile ? 'list' : view;
+  const useExtTable =
+    !isMobile && effectiveView === 'list' && (ext.group !== undefined || ext.totals.length > 0);
+  const baseDefs = useTaskFilterDefs({
     projectVisible: projectsAvailable(),
     deciderVisible: true,
   });
-  const columnsBridge = useMemo(() => {
-    if (view !== 'list') return undefined;
-    const seen = new Set<string>();
-    const all = [...flatFields, ...taskListFields].filter((f) => {
-      if (seen.has(f.id)) return false;
-      seen.add(f.id);
-      return true;
-    });
-    return createViewStoreColumnsBridge(viewKey, 'task', all);
-  }, [flatFields, taskListFields, view, viewKey]);
-  const extBridge = useMemo(
+  const defs = useMemo(
+    () => hideTypeDefWhenScoped(baseDefs, selectedTypeId),
+    [baseDefs, selectedTypeId],
+  );
+  const excludeFromServerTree = useMemo(
+    () => excludeTaskTypeFromServerTree(TASK_EXCLUDE_FROM_SERVER_TREE, selectedTypeId),
+    [selectedTypeId],
+  );
+  const columnsBridge = useMemo(
     () =>
-      view === 'list'
-        ? {
-            applyViewExt: ext.applyViewExt,
-            resetExt: ext.reset,
-            getExtSnapshot: () => ({
-              sort: ext.sort,
-              group: ext.group,
-              totals: ext.totals,
-              columns: visibleColumnsOf(flatFields),
-            }),
-          }
-        : undefined,
-    [ext.applyViewExt, ext.group, ext.reset, ext.sort, ext.totals, flatFields, view],
+      buildTaskJournalColumnsBridge(
+        view,
+        viewKey,
+        cardFields,
+        flatFields,
+        taskListFields,
+        useExtTable,
+      ),
+    [cardFields, flatFields, taskListFields, useExtTable, view, viewKey],
+  );
+  const extBridge = useMemo(
+    () => buildTaskJournalExtBridge(view, viewKey, flatFields, ext),
+    [ext, flatFields, view, viewKey],
   );
   // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи»
   // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
@@ -151,53 +192,38 @@ function TasksSection({
     defs,
     builtinPresets: presets,
     defaultVisibleFields: TASK_DEFAULT_VISIBLE_FIELDS,
-    excludeFromServerTree: TASK_EXCLUDE_FROM_SERVER_TREE,
+    excludeFromServerTree,
     columnsBridge,
     extBridge,
   });
-  const isMobile = useIsMobile();
-  // На узкой рабочей зоне (ноутбук 1024–1280 с развёрнутой рейкой) плотная шапка
-  // «Задачи» не помещается в одну строку: переключатели очереди и роли уходят
-  // во вторую строку под ней, чтобы ничего не обрезалось краем (#1870).
+  // Отложенное применение `my_actions`/`my_overdue` после сброса per-type `selectedTypeId`,
+  // чтобы эффект смены `scopeKey` в `useFilterWorkspaceState` не затёр свежевключённую кнопку (#1925).
+  const pendingScopeRef = useRef<'my_actions' | 'my_overdue' | null>(null);
+  useEffect(() => {
+    if (!selectedTypeId && pendingScopeRef.current) {
+      const scope = pendingScopeRef.current;
+      pendingScopeRef.current = null;
+      toolbar.setFilters({ scope });
+    }
+  }, [selectedTypeId, toolbar]);
   const { ref: headerRef, below: narrowHeader } = useElementWidthBelow<HTMLDivElement>(1000);
   const splitHeader = !isMobile && narrowHeader;
-  const filterRole = toolbar.filters.role;
-  const role = !isMobile
-    ? desktopRole
-    : filterRole === 'creator' ||
-        filterRole === 'assignee' ||
-        filterRole === 'coexecutor' ||
-        filterRole === 'observer'
-      ? filterRole
-      : undefined;
-  // Серверный охват «Все доступные» (#438), «Требует действия» (#1416) и «Просрочено» 1:1 со счётчиком (#1511).
+  const role = resolveJournalRole(isMobile, desktopRole, toolbar.filters.role);
   const allAvailableActive = toolbar.filters.scope === 'all';
   const attentionActive = toolbar.filters.scope === 'my_actions';
   const overdueActive = toolbar.filters.scope === 'my_overdue';
   const deciderActive = toolbar.filters.role === 'decider';
-  const effectiveMode: TaskListMode = allAvailableActive
-    ? 'all'
-    : attentionActive
-      ? 'my_actions'
-      : overdueActive
-        ? 'my_overdue'
-        : mode;
+  const effectiveMode = resolveJournalEffectiveMode(toolbar.filters.scope, mode);
   const { data: taskCounters } = useTaskCounters();
   const filterTypeId =
-    typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
+    selectedTypeId ??
+    (typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
       ? toolbar.filters.type
-      : undefined;
-  /** Реестр блоков карточки канбана зависит от выбранного типа и доступности проектов (#1426). */
-  const cardFields = useTaskCardFields({
-    projectAvailable: projectsAvailable(),
-    typeId: filterTypeId,
-  });
-  // Каталог всех стадий по всем типам текущего режима: даёт счётчики
-  // в «Все типы ▾» (при простом выборе снимается `type eq <filterTypeId>`,
-  // сбрасывается `viewId` и сохраняется единый `queryKey` среза `closedSlice`, #1689).
+      : undefined);
   const allTypesStagesParams = useMemo(
     () =>
-      resolveAllTypesStagesParams({
+      resolveJournalAllTypesStagesParams({
+        selectedTypeId,
         filterTree: toolbar.serverFilter.filterTree,
         viewId: toolbar.serverFilter.viewId,
         closedSliceDays: toolbar.serverFilter.closedSliceDays,
@@ -206,6 +232,7 @@ function TasksSection({
       }),
     [
       filterTypeId,
+      selectedTypeId,
       toolbar.hasComplexTree,
       toolbar.serverFilter.closedSliceDays,
       toolbar.serverFilter.filterTree,
@@ -219,18 +246,10 @@ function TasksSection({
     viewId: allTypesStagesParams.viewId,
     recentClosedDays: allTypesStagesParams.recentClosedDays,
   });
-  const { countsByType, totalTypesCount } = useMemo(() => {
-    const byType: Record<string, number> = {};
-    let total = 0;
-    for (const stage of allTypeStages ?? []) {
-      total += stage.count;
-      if (stage.typeId) byType[stage.typeId] = (byType[stage.typeId] ?? 0) + stage.count;
-    }
-    return {
-      countsByType: allTypeStages ? byType : undefined,
-      totalTypesCount: allTypeStages ? total : undefined,
-    };
-  }, [allTypeStages]);
+  const { countsByType, totalTypesCount } = useMemo(
+    () => aggregateTaskStageCounts(allTypeStages),
+    [allTypeStages],
+  );
 
   /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует действия» / «Просрочено». */
   const handleChangeMode = (next: TaskListMode) => {
@@ -278,37 +297,36 @@ function TasksSection({
     [definitionList],
   );
 
-  const effectiveView = isMobile ? 'list' : view;
-  const grouped = !isMobile && effectiveView === 'list' && ext.group !== undefined;
   const serverSort: ViewSort | null =
     effectiveView === 'list' && ext.sort[0]
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
       : null;
 
-  // Взаимоисключающие быстрые переключатели в шапке (#1416, #1511, модель Битрикс24):
-  // «Требует действия» (`my_actions`) и «Просрочено» (`my_overdue`, строго 1:1 со счётчиком).
-  // При включении сбрасываем фильтр типа, чтобы цифра на кнопке всегда совпадала с доской (#1689).
   const toggleAttention = () => {
-    if (attentionActive) {
-      toolbar.setFilter('scope', undefined);
-    } else {
-      const next: FilterState = { ...toolbar.filters, scope: 'my_actions' };
-      delete next.overdue;
-      delete next.type;
-      toolbar.setFilters(next);
+    if (attentionActive) return toolbar.setFilter('scope', undefined);
+    if (selectedTypeId) {
+      pendingScopeRef.current = 'my_actions';
+      onChangeTypeId(undefined);
+      return;
     }
+    toolbar.setFilters(buildQueueToggleFilters(toolbar.filters, 'my_actions'));
   };
   const toggleOverdue = () => {
-    if (overdueActive) {
-      toolbar.setFilter('scope', undefined);
-    } else {
-      const next: FilterState = { ...toolbar.filters, scope: 'my_overdue' };
-      delete next.overdue;
-      delete next.role;
-      delete next.type;
-      onChangeRole(undefined);
-      toolbar.setFilters(next);
+    if (overdueActive) return toolbar.setFilter('scope', undefined);
+    onChangeRole(undefined);
+    if (selectedTypeId) {
+      pendingScopeRef.current = 'my_overdue';
+      onChangeTypeId(undefined);
+      return;
     }
+    toolbar.setFilters(buildQueueToggleFilters(toolbar.filters, 'my_overdue'));
+  };
+  /** Переключение выбранного типа задач в верхнем селекте: меняет per-type viewKey (#1925). */
+  const handleSelectType = (nextTypeId: string | undefined) => {
+    if (!nextTypeId && toolbar.filters.type !== undefined) {
+      toolbar.setFilter('type', undefined);
+    }
+    onChangeTypeId(nextTypeId);
   };
   const counterToggles = (
     <JournalCounterToggles
@@ -316,13 +334,10 @@ function TasksSection({
         count: taskCounters?.actionRequired ?? 0,
         active: attentionActive,
         label: ui.tasks.summaryAttention,
-        // «Требует действия» — рабочая очередь (спокойный серый), красной горит только «Просрочено».
         tone: 'muted',
         onToggle: toggleAttention,
       }}
       overdue={{
-        // Глобальный счётчик из `GET /tasks/counters`: не обнуляется при включении
-        // «Требует действия», поэтому кнопка «Просрочено» не исчезает и не прыгает (#1416).
         count: taskCounters?.overdue ?? 0,
         active: overdueActive,
         label: ui.tasks.summaryOverdue,
@@ -332,6 +347,21 @@ function TasksSection({
       }}
     />
   );
+
+  const handleExportCsv =
+    !isMobile && effectiveView === 'list'
+      ? () =>
+          void exportCsv(
+            buildTaskExportBody({
+              viewKey,
+              selectedTypeId,
+              filterTree: toolbar.serverFilter.filterTree,
+              viewId: toolbar.serverFilter.viewId,
+              sort: ext.sort,
+              fields: useExtTable ? flatFields : taskListFields,
+            }),
+          )
+      : undefined;
 
   return (
     <>
@@ -362,7 +392,9 @@ function TasksSection({
             builtinPresets={presets}
             // Выбранный одной строкой тип показывает кнопка «Все типы ▾» — чип не дублируем;
             // для сложных условий фильтра (`≠`, `один из`) чип остаётся видимым (#1689).
-            hiddenChips={typeof toolbar.filters.type === 'string' ? ['type'] : []}
+            hiddenChips={selectedTypeId || typeof toolbar.filters.type === 'string' ? ['type'] : []}
+            excludeFieldIds={excludeFromServerTree}
+            columnsMode={effectiveView === 'kanban' ? 'card_fields' : 'columns'}
             hasActiveExt={
               !isMobile && effectiveView === 'list' && (Boolean(ext.group) || ext.totals.length > 0)
             }
@@ -375,24 +407,7 @@ function TasksSection({
                 />
               ) : undefined
             }
-            onExportCsv={
-              !isMobile && effectiveView === 'list'
-                ? () =>
-                    void exportCsv({
-                      entity: 'task',
-                      scope: { kind: 'journal', viewKey },
-                      filter: [],
-                      ...(toolbar.serverFilter.filterTree
-                        ? { filterTree: toolbar.serverFilter.filterTree }
-                        : {}),
-                      ...(toolbar.serverFilter.viewId
-                        ? { viewId: toolbar.serverFilter.viewId }
-                        : {}),
-                      sort: ext.sort,
-                      columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
-                    })
-                : undefined
-            }
+            onExportCsv={handleExportCsv}
             left={
               <>
                 {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
@@ -404,12 +419,12 @@ function TasksSection({
                   {ui.common.create}
                 </Button>
                 {/* Селект типа задач — сразу после «Создать», слева от поиска
-                  (в стиле кнопки «Портфели» из модуля «Проекты», #438). */}
+                  (в стиле кнопки «Портфели» из модуля «Проекты», #438, #1925). */}
                 <TaskTypePicker
                   value={filterTypeId}
                   totalCount={totalTypesCount}
                   countsByType={countsByType}
-                  onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
+                  onChange={handleSelectType}
                 />
               </>
             }
@@ -432,8 +447,8 @@ function TasksSection({
                   ) : (
                     <ViewSettings
                       viewKey={viewKey}
-                      defs={grouped ? flatFields : taskListFields}
-                      supportsWrap={grouped}
+                      defs={useExtTable ? flatFields : taskListFields}
+                      supportsWrap={useExtTable}
                     />
                   )
                 ) : null}
@@ -458,8 +473,9 @@ function TasksSection({
       ) : null}
       <div className="relative min-h-0 flex-1">
         {effectiveView === 'list' ? (
-          grouped ? (
+          useExtTable ? (
             <TasksExtTable
+              viewKey={viewKey}
               mode={effectiveMode}
               role={role}
               typeId={filterTypeId}
@@ -471,6 +487,7 @@ function TasksSection({
             />
           ) : (
             <TaskList
+              viewKey={viewKey}
               filter={filter}
               mode={effectiveMode}
               role={role}
@@ -488,6 +505,7 @@ function TasksSection({
           )
         ) : (
           <TaskKanban
+            viewKey={viewKey}
             mode={effectiveMode}
             role={role}
             typeId={filterTypeId}
@@ -512,12 +530,4 @@ function TasksSection({
       })()}
     </>
   );
-}
-
-/** Колонки выгрузки/вида: видимые поля реестра, которые сервер знает. */
-function visibleColumnsOf(fields: readonly { id: string }[]): ListViewColumn[] {
-  return fields.flatMap((field) => {
-    const listField = listFieldOfColumn(field.id, 'task');
-    return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
-  });
 }

@@ -43,6 +43,7 @@ export function AdvancedFilterDialog<T>({
   excludeFieldIds,
   initialEditViewId,
   extSections,
+  columnsMode = 'columns',
   onExportCsv,
   onOpenApplyForAll,
   fieldKeyMap,
@@ -58,6 +59,8 @@ export function AdvancedFilterDialog<T>({
   initialEditViewId?: string | null;
   /** Секции «Группировка» и «Итоги» (перенесены целиком из поповера). */
   extSections?: ReactNode;
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   onExportCsv?: () => void;
   onOpenApplyForAll?: (draft?: ApplyForAllDraft) => void;
   fieldKeyMap?: Readonly<Record<string, string>>;
@@ -216,6 +219,7 @@ export function AdvancedFilterDialog<T>({
             workspace={workspace}
             editingViewId={editingViewId}
             editingBuiltin={editingBuiltin}
+            columnsMode={columnsMode}
             onSelectBuiltinRecent14d={selectBuiltinRecent14d}
             onSelectView={selectSavedView}
             onStartNew={startNew}
@@ -253,7 +257,9 @@ export function AdvancedFilterDialog<T>({
                   checked={includeColumns}
                   onCheckedChange={(v) => setIncludeColumns(v === true)}
                 />
-                <span>{p.includeColumnsLabel}</span>
+                <span>
+                  {columnsMode === 'card_fields' ? p.includeCardFieldsLabel : p.includeColumnsLabel}
+                </span>
               </label>
               {canCreateCompany ? (
                 <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">

@@ -39,9 +39,12 @@ export const priorityTone: Record<TaskPriority, 'muted' | 'warning' | 'danger'> 
  */
 export function makeTaskTableFields({
   projectVisible = true,
+  typeId,
   definitions,
 }: {
   projectVisible?: boolean;
+  /** Выбранный тип задач: сужает атрибутные колонки до привязанных к этому типу (#1925). */
+  typeId?: string;
   definitions?: readonly CustomFieldDefinition[];
 } = {}): DataTableField<TaskListItem>[] {
   return [
@@ -231,20 +234,21 @@ export function makeTaskTableFields({
     // (клиентская сортировка по вычисленным значениям не делается), но в
     // ext-режиме (#435) колонки сортируются СЕРВЕРОМ — кликабельность даёт
     // карта полей списка (listFieldOfColumn), не sortValue.
-    ...attributeColumnFields<TaskListItem>({ definitions, module: 'task' }),
+    ...attributeColumnFields<TaskListItem>({ definitions, module: 'task', targetId: typeId }),
   ];
 }
 
-/** Реестр колонок плоского списка задач с атрибутами портала (#632):
+/** Реестр колонок плоского списка задач с атрибутами портала (#632, #1925):
  *  определения грузятся один раз на операцию (кэш query), колонки —
- *  мемо-производная. Потребители вызывают хук в компоненте — реестр
- *  меняется вместе с реестром атрибутов. */
+ *  мемо-производная. При переданном `typeId` в реестр попадают только
+ *  атрибуты выбранного типа задач. */
 export function useTaskTableFields({
   projectVisible = true,
-}: { projectVisible?: boolean } = {}): DataTableField<TaskListItem>[] {
+  typeId,
+}: { projectVisible?: boolean; typeId?: string } = {}): DataTableField<TaskListItem>[] {
   const { data } = useCustomFieldDefinitions('task');
   return useMemo(
-    () => makeTaskTableFields({ projectVisible, definitions: data }),
-    [projectVisible, data],
+    () => makeTaskTableFields({ projectVisible, typeId, definitions: data }),
+    [projectVisible, typeId, data],
   );
 }

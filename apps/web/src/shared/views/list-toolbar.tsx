@@ -93,6 +93,7 @@ export function ListToolbar<T>({
   advancedExtSections,
   onExportCsv,
   hasActiveExt,
+  columnsMode = 'columns',
   mobileInlineStart,
   mobileSecondary,
   mobileJournal,
@@ -129,6 +130,8 @@ export function ListToolbar<T>({
   onExportCsv?: () => void;
   /** Активна ли сейчас группировка или итоги (для баннера в поповере). */
   hasActiveExt?: boolean;
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   /** Один компактный пикер в той же строке слева от поиска на мобильном (напр. «Портфели», #1283). */
   mobileInlineStart?: ReactNode;
   mobileJournal?: boolean;
@@ -175,11 +178,15 @@ export function ListToolbar<T>({
     toolbar.presets.length > 0 ||
     ext !== undefined;
 
-  /** Закрывает поповер и открывает модальный конструктор расширенного фильтра. */
   const openAdvanced = (editViewId?: string | null) => {
     setPanelOpen(false);
     setAdvancedEditViewId(editViewId ?? null);
     setAdvancedOpen(true);
+  };
+  const openApplyForAll = (draft?: ApplyForAllDraft) => {
+    setPanelOpen(false);
+    setApplyForAllDraft(draft ?? null);
+    setApplyForAllOpen(true);
   };
 
   const applyTarget = workspace
@@ -322,12 +329,9 @@ export function ListToolbar<T>({
               defs={defs}
               builtinPresets={builtinPresets}
               hasActiveExt={hasActiveExt}
+              columnsMode={columnsMode}
               onOpenAdvanced={openAdvanced}
-              onOpenApplyForAll={() => {
-                setPanelOpen(false);
-                setApplyForAllDraft(null);
-                setApplyForAllOpen(true);
-              }}
+              onOpenApplyForAll={() => openApplyForAll()}
             />
           ) : (
             <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
@@ -345,13 +349,11 @@ export function ListToolbar<T>({
             excludeFieldIds={excludeFieldIds}
             initialEditViewId={advancedEditViewId}
             extSections={advancedExtSections ?? ext?.sections}
+            columnsMode={columnsMode}
             onExportCsv={onExportCsv ?? ext?.onExportCsv}
             onOpenApplyForAll={
               (workspace.canCreateCompanyFilter ?? workspace.canManageCompanyDefaults)
-                ? (draft) => {
-                    setApplyForAllDraft(draft ?? null);
-                    setApplyForAllOpen(true);
-                  }
+                ? openApplyForAll
                 : undefined
             }
             fieldKeyMap={fieldKeyMap}
@@ -363,11 +365,9 @@ export function ListToolbar<T>({
         <Suspense fallback={null}>
           <ApplyDefaultsForAllDialog
             open={applyForAllOpen}
-            onOpenChange={(open) => {
-              setApplyForAllOpen(open);
-              if (!open) setApplyForAllDraft(null);
-            }}
+            onOpenChange={(open) => (setApplyForAllOpen(open), !open && setApplyForAllDraft(null))}
             includeColumnsActive={includeColumnsActive}
+            columnsMode={columnsMode}
             target={applyTarget}
             busy={applyForAllBusy}
             onConfirm={(opts) => void handleConfirmApplyForAll(opts)}

@@ -21,6 +21,7 @@ export function GroupHeaderRow({
   group,
   totalsDefs,
   fieldLabels,
+  durationFields,
   collapsed,
   onToggle,
 }: {
@@ -30,6 +31,8 @@ export function GroupHeaderRow({
   totalsDefs: readonly ListTotal[];
   /** Карта ключ поля → человекочитаемое название для подписи итогов. */
   fieldLabels?: Readonly<Record<string, string>>;
+  /** Ключи кастомных полей типа `duration` (минуты) для форматирования в ч/мин (#1925). */
+  durationFields?: ReadonlySet<string>;
   collapsed: boolean;
   onToggle: () => void;
 }) {
@@ -73,7 +76,8 @@ export function GroupHeaderRow({
               key={`${total.fn}-${defField(totalsDefs[i])}`}
               className="font-mono text-label-xs whitespace-nowrap text-muted-foreground tabular-nums"
             >
-              {fnLabel(totalsDefs[i], fieldLabels)} {formatTypedTotal(total.value, totalsDefs[i])}
+              {fnLabel(totalsDefs[i], fieldLabels)}{' '}
+              {formatTypedTotal(total.value, totalsDefs[i], durationFields)}
             </span>
           ))}
         </span>
@@ -109,9 +113,19 @@ function defField(total: ListTotal | undefined): string {
   return total && total.fn !== 'count' ? total.field : '';
 }
 
-/** Форматирование значения итога: для `spentMinutes` показывает часы/минуты (#465). */
-function formatTypedTotal(value: ListTotalValue['value'], def: ListTotal | undefined): string {
-  if (def && def.fn !== 'count' && def.field === 'spentMinutes' && typeof value === 'number') {
+/** Форматирование значения итога: для `spentMinutes` и кастомных полей `duration`
+ *  показывает часы/минуты (кроме `count` и `filled`, которые считают строки, #465, #1925). */
+function formatTypedTotal(
+  value: ListTotalValue['value'],
+  def: ListTotal | undefined,
+  durationFields?: ReadonlySet<string>,
+): string {
+  const isDurationAgg =
+    def &&
+    def.fn !== 'count' &&
+    def.fn !== 'filled' &&
+    (def.field === 'spentMinutes' || durationFields?.has(def.field));
+  if (isDurationAgg && typeof value === 'number') {
     return formatSpentHours(value) || `0 ${ui.tasks.minutesShort}`;
   }
   return formatTotalValue(value);
@@ -122,11 +136,14 @@ export function TotalsRow({
   totals,
   totalsDefs,
   fieldLabels,
+  durationFields,
 }: {
   totals: readonly ListTotalValue[];
   totalsDefs: readonly ListTotal[];
   /** Карта ключ поля → человекочитаемое название для подписи итогов. */
   fieldLabels?: Readonly<Record<string, string>>;
+  /** Ключи кастомных полей типа `duration` (минуты) для форматирования в ч/мин (#1925). */
+  durationFields?: ReadonlySet<string>;
 }) {
   if (totals.length === 0) return null;
   return (
@@ -144,7 +161,8 @@ export function TotalsRow({
               key={`${total.fn}-${defField(totalsDefs[i]) || i}`}
               className="font-mono text-label-xs whitespace-nowrap text-foreground tabular-nums"
             >
-              {fnLabel(totalsDefs[i], fieldLabels)}: {formatTypedTotal(total.value, totalsDefs[i])}
+              {fnLabel(totalsDefs[i], fieldLabels)}:{' '}
+              {formatTypedTotal(total.value, totalsDefs[i], durationFields)}
             </span>
           ))}
         </span>

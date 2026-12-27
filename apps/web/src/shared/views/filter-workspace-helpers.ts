@@ -172,7 +172,7 @@ export function resolveBuiltinFilterState(
 
 /** Сигнатура содержимого сохранённого вида для переприменения при обновлении с сервера без F5. */
 export function savedViewContentSig(view: SavedView): string {
-  return `${JSON.stringify(view.filterTree ?? null)}|${view.includeColumns}|${JSON.stringify(view.columns)}`;
+  return `${JSON.stringify(view.filterTree ?? null)}|${view.includeColumns}|${JSON.stringify(view.columns)}|${JSON.stringify(view.sort)}|${JSON.stringify(view.group ?? null)}|${JSON.stringify(view.totals)}`;
 }
 
 /** Проверяет, совпадают ли две ссылки на закреплённый фильтр (`PinRef`). */

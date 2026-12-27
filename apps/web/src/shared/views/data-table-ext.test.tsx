@@ -102,6 +102,50 @@ describe('DataTable ext: группы и итоги (#435)', () => {
     expect(totalsRow?.textContent).toContain('300');
   });
 
+  it('форматирует sum по кастомному duration-полю в часы/минуты, а filled оставляет числом (#1925)', () => {
+    const cfId = 'cf.c882247e-0cb8-45f6-a830-32ff3891bc88';
+    const defsWithDuration = [
+      ...defs,
+      {
+        id: cfId,
+        label: 'Трудозатраты',
+        defaultVisible: true,
+        defaultWidth: 110,
+        attribute: {
+          id: 'c882247e-0cb8-45f6-a830-32ff3891bc88',
+          name: 'Трудозатраты',
+          type: 'duration' as const,
+        } as never,
+        render: () => null,
+      },
+    ];
+    render(
+      <DataTable
+        viewKey="test.duration.totals"
+        selectable={false}
+        defs={defsWithDuration}
+        rows={ROWS}
+        rowKey={rowKey}
+        onOpenRow={openRow}
+        ext={{
+          totals: {
+            values: [
+              { fn: 'sum', value: 750 },
+              { fn: 'filled', value: 5 },
+            ],
+            defs: [
+              { fn: 'sum', field: cfId as never },
+              { fn: 'filled', field: cfId as never },
+            ],
+          },
+        }}
+      />,
+    );
+    const totalsRow = screen.getByText('Итог').closest('[role="row"]');
+    expect(totalsRow?.textContent).toContain('12,5 ч');
+    expect(totalsRow?.textContent).toContain('Заполнено (Трудозатраты): 5');
+  });
+
   it('шапка, группы, строки и итоги — внутри одного «листа» w-full (#1634)', () => {
     const { container } = render(extTable());
     const sheet = container.querySelector('[data-table-sheet]');

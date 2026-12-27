@@ -285,6 +285,11 @@ export function DataTable<T>({
     );
   };
 
+  const durationFields = new Set(
+    defs.filter((d) => d.attribute?.type === 'duration').map((d) => d.id),
+  );
+  const fieldLabels = Object.fromEntries(defs.map((def) => [def.id, def.label]));
+
   return (
     // Семантика таблицы (аудит #45: div-grid без ролей; aria-sort жил на
     // span-кнопке — невалидно). Роли: table/row/columnheader(в хедере)/cell.
@@ -343,7 +348,6 @@ export function DataTable<T>({
           {groups
             ? groups.map((group) => {
                 const isCollapsed = collapsedGroups.isCollapsed(group.key);
-                const fieldLabels = Object.fromEntries(defs.map((def) => [def.id, def.label]));
                 return (
                   <section key={group.key === null ? '\u0000' : `${typeof group.key}:${group.key}`}>
                     <GroupHeaderRow
@@ -355,6 +359,7 @@ export function DataTable<T>({
                       group={group.bucket}
                       totalsDefs={ext?.totals?.defs ?? []}
                       fieldLabels={fieldLabels}
+                      durationFields={durationFields}
                       collapsed={isCollapsed}
                       onToggle={() => collapsedGroups.toggle(group.key)}
                     />
@@ -372,7 +377,8 @@ export function DataTable<T>({
             <TotalsRow
               totals={ext.totals.values}
               totalsDefs={ext.totals.defs}
-              fieldLabels={Object.fromEntries(defs.map((def) => [def.id, def.label]))}
+              fieldLabels={fieldLabels}
+              durationFields={durationFields}
             />
           ) : null}
         </div>
