@@ -99,11 +99,19 @@ export function useTasksPages(
   });
 }
 
+/** Отключает ретраи для 403/404, чтобы отзыв доступа сразу отображал заглушку (#1412/#1910). */
+function retryTaskRead(count: number, error: unknown): boolean {
+  return (
+    !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && count < 1
+  );
+}
+
 /** Ветка задачи для панели-навигатора: дерево от корневого предка. */
 export function useTaskBranch(id: string) {
   return useQuery({
     queryKey: tasksKeys.branch(id),
     queryFn: () => api<TaskBranch>(`/tasks/${id}/branch`),
+    retry: retryTaskRead,
   });
 }
 
@@ -113,6 +121,7 @@ export function useTaskRelations(id: string) {
   return useQuery({
     queryKey: tasksKeys.relations(id),
     queryFn: () => api<Paginated<TaskRelation>>(`/tasks/${id}/relations`),
+    retry: retryTaskRead,
   });
 }
 
@@ -122,8 +131,7 @@ export function useTaskDetail(id: string) {
     queryFn: () => api<TaskDetail>(`/tasks/${id}`),
     // 403/404 (удалённая или ставшая недоступной задача, #1412/#1910) не повторяем —
     // защищает от амплификации запросов и сразу показывает заглушку недоступности.
-    retry: (count, error) =>
-      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && count < 1,
+    retry: retryTaskRead,
     // Смена задачи в навигаторе ветки: прежний контент остаётся, пока грузится
     // новый — карточка не мигает скелетоном (плавность, I4).
     placeholderData: keepPreviousData,

@@ -45,7 +45,8 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const { data: task, isLoading, error } = useTaskDetail(taskId);
   // Потеря доступа или удаление уже открытой задачи (#1910): при 403/404 от
   // фонового перечитывания React Query сохраняет прежний `task` в кэше —
-  // сразу скрываем карточку и ветку и показываем экран недоступности без F5.
+  // сразу скрываем тело карточки и показываем экран недоступности без F5,
+  // сохраняя панель ветки для навигации «Назад» (#1879).
   const isNotFound = error instanceof ApiError && (error.status === 404 || error.status === 403);
   const { data: relationsPage } = useTaskRelations(taskId);
   useReadEntityNotifications('task', taskId);

@@ -70,6 +70,8 @@ export function pushProjectKeys(
     fields.includes('visibility');
   if (affectsTaskVisibility) {
     batcher.push(tasksKeys.detailsAll(), 'list');
+    batcher.push(tasksKeys.branchAll(), 'list');
+    batcher.push(tasksKeys.relationsAll(), 'list');
     batcher.push(tasksKeys.listPages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');
     batcher.push(tasksKeys.timer(), 'list');

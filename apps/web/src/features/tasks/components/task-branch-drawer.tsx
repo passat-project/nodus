@@ -1,11 +1,12 @@
 import { memo, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronRight, Plus, X } from 'lucide-react';
 import type { TaskBranchNode } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { useTaskBranch } from '../api/tasks-api.js';
 import { isTempId } from '../lib/temp-records.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
@@ -44,7 +45,11 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   /** Телефон (#1283): вкладка задана общей полосой карточки — своей шапки нет. */
   fixedTab?: BranchTab;
 }) {
-  const { data: branch } = useTaskBranch(rootId);
+  const { data: branch, error: branchError } = useTaskBranch(rootId);
+  // Потеря доступа к ветке (#1910): при 403/404 скрываем кэшированное дерево
+  // заглушкой, оставляя шапку панели с «Назад»/«Закрыть» живой (#1879).
+  const isBranchRevoked =
+    branchError instanceof ApiError && (branchError.status === 404 || branchError.status === 403);
   const quick = useQuickCreate();
   const [ownTab, setTab] = useState<BranchTab>('subtasks');
   const tab = fixedTab ?? ownTab;
@@ -281,7 +286,11 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
       )}
       {tab === 'subtasks' ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {branch ? (
+          {isBranchRevoked ? (
+            <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
+              {errorMessages[ErrorCode.NOT_FOUND]}
+            </div>
+          ) : branch ? (
             renderNode(branch.root, 0)
           ) : (
             <div className="flex flex-col gap-2 p-1">

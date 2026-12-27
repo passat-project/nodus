@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+
+import { ApiError } from '../../../shared/api-client.js';
 
 const quick = vi.hoisted(() => ({ run: vi.fn() }));
 const branchState = vi.hoisted(() => ({
+  branchError: null as unknown,
+  relationsError: null as unknown,
+  relationsItems: [] as Array<Record<string, unknown>>,
   root: {
     id: 't1',
     title: 'Корень',
@@ -18,8 +23,12 @@ const branchState = vi.hoisted(() => ({
 }));
 
 vi.mock('../api/tasks-api.js', () => ({
-  useTaskBranch: () => ({ data: { root: branchState.root } }),
-  useTaskRelations: () => ({ data: [] }),
+  useTaskBranch: () => ({ data: { root: branchState.root }, error: branchState.branchError }),
+  useTaskRelations: () => ({
+    data: { items: branchState.relationsItems },
+    isLoading: false,
+    error: branchState.relationsError,
+  }),
 }));
 
 vi.mock('../../../shared/tasks/quick-create.js', () => ({
@@ -35,6 +44,9 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
     cleanup();
     quick.run.mockClear();
     branchState.root.children = [];
+    branchState.branchError = null;
+    branchState.relationsError = null;
+    branchState.relationsItems = [];
   });
 
   it('Esc отменяет ввод и не всплывает до карточки', () => {
@@ -106,5 +118,64 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
 
     expect(quick.run).toHaveBeenCalledWith({ title: 'Ещё одна', parentId: 't1' });
     expect(screen.getByRole('button', { name: /Оптимистичная/ })).not.toBeNull();
+  });
+
+  it('скрывает кэшированное дерево и связи при 404/403, оставляя шапку «Назад»/«Закрыть» живой (#1910)', () => {
+    branchState.relationsItems = [
+      {
+        id: 'r1',
+        kind: 'relates',
+        direction: 'out',
+        task: { id: 't2', title: 'Секретная связь', number: 2 },
+      },
+    ];
+    const onBack = vi.fn();
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <TaskBranchDrawer
+        rootId="t1"
+        currentId="t1"
+        canBack
+        onBack={onBack}
+        onNavigate={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByText('Корень')).not.toBeNull();
+
+    // Потеря доступа к ветке (stale data остаётся в кэше, error = 404).
+    branchState.branchError = new ApiError(ErrorCode.NOT_FOUND, 'Not found', 404);
+    rerender(
+      <TaskBranchDrawer
+        rootId="t1"
+        currentId="t1"
+        canBack
+        onBack={onBack}
+        onNavigate={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.queryByText('Корень')).toBeNull();
+    expect(screen.getByText(errorMessages[ErrorCode.NOT_FOUND])).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.navBack }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    // Переключаемся на вкладку «Связи» — сначала видна связь, при 403 скрывается заглушкой.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.branchRelations }));
+    expect(screen.getByText('Секретная связь')).not.toBeNull();
+
+    branchState.relationsError = new ApiError(ErrorCode.FORBIDDEN, 'Forbidden', 403);
+    rerender(
+      <TaskBranchDrawer
+        rootId="t1"
+        currentId="t1"
+        canBack
+        onBack={onBack}
+        onNavigate={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.queryByText('Секретная связь')).toBeNull();
+    expect(screen.getByText(errorMessages[ErrorCode.NOT_FOUND])).not.toBeNull();
   });
 });

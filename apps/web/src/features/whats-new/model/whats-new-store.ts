@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { whatsNewEnvelopeSchema, zodPersistMerge } from '../../../shared/lib/persist-zod.js';
+import { registerSessionReset } from '../../../shared/session-reset.js';
 
 /** Как открыта панель: сама после обновления (фокус не крадём у рабочего
  *  места) или кнопкой топбара (фокус — в панель, канон диалогов). */
@@ -50,3 +51,8 @@ export function isUnseen(
 ): boolean {
   return Boolean(userId && version && seen[userId] !== version);
 }
+
+// Закрываем открытую панель «Что нового» при выходе/смене пользователя, сохраняя карту `seen` (#1915).
+registerSessionReset(() => {
+  useWhatsNewStore.getState().close();
+});
