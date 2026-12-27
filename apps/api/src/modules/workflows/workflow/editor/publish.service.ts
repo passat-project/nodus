@@ -325,8 +325,11 @@ export class WorkflowEditorService {
         at: now,
         layout: layout as Prisma.InputJsonValue,
         // Форма создания — часть документа: публикуется тем же шагом, что
-        // стадии и кнопки (ADR-0024 п.5). null — форма по умолчанию.
-        creation: (body.document.creation ?? null) as Prisma.InputJsonValue | null,
+        // стадии и кнопки (ADR-0024 п.5). `undefined` — поле не передано,
+        // сохраняем существующее `workflows.creation`; явный `null` — сброс.
+        ...(body.document.creation === undefined
+          ? {}
+          : { creation: body.document.creation as Prisma.InputJsonValue | null }),
         // Ветки старта (#1808): без раздела («старый» клиент) опубликованные не трогаем.
         ...(resolvedBranches === undefined
           ? {}

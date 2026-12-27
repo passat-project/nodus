@@ -33,6 +33,19 @@ export function switchIndicatorKind(
   };
 }
 
+/** Системные числовые поля задач, допустимые в сводках `sum`/`min`/`max`. */
+const SYSTEM_TASK_NUMERIC_FIELDS = new Set(['spentMinutes', 'plannedMinutes']);
+
+/** Проверяет допустимость выбранного числового поля агрегата для источника показателя. */
+function isValidSummaryNumericField(
+  sourceKind: 'folder_tasks' | 'registry_rows',
+  field: string | undefined,
+): boolean {
+  if (!field) return false;
+  if (sourceKind === 'folder_tasks' && SYSTEM_TASK_NUMERIC_FIELDS.has(field)) return true;
+  return field.startsWith('cf.') && field.length > 3;
+}
+
 /** Переключить источник показателя («задачи папки» ↔ «строки реестра»). */
 export function switchIndicatorSource(
   draft: FolderIndicatorDef,
@@ -60,12 +73,16 @@ export function switchIndicatorSource(
             },
     };
   }
-  // Для строк реестра предикат задач `result_issued` не применим: сбрасываем `ratio`/`all` на `count`.
+  // Для строк реестра предикат задач `result_issued` и системные минуты задач не применимы.
+  const agg = draft.aggregate;
   const nextAggregate =
-    sourceKind === 'registry_rows' &&
-    (draft.aggregate.fn === 'ratio' || draft.aggregate.fn === 'all')
+    sourceKind === 'registry_rows' && (agg.fn === 'ratio' || agg.fn === 'all')
       ? ({ fn: 'count' } as const)
-      : draft.aggregate;
+      : sourceKind === 'registry_rows' &&
+          (agg.fn === 'sum' || agg.fn === 'min' || agg.fn === 'max') &&
+          SYSTEM_TASK_NUMERIC_FIELDS.has(agg.field)
+        ? { ...agg, field: '' as typeof agg.field }
+        : agg;
   return {
     ...draft,
     source:
@@ -87,8 +104,7 @@ export function canSubmitIndicator(draft: FolderIndicatorDef | null): boolean {
     draft.kind === 'summary' &&
     (draft.aggregate.fn === 'sum' || draft.aggregate.fn === 'min' || draft.aggregate.fn === 'max')
   ) {
-    const field = draft.aggregate.field;
-    if (!field || !field.startsWith('cf.') || field.length <= 3) return false;
+    if (!isValidSummaryNumericField(draft.source.kind, draft.aggregate.field)) return false;
   }
   return true;
 }

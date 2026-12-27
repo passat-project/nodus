@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { timeEntryCreateBodySchema } from '../tasks/task-time.schemas.js';
-import { transitionFormInputSchema, transitionFormSchema } from './transition-form.schemas.js';
+import {
+  transitionFormDraftSchema,
+  transitionFormInputSchema,
+  transitionFormSchema,
+} from './transition-form.schemas.js';
 
 const section = (kind: string, extra: Record<string, unknown> = {}) => ({ kind, ...extra });
 
@@ -66,6 +70,20 @@ describe('transitionFormSchema (#380)', () => {
         sections: [{ kind: 'fields', fields: ['deadline', 'deadline'] }],
       }),
     ).toThrow();
+  });
+
+  it('W1-08-1 (#1920): секция fields с одним оформлением (0 полей) валидна в публикации и черновике', () => {
+    const form = {
+      enabled: true,
+      sections: [
+        {
+          kind: 'fields' as const,
+          fields: [{ kind: 'heading' as const, id: 'd123456', text: 'Подтверждение' }],
+        },
+      ],
+    };
+    expect(transitionFormSchema.parse(form)).toMatchObject(form);
+    expect(transitionFormDraftSchema.parse(form)).toMatchObject(form);
   });
 });
 

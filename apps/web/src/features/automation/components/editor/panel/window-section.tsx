@@ -55,6 +55,7 @@ export function WindowSection({
   };
   const fieldsSection = sectionOf(form, 'fields');
   const fieldCount = fieldsSection ? windowFieldKeys(fieldsSection).length : 0;
+  const decorCount = fieldsSection ? fieldsSection.fields.length - fieldCount : 0;
   const lockCount = form.locks?.length ?? 0;
   const otherSections = form.sections
     .filter((section) => section.kind !== 'fields')
@@ -63,6 +64,7 @@ export function WindowSection({
     );
   const summaryParts = [
     ...(fieldCount > 0 || lockCount > 0 ? [ui.forms.builder.summary(fieldCount, lockCount)] : []),
+    ...(fieldCount === 0 && decorCount > 0 ? [ui.forms.builder.insertDecor] : []),
     ...(otherSections.length > 0 ? [otherSections.join(', ')] : []),
   ];
   const summary = summaryParts.length > 0 ? summaryParts.join(' · ') : ui.forms.builder.emptyWindow;

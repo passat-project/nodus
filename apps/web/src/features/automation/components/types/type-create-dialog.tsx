@@ -32,13 +32,19 @@ export function ProcessTypeCreateDialog({
   onClose,
   onCreated,
   defaultBaseTypeId,
+  defaultCategory,
+  defaultDirection,
 }: {
   onClose: () => void;
   /** Созданный тип остаётся в контексте списка (без перехода на маршрут):
    *  списочные вкладки «Процессов» увязывают его с местом создания (#857). */
   onCreated?: (id: string) => void;
-  /** Основа по умолчанию («Копировать тип» из шапки). */
+  /** Основа по умолчанию («Копировать тип» из шапки или меню строки). */
   defaultBaseTypeId?: string;
+  /** Предвыбранная категория при копировании типа (задача или письмо). */
+  defaultCategory?: 'task' | 'letter';
+  /** Предвыбранное направление при копировании типа письма (входящее/исходящее). */
+  defaultDirection?: 'incoming' | 'outgoing' | null;
 }) {
   const canManage = useCanManageWorkflows();
   const { data: types } = useProcessTypes();
@@ -48,13 +54,24 @@ export function ProcessTypeCreateDialog({
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<ProcessTypeIcon>('square-check');
   const [color, setColor] = useState<StageColor>('neutral');
-  // Категория и направление (#463): письмо — своя ось; «простой» маршрут
-  // есть только у задач, письмо начинается копией типа того же направления.
-  const [category, setCategory] = useState<'task' | 'letter'>('task');
-  const [direction, setDirection] = useState<'incoming' | 'outgoing'>('incoming');
+  // Категория и направление (#463, #1920): при копировании типа берём категорию
+  // и направление исходного типа до явного ручного переключения пользователем.
+  const [categoryOverride, setCategoryOverride] = useState<'task' | 'letter' | null>(null);
+  const [directionOverride, setDirectionOverride] = useState<'incoming' | 'outgoing' | null>(null);
   const [base, setBase] = useState<{ kind: 'copy'; typeId: string } | { kind: 'simple' }>(
     defaultBaseTypeId ? { kind: 'copy', typeId: defaultBaseTypeId } : { kind: 'simple' },
   );
+
+  const inferredBase = useMemo(
+    () => (defaultBaseTypeId ? (types ?? []).find((t) => t.id === defaultBaseTypeId) : undefined),
+    [types, defaultBaseTypeId],
+  );
+  const category: 'task' | 'letter' =
+    categoryOverride ??
+    defaultCategory ??
+    (inferredBase?.category === 'letter' ? 'letter' : 'task');
+  const direction: 'incoming' | 'outgoing' =
+    directionOverride ?? defaultDirection ?? inferredBase?.direction ?? 'incoming';
 
   const baseTypes = useMemo(
     () =>
@@ -65,11 +82,18 @@ export function ProcessTypeCreateDialog({
       ),
     [types, category, direction],
   );
-  /** Основа письма: выбранная копия или первый тип направления. */
-  const letterBaseId = base.kind === 'copy' ? base.typeId : (baseTypes[0]?.id ?? null);
+  /** Основа письма: выбранная копия из текущего направления или первый тип направления. */
+  const letterBaseId =
+    base.kind === 'copy' && baseTypes.some((t) => t.id === base.typeId)
+      ? base.typeId
+      : (baseTypes[0]?.id ?? null);
   /** Выбранное значение списка основы: для задач доступен режим «Простой», для писем — копия. */
   const selectedBaseValue =
-    category === 'letter' ? (letterBaseId ?? '') : base.kind === 'copy' ? base.typeId : 'simple';
+    category === 'letter'
+      ? (letterBaseId ?? '')
+      : base.kind === 'copy' && baseTypes.some((t) => t.id === base.typeId)
+        ? base.typeId
+        : 'simple';
   const trimmed = name.trim();
   const taken = baseTypes.some((t) => t.name.toLowerCase() === trimmed.toLowerCase());
 
@@ -85,12 +109,14 @@ export function ProcessTypeCreateDialog({
         color,
         // Письмо начинается копией маршрута своего направления: «простой»
         // маршрут письму не годится (нет регистрации, номеров и связи ответа).
+        // Для задачи используем `selectedBaseValue`, чтобы отправляемая основа всегда
+        // совпадала с отображаемой в селекте (#1920).
         base:
           category === 'letter'
             ? { kind: 'copy', typeId: letterBaseId ?? '' }
-            : base.kind === 'copy' && base.typeId
-              ? base
-              : { kind: 'simple' },
+            : selectedBaseValue === 'simple'
+              ? { kind: 'simple' }
+              : { kind: 'copy', typeId: selectedBaseValue },
       },
       {
         onSuccess: (type) => {
@@ -144,7 +170,7 @@ export function ProcessTypeCreateDialog({
                   size="sm"
                   variant={category === kind ? 'default' : 'outline'}
                   onClick={() => {
-                    setCategory(kind);
+                    setCategoryOverride(kind);
                     setBase({ kind: 'simple' });
                   }}
                 >
@@ -161,7 +187,7 @@ export function ProcessTypeCreateDialog({
                     size="sm"
                     variant={direction === side ? 'secondary' : 'ghost'}
                     onClick={() => {
-                      setDirection(side);
+                      setDirectionOverride(side);
                       setBase({ kind: 'simple' });
                     }}
                   >

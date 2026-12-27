@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { ui, type AssistantHeader } from '@nodus/contracts';
 import {
   Select,
@@ -47,6 +48,15 @@ export function ProviderEditBlock({
   rules: string;
   onRules: (rules: string) => void;
 }) {
+  /** Стабильный проп для мемоизированного списка моделей (без лишнего `headers`, #1920). */
+  const modelsProvider = useMemo(() => ({ ...provider, models }), [provider, models]);
+  const handleModelsPatch = useCallback(
+    (next: Partial<ProviderDraft>) => {
+      if (next.models) onModels(next.models);
+    },
+    [onModels],
+  );
+
   return (
     <>
       <SwitchRow title={strings.enabled} checked={enabled} onChange={onEnabled} />
@@ -68,12 +78,7 @@ export function ProviderEditBlock({
         />
       ) : null}
       <HeadersEditor headers={headers} onChange={onHeaders} />
-      <AiProviderModels
-        provider={{ ...provider, headers, models }}
-        onChange={(next) => {
-          if (next.models) onModels(next.models);
-        }}
-      />
+      <AiProviderModels provider={modelsProvider} onChange={handleModelsPatch} />
       <PanelField label={`${strings.instructionsTitle} · ${strings.instructionsScope}`}>
         <Textarea
           rows={3}

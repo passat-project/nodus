@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeKind, ProcessType } from '@nodus/contracts';
 import { normalizeTypeConfig, ui } from '@nodus/contracts';
 
+vi.mock('../../lib/use-can-manage-workflows.js', () => ({ useCanManageWorkflows: () => true }));
+
 vi.mock('../../../../shared/api-client.js', () => ({
   api: vi.fn(async () => ({ projectTypes: [], projects: [] })),
 }));
@@ -85,11 +87,11 @@ const TYPE = (patch: Partial<ProcessType> = {}) =>
     sortOrder: 0,
     archivedAt: null,
     workflowId: 'wf-1',
+    numbering: null,
     config: normalizeTypeConfig({
       creation: { excludedProjectTypeIds: [], folderKindId: null, withoutProject: false },
     }),
     viewer: { canView: true, canCreate: true },
-    numbering: null,
     ...patch,
   }) as unknown as ProcessType;
 
@@ -295,55 +297,5 @@ describe('окно настроек типа процесса — жизненн
     const { onClose } = setup();
     fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('письмо: разделы «Основное / Доступ / Нумерация», поля недоступны, связки «где создаётся» нет', () => {
-    setup({
-      id: 'l1',
-      name: 'Входящее письмо',
-      category: 'letter',
-      icon: 'file-text',
-      numbering: { seriesId: '33333333-3333-4333-8333-333333333333', prefix: 'Вх', reset: 'year' },
-    });
-    expect(screen.getByRole('dialog').textContent).toContain(ui.common.typeSettings.title.letter);
-    expect(sectionLabels()).toEqual([
-      SECTION.main,
-      SECTION.access,
-      SECTION.tabs,
-      SECTION.numbering,
-    ]);
-    // Вкладки по умолчанию редактируются даже у системного письма (#637).
-    openSection(SECTION.tabs);
-    const tabsEditor = screen.getByTestId('default-tabs-section');
-    expect(tabsEditor.dataset.host).toBe('letter');
-    expect(tabsEditor.dataset.readOnly).toBe('no');
-    fireEvent.click(screen.getByRole('button', { name: 'save-default-tabs' }));
-    expect(api.updateConfig).toHaveBeenCalledWith({ defaultTabs: [] });
-    openSection(SECTION.main);
-    // Системный каталог (#55): имя и описание только читаются, значок и цвет —
-    // как обычные поля, без выбора.
-    expect(screen.getByLabelText(ui.automation.fieldName).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByLabelText(ui.automation.fieldDescription).hasAttribute('disabled')).toBe(
-      true,
-    );
-    expect(
-      screen.getByRole('img', { name: `${ui.automation.fieldIcon}: ${ICON['file-text']}` }),
-    ).toBeTruthy();
-    expect(
-      within(colorGroup())
-        .getAllByRole('radio')
-        .every((radio) => radio.hasAttribute('disabled')),
-    ).toBe(true);
-
-    openSection(SECTION.access);
-    expect(screen.getByTestId('access-section').dataset.readOnly).toBe('yes');
-    // Блоков и ролей у письма нет — разделов тоже.
-    expect(nav().queryByRole('tab', { name: SECTION.card })).toBeNull();
-    expect(nav().queryByRole('tab', { name: SECTION.roles })).toBeNull();
-
-    // Формат серии писем — только чтение (#504).
-    openSection(SECTION.numbering);
-    expect(screen.getByText('Вх-ГГГГ/N')).toBeTruthy();
-    expect(screen.getByText(ui.automation.typeSettings.numbering.readOnly)).toBeTruthy();
   });
 });

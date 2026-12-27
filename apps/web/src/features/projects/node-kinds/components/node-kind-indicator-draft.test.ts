@@ -77,5 +77,27 @@ describe('node-kind-indicator-draft (#865)', () => {
         aggregate: { fn: 'sum', field: '' as unknown as `cf.${string}` },
       } as unknown as FolderIndicatorDef),
     ).toBe(false);
+    // W1-08-2 (#1920): системные числовые поля задач допустимы для `folder_tasks` и сбрасываются для реестра.
+    expect(
+      canSubmitIndicator({
+        ...switchIndicatorKind(BASE_POINTER, 'summary'),
+        aggregate: { fn: 'sum', field: 'plannedMinutes' },
+      } as FolderIndicatorDef),
+    ).toBe(true);
+    expect(
+      canSubmitIndicator({
+        ...switchIndicatorKind(BASE_POINTER, 'summary'),
+        aggregate: { fn: 'max', field: 'spentMinutes' },
+      } as FolderIndicatorDef),
+    ).toBe(true);
+    const switchedToRegistry = switchIndicatorSource(
+      {
+        ...switchIndicatorKind(BASE_POINTER, 'summary'),
+        aggregate: { fn: 'sum', field: 'plannedMinutes' },
+      } as FolderIndicatorDef,
+      'registry_rows',
+      REG_ID,
+    );
+    expect(canSubmitIndicator(switchedToRegistry)).toBe(false);
   });
 });

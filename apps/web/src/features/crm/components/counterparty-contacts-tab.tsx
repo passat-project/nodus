@@ -203,7 +203,8 @@ export function CounterpartyContactsTab({
             rows={rows}
             rowKey={(contact) => contact.id}
             emptyTitle={ui.counterparties.noContacts}
-            selection={selection}
+            selectable={canManage}
+            selection={canManage ? selection : undefined}
             rowMenu={rowMenu}
             onOpenRow={(contact) => {
               if (canManage && contact.archivedAt === null) setForm({ mode: 'edit', contact });
@@ -212,14 +213,16 @@ export function CounterpartyContactsTab({
         )}
       </div>
 
-      <ContactBulkIsland
-        counterpartyId={counterpartyId}
-        selectedIds={selectedRows.map((contact) => contact.id)}
-        hasActive={hasActive}
-        hasArchived={hasArchived}
-        visible={selectedRows.length > 0}
-        onClear={selection.clear}
-      />
+      {canManage ? (
+        <ContactBulkIsland
+          counterpartyId={counterpartyId}
+          selectedIds={selectedRows.map((contact) => contact.id)}
+          hasActive={hasActive}
+          hasArchived={hasArchived}
+          visible={selectedRows.length > 0}
+          onClear={selection.clear}
+        />
+      ) : null}
 
       {form.mode === 'closed' ? null : (
         <ContactFormDialog

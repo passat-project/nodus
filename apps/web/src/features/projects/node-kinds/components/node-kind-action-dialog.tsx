@@ -34,6 +34,7 @@ export function NodeKindActionDialog({
   action,
   isExisting,
   canSetup,
+  saving = false,
   onClose,
   onSave,
   onDelete,
@@ -41,8 +42,10 @@ export function NodeKindActionDialog({
   action: FolderActionDef;
   isExisting: boolean;
   canSetup: boolean;
+  /** Идёт сохранение на сервер: блокирует повторное нажатие кнопки «Сохранить». */
+  saving?: boolean;
   onClose: () => void;
-  onSave: (next: FolderActionDef) => void;
+  onSave: (next: FolderActionDef) => void | Promise<void>;
   onDelete: (id: string) => void;
 }) {
   const [draft, setDraft] = useState<FolderActionDef>(() => structuredClone(action));
@@ -107,8 +110,19 @@ export function NodeKindActionDialog({
     },
   ];
 
+  // Валидация правил «Кто может нажать» синхронно с контрактом `folderActionDeciderSchema`:
+  // правило «Сотрудники» требует хотя бы одного выбранного сотрудника (`userIds.length >= 1`).
+  const decidersValid = draft.rules.deciders.every((decider) => {
+    if (decider.kind === 'employees') return decider.userIds.length > 0;
+    if (decider.kind === 'portal_role') return decider.roleId.trim().length > 0;
+    if (decider.kind === 'field')
+      return decider.field.startsWith('cf.') && decider.field.length > 3;
+    return true;
+  });
   const canSave =
-    draft.name.trim().length > 0 && draft.rules.validators.every((v) => v.title.trim().length > 0);
+    draft.name.trim().length > 0 &&
+    decidersValid &&
+    draft.rules.validators.every((v) => v.title.trim().length > 0);
 
   function patchRules(patch: Partial<FolderActionDef['rules']>) {
     setDraft({ ...draft, rules: { ...draft.rules, ...patch } });
@@ -141,7 +155,7 @@ export function NodeKindActionDialog({
             {s.cancel}
           </Button>
           {canSetup ? (
-            <Button disabled={!canSave} onClick={() => onSave(draft)}>
+            <Button disabled={!canSave || saving} onClick={() => void onSave(draft)}>
               {s.save}
             </Button>
           ) : null}

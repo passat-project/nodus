@@ -107,8 +107,8 @@ export const assistantHeaderSchema = z.object({
   name: z
     .string()
     .trim()
-    .min(1)
-    .max(100)
+    .min(1, 'Укажите имя заголовка')
+    .max(100, 'Имя заголовка не длиннее 100 символов')
     .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/, 'Недопустимое имя заголовка')
     .refine((name) => !SECRET_HEADER_NAMES.has(name.toLowerCase()), {
       message: 'Секретный заголовок задаётся полем «Ключ», а не дополнительными заголовками',
@@ -119,7 +119,7 @@ export const assistantHeaderSchema = z.object({
   value: z
     .string()
     .trim()
-    .max(500)
+    .max(500, 'Значение заголовка не длиннее 500 символов')
     .refine((value) => !HEADER_CONTROL_CHARS_RE.test(value), {
       message: 'Значение заголовка не должно содержать переносы строк или управляющие символы',
     }),
@@ -141,6 +141,9 @@ export const assistantProviderSchema = z.object({
 });
 export type AssistantProvider = z.infer<typeof assistantProviderSchema>;
 
+/** Единый потолок числа моделей провайдера для каталога `/models` и PUT `/settings/ai`. */
+export const MAX_ASSISTANT_PROVIDER_MODELS = 500;
+
 /** Провайдер в PUT: `apiKey` пишется только если передан, `clearKey` — удаляет. */
 export const assistantProviderInputSchema = z.object({
   id: z.uuid().optional(),
@@ -160,7 +163,7 @@ export const assistantProviderInputSchema = z.object({
   clearKey: z.boolean().optional(),
   headers: z.array(assistantHeaderSchema).max(10).default([]),
   enabled: z.boolean().default(true),
-  models: z.array(assistantModelSchema).max(200).default([]),
+  models: z.array(assistantModelSchema).max(MAX_ASSISTANT_PROVIDER_MODELS).default([]),
 });
 export type AssistantProviderInput = z.infer<typeof assistantProviderInputSchema>;
 

@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type FolderActionDef, type NodeKind } from '@nodus/contracts';
 
 import { NodeKindActionsTab } from './node-kind-actions-tab.js';
 
 const mutate = vi.fn();
+const mutateAsync = vi.fn(async (...args: unknown[]) => {
+  mutate(...args);
+  return {};
+});
 
 vi.mock('../api/node-kinds-api.js', () => ({
-  useUpdateNodeKind: () => ({ mutate, isPending: false }),
+  useUpdateNodeKind: () => ({ mutate, mutateAsync, isPending: false }),
 }));
 vi.mock('../../../../shared/api-client.js', () => ({
   api: vi.fn(async (url: string) => {
@@ -72,6 +76,11 @@ describe('NodeKindActionsTab (#865)', () => {
   afterEach(() => {
     cleanup();
     mutate.mockClear();
+    mutateAsync.mockClear();
+    mutateAsync.mockImplementation(async (...args: unknown[]) => {
+      mutate(...args);
+      return {};
+    });
   });
 
   it('создаёт действие с решающими, окном и шагами и сохраняет его', async () => {
@@ -159,5 +168,47 @@ describe('NodeKindActionsTab (#865)', () => {
       id: 'kind-1',
       actions: [expect.objectContaining({ id: ACT_2.id, sortOrder: 0 })],
     });
+  });
+
+  it('блокирует «Сохранить» при пустом правиле «Сотрудники» и не закрывает диалог при ошибке PATCH (#1920)', async () => {
+    renderTab({ ...KIND, actions: [] });
+
+    fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.actions.add }));
+    fireEvent.change(screen.getByPlaceholderText(ui.nodeKinds.actions.namePlaceholder), {
+      target: { value: 'Согласовать' },
+    });
+
+    // Добавляем правило «Сотрудники» без выбранных пользователей → кнопка «Сохранить» заблокирована.
+    fireEvent.click(
+      screen.getByRole('tab', { name: new RegExp(ui.nodeKinds.actions.sectionDeciders) }),
+    );
+    const addDeciderBtn = screen.getByRole('button', { name: ui.nodeKinds.actions.addDecider });
+    fireEvent.pointerDown(addDeciderBtn, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(addDeciderBtn);
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: ui.nodeKinds.actions.deciderEmployees }),
+    );
+
+    const saveBtn = screen.getByRole('button', {
+      name: ui.nodeKinds.actions.save,
+    }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe(ui.automation.condition.overrideUsersEmpty);
+
+    // Удаляем пустое правило «Сотрудники» и эмулируем 400 при сохранении — диалог остаётся открыт.
+    const removeButtons = screen.getAllByLabelText(ui.automation.settings.removeRule);
+    fireEvent.click(removeButtons[removeButtons.length - 1]!);
+    expect(saveBtn.disabled).toBe(false);
+
+    mutateAsync.mockRejectedValueOnce(new Error('HTTP 400'));
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    // Диалог не закрылся, введённое имя сохранилось.
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionMain }));
+    expect(
+      (screen.getByPlaceholderText(ui.nodeKinds.actions.namePlaceholder) as HTMLInputElement).value,
+    ).toBe('Согласовать');
   });
 });

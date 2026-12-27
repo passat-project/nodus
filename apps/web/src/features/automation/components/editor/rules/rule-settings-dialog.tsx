@@ -72,7 +72,8 @@ export function RuleSettingsDialog({
       icon: ListChecks,
       ...(rule.steps.length > 0 ? { badge: rule.steps.length } : {}),
     },
-    { id: 'journal', label: r.sectionJournal, icon: History },
+    // Журнал запусков доступен только настройщикам маршрута (`GET .../runs` возвращает 403 без прав).
+    ...(readOnly ? [] : [{ id: 'journal', label: r.sectionJournal, icon: History }]),
   ];
 
   const ruleTitle = rule.name.trim() || r.newName;

@@ -181,7 +181,8 @@ export function CounterpartiesPage() {
             defs={counterpartyFields}
             rows={rows}
             rowKey={(c) => c.id}
-            selection={selection}
+            selectable={canManage}
+            selection={canManage ? selection : undefined}
             isLoading={isLoading}
             isError={isError && rows.length === 0}
             onRetry={() => void refetch()}
@@ -208,13 +209,15 @@ export function CounterpartiesPage() {
       {isMobile && canCreate ? (
         <MobileFab label={ui.common.create} onClick={() => setCreateOpen(true)} />
       ) : null}
-      <CounterpartyBulkIsland
-        selectedIds={selectedRows.map((row) => row.id)}
-        hasActive={hasActive}
-        hasArchived={hasArchived}
-        visible={selectedRows.length > 0}
-        onClear={selection.clear}
-      />
+      {canManage ? (
+        <CounterpartyBulkIsland
+          selectedIds={selectedRows.map((row) => row.id)}
+          hasActive={hasActive}
+          hasArchived={hasArchived}
+          visible={selectedRows.length > 0}
+          onClear={selection.clear}
+        />
+      ) : null}
       <CounterpartyFormDialog open={createOpen} onOpenChange={setCreateOpen} />
       {/* Окно правки монтируется только при выбранной строке: иначе на
           анимации закрытия оно перерисовывалось в режим «Создать» (другой

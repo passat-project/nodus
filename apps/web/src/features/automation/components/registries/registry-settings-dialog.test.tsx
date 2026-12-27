@@ -218,4 +218,44 @@ describe('RegistrySettingsDialog, RegistryFormEditor и RegistryColumnsEditor (#
       );
     });
   });
+
+  it('W1-08-3 (#1920): отвязка колонки очищает ссылку `field:<id>` в форме и titleFieldId перед сохранением', async () => {
+    const boundDef = makeDef(BOUND_ID, 'Название', true);
+    mocks.allDefinitions = [boundDef];
+    mocks.apiMock.mockResolvedValue({});
+    mocks.updateMutateAsync.mockResolvedValueOnce(REGISTRY_FIXTURE);
+
+    renderDialog(
+      {
+        ...REGISTRY_FIXTURE,
+        titleFieldId: BOUND_ID,
+        form: {
+          fields: [{ fieldId: BOUND_ID, state: 'optional', label: null }],
+        },
+      },
+      [boundDef],
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.registries.sections.columns }));
+    fireEvent.click(screen.getByTitle(ui.registries.columns.disconnect));
+    await waitFor(() => {
+      expect(mocks.apiMock).toHaveBeenCalledWith(
+        `/custom-fields/definitions/${BOUND_ID}/bindings/registry-kind/${REG_ID}`,
+        { method: 'DELETE' },
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
+    await waitFor(() => {
+      expect(mocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: REG_ID,
+          body: expect.objectContaining({
+            titleFieldId: null,
+            form: { fields: [] },
+          }),
+        }),
+      );
+    });
+  });
 });

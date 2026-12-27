@@ -76,7 +76,11 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [taskCreate, setTaskCreate] = useState<{ baseId?: string } | null>(null);
+  const [taskCreate, setTaskCreate] = useState<{
+    baseId?: string;
+    category?: 'task' | 'letter';
+    direction?: 'incoming' | 'outgoing';
+  } | null>(null);
   const [projectCreate, setProjectCreate] = useState<{ baseId?: string } | null>(null);
   const [kindCreate, setKindCreate] = useState<{ baseId?: string } | null>(null);
   const archiveType = useArchiveProcessType(true);
@@ -116,7 +120,13 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
       metaProjects={metaProjects}
       onSelect={() => props.onSelectProcessType(type.id)}
       onOpenSettings={() => props.onOpenProcessTypeSettings(type.id)}
-      onCopy={() => setTaskCreate({ baseId: type.id })}
+      onCopy={() =>
+        setTaskCreate({
+          baseId: type.id,
+          category: type.category === 'letter' ? 'letter' : 'task',
+          ...(type.direction ? { direction: type.direction } : {}),
+        })
+      }
       onArchive={() => archiveType.mutate(type.id)}
       onRestore={() => restoreType.mutate(type.id)}
     />
@@ -272,6 +282,8 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
       {taskCreate ? (
         <ProcessTypeCreateDialog
           defaultBaseTypeId={taskCreate.baseId}
+          defaultCategory={taskCreate.category}
+          defaultDirection={taskCreate.direction}
           onClose={() => setTaskCreate(null)}
         />
       ) : null}

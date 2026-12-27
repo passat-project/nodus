@@ -9,6 +9,15 @@ vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
     data: [{ id: 'f1', name: 'Срок', type: 'date', bindings: null }],
   }),
 }));
+vi.mock('../../../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
+vi.mock('../../../../../shared/registries/api/registries-api.js', () => ({
+  useRegistries: () => ({ data: [] }),
+}));
+vi.mock('../panel/condition-query-editor.js', () => ({
+  ConditionQueryRows: () => <div data-testid="condition-query-rows" />,
+}));
 vi.mock('../../../../../shared/ui/people-field.js', () => ({
   PeopleField: ({ ariaLabel }: { ariaLabel: string }) => <div aria-label={ariaLabel} />,
 }));
@@ -114,5 +123,16 @@ describe('настройка правила процесса (#448)', () => {
         .disabled,
     ).toBe(true);
     expect(screen.queryByRole('button', { name: r.addCondition })).toBeNull();
+  });
+
+  it('W1-08-7 (#1920): добавленное условие по записям (records) удаляется кнопкой удаления', () => {
+    const { onChange } = renderEditor({
+      conditions: [
+        { kind: 'records', query: { subject: { kind: 'self' }, where: [], quantifier: 'all' } },
+      ],
+    });
+    expect(screen.getByTestId('condition-query-rows')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.settings.removeRule }));
+    expect(onChange).toHaveBeenCalledWith({ conditions: [] });
   });
 });

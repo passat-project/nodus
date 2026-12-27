@@ -16,6 +16,12 @@ vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
     ],
   }),
 }));
+vi.mock('../../../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
+vi.mock('../../../../../shared/registries/api/registries-api.js', () => ({
+  useRegistries: () => ({ data: [] }),
+}));
 vi.mock('../../../../../shared/ui/people-field.js', () => ({
   PeopleField: ({
     ariaLabel,

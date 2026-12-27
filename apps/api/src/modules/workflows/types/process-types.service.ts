@@ -116,7 +116,7 @@ export class ProcessTypesService {
         catalogRevision: 2,
         sortOrder,
       });
-      const { workflowId, baseConfig } = await this.copyBase(tx, user.id, type.name, body);
+      const { workflowId, baseConfig } = await this.copyBase(tx, user.id, type.id, type.name, body);
       // Копия типа несёт привязки атрибутов и настройки (`config`) основы: окна,
       // доступ, места создания и вкладки карточки не теряются (#432, Р8, BIZ-10).
       let effectiveConfig: unknown = type.config;
@@ -156,6 +156,7 @@ export class ProcessTypesService {
   private async copyBase(
     tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
     actorId: string,
+    targetTypeId: string,
     name: string,
     body: CreateProcessTypeBody,
   ): Promise<{ workflowId: string; baseConfig: ReturnType<typeof normalizeTypeConfig> | null }> {
@@ -171,19 +172,22 @@ export class ProcessTypesService {
     // Основа — только живой тип ТОЙ ЖЕ категории (как в диалоге создания):
     // архивный — вне употребления, его маршрут сначала восстанавливают;
     // маршрут задачи не может стать основой письма (карточки разные).
-    const base = await this.repo.findById(body.base.typeId);
+    // Чтения внутри активной транзакции `tx`, чтобы не нарушать снимок данных и не ловить pool-starvation.
+    const base = await this.repo.findById(body.base.typeId, tx);
     if (!base || base.archivedAt || base.category !== body.category) {
       throw DomainException.notFound('Base process type not found');
     }
-    const workflowId = await this.repo.workflowIdOf(body.base.typeId);
+    const workflowId = await this.repo.workflowIdOf(body.base.typeId, tx);
     const source = await this.workflows.load(workflowId, tx);
-    // Копия типа работает как оригинал: форма создания едет вместе с маршрутом.
+    // Копия типа работает как оригинал: форма создания и ссылки правил на свой тип едут вместе с маршрутом.
     const creation = await this.workflows.creationOf(workflowId, tx);
     const copiedWorkflowId = await this.repo.copyWorkflow(tx, source, {
       name,
       publishedById: actorId,
       kind,
       creation,
+      sourceTypeId: body.base.typeId,
+      targetTypeId,
     });
     return { workflowId: copiedWorkflowId, baseConfig: normalizeTypeConfig(base.config) };
   }

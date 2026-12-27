@@ -13,6 +13,9 @@ vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
     data: [{ id: 'f1', name: 'Срок', type: 'date', bindings: null }],
   }),
 }));
+vi.mock('../../../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
 vi.mock('../../../../../shared/ui/people-field.js', () => ({
   PeopleField: ({ ariaLabel }: { ariaLabel: string }) => <div aria-label={ariaLabel} />,
 }));
@@ -192,12 +195,24 @@ describe('вкладка «Правила» типа процесса (#448)', (
     await waitFor(() => expect(enable).toHaveBeenCalledWith(R1));
   });
 
-  it('только просмотр: список виден, добавления и удаления нет', () => {
+  it('только просмотр: список виден, добавления и удаления нет, фоновый запрос states не уходит (W3-10-2, #1920)', async () => {
+    const statesSpy = vi.fn();
+    server.use(
+      http.get('/api/v1/workflows/:workflowId/rules/states', () => {
+        statesSpy();
+        return HttpResponse.json([], { status: 403 });
+      }),
+    );
     useRouteDocStore.setState({ document: doc([rule(R1, 'Напомнить'), rule(R2, 'Смета')]) });
     renderTab({ readOnly: true });
 
     expect(screen.queryByRole('button', { name: r.add })).toBeNull();
     expect(screen.queryByRole('button', { name: r.remove })).toBeNull();
     expect(ruleRows()).toHaveLength(2);
+    // Открываем правило в readOnly — вкладка «Журнал» скрыта (не шлёт фоновый 403 /runs).
+    fireEvent.click(screen.getByText('Напомнить'));
+    expect(screen.queryByRole('tab', { name: r.sectionJournal })).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(statesSpy).not.toHaveBeenCalled();
   });
 });

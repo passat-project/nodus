@@ -66,6 +66,16 @@ describe('ProcessTypesService: копирование config основы (BIZ-1
     };
     await service.create(USER, body);
 
+    expect(repo.findById).toHaveBeenCalledWith('src-type', TX);
+    expect(repo.workflowIdOf).toHaveBeenCalledWith('src-type', TX);
+    expect(repo.copyWorkflow).toHaveBeenCalledWith(
+      TX,
+      expect.anything(),
+      expect.objectContaining({
+        sourceTypeId: 'src-type',
+        targetTypeId: 'new-type',
+      }),
+    );
     expect(repo.updateConfig).toHaveBeenCalledWith(
       TX,
       'new-type',

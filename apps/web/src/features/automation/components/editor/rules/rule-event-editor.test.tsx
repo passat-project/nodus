@@ -5,11 +5,18 @@ import type { WorkflowDraftDocument } from '@nodus/contracts';
 import { customFieldKey, ui } from '@nodus/contracts';
 
 const state = vi.hoisted(() => ({
-  definitions: [] as { id: string; name: string }[],
+  definitions: [] as { id: string; name: string; bindings?: { nodeKindIds: string[] } }[],
+  nodeDefinitions: [] as { id: string; name: string; bindings?: { nodeKindIds: string[] } }[],
+  nodeKinds: [] as { id: string; name: string; archivedAt: string | null }[],
 }));
 
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
-  useCustomFieldDefinitions: () => ({ data: state.definitions }),
+  useCustomFieldDefinitions: (mod: string) => ({
+    data: mod === 'node' ? state.nodeDefinitions : state.definitions,
+  }),
+}));
+vi.mock('../../../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: state.nodeKinds }),
 }));
 vi.mock('../../../../../shared/registries/api/registries-api.js', () => ({
   useRegistries: () => ({ data: [] }),
@@ -40,6 +47,8 @@ const docWithStage: WorkflowDraftDocument = {
 
 beforeEach(() => {
   state.definitions = [];
+  state.nodeDefinitions = [];
+  state.nodeKinds = [];
 });
 afterEach(cleanup);
 
@@ -93,6 +102,42 @@ describe('RuleEventEditor — защита от пустых заготовок 
     expect(onChange).toHaveBeenCalledWith({
       kind: 'field_changed',
       field: customFieldKey(FIELD_ID),
+    });
+  });
+
+  it('W1-08-6 (#1920): для проекта показывает node_created и node_field_changed и скрывает result_issued', () => {
+    const KIND_ID = '00000000-0000-4000-8000-0000000000k1';
+    const NODE_FIELD_ID = '00000000-0000-4000-8000-0000000000f9';
+    state.nodeKinds = [{ id: KIND_ID, name: 'Комплект', archivedAt: null }];
+    state.nodeDefinitions = [
+      { id: NODE_FIELD_ID, name: 'Шифр комплекта', bindings: { nodeKindIds: [KIND_ID] } },
+    ];
+    const onChange = vi.fn();
+    render(
+      <RuleEventEditor
+        event={{ kind: 'record_created' }}
+        document={docWithStage}
+        category="project"
+        readOnly={false}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('combobox', { name: r.rowEvent }));
+    const optionTexts = screen.getAllByRole('option').map((opt) => opt.textContent);
+    expect(optionTexts).toContain(r.events.node_created);
+    expect(optionTexts).toContain(r.events.node_field_changed);
+    expect(optionTexts).not.toContain(r.events.result_issued);
+
+    fireEvent.click(screen.getByRole('option', { name: r.events.node_created }));
+    expect(onChange).toHaveBeenCalledWith({ kind: 'node_created', kindId: KIND_ID });
+
+    fireEvent.click(screen.getByRole('combobox', { name: r.rowEvent }));
+    fireEvent.click(screen.getByRole('option', { name: r.events.node_field_changed }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      kind: 'node_field_changed',
+      kindId: KIND_ID,
+      field: customFieldKey(NODE_FIELD_ID),
     });
   });
 });

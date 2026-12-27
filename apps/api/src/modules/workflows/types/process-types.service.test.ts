@@ -122,7 +122,7 @@ describe('ProcessTypesService (#378)', () => {
       liveProjectTypeIds: ['11111111-1111-4111-8111-111111111111'],
     });
     const created = await service.create(USER, body({ kind: 'copy', typeId: 'src-type' }));
-    expect(repo.workflowIdOf).toHaveBeenCalledWith('src-type');
+    expect(repo.workflowIdOf).toHaveBeenCalledWith('src-type', TX);
     expect(workflows.load).toHaveBeenCalledWith('wf-src', TX);
     expect(created.workflowId).toBe('wf-copy');
     // Окна скопированного маршрута ссылаются на те же атрибуты (#432, Р8).
