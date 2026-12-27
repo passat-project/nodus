@@ -7,6 +7,7 @@ import type {
   LetterDeliveryOtherInput,
   LetterRegistrationInput,
   ProjectCompositionInput,
+  TaskResultFile,
 } from '@nodus/contracts';
 import { customFieldIdOfKey } from '@nodus/contracts';
 
@@ -40,6 +41,10 @@ export interface WindowDraft {
   carried: string[];
   /** Вложения прежней ревизии; пусто — все вложения `carried`. */
   carriedAttachments: string[];
+  /** Прямые файлы результата задачи (`task_results.file_ids`, #1848, #1916). */
+  directFiles?: TaskResultFile[];
+  /** Перенесённые `fileIds` прежнего итога (fallback, если гидратированные `files` не переданы). */
+  carriedFileIds?: string[];
   comment: string;
   /** Раздел «Регистрация» (#55): валидный ввод хоста или null (форма не
    *  дозаполнена) — окно не знает формы письма, только её итог. */
@@ -104,6 +109,11 @@ export function emptyDraft(
     messages: [],
     carried: [...(context.lastResult?.messageIds ?? [])],
     carriedAttachments: [...(context.lastResult?.attachmentIds ?? [])],
+    directFiles: [...(context.lastResult?.files ?? [])],
+    carriedFileIds: [
+      ...(context.lastResult?.fileIds ??
+        (context.lastResult?.files ?? []).map((file) => file.fileId)),
+    ],
     comment: '',
     registration: null,
     deliveryMail: null,
@@ -126,6 +136,16 @@ export function draftMessageIds(draft: WindowDraft): string[] {
 export function draftAttachmentIds(draft: WindowDraft): string[] {
   return [
     ...new Set([...draft.carriedAttachments, ...draft.files.map((file) => file.attachmentId)]),
+  ];
+}
+
+/** Все прямые `fileIds` результата, которые уйдут в новую ревизию итога (#1848, #1916). */
+export function draftFileIds(draft: WindowDraft): string[] {
+  return [
+    ...new Set([
+      ...(draft.carriedFileIds ?? []),
+      ...(draft.directFiles ?? []).map((file) => file.fileId),
+    ]),
   ];
 }
 
@@ -172,6 +192,8 @@ export function useWindowDraft(
           messages: [],
           carried: [],
           carriedAttachments: [],
+          directFiles: [],
+          carriedFileIds: [],
           comment: '',
           registration: null,
           deliveryMail: null,
@@ -304,6 +326,13 @@ export function useWindowDraft(
         files: [...prev.files.filter((file) => file.messageId !== messageId), ...keep],
         carried: prev.carried.filter((id) => id !== messageId),
         carriedAttachments: prev.carriedAttachments.filter((id) => !allAttachmentIds.includes(id)),
+      })),
+    /** Убрать прямой файл результата из черновика окна перехода (#1848, #1916). */
+    removeDirectFile: (fileId: string) =>
+      setDraft((prev) => ({
+        ...prev,
+        directFiles: (prev.directFiles ?? []).filter((file) => file.fileId !== fileId),
+        carriedFileIds: (prev.carriedFileIds ?? []).filter((id) => id !== fileId),
       })),
     reset: () => {
       setPickedRefs([]);

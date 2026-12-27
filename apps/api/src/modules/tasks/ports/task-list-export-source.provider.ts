@@ -139,7 +139,13 @@ export class TaskListExportSource implements ListExportSource {
       this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))]),
       this.catalog.typeRefs([...new Set(rows.map((r) => r.typeId))]),
       this.mapper.refs([
-        ...new Set(rows.flatMap((r) => [r.assigneeId, ...(r.decidedBy ? [r.decidedBy] : [])])),
+        ...new Set(
+          rows.flatMap((r) => [
+            r.assigneeId,
+            ...(r.creatorId ? [r.creatorId] : []),
+            ...(r.decidedBy ? [r.decidedBy] : []),
+          ]),
+        ),
       ]),
       this.projects.refsFor(
         actor,
@@ -174,11 +180,14 @@ export class TaskListExportSource implements ListExportSource {
         deadline: row.deadline?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
         assignee: row.assigneeId ? (users.get(row.assigneeId)?.displayName ?? null) : null,
+        creator: row.creatorId ? (users.get(row.creatorId)?.displayName ?? null) : null,
         type: typeNames.get(row.typeId) ?? null,
         project: row.projectId ? (projectNames.get(row.projectId) ?? null) : null,
         folder: canSeeFolder && row.nodeId ? (nodeNames.get(row.nodeId) ?? null) : null,
         decidedBy: row.decidedBy ? (users.get(row.decidedBy)?.displayName ?? null) : null,
         decidedAt: row.decidedAt?.toISOString() ?? null,
+        systemState: row.systemState ?? null,
+        completedAt: row.completedAt?.toISOString() ?? null,
       };
       const raw = (row.customFields ?? {}) as Record<string, unknown>;
       for (const [fieldId, def] of defOf) {

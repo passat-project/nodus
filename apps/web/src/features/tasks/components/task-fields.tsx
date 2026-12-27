@@ -24,9 +24,10 @@ import { formatDateTime } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { EntityFields, type EntityFieldDef } from '../../../shared/ui/entity-fields.js';
+import { useWorkflowDetail } from '../../../shared/workflow/workflow-api.js';
 import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
 import { TaskDeadlineField, TaskPlannedField, TaskPriorityField } from './task-field-editors.js';
-import { TaskChangeTypeDialog } from './task-change-type-dialog.js';
+import { issuedStageIdsOf, TaskChangeTypeDialog } from './task-change-type-dialog.js';
 import { TaskAssigneeField, TaskPeopleField } from './task-people-field.js';
 import { TaskProjectField } from './task-project-field.js';
 import { TaskStageField } from './task-stage-controls.js';
@@ -92,17 +93,44 @@ export const TaskFields = memo(function TaskFields({
       />
     ),
   };
-  // Тип задачи (ADR-0020): ступень 1 — один системный «Задача»; смена типа
-  // = смена маршрута — придёт со ступенью 2 вместе с редактором схем.
-  // Тип меняется ЗДЕСЬ, в поле карточки (решение владельца 19.10: смена типа —
-  // осознанная операция с синхронизацией статуса, ей место в поле, не в «⋯»).
+  // Тип задачи (ADR-0020): смена типа запрещена сервером (409) для закрытых задач,
+  // задач с выданным результатом (`resultIssued`), замороженными полями (`fieldLocks` / `readOnlyFields`)
+  // или открытым раундом коллективного нажатия (#557, #1916).
   const [changeTypeOpen, setChangeTypeOpen] = useState(false);
+  const typeChangeStaticallyBlocked =
+    !task.access.canEdit ||
+    task.stage.systemState === 'closed' ||
+    task.fieldLocks.length > 0 ||
+    stageReadOnlySet.size > 0 ||
+    Boolean(task.press && !task.press.completed);
+  const currentWorkflow = useWorkflowDetail(
+    !typeChangeStaticallyBlocked ? (task.workflowId ?? null) : null,
+  );
+  const workflowStages = currentWorkflow.data?.document.stages;
+  const currentStageDoc = workflowStages?.find((s) => s.id === task.stage.id);
+  const currentStageIssued = Boolean(
+    currentStageDoc?.resultIssued ||
+    (workflowStages && issuedStageIdsOf(workflowStages).has(task.stage.id)),
+  );
+  const currentStageReadOnly = (currentStageDoc?.readOnlyFields?.length ?? 0) > 0;
+  const canChangeType =
+    !typeChangeStaticallyBlocked &&
+    !currentWorkflow.isLoading &&
+    !currentStageIssued &&
+    !currentStageReadOnly;
+  const typeChangeDisabledHint = task.access.canEdit
+    ? currentStageIssued
+      ? ui.automation.resultIssuedHint
+      : stageReadOnlySet.size > 0 || currentStageReadOnly
+        ? ui.tasks.stageReadOnlyBadge
+        : undefined
+    : undefined;
   const type: EntityFieldDef = {
     key: 'type',
     icon: <Shapes className="size-3.5" />,
     label: ui.tasks.type,
     render: () =>
-      task.access.canEdit && task.stage.systemState !== 'closed' ? (
+      canChangeType ? (
         <>
           <button
             type="button"
@@ -118,7 +146,7 @@ export const TaskFields = memo(function TaskFields({
           ) : null}
         </>
       ) : (
-        <span>{task.type.name}</span>
+        <span title={typeChangeDisabledHint}>{task.type.name}</span>
       ),
   };
   const created: EntityFieldDef = {

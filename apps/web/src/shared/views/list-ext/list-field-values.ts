@@ -94,6 +94,8 @@ export const taskRowValue: ListRowValueExtractor<TaskListItem> = (
       return companyDayOf(task.deadline);
     case 'assignee':
       return task.assignee?.id ?? null;
+    case 'creator':
+      return task.creator.id;
     case 'type':
       return task.type.id;
     case 'project':

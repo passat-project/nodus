@@ -325,14 +325,18 @@ export class TaskChatService {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<boolean> {
-    const { projectIdAndClosed, confidentialTaskIds, isPublicToProject } = this.tasks;
-    if (!this.projects || !projectIdAndClosed || !confidentialTaskIds || !isPublicToProject) {
+    if (
+      !this.projects ||
+      !this.tasks.projectIdAndClosed ||
+      !this.tasks.confidentialTaskIds ||
+      !this.tasks.isPublicToProject
+    ) {
       return false;
     }
-    const entity = await projectIdAndClosed(taskId);
+    const entity = await this.tasks.projectIdAndClosed(taskId);
     if (!entity?.projectId) return false;
-    if ((await confidentialTaskIds([taskId])).has(taskId)) return false;
-    if (!(await isPublicToProject(taskId))) return false;
+    if ((await this.tasks.confidentialTaskIds([taskId])).has(taskId)) return false;
+    if (!(await this.tasks.isPublicToProject(taskId))) return false;
     if (!(await this.projects.canView(entity.projectId, user))) return false;
     return isActiveProjectRosterMember(await this.projects.roster(entity.projectId), user.id);
   }

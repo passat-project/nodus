@@ -1,6 +1,6 @@
 import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 
-import type { WindowDraft } from './use-window-draft.js';
+import { draftFileIds, type WindowDraft } from './use-window-draft.js';
 
 /** Выбранный файл итога в терминах вложения (#965). */
 export interface DraftAttachment {
@@ -37,4 +37,21 @@ export function selectedDraftAttachments(
       )
       .map((attachment) => ({ messageId: message.id, attachment }));
   });
+}
+
+/**
+ * Общее количество файлов итога в черновике окна перехода (#1848, #1916):
+ * прямые файлы (`file_ids`) + вложения сообщений чата без дублей по `fileId`.
+ */
+export function countDraftResultFiles(
+  draft: WindowDraft,
+  messages: readonly ChatMessage[],
+): number {
+  const directIds = new Set(draftFileIds(draft));
+  let count = directIds.size;
+  for (const { attachment } of selectedDraftAttachments(draft, messages)) {
+    if (attachment.fileId && directIds.has(attachment.fileId)) continue;
+    count += 1;
+  }
+  return count;
 }

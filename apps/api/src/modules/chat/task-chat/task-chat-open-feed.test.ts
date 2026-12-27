@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 
+import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { TaskChatService } from './task-chat.service.js';
 
 /** Тесты выравнивания `openForUser` (by-task) с «Лентой» открытого проекта (#1794). */
@@ -80,5 +81,102 @@ describe('TaskChatService.openForUser via project feed (#1794)', () => {
         permissions: [],
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  });
+
+  it('LIVE-01 (#1916): работает с реальным экземпляром класса-провайдера (методы на прототипе читают this.prisma)', async () => {
+    const findUnique = vi.fn(async () => ({
+      projectId: 'p-1',
+      systemState: 'active',
+      deletedAt: null,
+      confidential: false,
+      typeId: 'type-std',
+    }));
+
+    /**
+     * Настоящий экземпляр класса с прототипными методами, обращающимися к `this.prisma`
+     * (1-в-1 с `TaskChatReaderProvider`): отрыв контекста деструктуризацией
+     * `const { projectIdAndClosed } = this.tasks` гарантированно роняет тест с `TypeError`.
+     */
+    class ClassInstanceTaskChatReader implements Pick<
+      TaskChatReader,
+      | 'canView'
+      | 'roster'
+      | 'isDecider'
+      | 'projectIdAndClosed'
+      | 'confidentialTaskIds'
+      | 'isPublicToProject'
+    > {
+      constructor(private readonly prisma: { task: { findUnique: typeof findUnique } }) {}
+
+      async canView(): Promise<boolean> {
+        return true;
+      }
+
+      async roster() {
+        return {
+          creatorId: 'u-creator',
+          members: [
+            { userId: 'u-creator', muted: false },
+            { userId: 'u-assignee', muted: false },
+          ],
+        };
+      }
+
+      async isDecider(): Promise<boolean> {
+        return false;
+      }
+
+      async projectIdAndClosed(taskId: string) {
+        const row = await this.prisma.task.findUnique({ where: { id: taskId } });
+        return row
+          ? {
+              projectId: row.projectId,
+              closed: row.deletedAt !== null || row.systemState === 'closed',
+            }
+          : null;
+      }
+
+      async confidentialTaskIds(taskIds: readonly string[]) {
+        const row = await this.prisma.task.findUnique({ where: { id: taskIds[0] } });
+        return row?.confidential ? new Set(taskIds) : new Set<string>();
+      }
+
+      async isPublicToProject(taskId: string) {
+        const row = await this.prisma.task.findUnique({ where: { id: taskId } });
+        return Boolean(row && !row.confidential && row.deletedAt === null);
+      }
+    }
+
+    const realProvider = new ClassInstanceTaskChatReader({ task: { findUnique } });
+
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+    const repo = {
+      find: vi.fn(async () => 'conv-real-1'),
+      lock: vi.fn(async () => undefined),
+      members: vi.fn(async () => ['u-creator', 'u-assignee']),
+      syncEntityState: vi.fn(async () => false),
+      addMembers: vi.fn(async () => []),
+      removeMembers: vi.fn(async () => undefined),
+    };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    const projects = {
+      canView: vi.fn(async () => true),
+      roster: vi.fn(async () => ({
+        managerId: 'u-mgr',
+        memberIds: ['u-project-member'],
+      })),
+    };
+
+    const service = new TaskChatService(
+      repo as never,
+      txRunner as never,
+      eventBus as never,
+      realProvider as unknown as TaskChatReader,
+      projects as never,
+    );
+
+    const convId = await service.openForUser('t-1', { id: 'u-project-member', permissions: [] });
+    expect(convId).toBe('conv-real-1');
+    expect(findUnique).toHaveBeenCalled();
   });
 });

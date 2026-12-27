@@ -156,10 +156,13 @@ export function ChatProfilePane({
             <div className="truncate text-xs font-medium text-muted-foreground">{subtitle}</div>
           </div>
           <div className="mt-2 flex items-center justify-center gap-2">
-            <Button variant="outline" size="sm" onClick={toggleMute}>
-              {item.muted ? <BellOff data-testid="muted" /> : <Bell />}
-              {ui.chat.profileSound}
-            </Button>
+            {/* В read-only беседе у пользователя нет строки членства, PATCH /conversations/:id вернёт 404 (#1916). */}
+            {!item.readOnly ? (
+              <Button variant="outline" size="sm" onClick={toggleMute}>
+                {item.muted ? <BellOff data-testid="muted" /> : <Bell />}
+                {ui.chat.profileSound}
+              </Button>
+            ) : null}
             <Button variant="outline" size="sm" onClick={() => void copyLink()}>
               <Link2 />
               {ui.common.copyLink}

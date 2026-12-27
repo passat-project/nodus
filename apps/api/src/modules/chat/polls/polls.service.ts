@@ -17,7 +17,16 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -62,6 +71,8 @@ export class PollsService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
   ) {}
 
   /** Голос/переголосование: итоговый набор вариантов. */
@@ -211,16 +222,25 @@ export class PollsService {
     });
   }
 
-  /** Список «кто голосовал» — только открытый опрос. */
+  /** Список «кто голосовал» — только открытый опрос; доступен участнику беседы,
+   *  решающему задачи (#433) и читателю «Ленты» проекта (#456, #1916). */
   async voters(
     actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<PollVotersResult> {
-    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
-    if (!(await this.conversations.findMembership(conversationId, userId))) {
-      throw DomainException.notFound('Conversation not found');
-    }
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
+    await resolveConversationReadAccess(
+      {
+        conversations: this.conversations,
+        projectChat: this.projectChat,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
+      actor,
+      conversationId,
+    );
     const message = await this.messages.findByIdInConversation(conversationId, messageId);
     if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
     const snapshot = await this.polls.snapshotForMessage(messageId);

@@ -19,6 +19,7 @@ import type {
   ConversationsRepository,
   MemberRow,
 } from '../conversations/conversations.repository.js';
+import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
 import type { MessageRow } from './message-row.js';
@@ -118,19 +119,38 @@ export async function executeListMessages(
   };
 }
 
-/** Живые сообщения беседы по id для окна перехода (#380): только участник с правом чтения задачи. */
+/** Живые сообщения беседы по id для окна перехода и карточки итога (#380, #1916):
+ *  доступно участникам беседы, решающим шага задачи (#433) и читателям «Ленты» проекта (#456). */
 export async function executeLookupMessages(
-  deps: Pick<ReadConversationDeps, 'repo' | 'conversations' | 'txRunner' | 'taskChat'>,
+  deps: Pick<ReadConversationDeps, 'repo' | 'conversations' | 'txRunner' | 'taskChat'> &
+    Partial<Pick<ListMessagesDeps, 'projectChat' | 'letterChat' | 'projectReader'>>,
   actorOrUserId: string | TaskChatActor,
   conversationId: string,
   messageIds: readonly string[],
 ): Promise<{ messages: MessageRow[]; members: MemberRow[] }> {
   const actor = normalizeTaskChatActor(actorOrUserId);
-  const userId = actor.id;
-  await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
+  await resolveConversationReadAccess(
+    {
+      conversations: deps.conversations,
+      projectChat: deps.projectChat,
+      taskChat: deps.taskChat,
+      letterChat: deps.letterChat,
+    },
+    actor,
+    conversationId,
+  );
+  if (AiPrivacyContext.shouldExcludeConfidential()) {
+    const confidential = await isConfidentialConversation(
+      deps.conversations,
+      deps.letterChat,
+      deps.taskChat,
+      conversationId,
+      undefined,
+      deps.projectReader,
+    );
+    if (confidential) throw DomainException.notFound('Conversation not found');
+  }
   return deps.txRunner.run(async (tx) => {
-    const membership = await deps.conversations.findMembership(conversationId, userId, tx);
-    if (!membership) throw DomainException.notFound('Conversation not found');
     return {
       messages: await deps.repo.findLiveByIdsInConversation(conversationId, messageIds, tx),
       members: await deps.conversations.listMembers([conversationId], tx),

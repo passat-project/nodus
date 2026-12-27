@@ -1,5 +1,5 @@
 import { Check, Send, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import type { ChatMessage, MessageAttachment, StickerPack } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -38,6 +38,23 @@ import { StickerCreateDialog } from './sticker-create-dialog.js';
  * так в Битрикс24. Пак удалён (деталь 404) — деградация: снапшот-заголовок,
  * пояснение, никаких мёртвых команд. Диалоги управления — поверх окна.
  */
+
+/**
+ * Контекст отправки стикера из окна пака (#1916): задаётся хостом ленты
+ * (`NotesPane`, `NotesSourceWindow`, `ConversationPane`, `ChannelFeed`, `ThreadPane`),
+ * чтобы стикер из закладки «Избранного» уходил в текущий чат, а не в чужой исходный
+ * `message.conversationId`, и чтобы в read-only чатах/каналах отправка была скрыта.
+ */
+export interface StickerSendContextValue {
+  /** Целевой чат для отправки (если отличается от `message.conversationId`). */
+  conversationId?: string;
+  /** Целевой тред для отправки (`null` — в корень текущей ленты). */
+  threadRootId?: string | null;
+  /** Разрешена ли отправка стикера в текущем контексте. */
+  canSend: boolean;
+}
+
+export const StickerSendContext = createContext<StickerSendContextValue | null>(null);
 
 /** Фиксированный габарит окна (один для любого пака — канон Битрикс24). */
 const WINDOW_CLASS =
@@ -92,17 +109,36 @@ export function StickerPackWindow({
   attachment,
   open,
   onOpenChange,
+  targetConversationId,
+  targetThreadRootId,
+  canSend,
 }: {
   message: ChatMessage;
   attachment: MessageAttachment;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Явная целевая беседа для отправки (перекрывает контекст и `message.conversationId`). */
+  targetConversationId?: string;
+  /** Явный целевой тред для отправки. */
+  targetThreadRootId?: string | null;
+  /** Явное разрешение отправки (перекрывает контекст). */
+  canSend?: boolean;
 }) {
+  const sendCtx = useContext(StickerSendContext);
+  const effectiveConversationId =
+    targetConversationId ?? sendCtx?.conversationId ?? message.conversationId;
+  const effectiveThreadRootId =
+    targetThreadRootId !== undefined
+      ? targetThreadRootId
+      : sendCtx && 'threadRootId' in sendCtx
+        ? (sendCtx.threadRootId ?? null)
+        : message.threadRootId;
+  const canSendInHost = canSend ?? sendCtx?.canSend ?? true;
   const meta = attachment.sticker;
   const detail = useStickerPack(open && meta ? meta.packId : '');
   const install = useInstallStickerPack();
   const removeSticker = useRemoveSticker();
-  const sendSticker = useSendSticker(message.conversationId);
+  const sendSticker = useSendSticker(effectiveConversationId);
   const canManageCorporate = useCanManageStickerPacks();
   // Тяжёлые окна — поверх окна пака (сами Dialog, не внутри поповеров).
   const [packDialog, setPackDialog] = useState<PackDialogRequest | null>(null);
@@ -111,10 +147,12 @@ export function StickerPackWindow({
   const pack = detail.data;
   const gone = detail.isError;
   const corporate = (pack?.scope ?? meta.packScope) === 'corporate';
-  // Отправка доступна лишь там, где сервер её примет (корпоративный | свой |
-  // установленный); чужой неустановленный — сперва «Добавить себе».
+  // Отправка доступна лишь там, где разрешён ввод в текущую беседу и сервер
+  // примет пак (корпоративный | свой | установленный); чужой неустановленный — сперва «Добавить себе».
   const sendable =
-    pack !== undefined && (pack.scope === 'corporate' || pack.owned || pack.installed);
+    canSendInHost &&
+    pack !== undefined &&
+    (pack.scope === 'corporate' || pack.owned || pack.installed);
   // «Добавить себе» — только ЧУЖОЙ неустановленный личный пак; свой и уже
   // установленный показывают «Набор добавлен» (модель Битрикс24).
   const canInstall =
@@ -156,7 +194,7 @@ export function StickerPackWindow({
                       sendable={sendable}
                       manageable={pack.owned || (pack.scope === 'corporate' && canManageCorporate)}
                       onSend={() => {
-                        sendSticker(pack, sticker, message.threadRootId);
+                        sendSticker(pack, sticker, effectiveThreadRootId);
                         onOpenChange(false);
                       }}
                       onRemove={() => removeSticker.mutate(sticker.id)}

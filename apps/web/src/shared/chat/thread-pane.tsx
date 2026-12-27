@@ -24,6 +24,7 @@ import { useWatchThread } from './conversation-actions.js';
 import { ChatComposer } from './chat-composer.js';
 import { EmployeeCardNavProvider } from './employee-card-nav.js';
 import { MentionTargetProvider } from './chat-message-author.js';
+import { StickerSendContext } from './sticker-pack-window.js';
 import { useChatAlignment } from './chat-layout.js';
 import { addFiles } from './composer-files.js';
 import { DayBubble } from './day-bubble.js';
@@ -242,93 +243,100 @@ export const ThreadPane = memo(function ThreadPane({
   // Обои чата — ТОЛЬКО НИЖЕ бара (канон «зона чата темнее только НИЖЕ бара»,
   // репорт владельца 24.11.2026 #1021): корень — тон рамы, как у колонки
   // ленты (ConversationBar вне ThreadFeed), обои накрывают ленту + композер.
+  const canSendStickerInThread = !deactivatedDirect && !conversation?.readOnly;
+  const stickerSendContext = useMemo(
+    () => ({ conversationId, threadRootId, canSend: canSendStickerInThread }),
+    [canSendStickerInThread, conversationId, threadRootId],
+  );
   return (
     <EmployeeCardNavProvider conversationType={conversation?.type ?? 'project_channel'}>
-      <MentionTargetProvider focusId={deactivatedDirect ? null : scope}>
-        <div className="flex h-full min-w-0 flex-1 flex-col">
-          <ThreadHeader
-            variant={variant}
-            barClass={barClass}
-            replyCount={replies.length}
-            typingLabel={typingLabel}
-            watched={watched}
-            watchPending={watch.isPending}
-            onToggleWatch={() => watch.mutate(threadRootId)}
-            onClose={onClose}
-          />
-          <div className="flex min-h-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
-            <FeedDropzone
-              className="relative flex min-h-0 flex-1 flex-col"
-              disabled={deactivatedDirect}
-              onFiles={(files) => addFiles(scope, files)}
-            >
-              {/* `autoScroll={false}` (#1516): автодогон ведут `useIncomingFollow`,
-                `useFeedWindow({ pinBottom })` и `ScrollEndResponder` с учётом внимания. */}
-              <MessageScrollerProvider autoScroll={false}>
-                <ScrollEndResponder
-                  scope={scope}
-                  viewportRef={viewportRef}
-                  feedWindow={windowApi}
-                />
-                <JumpResponder
-                  conversationId={conversationId}
-                  threadRootId={threadRootId}
-                  itemCount={items.length}
-                  containerRef={viewportRef}
-                  feedWindow={windowApi}
-                />
-                <MessageScroller className="min-h-0 flex-1">
-                  <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
-                    <MessageScrollerContent
-                      className={cn(
-                        'feed-reveal px-4 pt-4 pb-0',
-                        (selection.selectionActive || box.active) && 'select-none',
-                      )}
-                    >
-                      {/* Р.12: визуально пусто до feed-reveal; FeedLoadingPlaceholder
-                        гасит отложенный MutationObserver-прыжок примитива (#1868). */}
-                      {isLoading ? (
-                        <FeedLoadingPlaceholder />
-                      ) : (
-                        <MessageGroup className="gap-0">
-                          {/* Sentinel истории — первый элемент окна трэда (#307). */}
-                          {topSentinel}
-                          {/* Окно ленты (#1134): корень и серии ответов у экрана;
-                            геометрию держит одна компенсация (#1133). */}
-                          <ChatGalleryScopeContext.Provider value={galleryScope}>
-                            <FeedWindowBlocks window={feedWindow} blocks={blocks} />
-                          </ChatGalleryScopeContext.Provider>
-                          {/* В тред передаём ТОЛЬКО `replies` (#1516): у корня `readBy`
-                            относится к основной ленте канала и не должен утекать в тред. */}
-                          <ConversationViewsLine
-                            conversationId={conversationId}
-                            conversation={conversation}
-                            messages={replies}
-                            className="mt-1"
-                          />
-                        </MessageGroup>
-                      )}
-                    </MessageScrollerContent>
-                  </MessageScrollerViewport>
-                  <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
-                  <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
-                </MessageScroller>
-              </MessageScrollerProvider>
-            </FeedDropzone>
-            <ChatComposer
-              placeholder={ui.chat.replyPlaceholder}
-              focusId={scope}
-              conversationId={conversationId}
-              typingThreadRootId={threadRootId}
-              attachmentsEnabled
-              onEditLast={handleEditLast}
-              selection={selectionComposerProps(conversationId, selection)}
-              disabledPlaceholder={deactivatedDirect ? ui.chat.directUnavailable : null}
-              onSubmit={handleSubmit}
+      <StickerSendContext.Provider value={stickerSendContext}>
+        <MentionTargetProvider focusId={deactivatedDirect ? null : scope}>
+          <div className="flex h-full min-w-0 flex-1 flex-col">
+            <ThreadHeader
+              variant={variant}
+              barClass={barClass}
+              replyCount={replies.length}
+              typingLabel={typingLabel}
+              watched={watched}
+              watchPending={watch.isPending}
+              onToggleWatch={() => watch.mutate(threadRootId)}
+              onClose={onClose}
             />
+            <div className="flex min-h-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+              <FeedDropzone
+                className="relative flex min-h-0 flex-1 flex-col"
+                disabled={deactivatedDirect}
+                onFiles={(files) => addFiles(scope, files)}
+              >
+                {/* `autoScroll={false}` (#1516): автодогон ведут `useIncomingFollow`,
+                `useFeedWindow({ pinBottom })` и `ScrollEndResponder` с учётом внимания. */}
+                <MessageScrollerProvider autoScroll={false}>
+                  <ScrollEndResponder
+                    scope={scope}
+                    viewportRef={viewportRef}
+                    feedWindow={windowApi}
+                  />
+                  <JumpResponder
+                    conversationId={conversationId}
+                    threadRootId={threadRootId}
+                    itemCount={items.length}
+                    containerRef={viewportRef}
+                    feedWindow={windowApi}
+                  />
+                  <MessageScroller className="min-h-0 flex-1">
+                    <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
+                      <MessageScrollerContent
+                        className={cn(
+                          'feed-reveal px-4 pt-4 pb-0',
+                          (selection.selectionActive || box.active) && 'select-none',
+                        )}
+                      >
+                        {/* Р.12: визуально пусто до feed-reveal; FeedLoadingPlaceholder
+                        гасит отложенный MutationObserver-прыжок примитива (#1868). */}
+                        {isLoading ? (
+                          <FeedLoadingPlaceholder />
+                        ) : (
+                          <MessageGroup className="gap-0">
+                            {/* Sentinel истории — первый элемент окна трэда (#307). */}
+                            {topSentinel}
+                            {/* Окно ленты (#1134): корень и серии ответов у экрана;
+                            геометрию держит одна компенсация (#1133). */}
+                            <ChatGalleryScopeContext.Provider value={galleryScope}>
+                              <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                            </ChatGalleryScopeContext.Provider>
+                            {/* В тред передаём ТОЛЬКО `replies` (#1516): у корня `readBy`
+                            относится к основной ленте канала и не должен утекать в тред. */}
+                            <ConversationViewsLine
+                              conversationId={conversationId}
+                              conversation={conversation}
+                              messages={replies}
+                              className="mt-1"
+                            />
+                          </MessageGroup>
+                        )}
+                      </MessageScrollerContent>
+                    </MessageScrollerViewport>
+                    <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
+                    <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
+                  </MessageScroller>
+                </MessageScrollerProvider>
+              </FeedDropzone>
+              <ChatComposer
+                placeholder={ui.chat.replyPlaceholder}
+                focusId={scope}
+                conversationId={conversationId}
+                typingThreadRootId={threadRootId}
+                attachmentsEnabled
+                onEditLast={handleEditLast}
+                selection={selectionComposerProps(conversationId, selection)}
+                disabledPlaceholder={deactivatedDirect ? ui.chat.directUnavailable : null}
+                onSubmit={handleSubmit}
+              />
+            </div>
           </div>
-        </div>
-      </MentionTargetProvider>
+        </MentionTargetProvider>
+      </StickerSendContext.Provider>
     </EmployeeCardNavProvider>
   );
 });

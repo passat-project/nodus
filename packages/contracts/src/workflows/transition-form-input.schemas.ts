@@ -8,6 +8,7 @@ import {
 } from '../correspondence/outgoing-constants.js';
 import { customFieldValuesInputSchema } from '../custom-fields/custom-field-values.js';
 import { projectCompositionInputSchema } from '../projects/folder-tree.schemas.js';
+import { TASK_ATTACHMENT_LIMITS } from '../tasks/task-attachment.schemas.js';
 
 /**
  * Схемы ввода пользователя в окне перехода/действия (#380, #436, #463, #468).
@@ -89,6 +90,8 @@ export const transitionFormInputSchema = z
         messageIds: z.array(z.uuid()).max(50),
         /** Выбранные вложения сообщений; пусто — все вложения сообщений. */
         attachmentIds: z.array(z.uuid()).max(100).optional(),
+        /** Прямые файлы результата (`task_attachments.file_id`, #1848). */
+        fileIds: z.array(z.uuid()).max(TASK_ATTACHMENT_LIMITS.maxResultFiles).optional(),
       })
       .strict()
       .refine((v) => new Set(v.messageIds).size === v.messageIds.length, {
@@ -96,6 +99,9 @@ export const transitionFormInputSchema = z
       })
       .refine((v) => new Set(v.attachmentIds ?? []).size === (v.attachmentIds ?? []).length, {
         message: 'duplicate attachment ids',
+      })
+      .refine((v) => new Set(v.fileIds ?? []).size === (v.fileIds ?? []).length, {
+        message: 'duplicate file ids',
       })
       .optional(),
     comment: z.string().trim().min(1).max(2000).optional(),

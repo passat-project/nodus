@@ -46,6 +46,7 @@ import { useSelectionStore } from './selection-store.js';
 import { cn } from '@nodus/ui/lib/utils';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
+import { StickerSendContext } from './sticker-pack-window.js';
 
 /**
  * Витрина «Избранного» (#171, ревизия 04.10): беседа с собой = плоский
@@ -255,83 +256,90 @@ export function NotesPane({
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
   windowApiRef.current = windowApi;
+  // В витрине «Избранного» стикер из карточки-закладки отправляется в «Избранное», а не в чужой исходный чат (#1916).
+  const stickerSendContext = useMemo(
+    () => ({ conversationId, threadRootId: null as string | null, canSend: true }),
+    [conversationId],
+  );
 
   return (
-    <div
-      className={cn(
-        'relative flex h-full min-w-0 flex-1 flex-col',
-        showWallpaper && 'chat-wallpaper bg-chat-zone',
-      )}
-    >
-      {/* Drop-зона файлов (#797): витрина — такая же лента, как беседы
+    <StickerSendContext.Provider value={stickerSendContext}>
+      <div
+        className={cn(
+          'relative flex h-full min-w-0 flex-1 flex-col',
+          showWallpaper && 'chat-wallpaper bg-chat-zone',
+        )}
+      >
+        {/* Drop-зона файлов (#797): витрина — такая же лента, как беседы
           (#716), но родилась до общего приёма драга и осталась без него.
           Композер — СНАРУЖИ зоны: оверлей накрывает ленту, а не поле ввода
           (как в conversation-pane). Вложения встают чипами в композер
           «Избранного» — черновик тот же scope витрины. */}
-      <FeedDropzone
-        className="relative flex min-h-0 flex-1 flex-col"
-        onFiles={(files) => addFiles(scope, files)}
-      >
-        {/* `autoScroll={false}` (#1525): паритет с остальными оконными лентами —
+        <FeedDropzone
+          className="relative flex min-h-0 flex-1 flex-col"
+          onFiles={(files) => addFiles(scope, files)}
+        >
+          {/* `autoScroll={false}` (#1525): паритет с остальными оконными лентами —
             удержание низа ведёт `useFeedWindow({ pinBottom: true })` и анимация входа. */}
-        <MessageScrollerProvider autoScroll={false}>
-          {/* Своя отправка дотягивает ленту до конца с любой позиции (#215):
+          <MessageScrollerProvider autoScroll={false}>
+            {/* Своя отправка дотягивает ленту до конца с любой позиции (#215):
             композер витрины пишет scroll-end-запрос по тому же scope —
             резидент, как у ленты беседы (conversation-pane). */}
-          <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
-          <JumpResponder
-            conversationId={conversationId}
-            threadRootId={null}
-            itemCount={items.length}
-            containerRef={viewportRef}
-            feedWindow={windowApi}
-          />
-          <MessageScroller className="min-h-0 flex-1">
-            {/* Браузерное якорение выключено: геометрию держит окно ленты (#1133). */}
-            <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
-              <MessageScrollerContent
-                className={cn(
-                  'feed-reveal flex flex-col gap-3 px-4 pt-2 pb-3',
-                  (selection.selectionActive || box.active) && 'select-none',
-                )}
-              >
-                {messagesQuery.isLoading && favoritesQuery.isLoading ? (
-                  <FeedLoadingPlaceholder />
-                ) : items.length === 0 ? (
-                  <div className="flex h-full items-center justify-center">
-                    <Empty>
-                      <EmptyTitle>{ui.chat.notesEmpty}</EmptyTitle>
-                    </Empty>
-                  </div>
-                ) : (
-                  <MessageGroup className="gap-0">
-                    {/* Sentinel истории — первый элемент витрины (#307). */}
-                    {topSentinel}
-                    {/* Окно ленты (#1134): серии у экрана, геометрию держит одна
+            <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
+            <JumpResponder
+              conversationId={conversationId}
+              threadRootId={null}
+              itemCount={items.length}
+              containerRef={viewportRef}
+              feedWindow={windowApi}
+            />
+            <MessageScroller className="min-h-0 flex-1">
+              {/* Браузерное якорение выключено: геометрию держит окно ленты (#1133). */}
+              <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
+                <MessageScrollerContent
+                  className={cn(
+                    'feed-reveal flex flex-col gap-3 px-4 pt-2 pb-3',
+                    (selection.selectionActive || box.active) && 'select-none',
+                  )}
+                >
+                  {messagesQuery.isLoading && favoritesQuery.isLoading ? (
+                    <FeedLoadingPlaceholder />
+                  ) : items.length === 0 ? (
+                    <div className="flex h-full items-center justify-center">
+                      <Empty>
+                        <EmptyTitle>{ui.chat.notesEmpty}</EmptyTitle>
+                      </Empty>
+                    </div>
+                  ) : (
+                    <MessageGroup className="gap-0">
+                      {/* Sentinel истории — первый элемент витрины (#307). */}
+                      {topSentinel}
+                      {/* Окно ленты (#1134): серии у экрана, геометрию держит одна
                         компенсация (#1133). */}
-                    <StaticMessagesGalleryProvider entries={entries}>
-                      <FeedWindowBlocks window={feedWindow} blocks={blocks} />
-                    </StaticMessagesGalleryProvider>
-                  </MessageGroup>
-                )}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
-          </MessageScroller>
-        </MessageScrollerProvider>
-      </FeedDropzone>
+                      <StaticMessagesGalleryProvider entries={entries}>
+                        <FeedWindowBlocks window={feedWindow} blocks={blocks} />
+                      </StaticMessagesGalleryProvider>
+                    </MessageGroup>
+                  )}
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
+            </MessageScroller>
+          </MessageScrollerProvider>
+        </FeedDropzone>
 
-      <ChatComposer
-        key={conversationId}
-        placeholder={ui.chat.notesComposerPlaceholder}
-        focusId={scope}
-        conversationId={conversationId}
-        attachmentsEnabled
-        selection={selectionBar}
-        onSubmit={handleSubmit}
-        urgentEnabled={false}
-        pollEnabled={false}
-      />
-    </div>
+        <ChatComposer
+          key={conversationId}
+          placeholder={ui.chat.notesComposerPlaceholder}
+          focusId={scope}
+          conversationId={conversationId}
+          attachmentsEnabled
+          selection={selectionBar}
+          onSubmit={handleSubmit}
+          urgentEnabled={false}
+          pollEnabled={false}
+        />
+      </div>
+    </StickerSendContext.Provider>
   );
 }

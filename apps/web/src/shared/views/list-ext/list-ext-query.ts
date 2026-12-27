@@ -94,6 +94,7 @@ export const GROUPABLE_SYSTEM_FIELDS: Record<ListEntity, readonly ListSystemFiel
     'stage',
     'deadline',
     'assignee',
+    'creator',
     'type',
     'project',
     'folder',

@@ -48,8 +48,13 @@ export class ConversationsWriteRepository {
     allowCreate = true,
   ): Promise<{ id: string; created: boolean } | null> {
     const client = this.client(tx);
-    const userMin = userId < peerId ? userId : peerId;
-    const userMax = userId < peerId ? peerId : userId;
+    // Нормализуем UUID к каноничному lowercase до сравнения пары (user_min <= user_max),
+    // иначе uppercase-символы ('A'-'F' < 'a'-'f' в ASCII) инвертируют порядок пары
+    // и падают на CHECK conversations_direct_pair_check (PG 23514) после приведения ::uuid (#1916).
+    const normalizedUserId = userId.toLowerCase();
+    const normalizedPeerId = peerId.toLowerCase();
+    const userMin = normalizedUserId < normalizedPeerId ? normalizedUserId : normalizedPeerId;
+    const userMax = normalizedUserId < normalizedPeerId ? normalizedPeerId : normalizedUserId;
     const existing = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT id FROM conversations
       WHERE type = 'direct' AND user_min = ${userMin}::uuid AND user_max = ${userMax}::uuid
@@ -62,12 +67,12 @@ export class ConversationsWriteRepository {
     const inserted = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
       INSERT INTO conversations (id, type, permissions, created_by, user_min, user_max, updated_at)
       VALUES (${randomUUID()}::uuid, 'direct', ${JSON.stringify(permissions)}::jsonb,
-              ${userId}::uuid, ${userMin}::uuid, ${userMax}::uuid, now())
+              ${normalizedUserId}::uuid, ${userMin}::uuid, ${userMax}::uuid, now())
       ON CONFLICT (user_min, user_max) WHERE type = 'direct' DO NOTHING
       RETURNING id
     `);
     if (inserted[0]) {
-      await this.addDirectMembers(inserted[0].id, userMin, userMax, userId, client);
+      await this.addDirectMembers(inserted[0].id, userMin, userMax, normalizedUserId, client);
       return { id: inserted[0].id, created: true };
     }
     // Конкурент выиграл-insert: повторный SELECT видит его коммит (READ COMMITTED).
@@ -81,12 +86,12 @@ export class ConversationsWriteRepository {
       const retry = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
         INSERT INTO conversations (id, type, permissions, created_by, user_min, user_max, updated_at)
         VALUES (${randomUUID()}::uuid, 'direct', ${JSON.stringify(permissions)}::jsonb,
-                ${userId}::uuid, ${userMin}::uuid, ${userMax}::uuid, now())
+                ${normalizedUserId}::uuid, ${userMin}::uuid, ${userMax}::uuid, now())
         ON CONFLICT (user_min, user_max) WHERE type = 'direct' DO NOTHING
         RETURNING id
       `);
       if (!retry[0]) throw new Error('find-or-create direct: unexpected double race');
-      await this.addDirectMembers(retry[0].id, userMin, userMax, userId, client);
+      await this.addDirectMembers(retry[0].id, userMin, userMax, normalizedUserId, client);
       return { id: retry[0].id, created: true };
     }
     return { id: raced[0].id, created: false };

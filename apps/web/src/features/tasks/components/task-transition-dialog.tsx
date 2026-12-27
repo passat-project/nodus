@@ -55,6 +55,8 @@ export function windowContextOf(
           text: task.result.text,
           messageIds: task.result.messageIds,
           attachmentIds: task.result.attachmentIds,
+          fileIds: task.result.fileIds,
+          files: task.result.files,
         }
       : null,
     access: {

@@ -12,6 +12,9 @@ import { decodeCursor } from '../../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import type { ListExtCursor, ListSqlContext } from '../../../core/lists/list-ext-sql.js';
 
+/** Верхняя граница PostgreSQL INT4 для безопасного каста `${n}::int` (#1916). */
+const MAX_INT4 = 2_147_483_647;
+
 /**
  * «Кто решил/когда» (#435): последнее решение человека по журналу переходов.
  * LATERAL — один визит на строку страницы.
@@ -56,11 +59,14 @@ export function taskListSqlContext(
       deadline: ts(Prisma.sql`t.deadline`),
       createdAt: ts(Prisma.sql`t.created_at`),
       assignee: uuid(Prisma.sql`t.assignee_id`),
+      creator: uuid(Prisma.sql`t.creator_id`),
       type: uuid(Prisma.sql`t.type_id`),
       project: uuid(projectExpr),
       folder: uuid(folderExpr),
       decidedBy: uuid(Prisma.sql`d.decided_by`),
       decidedAt: ts(Prisma.sql`d.decided_at`),
+      systemState: text(Prisma.sql`t.system_state`),
+      completedAt: ts(Prisma.sql`t.completed_at`),
     },
     cfColumn: Prisma.sql`t.custom_fields`,
     idExpr: Prisma.sql`t.id`,
@@ -130,7 +136,7 @@ export function buildTaskFeedFiltersSql(
     const needle = `%${escapeLikePattern(q.search)}%`;
     const n = Number(q.search.replace(/^ПП-/i, ''));
     and.push(
-      Number.isSafeInteger(n) && n > 0
+      Number.isSafeInteger(n) && n > 0 && n <= MAX_INT4
         ? Prisma.sql`(t.title ILIKE ${needle} OR t.number = ${n}::int)`
         : Prisma.sql`t.title ILIKE ${needle}`,
     );

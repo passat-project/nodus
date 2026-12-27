@@ -285,6 +285,8 @@ export class TasksExtRepository {
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
       SELECT t.id AS id, t.number AS number, t.title AS title, t.stage_id AS "stageId",
         t.deadline AS deadline, t.created_at AS "createdAt", t.assignee_id AS "assigneeId",
+        t.creator_id AS "creatorId", t.system_state AS "systemState",
+        t.completed_at AS "completedAt",
         t.type_id AS "typeId", t.project_id AS "projectId", t.node_id AS "nodeId",
         t.custom_fields AS "customFields", d.decided_by AS "decidedBy", d.decided_at AS "decidedAt"${
           sorts.length > 0

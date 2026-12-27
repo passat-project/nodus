@@ -23,12 +23,20 @@ export async function executeFindOrCreateDirect(
   userId: string,
   peerId: string,
 ): Promise<{ id: string; created: boolean }> {
-  if ((await deps.userProfiles.findRefs([peerId])).length === 0) {
+  // Нормализуем UUID к каноничному lowercase для корректной дедупликации и outbox-событий (#1916).
+  const normalizedUserId = userId.toLowerCase();
+  const normalizedPeerId = peerId.toLowerCase();
+  if ((await deps.userProfiles.findRefs([normalizedPeerId])).length === 0) {
     throw DomainException.notFound('User not found');
   }
-  const peerActive = (await deps.userProfiles.filterActiveUserIds([peerId])).length === 1;
+  const peerActive = (await deps.userProfiles.filterActiveUserIds([normalizedPeerId])).length === 1;
   return deps.txRunner.run(async (tx) => {
-    const created = await deps.writes.findOrCreateDirect(userId, peerId, tx, peerActive);
+    const created = await deps.writes.findOrCreateDirect(
+      normalizedUserId,
+      normalizedPeerId,
+      tx,
+      peerActive,
+    );
     if (!created) throw DomainException.notFound('User not found');
     if (created.created) {
       await deps.eventBus.emit(
@@ -38,10 +46,10 @@ export async function executeFindOrCreateDirect(
           conversationId: created.id,
           type: 'direct',
           title: null,
-          createdBy: userId,
-          memberIds: [...new Set([userId, peerId])],
+          createdBy: normalizedUserId,
+          memberIds: [...new Set([normalizedUserId, normalizedPeerId])],
         },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: created.id },
+        { actorId: normalizedUserId, aggregateType: 'conversation', aggregateId: created.id },
       );
     }
     return created;

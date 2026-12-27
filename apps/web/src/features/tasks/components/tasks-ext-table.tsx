@@ -129,6 +129,7 @@ export function buildTaskGroupNames(rows: readonly TaskListItem[]): Map<string, 
     names.set(row.type.id, row.type.name);
     if (row.project) names.set(row.project.id, row.project.name);
     if (row.assignee) names.set(row.assignee.id, row.assignee.displayName);
+    if (row.creator) names.set(row.creator.id, row.creator.displayName);
     if (row.decidedBy) names.set(row.decidedBy.id, row.decidedBy.displayName);
   }
   return names;

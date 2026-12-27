@@ -26,10 +26,16 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
-import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { CONVERSATION_ROLE_RANK } from '../permissions.js';
 import { assertConversationVisibleForAi } from './conversation-ai-privacy.js';
+import { resolveConversationReadAccess } from './conversation-read-access.helper.js';
 import { requireConversationAction } from './conversation-guards.js';
 import { ConversationItemMapper } from './conversation-item.mapper.js';
 import { mapConversationMembers } from './conversation-members.mapper.js';
@@ -66,27 +72,34 @@ export class ConversationMembersService {
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {}
 
-  /** Список участников с ролями: только член беседы; по умолчанию уволенные
-   *  скрыты (#1686). При `deactivatedOnly=true` доступны только владельцу,
-   *  модератору или системному админу (`core.admin`, иначе 403). */
+  /** Список участников с ролями: участник беседы, решающий задачи (#433) или
+   *  читатель «Ленты» проекта (#456, #1916); по умолчанию уволенные скрыты (#1686).
+   *  При `deactivatedOnly=true` доступны только владельцу, модератору или
+   *  системному админу (`core.admin`, иначе 403). */
   async list(
     actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
     query: Omit<ListConversationMembersQuery, 'deactivatedOnly'> & { deactivatedOnly?: boolean },
   ): Promise<Paginated<ConversationMember>> {
-    const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
     const viewerPermissions = typeof actorOrUserId === 'string' ? [] : actorOrUserId.permissions;
-    const membership = await this.repo.findMembership(conversationId, userId);
-    if (!membership) {
-      throw DomainException.notFound('Conversation not found');
-    }
+    const { membership } = await resolveConversationReadAccess(
+      {
+        conversations: this.repo,
+        projectChat: this.projectChat,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
+      actorOrUserId,
+      conversationId,
+    );
     await this.assertAiVisible(conversationId);
     const deactivatedOnly = Boolean(query.deactivatedOnly);
     const canSeeDeactivated =
-      membership.role === 'owner' ||
-      membership.role === 'admin' ||
+      membership?.role === 'owner' ||
+      membership?.role === 'admin' ||
       viewerPermissions.includes(Permission.CORE_ADMIN);
     if (deactivatedOnly && !canSeeDeactivated) {
       throw DomainException.forbidden(
