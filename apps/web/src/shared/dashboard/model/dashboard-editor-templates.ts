@@ -99,7 +99,7 @@ export function createWidgetTemplate(
         builderQuery: {
           entity: 'tasks',
           measures: [{ fn: 'count', label: ui.reports.labels.chartTasksLabel }],
-          groupBy: { field: 'departmentId' },
+          groupBy: { field: 'creatorDepartment' },
           seriesBy: { field: 'status' },
           where: [],
           sortBy: 'value_desc',
@@ -123,7 +123,7 @@ export function createWidgetTemplate(
           where: [],
           sortBy: 'value_desc',
           limit: 10,
-          columns: ['title', 'status', 'assignee', 'dueDate'],
+          columns: ['title', 'status', 'assignee', 'deadline'],
         },
         period: 'inherit',
         limit: 10,

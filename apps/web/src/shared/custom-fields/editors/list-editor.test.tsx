@@ -75,4 +75,51 @@ describe('ListEditor: сброс поиска при выборе (#843)', () =>
     expect(screen.getByText('Второй')).toBeTruthy();
     expect(screen.queryByText('Первый')).toBeNull();
   });
+
+  it('одиночный список позволяет очистить выбранное значение и скрывает кнопку при disabled (#1919)', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <ListEditor
+        definition={DEFINITION}
+        value="b"
+        refs={[]}
+        disabled={false}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.customFields.multiPicker.clearAll }));
+    expect(onCommit).toHaveBeenCalledWith(null, []);
+
+    rerender(
+      <ListEditor
+        definition={DEFINITION}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
+    expect(screen.queryByRole('button', { name: ui.customFields.multiPicker.clearAll })).toBeNull();
+
+    // При disabled кнопка очистки также не рендерится и триггер заблокирован.
+    rerender(
+      <ListEditor
+        definition={DEFINITION}
+        value="b"
+        refs={[]}
+        disabled={true}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+    expect((screen.getByRole('button', { name: 'Статус' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(screen.queryByRole('button', { name: ui.customFields.multiPicker.clearAll })).toBeNull();
+  });
 });

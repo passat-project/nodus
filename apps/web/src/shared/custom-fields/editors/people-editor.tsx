@@ -7,7 +7,11 @@ import { useSanitizedFilterTree } from '../filter-tree-sanitize.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
 import { MultiEditorTrigger } from './multi-editor-trigger.js';
-import { MultiPickerFooter, selectedIdsOf } from './multi-picker-sections.js';
+import {
+  MultiPickerFooter,
+  SinglePickerClearFooter,
+  selectedIdsOf,
+} from './multi-picker-sections.js';
 
 /**
  * Сотрудник (одиночный и множественный, #1748): пикер справочника с серверным
@@ -65,6 +69,13 @@ export function PeopleEditor(props: EditorProps) {
             count={ids.length}
             onClear={() => props.onCommit(null)}
             onDone={() => setOpen(false)}
+          />
+        ) : !props.disabled && ids.length > 0 ? (
+          <SinglePickerClearFooter
+            onClear={() => {
+              props.onCommit(null, []);
+              setOpen(false);
+            }}
           />
         ) : undefined
       }

@@ -3,6 +3,7 @@ import type { Resource, ResourceBooking, ResourceType } from '@nodus/contracts';
 
 import {
   filterResourcesAndBookings,
+  normalizeResourceFilterTree,
   parseResourceFilterState,
   resourceFilters,
   resourcePresets,
@@ -234,5 +235,24 @@ describe('resource-filters (#1495)', () => {
     });
     expect(byHiddenFlipped.resources).toEqual([]);
     expect(byHiddenFlipped.bookings).toEqual([]);
+  });
+
+  it('normalizeResourceFilterTree сохраняет status=open_ended и приводит булевые поля (#1919)', () => {
+    const tree = normalizeResourceFilterTree({
+      kind: 'group',
+      logic: 'and',
+      items: [
+        { kind: 'rule', field: 'status', op: 'in', value: ['open_ended'] },
+        { kind: 'rule', field: 'linkedToMeeting', op: 'eq', value: 'false' },
+      ],
+    });
+    expect(tree).toEqual({
+      kind: 'group',
+      logic: 'and',
+      items: [
+        { kind: 'rule', field: 'status', op: 'in', value: ['open_ended'] },
+        { kind: 'rule', field: 'linkedToMeeting', op: 'eq', value: false },
+      ],
+    });
   });
 });

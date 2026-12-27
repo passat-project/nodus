@@ -43,9 +43,10 @@ function numericGuard(text: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(CASE WHEN ${text} ~ ${NUMERIC_TEXT} THEN ${text}::numeric ELSE NULL END)`;
 }
 
-/** Проверяет, что JSONB-объект представляет денежную сумму с числовым amount. */
-function isMoneyGuard(v: Prisma.Sql): Prisma.Sql {
-  return Prisma.sql`(jsonb_typeof(${v}) = 'object' AND (${v} ->> 'amount') ~ ${NUMERIC_TEXT})`;
+/** Безопасное извлечение числовой суммы `amount` из JSONB-объекта денег через CASE WHEN
+ *  (PostgreSQL не гарантирует short-circuit в AND при переупорядочивании планировщиком). */
+function moneyAmountGuard(v: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(CASE WHEN jsonb_typeof(${v}) = 'object' AND (${v} ->> 'amount') ~ ${NUMERIC_TEXT} THEN (${v} ->> 'amount')::numeric ELSE NULL END)`;
 }
 
 /** Тайпгард значения денег `{ amount, currencyId }`. */
@@ -187,11 +188,19 @@ export function scalarJsonEqSql(
   field: string,
 ): Prisma.Sql {
   if (kind === 'money') {
-    if (!isMoney(value)) invalidFilterField(field, 'value_type_mismatch');
-    return Prisma.sql`(${isMoneyGuard(v)} AND ((${v} ->> 'amount')::numeric) = ${value.amount}::numeric AND (${v} ->> 'currencyId') = ${value.currencyId}::text)`;
+    if (isMoney(value)) {
+      return Prisma.sql`(${moneyAmountGuard(v)} = ${value.amount}::numeric AND (${v} ->> 'currencyId') = ${value.currencyId}::text)`;
+    }
+    // Числовой фильтр из UI (`cf.<money>` / `ind.<money>`) сравнивает по `amount` без привязки к валюте (#1919).
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Prisma.sql`(${moneyAmountGuard(v)} = ${value}::numeric)`;
+    }
+    invalidFilterField(field, 'value_type_mismatch');
   }
   if (kind === 'numeric') {
-    if (typeof value !== 'number') invalidFilterField(field, 'value_type_mismatch');
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      invalidFilterField(field, 'value_type_mismatch');
+    }
     return Prisma.sql`(${numericGuard(raw)} = ${value}::numeric)`;
   }
   if (typeof value === 'boolean') return Prisma.sql`(${raw} = ${String(value)}::text)`;
@@ -211,11 +220,19 @@ export function compareJsonSql(
 ): Prisma.Sql {
   const sqlOp = op === 'gt' ? '>' : op === 'gte' ? '>=' : op === 'lt' ? '<' : '<=';
   if (isMoneyField) {
-    if (!isMoney(value)) invalidFilterField(field, 'value_type_mismatch');
-    return Prisma.sql`(${isMoneyGuard(v)} AND (${v} ->> 'currencyId') = ${value.currencyId}::text AND ((${v} ->> 'amount')::numeric) ${Prisma.raw(sqlOp)} ${value.amount}::numeric)`;
+    if (isMoney(value)) {
+      return Prisma.sql`((${v} ->> 'currencyId') = ${value.currencyId}::text AND ${moneyAmountGuard(v)} ${Prisma.raw(sqlOp)} ${value.amount}::numeric)`;
+    }
+    // Числовое сравнение суммы `amount` из UI фильтра (включая `between` → `gte`/`lte`, #1919).
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Prisma.sql`(${moneyAmountGuard(v)} ${Prisma.raw(sqlOp)} ${value}::numeric)`;
+    }
+    invalidFilterField(field, 'value_type_mismatch');
   }
   if (isNumeric) {
-    if (typeof value !== 'number') invalidFilterField(field, 'value_type_mismatch');
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      invalidFilterField(field, 'value_type_mismatch');
+    }
     return Prisma.sql`(${numericGuard(raw)} ${Prisma.raw(sqlOp)} ${value}::numeric)`;
   }
   if (typeof value !== 'string') invalidFilterField(field, 'value_type_mismatch');

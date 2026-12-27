@@ -57,6 +57,7 @@ export function buildLettersSqlSpec(
       "letters" l
       LEFT JOIN "users" u_addr ON u_addr."id" = l."addressee_id"
       LEFT JOIN "counterparties" cp ON cp."id" = l."counterparty_id"
+      LEFT JOIN "workflow_stages" ws ON ws."id" = l."stage_id"
     `,
     idExpr: Prisma.sql`l."id"`,
     titleExpr: Prisma.sql`COALESCE(NULLIF(btrim(l."subject"), ''), l."reg_number", 'Письмо')`,
@@ -94,6 +95,15 @@ export function buildLettersSqlSpec(
         label: 'Статус',
         type: 'enum',
         expr: Prisma.sql`l."system_state"`,
+        groupable: true,
+        aggregatable: false,
+      },
+      stageId: {
+        key: 'stageId',
+        label: 'Этап маршрута',
+        type: 'stage',
+        expr: Prisma.sql`l."stage_id"`,
+        labelExpr: Prisma.sql`COALESCE(ws."name", 'Статус')`,
         groupable: true,
         aggregatable: false,
       },
@@ -272,6 +282,14 @@ export async function executeLettersDrilldown(
   const extra: Prisma.Sql[] = [];
   if (body.dimension === 'letterDirection' && body.bucketKey) {
     extra.push(Prisma.sql`l."direction" = ${body.bucketKey}`);
+  }
+  if (body.dimension === 'letterStageId' && body.bucketKey) {
+    // Fail-closed: невалидный UUID стадии не должен снимать фильтр и отдавать все письма (#1919).
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.bucketKey)) {
+      extra.push(Prisma.sql`l."stage_id" = ${body.bucketKey}::uuid`);
+    } else {
+      extra.push(Prisma.sql`false`);
+    }
   }
   return executeBiDrilldown(prisma, body, spec, rbacSql, bounds, extra);
 }

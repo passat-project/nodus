@@ -127,6 +127,8 @@ export function useAggregateDraft({
   const spec = FORMULA_AGGREGATES.find((entry) => entry.id === fn);
   const needsField = spec?.field === 'required';
   const needsFilter = spec?.filter === 'required';
+  // Для `every` / `some` условие обязательно и всегда активно, даже если галочка скрыта (#1919).
+  const effectiveFilterEnabled = needsFilter || filterEnabled;
   const folderDefinitions = definitions.filter(
     (definition) =>
       !definition.isCompany &&
@@ -153,7 +155,7 @@ export function useAggregateDraft({
           ? { kind: 'related', selector: { kind: 'relations', relation, direction } }
           : { kind: 'related', selector: { kind: from } };
     const filter: FormulaNode | undefined =
-      filterEnabled && filterNumber !== ''
+      effectiveFilterEnabled && filterNumber !== ''
         ? {
             kind: 'op',
             op: filterOperator,
@@ -162,7 +164,7 @@ export function useAggregateDraft({
               literalOf(filterValue),
             ],
           }
-        : filterEnabled
+        : effectiveFilterEnabled
           ? (complexFilter ?? undefined)
           : undefined;
     onApply({
@@ -188,7 +190,7 @@ export function useAggregateDraft({
     setFolderKindId,
     fieldNumber,
     setFieldNumber,
-    filterEnabled,
+    filterEnabled: effectiveFilterEnabled,
     setFilterEnabled,
     filterNumber,
     setFilterNumber,

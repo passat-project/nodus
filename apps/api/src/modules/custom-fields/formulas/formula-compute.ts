@@ -8,9 +8,19 @@ import type { FormulaContext } from './formula-context.service.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 import type { FormulaValuesService } from './formula-values.service.js';
 
+/** Проверяет, является ли ненулевой результат формулы грамматически пустым значением слота
+ *  (ЛОЖЬ для `bool` или пустая/пробельная строка для `text`/`long_text`/`link`), а не `type_mismatch` (#1919). */
+export function isEmptyMaterializedResult(type: CustomFieldType, value: unknown): boolean {
+  if (type === 'bool' && value === false) return true;
+  return (
+    (type === 'text' || type === 'long_text' || type === 'link') &&
+    typeof value === 'string' &&
+    value.trim() === ''
+  );
+}
+
 /** Вычисление формулы ячейки с материализацией значения (#632, Р13):
  *  ошибка ячейки важнее значения — протухшее число не показывается живым. */
-/** Вычисление + материализация: ошибка ячейки важнее значения (Р13). */
 export async function computeFormula(args: {
   ast: FormulaNode;
   context: FormulaContext;
@@ -41,9 +51,9 @@ export async function computeFormula(args: {
     evaluation.value,
   );
   if (materialized === null && evaluation.value !== null) {
-    // ЛОЖЬ в bool-поле — грамматически пустое значение («хранится только
-    // true»), а не несовпадение типа: честный пустой результат без «!».
-    if (definition.type === 'bool' && evaluation.value === false) {
+    // Грамматически пустой результат (`false` в `bool` или пустая склейка текста) —
+    // честная пустая ячейка без красного бейджа `type_mismatch` (#1919).
+    if (isEmptyMaterializedResult(definition.type as CustomFieldType, evaluation.value)) {
       return { value: null, error: null };
     }
     return {

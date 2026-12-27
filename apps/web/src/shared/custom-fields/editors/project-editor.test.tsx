@@ -164,4 +164,22 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
     expect(screen.getByText('Офис')).toBeTruthy();
     expect(screen.queryByText('Тендер УП')).toBeNull();
   });
+
+  it('одиночный пикер проекта позволяет очистить выбранное значение (#1919)', () => {
+    const onCommit = vi.fn();
+    render(
+      <ProjectEditor
+        definition={definition}
+        value="p-1"
+        refs={[]}
+        disabled={false}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.customFields.multiPicker.clearAll }));
+    expect(onCommit).toHaveBeenCalledWith(null, []);
+  });
 });

@@ -101,6 +101,19 @@ export function MultiPickerFooter({
   );
 }
 
+/** Нижняя полоса поповера в одиночном режиме: кнопка сброса выбранного значения (#1919). */
+export function SinglePickerClearFooter({ onClear }: { onClear: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClear}
+      className="w-full rounded px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+    >
+      {ui.customFields.multiPicker.clearAll}
+    </button>
+  );
+}
+
 /** Извлекает список строковых ID из текущего значения поля (толерантно к скаляру и массиву). */
 export function selectedIdsOf(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((x): x is string => typeof x === 'string');

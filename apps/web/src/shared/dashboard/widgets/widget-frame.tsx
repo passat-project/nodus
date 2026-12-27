@@ -91,7 +91,10 @@ export const WidgetFrame = memo(function WidgetFrame({
       const dimension =
         widget.kind === 'chart' || widget.kind === 'leaderboard'
           ? widget.dataMode === 'builder'
-            ? getBuilderGroupFilterDimension(widget.builderQuery?.groupBy?.field)
+            ? getBuilderGroupFilterDimension(
+                widget.builderQuery?.groupBy?.field,
+                widget.builderQuery?.entity,
+              )
             : getMetricFilterDimension(widget.metric)
           : undefined;
       runtime.onOpenDrilldown({

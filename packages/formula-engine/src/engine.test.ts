@@ -230,6 +230,11 @@ describe('concat: типографский разделитель — литер
   it('«—» у пустого соседа по-прежнему не оставляет висячий разделитель', () => {
     expect(evaluate(concat(self(1), lit('—')), resolver({ self: { 1: 'A' } })).value).toBe('A');
     expect(evaluate(concat(lit('—'), self(1)), resolver({ self: { 1: 'A' } })).value).toBe('A');
+    // Дефис с пробелами (`" - "`) при пустых операндах также даёт пустую строку (#1919).
+    expect(evaluate(concat(self(1), lit(' - '), self(2)), resolver({ self: {} })).value).toBe('');
+    expect(
+      evaluate(concat(self(1), lit(' - '), self(2)), resolver({ self: { 1: 'АР' } })).value,
+    ).toBe('АР');
   });
 });
 

@@ -81,4 +81,22 @@ describe('DepartmentEditor (#437, #1195)', () => {
       expect.objectContaining({ kind: 'department', id: DEPT_ID, name: 'Проектный отдел' }),
     ]);
   });
+
+  it('одиночный пикер подразделения позволяет очистить выбранное значение (#1919)', () => {
+    const onCommit = vi.fn();
+    render(
+      <DepartmentEditor
+        definition={DEF}
+        value={DEPT_ID}
+        refs={[]}
+        disabled={false}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Подразделение' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
+    expect(onCommit).toHaveBeenCalledWith(null, []);
+  });
 });

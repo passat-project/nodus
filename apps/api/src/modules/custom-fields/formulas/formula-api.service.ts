@@ -14,6 +14,7 @@ import { ErrorCode, FORMULA_LIMITS, isMultipleCustomField } from '@nodus/contrac
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
+import { isEmptyMaterializedResult } from './formula-compute.js';
 import { createFormulaCache, FormulaContextService } from './formula-context.service.js';
 import { buildCreationHostData } from './formula-evaluate.js';
 import { FormulaMetaService } from './formula-meta.service.js';
@@ -150,8 +151,9 @@ export class FormulaApiService {
         error: null,
       };
     }
-    // Грамматика `bool`: хранится только `true`, а `false` материализуется в `null` без `type_mismatch`.
-    if (targetType === 'bool' && evaluation.value === false) {
+    // Грамматически пустой результат (`false` в `bool`, пустая/пробельная строка
+    // в `text`/`long_text`/`link`) материализуется в `null` без `type_mismatch` (#1919).
+    if (isEmptyMaterializedResult(targetType, evaluation.value)) {
       return { value: null, error: null };
     }
     const materialized = await this.values.materialize(

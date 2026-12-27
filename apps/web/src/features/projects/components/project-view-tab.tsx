@@ -8,11 +8,17 @@ import { Button } from '@nodus/ui/components/button';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
+import {
+  extractScopedTaskFilterParams,
+  type ScopedTaskFilterParams,
+} from '../../../shared/card-tabs/card-saved-view-queries.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
 import {
+  buildClosedSliceTree,
   filterStateToFilterTree,
   filterTreeToFilterState,
   isComplexFilterTree,
+  splitClosedSliceAndMainTree,
 } from '../../../shared/views/filter-tree-codec.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
@@ -43,7 +49,10 @@ import {
 } from '../../../shared/views/list-ext/saved-views-api.js';
 import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import { taskBuiltinPresets } from '../../../shared/views/task-filter-fields.js';
+import {
+  TASK_EXCLUDE_FROM_SERVER_TREE,
+  taskBuiltinPresets,
+} from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
@@ -222,11 +231,32 @@ export function ProjectViewTab({
       ancestorKindIds,
     ],
   );
-  const panelTree = useMemo(
-    () =>
-      hasTree ? filterStateToFilterTree(toolbar.filters, defs as FilterFieldDef<never>[]) : null,
-    [hasTree, toolbar.filters, defs],
-  );
+  // Для задач исключаем служебные ключи пресетов (`scope`, `role`, `overdue`, `portfolio`)
+  // из `filterTree` — они уходят штатными query-параметрами `GET /tasks` (#1919).
+  const taskSplitTree = useMemo(() => {
+    if (!hasTree || view.entity !== 'task') return null;
+    return splitClosedSliceAndMainTree(toolbar.filters, defs as readonly FilterFieldDef<never>[], {
+      excludeFieldIds: TASK_EXCLUDE_FROM_SERVER_TREE,
+    });
+  }, [defs, hasTree, toolbar.filters, view.entity]);
+  const panelTree = useMemo(() => {
+    if (!hasTree) return null;
+    if (view.entity === 'task' && taskSplitTree) {
+      if (taskSplitTree.closedSliceDays !== null && !taskSplitTree.mainTree) {
+        return buildClosedSliceTree(taskSplitTree.closedSliceDays);
+      }
+      return taskSplitTree.mainTree;
+    }
+    return filterStateToFilterTree(toolbar.filters, defs as FilterFieldDef<never>[]);
+  }, [hasTree, toolbar.filters, defs, taskSplitTree, view.entity]);
+  const taskFilter = useMemo<ScopedTaskFilterParams | undefined>(() => {
+    if (view.entity !== 'task') return undefined;
+    return extractScopedTaskFilterParams(
+      toolbar.filters,
+      taskSplitTree?.closedSliceDays ?? null,
+      Boolean(taskSplitTree?.mainTree),
+    );
+  }, [taskSplitTree, toolbar.filters, view.entity]);
   const filterPredicates = persistedFilter;
   const dirty = hasTree
     ? JSON.stringify([
@@ -248,10 +278,16 @@ export function ProjectViewTab({
     }
     ext.applyViewExt(saved);
   };
-  const clientDefs = useMemo(
-    () => (hasTree ? [] : defs.filter((def) => !split.serverFieldIds.has(def.id))),
-    [defs, hasTree, split.serverFieldIds],
-  );
+  const clientDefs = useMemo(() => {
+    if (hasTree) {
+      return view.entity === 'task' ? defs.filter((def) => def.id === 'portfolio') : [];
+    }
+    const serverHandledTaskKeys =
+      view.entity === 'task' ? new Set(['scope', 'role', 'overdue']) : new Set<string>();
+    return defs.filter(
+      (def) => !split.serverFieldIds.has(def.id) && !serverHandledTaskKeys.has(def.id),
+    );
+  }, [defs, hasTree, split.serverFieldIds, view.entity]);
 
   const extParams = useMemo<ListExtParams>(
     () =>
@@ -424,6 +460,7 @@ export function ProjectViewTab({
             projectId={projectId}
             search={search}
             extParams={extParams}
+            taskFilter={taskFilter}
             viewKey={viewKey}
             serverSort={serverSort}
             ext={ext}

@@ -2,7 +2,6 @@ import {
   getLayoutFallbackQuery,
   ui,
   type FilterGroup,
-  type FilterRule,
   type Resource,
   type ResourceBooking,
   type ResourceType,
@@ -39,29 +38,12 @@ export const RESOURCE_BOOLEAN_FIELDS: ReadonlySet<string> = new Set([
   'linkedToMeeting',
 ]);
 
-/** Преобразует `status = 'open_ended'` в `openEnded = true` и приводит булевые значения для сервера. */
+/** Приводит булевые значения `BOOKING_FILTER_EVAL_SPEC` для сервера; `status = 'open_ended'`
+ *  (в т.ч. `in`/`not_in` и сохранённые `viewId`) разбирается на сервере единообразно (#1919). */
 export function normalizeResourceFilterTree(
   tree: FilterGroup | null | undefined,
 ): FilterGroup | null {
-  const coerced = coerceBooleanFilterTree(tree, RESOURCE_BOOLEAN_FIELDS);
-  if (!coerced) return null;
-  const mapRule = (rule: FilterRule): FilterRule => {
-    if (rule.field === 'status' && rule.value === 'open_ended') {
-      return {
-        kind: 'rule',
-        field: 'openEnded',
-        op: rule.op === 'ne' ? 'ne' : 'eq',
-        value: true,
-      };
-    }
-    return rule;
-  };
-  return {
-    ...coerced,
-    items: coerced.items.map((item) =>
-      item.kind === 'rule' ? mapRule(item) : { ...item, items: item.items.map(mapRule) },
-    ),
-  };
+  return coerceBooleanFilterTree(tree, RESOURCE_BOOLEAN_FIELDS);
 }
 
 /** Допустимые значения фильтра статуса брони в «Календарь → Ресурсы». */

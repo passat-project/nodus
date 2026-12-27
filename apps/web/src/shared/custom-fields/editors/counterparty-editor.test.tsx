@@ -67,4 +67,30 @@ describe('CounterpartyEditor: сброс поиска при выборе', () =
     expect(panel?.className).toContain('w-(--radix-popover-trigger-width)');
     expect(panel?.className).not.toContain('w-[22rem]');
   });
+
+  it('одиночный пикер контрагента позволяет очистить выбранное значение (#1919)', () => {
+    const onCommit = vi.fn();
+    render(
+      <CounterpartyEditor
+        definition={definition}
+        value="c-1"
+        refs={[
+          {
+            kind: 'counterparty',
+            id: 'c-1',
+            name: 'ООО «Ромашка»',
+            avatarUrl: null,
+            archived: false,
+          },
+        ]}
+        disabled={false}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.customFields.multiPicker.clearAll }));
+    expect(onCommit).toHaveBeenCalledWith(null, []);
+  });
 });

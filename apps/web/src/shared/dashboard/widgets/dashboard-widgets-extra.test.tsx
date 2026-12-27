@@ -223,6 +223,7 @@ describe('dashboard-widgets-extra & cross-filter', () => {
     expect(getBuilderGroupFilterDimension('assigneeId')).toBe('userId');
     expect(getBuilderGroupFilterDimension('unknown_field')).toBeUndefined();
 
+    const u1 = '00000000-0000-4000-8000-000000000001';
     const f1: ActiveCrossFilter = {
       dimension: 'taskStatus',
       value: 'active',
@@ -231,7 +232,7 @@ describe('dashboard-widgets-extra & cross-filter', () => {
     };
     const f2: ActiveCrossFilter = {
       dimension: 'userId',
-      value: 'u1',
+      value: u1,
       label: 'Иванов',
       sourceWidgetId: 'w2',
     };
@@ -240,7 +241,7 @@ describe('dashboard-widgets-extra & cross-filter', () => {
     expect(toggleCrossFilters([f1], f2, true)).toEqual([f1, f2]);
     expect(toggleCrossFilters([f1, f2], f1, true)).toEqual([f2]);
     expect(removeCrossFilter([f1, f2], 'taskStatus')).toEqual([f2]);
-    expect(findActiveFilterValue([f1, f2], 'userId')).toBe('u1');
+    expect(findActiveFilterValue([f1, f2], 'userId')).toBe(u1);
     expect(findActiveFilterValue([f1], undefined)).toBeNull();
 
     const targetKpi: DashboardWidget = {
@@ -274,7 +275,7 @@ describe('dashboard-widgets-extra & cross-filter', () => {
       resolveWidgetFilters(targetKpi, [f1, f2, customFilter], { departmentId: 'no-department' }),
     ).toEqual({
       departmentId: 'no-department',
-      userId: 'u1',
+      userId: u1,
     });
   });
 });

@@ -43,16 +43,14 @@ const def = (id: string, number: number, name: string, nodeKindIds: string[] = [
     updatedAt: STAMP,
   }) as CustomFieldDefinition;
 
-function nodeKind(id: string, name: string): NodeKind {
-  return {
-    id,
-    name,
-    icon: 'layers',
-    color: 'amber',
-    archivedAt: null,
-    form: { fields: [] },
-  };
-}
+const nodeKind = (id: string, name: string): NodeKind => ({
+  id,
+  name,
+  icon: 'layers',
+  color: 'amber',
+  archivedAt: null,
+  form: { fields: [] },
+});
 
 const KIND_BUILDING = '44000000-0000-4000-8000-0000000000b1';
 const KINDS = [
@@ -122,14 +120,16 @@ describe('useAggregateDraft: новый агрегат (#632)', () => {
     });
   });
 
-  it('ВСЕ требует условие: без него применить нельзя, «сколько» полей-условий нет', () => {
-    const { result } = mount(null);
+  it('ВСЕ требует условие: без него применить нельзя, с условием оно попадает в AST (#1919)', () => {
+    const { result, onApply } = mount(null);
     act(() => result.current.setFn('every'));
     expect(result.current.needsFilter).toBe(true);
     expect(result.current.canApply).toBe(false);
 
     act(() => result.current.setFilterNumber('29'));
     expect(result.current.canApply).toBe(true);
+    act(() => result.current.apply());
+    expect((onApply.mock.calls[0]![0] as FormulaAggregate).filter).toBeDefined();
   });
 });
 
@@ -237,17 +237,18 @@ describe('useAggregateDraft: правка существующего и иниц
       filter: comparison,
     };
     const { result } = mount(initial);
-
-    expect(result.current.fn).toBe('avg');
-    expect(result.current.from).toBe('relations');
-    expect(result.current.relation).toBe('duplicates');
-    expect(result.current.direction).toBe('out');
-    expect(result.current.fieldNumber).toBe('28');
-    expect(result.current.filterEnabled).toBe(true);
-    expect(result.current.filterNumber).toBe('29');
-    expect(result.current.filterOperator).toBe('ne');
-    expect(result.current.filterValue).toBe('срочно');
-    expect(result.current.complexFilter).toBeNull();
+    expect(result.current).toMatchObject({
+      fn: 'avg',
+      from: 'relations',
+      relation: 'duplicates',
+      direction: 'out',
+      fieldNumber: '28',
+      filterEnabled: true,
+      filterNumber: '29',
+      filterOperator: 'ne',
+      filterValue: 'срочно',
+      complexFilter: null,
+    });
   });
 
   it('булев литерал условия показывается словами ИСТИНА/ЛОЖЬ', () => {
@@ -304,14 +305,11 @@ describe('useAggregateDraft: правка существующего и иниц
       field: 30,
     };
     const { result, rerender } = mount(first);
-    expect(result.current.from).toBe('folder_chain');
-    expect(result.current.fn).toBe('min');
+    expect([result.current.from, result.current.fn]).toEqual(['folder_chain', 'min']);
 
-    // Закрыли — черновик сброшен под следующий opening.
+    // Закрыли — черновик сброшен; пока закрыт, смена пропсов не сбивает выбор.
     rerender({ open: false, aggregate: null });
-    // Пока закрыт, пропсы меняются молча (поздний kinds не сбивает выбор).
     rerender({ open: false, aggregate: first });
-
     rerender({
       open: true,
       aggregate: {
@@ -321,9 +319,11 @@ describe('useAggregateDraft: правка существующего и иниц
         field: 29,
       },
     });
-    expect(result.current.from).toBe('node_tasks');
-    expect(result.current.fn).toBe('max');
-    expect(result.current.fieldNumber).toBe('29');
+    expect([result.current.from, result.current.fn, result.current.fieldNumber]).toEqual([
+      'node_tasks',
+      'max',
+      '29',
+    ]);
   });
 });
 
@@ -331,11 +331,8 @@ describe('useAggregateDraft: матрица носителя (#632)', () => {
   it('папке доступны задачи папки и цепочка, письму — никакие выборки', () => {
     const { result: nodeDraft } = mount(null, 'node');
     expect(nodeDraft.current.options).toEqual(['node_tasks', 'folder_chain']);
-    // Дефолт для папки — не подзадачи, а первый доступный пункт.
     expect(nodeDraft.current.from).toBe('node_tasks');
-
     const { result: letterDraft } = mount(null, 'letter');
-    expect(letterDraft.current.options).toEqual([]);
-    expect(letterDraft.current.canApply).toBe(false);
+    expect([letterDraft.current.options, letterDraft.current.canApply]).toEqual([[], false]);
   });
 });

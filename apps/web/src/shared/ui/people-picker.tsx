@@ -157,12 +157,18 @@ export function PeoplePicker({
             }}
           />
           {multiple ? (
-            <DialogFooter>
-              <Button type="button" onClick={() => setOpen(false)}>
-                {ui.mobile.sheet.confirmSelection}
-                {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
-              </Button>
-            </DialogFooter>
+            footer ? (
+              <div className="shrink-0 border-t border-border/60 pt-2">{footer}</div>
+            ) : (
+              <DialogFooter>
+                <Button type="button" onClick={() => setOpen(false)}>
+                  {ui.mobile.sheet.confirmSelection}
+                  {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+                </Button>
+              </DialogFooter>
+            )
+          ) : footer ? (
+            <DialogFooter>{footer}</DialogFooter>
           ) : null}
         </DialogContent>
       </Dialog>

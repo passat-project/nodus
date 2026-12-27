@@ -92,6 +92,7 @@ function CardSavedViewContent({
     split,
     filterPredicates,
     panelTree,
+    taskFilter,
     extParams,
     clientDefs,
     groupFields,
@@ -146,6 +147,7 @@ function CardSavedViewContent({
             nodeId={nodeId}
             search={search}
             extParams={extParams}
+            taskFilter={taskFilter}
             viewKey={viewKey}
             serverSort={serverSort}
             ext={ext}

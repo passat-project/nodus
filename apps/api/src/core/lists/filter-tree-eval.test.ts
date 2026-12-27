@@ -263,4 +263,29 @@ describe('evalFilterTree: операторы scalar/number/boolean/array/actor (
       }),
     ).toThrowError(DomainException);
   });
+
+  it('поддерживает числовое сравнение суммы amount для денежных cf.* (#1919)', () => {
+    const cfField = `cf.${CF_1}`;
+    const check = (
+      op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'between',
+      value: number | { from: number; to: number } | { amount: number; currencyId: string },
+    ) =>
+      evalOne({
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: cfField, op, value }],
+      });
+    expect(check('eq', 250)).toBe(true);
+    expect(check('eq', 100)).toBe(false);
+    expect(check('ne', 100)).toBe(true);
+    expect(check('gt', 200)).toBe(true);
+    expect(check('lte', 250)).toBe(true);
+    expect(check('lt', 200)).toBe(false);
+    expect(check('between', { from: 200, to: 300 })).toBe(true);
+    expect(check('between', { from: 300, to: 400 })).toBe(false);
+    expect(check('eq', { amount: 250, currencyId: CUR_BYN })).toBe(true);
+    expect(check('eq', { amount: 250, currencyId: '00000000-0000-4000-8000-000000000399' })).toBe(
+      false,
+    );
+  });
 });

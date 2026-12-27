@@ -83,6 +83,34 @@ describe('FilterPanelExtSections: группировка и итоги (#435)', 
     fireEvent.click(within(listbox).getByText('Сумма'));
     expect(JSON.parse(mirror.mock.calls.at(-1)![0]!).totals[0].fn).toBe('sum');
   });
+
+  it('без числовых полей скрывает «Сумма»/«Мин»/«Макс» и не отправляет пустое field (#1919)', async () => {
+    const mirror = vi.fn();
+    function EmptyNumericHarness() {
+      const ext = useListExt();
+      mirror(JSON.stringify({ totals: ext.totals }));
+      return (
+        <FilterPanelExtSections
+          state={ext}
+          groupFields={GROUP_FIELDS}
+          numericFields={[]}
+          filledFields={GROUP_FIELDS}
+        />
+      );
+    }
+    render(<EmptyNumericHarness />);
+    fireEvent.click(screen.getByText('Добавить итог'));
+    const trigger = screen.getByRole('combobox', { name: 'Итоги' }) as HTMLElement;
+    fireEvent.focus(trigger);
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const listbox = await screen.findByRole('listbox');
+    expect(within(listbox).queryByText('Сумма')).toBeNull();
+    expect(within(listbox).queryByText('Минимум')).toBeNull();
+    expect(within(listbox).queryByText('Максимум')).toBeNull();
+    expect(within(listbox).getByText('Количество')).toBeTruthy();
+    expect(within(listbox).getByText('Заполнено')).toBeTruthy();
+    expect(JSON.parse(mirror.mock.calls.at(-1)![0]!).totals).toEqual([{ fn: 'count' }]);
+  });
 });
 
 describe('FilterPanel ext: сохранение вида, CSV, удалённый атрибут (#435)', () => {

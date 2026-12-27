@@ -14,6 +14,7 @@ import { MultiEditorTrigger } from './multi-editor-trigger.js';
 import {
   MultiCheckBox,
   MultiPickerFooter,
+  SinglePickerClearFooter,
   selectedIdsOf,
   type MultiPickerTab,
 } from './multi-picker-sections.js';
@@ -160,6 +161,14 @@ export function ProjectEditor(props: EditorProps) {
               setOpen(false);
               setQuery('');
               setTab('all');
+            }}
+          />
+        ) : !props.disabled && ids.length > 0 ? (
+          <SinglePickerClearFooter
+            onClear={() => {
+              props.onCommit(null, []);
+              setOpen(false);
+              setQuery('');
             }}
           />
         ) : undefined

@@ -196,8 +196,12 @@ describe('filter-tree-cf-sql: все 18 типов кастомных полей
       run([{ kind: 'rule', field: `cf.${idByType.bool}`, op: 'eq', value: 'true' }]),
     ).toThrowError(DomainException);
     expect(() =>
-      run([{ kind: 'rule', field: `cf.${idByType.money}`, op: 'gt', value: 100 }]),
+      run([{ kind: 'rule', field: `cf.${idByType.money}`, op: 'gt', value: '100' }]),
     ).toThrowError(DomainException);
+    // Числовое сравнение суммы для денежного поля поддерживается напрямую через безопасный CASE WHEN (#1919).
+    const moneyNum = run([{ kind: 'rule', field: `cf.${idByType.money}`, op: 'gt', value: 100 }]);
+    expect(moneyNum.sql).toContain("amount')::numeric ELSE NULL END) >");
+    expect(moneyNum.values).toContain(100);
     expect(() =>
       run([{ kind: 'rule', field: `cf.${idByType.number}`, op: 'gt', value: '100' }]),
     ).toThrowError(DomainException);
