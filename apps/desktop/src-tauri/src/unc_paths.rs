@@ -353,11 +353,34 @@ pub(crate) fn is_reveal_only(path: &Path) -> bool {
         .any(|allowed| allowed.eq_ignore_ascii_case(extension))
 }
 
+/// Проверяет, содержит ли сегмент Windows Shell Namespace Junction / CLSID-суффикс (`.{GUID}`).
+fn has_clsid_suffix(segment: &str) -> bool {
+    let Some((_, ext)) = segment.rsplit_once('.') else {
+        return false;
+    };
+    ext.contains('{') || ext.contains('}')
+}
+
+/// Проверяет, встречается ли CLSID-суффикс (`.{GUID}`) в любом компоненте пути.
+fn has_clsid_segment(path: &Path) -> bool {
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .map(has_clsid_suffix)
+            .unwrap_or(true)
+    })
+}
+
 /// Определяет, нужно ли блокировать прямое системное открытие UNC-пути (#1917):
-/// для директорий (`is_file == false`) открытие в Проводнике разрешено (включая подпапки без расширения),
-/// для файлов (`is_file == true`) действует строгий белый список `SAFE_OPEN_EXTENSIONS`.
-pub(crate) fn should_block_direct_open(path: &Path, is_file: bool) -> bool {
-    is_file && is_reveal_only(path)
+/// fail-closed — прямое открытие без `SAFE_OPEN_EXTENSIONS` разрешено строго для подтверждённых
+/// директорий (`is_dir == true`) без Windows Shell CLSID-суффиксов (`.{GUID}`).
+/// Любые не-директории (файлы, специальные reparse points) проходят строгий allowlist `is_reveal_only`.
+pub(crate) fn should_block_direct_open(path: &Path, is_dir: bool) -> bool {
+    if has_clsid_segment(path) {
+        return true;
+    }
+    !is_dir && is_reveal_only(path)
 }
 
 fn now_unix_sec() -> u64 {
@@ -565,7 +588,7 @@ async fn run_command(app: AppHandle, raw: String, open: bool) -> Result<(), Stri
         let path = canonical_unc_path(&path, &key).map_err(|code| code.to_string())?;
         match std::fs::metadata(&path) {
             Ok(meta) => {
-                if open && should_block_direct_open(&path, meta.is_file()) {
+                if open && should_block_direct_open(&path, meta.is_dir()) {
                     return Err("reveal_only".into());
                 }
                 if open {
@@ -791,7 +814,7 @@ mod tests {
 
     #[test]
     fn unc_subfolders_open_directly_while_files_without_safe_ext_stay_reveal_only() {
-        // Сетевые подпапки (`is_file == false`) открываются в Проводнике напрямую (#1917).
+        // Сетевые подпапки (`is_dir == true`) открываются в Проводнике напрямую (#1917).
         for folder in [
             "\\\\FS01\\Projects\\2026\\Объект А",
             "\\\\FS01\\Projects\\2026\\Объект А\\",
@@ -799,26 +822,36 @@ mod tests {
         ] {
             expect_ok(folder);
             assert!(
-                !should_block_direct_open(Path::new(folder), false),
+                !should_block_direct_open(Path::new(folder), true),
                 "folder should open directly: {folder}"
             );
         }
-        // Если на ФС по тому же пути оказался файл (`is_file == true`), allowlist-first остаётся строгим.
+        // Fail-closed: любая не-директория (`is_dir == false`, вкл. файл или reparse point)
+        // без безопасного расширения переводится в reveal_only.
         assert!(should_block_direct_open(
             Path::new("\\\\FS01\\Projects\\2026\\Объект А"),
-            true
+            false
         ));
         assert!(should_block_direct_open(
             Path::new("\\\\FS01\\Projects\\script.bat"),
-            true
+            false
         ));
         assert!(should_block_direct_open(
             Path::new("\\\\FS01\\Projects\\archive.v1.2"),
-            true
+            false
         ));
         assert!(!should_block_direct_open(
             Path::new("\\\\FS01\\Projects\\file.pdf"),
+            false
+        ));
+        // Windows Shell Namespace Junction / CLSID (`.{GUID}`) блокируется даже для директорий.
+        assert!(should_block_direct_open(
+            Path::new("\\\\FS01\\Projects\\Отчёт.{0AFACED1-E828-11D1-9187-B532F1E9575D}"),
             true
+        ));
+        assert!(should_block_direct_open(
+            Path::new("\\\\FS01\\Projects\\Evil.{0AFACED1-E828-11D1-9187-B532F1E9575D}\\plan.pdf"),
+            false
         ));
     }
 

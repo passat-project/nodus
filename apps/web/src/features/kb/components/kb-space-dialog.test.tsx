@@ -8,8 +8,10 @@ import { ui, type KbSpaceDetail } from '@nodus/contracts';
 
 import '../../../shared/custom-fields/mocks/custom-fields-handlers.js';
 import { resetMockKbStore } from '../../../shared/mocks/data/kb.js';
+import { kbKeys } from '../api/kb-keys.js';
 import { kbHandlers } from '../api/mocks/kb-handlers.js';
 import { KbSpaceDialog } from './kb-space-dialog.js';
+import { KbSpaceSwitcher } from './kb-space-switcher.js';
 
 vi.mock('../../../shared/api/roles.js', () => ({ useRoles: () => ({ data: [] }) }));
 vi.mock('../../../shared/api/departments-list.js', () => ({ useDepartmentsList: () => [] }));
@@ -113,5 +115,66 @@ describe('KbSpaceDialog — куратор по умолчанию и подтв
     );
     expect(screen.getByRole('button', { name: ui.kb.restoreSpace })).toBeTruthy();
     expect(screen.queryByRole('button', { name: ui.common.save })).toBeNull();
+  });
+
+  it('инвалидирует кэш страниц при архивации/восстановлении БЗ и даёт свернуть архивные в переключателе', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+    const onOpenChange = vi.fn();
+    render(
+      <QueryClientProvider client={qc}>
+        <KbSpaceDialog
+          open
+          space={{ ...EXISTING, archivedAt: '2026-12-20T00:00:00.000Z' }}
+          onOpenChange={onOpenChange}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.kb.restoreSpace }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: kbKeys.pages() });
+
+    cleanup();
+    const archivedSpace = {
+      ...EXISTING,
+      id: '00000000-0000-4000-8000-00000000b999',
+      name: 'Архивный регламент',
+      archivedAt: '2026-12-20T00:00:00.000Z',
+    };
+    const { rerender } = render(
+      <KbSpaceSwitcher
+        spaces={[EXISTING, archivedSpace]}
+        activeSpaceId={archivedSpace.id}
+        canCreateSpace={false}
+        onSelectSpace={vi.fn()}
+        onCreateSpace={vi.fn()}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByRole('button', { name: ui.kb.tabSpaces }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    // При открытой архивной БЗ секция раскрыта, но клик по «Скрыть архивные» реально сворачивает её.
+    const toggleItem = await screen.findByText(ui.kb.hideArchivedSpaces);
+    expect(screen.getByText(ui.kb.spacesArchived)).toBeTruthy();
+    fireEvent.click(toggleItem);
+    await waitFor(() => {
+      expect(screen.queryByText(ui.kb.spacesArchived)).toBeNull();
+      expect(screen.getByText(ui.kb.showArchivedSpaces)).toBeTruthy();
+    });
+
+    // Переход на обычную активную базу сбрасывает override и держит архивные свёрнутыми.
+    rerender(
+      <KbSpaceSwitcher
+        spaces={[EXISTING, archivedSpace]}
+        activeSpaceId={EXISTING.id}
+        canCreateSpace={false}
+        onSelectSpace={vi.fn()}
+        onCreateSpace={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(ui.kb.spacesArchived)).toBeNull();
   });
 });

@@ -267,13 +267,15 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
             canSave={Boolean(name.trim())}
             onConfirmArchiveChange={setConfirmArchive}
             onArchive={() => {
-              void toggleArchive.mutateAsync(true).then(() => {
-                setConfirmArchive(false);
-                onOpenChange(false);
+              toggleArchive.mutate(true, {
+                onSuccess: () => {
+                  setConfirmArchive(false);
+                  onOpenChange(false);
+                },
               });
             }}
             onRestore={() => {
-              void toggleArchive.mutateAsync(false).then(() => onOpenChange(false));
+              toggleArchive.mutate(false, { onSuccess: () => onOpenChange(false) });
             }}
             onClose={() => onOpenChange(false)}
           />

@@ -151,7 +151,8 @@ export async function filterMaskedAbsences(input: {
 
   let deptIdsByUser = new Map<string, readonly string[]>();
   if (hasFilterField([viewTree, filterTree], 'department') && org && items.length > 0) {
-    const uniqueUserIds = [...new Set(items.map((item) => item.userId))];
+    // Детерминированный порядок userId повышает hit-rate кэша `org:anc:<repUserId>` между окнами (#1917).
+    const uniqueUserIds = [...new Set(items.map((item) => item.userId))].sort();
     let directByUser: Map<string, string | null>;
     if (org.departmentsOf) {
       directByUser = await org.departmentsOf(uniqueUserIds);
@@ -161,20 +162,27 @@ export async function filterMaskedAbsences(input: {
       );
       directByUser = new Map(pairs);
     }
-    // Собираем цепочку предков ровно по одному представителю на каждый уникальный отдел (без N+1 по людям, #1917).
+    // Собираем цепочку предков ровно по одному детерминированному представителю на уникальный отдел (#1917).
     const repByDept = new Map<string, string>();
-    for (const [userId, deptId] of directByUser) {
+    for (const userId of uniqueUserIds) {
+      const deptId = directByUser.get(userId);
       if (deptId && !repByDept.has(deptId)) repByDept.set(deptId, userId);
     }
     const ancestorsByDept = new Map<string, readonly string[]>();
     if (typeof org.departmentAncestorIds === 'function' && repByDept.size > 0) {
-      const entries = await Promise.all(
-        [...repByDept.entries()].map(async ([deptId, repUserId]) => {
-          const chain = await org.departmentAncestorIds(repUserId);
-          return [deptId, chain.length > 0 ? chain : [deptId]] as const;
-        }),
-      );
-      for (const [deptId, chain] of entries) ancestorsByDept.set(deptId, chain);
+      // Ограничиваем параллельность (4), чтобы на холодном кэше не исчерпать пул PostgreSQL (max = 20).
+      const ANCESTOR_LOOKUP_CONCURRENCY = 4;
+      const deptEntries = [...repByDept.entries()];
+      for (let i = 0; i < deptEntries.length; i += ANCESTOR_LOOKUP_CONCURRENCY) {
+        const batch = deptEntries.slice(i, i + ANCESTOR_LOOKUP_CONCURRENCY);
+        const resolved = await Promise.all(
+          batch.map(async ([deptId, repUserId]) => {
+            const chain = await org.departmentAncestorIds(repUserId);
+            return [deptId, chain.length > 0 ? chain : [deptId]] as const;
+          }),
+        );
+        for (const [deptId, chain] of resolved) ancestorsByDept.set(deptId, chain);
+      }
     }
     deptIdsByUser = new Map(
       uniqueUserIds.map((userId) => {

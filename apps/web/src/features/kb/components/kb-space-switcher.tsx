@@ -51,17 +51,24 @@ export function KbSpaceSwitcher({
   onCreateSpace,
   onOpenSpaceSettings,
 }: KbSpaceSwitcherProps) {
-  const [showArchived, setShowArchived] = useState(false);
+  // Явный override видимости архивных для текущей базы: позволяет свернуть список даже внутри архивной БЗ (#1917).
+  const [archivedOverride, setArchivedOverride] = useState<{
+    spaceId: string;
+    visible: boolean;
+  } | null>(null);
   const active = spaces.find((s) => s.id === activeSpaceId) ?? spaces[0] ?? null;
   const corporate = spaces.filter((s) => s.kind === 'corporate' && !s.archivedAt);
   const project = spaces.filter((s) => s.kind === 'project' && !s.archivedAt);
   const archived = spaces.filter((s) => Boolean(s.archivedAt));
-  const archivedVisible = showArchived || Boolean(active?.archivedAt);
+  const archivedVisible =
+    archivedOverride?.spaceId === activeSpaceId
+      ? archivedOverride.visible
+      : Boolean(active?.archivedAt);
   const ActiveIcon = active ? kbSpaceIconComponent(active.icon) : null;
   const showSettings = Boolean(canManageSpace && onOpenSpaceSettings);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => !open && setArchivedOverride(null)}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -122,7 +129,10 @@ export function KbSpaceSwitcher({
           <>
             {corporate.length > 0 || project.length > 0 ? <DropdownMenuSeparator /> : null}
             <DropdownMenuItem
-              onSelect={(e) => (e.preventDefault(), setShowArchived((prev) => !prev))}
+              onSelect={(e) => {
+                e.preventDefault();
+                setArchivedOverride({ spaceId: activeSpaceId, visible: !archivedVisible });
+              }}
               className="gap-2 text-xs text-muted-foreground"
             >
               <Archive className="size-3.5" />

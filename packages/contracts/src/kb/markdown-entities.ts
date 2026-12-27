@@ -6,15 +6,15 @@ import { stripRichTextExtensions } from '../rich-text/rich-text-strip-ext.js';
  * Вынесено из `markdown-sections.ts` для соблюдения I5 (≤ 300 строк).
  */
 
-/** Именованные HTML-сущности, встречающиеся в заголовках Markdown после сериализации редактора. */
-const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-};
+/** Именованные HTML-сущности, встречающиеся в заголовках Markdown (Map исключает обращение к прототипу вроде `&constructor;`). */
+const NAMED_HTML_ENTITIES: ReadonlyMap<string, string> = new Map([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', ' '],
+]);
 
 /** Однопроходно декодирует базовые и числовые HTML-сущности без двойного раскрытия. */
 export function decodeKbHtmlEntities(text: string): string {
@@ -23,7 +23,7 @@ export function decodeKbHtmlEntities(text: string): string {
     /&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|([a-z]+));/giu,
     (raw, hex: string | undefined, dec: string | undefined, named: string | undefined) => {
       if (named) {
-        return NAMED_HTML_ENTITIES[named.toLowerCase()] ?? raw;
+        return NAMED_HTML_ENTITIES.get(named.toLowerCase()) ?? raw;
       }
       const codePoint = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec!, 10);
       // Отбрасываем управляющие коды и суррогатные пары, чтобы не порождать битый Unicode.

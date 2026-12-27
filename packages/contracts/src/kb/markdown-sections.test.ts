@@ -60,6 +60,7 @@ describe('markdown-sections (#1208)', () => {
       '## {c:red}Важный раздел{/c}',
       '### {bg:yellow}++Выделенный++ &gt; пункт &#39;А&#39;{/bg}',
       '### Заголовок \\& экранирование',
+      '### Защита &constructor; и &toString;',
     ].join('\n\n');
     const toc = extractMarkdownToc(md);
     expect(toc).toEqual([
@@ -67,6 +68,11 @@ describe('markdown-sections (#1208)', () => {
       { id: 'vazhnyy-razdel', level: 2, title: 'Важный раздел' },
       { id: 'vydelennyy-punkt-a', level: 3, title: "Выделенный > пункт 'А'" },
       { id: 'zagolovok-ekranirovanie', level: 3, title: 'Заголовок & экранирование' },
+      {
+        id: 'zaschita-constructor-i-tostring',
+        level: 3,
+        title: 'Защита &constructor; и &toString;',
+      },
     ]);
   });
 

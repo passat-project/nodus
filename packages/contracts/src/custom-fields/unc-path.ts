@@ -317,16 +317,24 @@ export const SAFE_OPEN_EXTENSIONS = [
 const REVEAL_ONLY_EXTENSION_SET: ReadonlySet<string> = new Set(REVEAL_ONLY_EXTENSIONS);
 const SAFE_OPEN_EXTENSION_SET: ReadonlySet<string> = new Set(SAFE_OPEN_EXTENSIONS);
 
+/** Проверяет, содержит ли сегмент UNC-пути Windows Shell Namespace Junction / CLSID-суффикс (`.{GUID}`). */
+function hasClsidSuffix(segment: string): boolean {
+  const dot = segment.lastIndexOf('.');
+  if (dot <= 0) return false;
+  const ext = segment.slice(dot + 1);
+  return ext.includes('{') || ext.includes('}');
+}
+
 /**
  * Файл такого типа разрешено только показать в папке (не запускать).
  * Политика allowlist-first (W15-02, W15-07, #1917):
  * - прямое открытие разрешено для расширений из `SAFE_OPEN_EXTENSIONS`;
  * - корень шары (`\\server\share`), сетевые подпапки без точки-расширения
  *   (`\\server\share\2026\Объект А`) и явно помеченные хвостовым `\` директории
- *   (не маскирующиеся под исполняемое расширение) открываются кнопкой «Открыть»
- *   (если на ФС по такому пути окажется файл без расширения, Rust-сторона
- *   проверяет `meta.is_file() && is_reveal_only(&path)` и переводит его в `reveal_only`);
- * - файлы с опасным/неизвестным расширением (в т.ч. `.exe`, `.bat`, `.v1.2`) — только «Показать в папке».
+ *   (не маскирующиеся под исполняемое расширение и не содержащие Windows CLSID-суффикс `.{GUID}`)
+ *   открываются кнопкой «Открыть» (если на ФС по такому пути окажется не-директория, Rust-сторона
+ *   проверяет `should_block_direct_open(&path, meta.is_dir())` и переводит в `reveal_only`);
+ * - файлы с опасным/неизвестным расширением (в т.ч. `.exe`, `.bat`, `.v1.2`) и пути с CLSID — только «Показать в папке».
  */
 export function isRevealOnlyUncPath(raw: unknown): boolean {
   const path = parseUncPath(raw);
@@ -334,6 +342,10 @@ export function isRevealOnlyUncPath(raw: unknown): boolean {
   const segments = path.path.slice(2).split('\\');
   // Корень шары `\\server\share` — это всегда папка, её открытие безопасно в Проводнике.
   if (segments.length <= 2) return false;
+  // Защита от Windows Shell Namespace Junction / Folder Shortcut CLSID (`.{GUID}`) в любом сегменте пути.
+  if (segments.slice(2).some((segment) => hasClsidSuffix(segment))) {
+    return true;
+  }
   const name = segments[segments.length - 1] ?? '';
   if (!name || name.endsWith('.') || name.endsWith(' ') || CONTROL_OR_BIDI.test(name)) {
     return true;

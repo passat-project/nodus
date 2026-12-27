@@ -103,7 +103,10 @@ describe('filterMaskedAbsences — иерархия подразделений �
     });
     expect(byRoot.map((a) => a.id)).toEqual(['a-child-1', 'a-child-2']);
     // 2 уникальных отдела (DEPT_CHILD и DEPT_OTHER) → ровно 2 вызова departmentAncestorIds (без N+1 по людям).
+    // Для DEPT_CHILD детерминированно выбирается наименьший UUID (SECOND_UUID < FORMER_UUID).
     expect(departmentAncestorIds).toHaveBeenCalledTimes(2);
+    expect(departmentAncestorIds).toHaveBeenCalledWith(SECOND_UUID);
+    expect(departmentAncestorIds).not.toHaveBeenCalledWith(FORMER_UUID);
 
     // Оператор `in` по [DEPT_ROOT, DEPT_OTHER] возвращает все три отдела.
     const byIn = await filterMaskedAbsences({

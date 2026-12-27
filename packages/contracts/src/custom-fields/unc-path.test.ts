@@ -34,6 +34,9 @@ describe('unc-path: прямое открытие сетевых папок и a
       '\\\\server\\share\\.exe',
       '\\\\server\\share\\.env',
       '\\\\server\\share\\bad.pdf.',
+      '\\\\server\\share\\Отчёт.{0AFACED1-E828-11D1-9187-B532F1E9575D}\\',
+      '\\\\server\\share\\Отчёт.{0AFACED1-E828-11D1-9187-B532F1E9575D}',
+      '\\\\server\\share\\Evil.{0AFACED1-E828-11D1-9187-B532F1E9575D}\\plan.pdf',
       'not-a-unc-path',
     ]) {
       expect(isRevealOnlyUncPath(path), path).toBe(true);
