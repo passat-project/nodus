@@ -1,7 +1,8 @@
-import { Permission, type RecordUserRole } from '@nodus/contracts';
+import { ErrorCode, Permission, type FormulaNode, type RecordUserRole } from '@nodus/contracts';
 import type { FormulaDependency } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type {
   EmployeeFormulaRecord,
   EmployeeFormulaValues,
@@ -13,6 +14,72 @@ import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
 /** Проверка формата UUID для безопасной передачи в `loadProfiles`. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Проверяет, что сохраняемая формула ячейки не читает защищённые поля профилей
+ * сотрудников (`email`, `roles`, `mobilePhone`, `birthDate`, `workRate`, кастомные
+ * поля `employeeCard` и т.д.) через `record_user` или `ref_field(user)` при
+ * отсутствии у актора `Permission.DIRECTORY_READ` (#1918).
+ * Предотвращает обход ограничения `W2-04-7` через `PUT /<host>/:id/formulas/:fieldId`.
+ */
+export function assertFormulaEmployeesAccessible(
+  ast: FormulaNode,
+  snapshot: FormulaRegistrySnapshot,
+  actor?: ProjectActor,
+): void {
+  if (!actor || actor.permissions.includes(Permission.DIRECTORY_READ)) return;
+  const isUserRef = (fieldNumber: number): boolean =>
+    snapshot.byNumber.get(fieldNumber)?.type === 'user';
+
+  const deny = (): never => {
+    throw new DomainException(
+      ErrorCode.FORMULA_SOURCE_FORBIDDEN,
+      'Formula references protected employee fields without directory.read permission',
+      {
+        issues: [
+          {
+            code: 'source_forbidden',
+            path: '',
+            message: 'directory.read permission required for employee fields',
+          },
+        ],
+      },
+      422,
+    );
+  };
+
+  const visit = (node: FormulaNode): void => {
+    switch (node.kind) {
+      case 'system':
+        if (node.source.kind === 'record_user' && node.key !== 'displayName') deny();
+        if (
+          node.source.kind === 'ref_field' &&
+          (node.entity === 'employee' || isUserRef(node.source.field)) &&
+          node.key !== 'displayName'
+        ) {
+          deny();
+        }
+        return;
+      case 'field':
+        if (node.source.kind === 'record_user') deny();
+        if (node.source.kind === 'ref_field' && isUserRef(node.source.field)) deny();
+        return;
+      case 'op':
+      case 'call':
+        for (const arg of node.args) visit(arg);
+        return;
+      case 'aggregate':
+        if (node.filter) visit(node.filter);
+        return;
+      case 'registry_lookup':
+        visit(node.lookup);
+        return;
+      case 'literal':
+        return;
+    }
+  };
+  visit(ast);
+}
 
 /**
  * Урезает профиль чужого сотрудника до публично видимого минимума (`displayName`)

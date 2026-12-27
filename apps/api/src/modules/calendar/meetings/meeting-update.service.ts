@@ -282,6 +282,7 @@ export class MeetingUpdateService {
           event,
           single,
           split,
+          timeOrRuleChanged,
           stampDate,
           oldAudience,
           nextAttendeeIds,

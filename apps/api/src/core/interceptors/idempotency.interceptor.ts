@@ -24,7 +24,9 @@ import {
   isBinaryIdempotentResponse,
   isMultipartRequest,
   resolveIdempotencyReplayHash,
+  serializeIdempotentRecord,
   type MultipartHashTracker,
+  type MultipartLimitsSnapshot,
 } from './idempotency-multipart.helper.js';
 import { sha256Hex } from './stable-stringify.js';
 
@@ -109,6 +111,8 @@ interface CachedResponse {
   multipartParts?: number;
   /** Истина, если оригинальный хендлер дочитал итератор `request.parts()` до конца (#1918). */
   multipartCompleted?: boolean;
+  /** Лимиты `request.parts({ limits })` оригинального маршрута для мультифайлового replay (#1918). */
+  multipartLimits?: MultipartLimitsSnapshot;
   /** Истина, когда ответ превысил MAX_CACHED_BODY_BYTES: защищает от повтора мутации без хранения тела. */
   uncached?: boolean;
 }
@@ -226,33 +230,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
               return;
             }
             const multipartResult = multipartTracker?.finalize() ?? null;
-            const finalHash = multipartResult ? multipartResult.bodyHash : bodyHash;
-            const statusCode = typeof reply.statusCode === 'number' ? reply.statusCode : undefined;
-            const multipartMeta = multipartResult
-              ? {
-                  multipartParts: multipartResult.partsCount,
-                  multipartCompleted: multipartResult.completed,
-                }
-              : {};
-            const statusMeta = statusCode !== undefined ? { statusCode } : {};
-            const record: CachedResponse = {
+            const toStore = serializeIdempotentRecord({
               body,
-              bodyHash: finalHash,
-              ...statusMeta,
-              ...multipartMeta,
-            };
-            const rawSerialized = JSON.stringify(record);
-            // При превышении лимита пишем компактный sentinel, чтобы повтор с тем же ключом
-            // не перевыполнил мутацию заново (#1431).
-            const toStore =
-              Buffer.byteLength(rawSerialized, 'utf8') > MAX_CACHED_BODY_BYTES
-                ? JSON.stringify({
-                    bodyHash: finalHash,
-                    ...statusMeta,
-                    ...multipartMeta,
-                    uncached: true,
-                  } satisfies CachedResponse)
-                : rawSerialized;
+              bodyHash: multipartResult ? multipartResult.bodyHash : bodyHash,
+              statusCode: typeof reply.statusCode === 'number' ? reply.statusCode : undefined,
+              multipart: multipartResult,
+              maxBytes: MAX_CACHED_BODY_BYTES,
+            });
             void runRedisCommand(this.redis, () =>
               this.redis
                 .pipeline()

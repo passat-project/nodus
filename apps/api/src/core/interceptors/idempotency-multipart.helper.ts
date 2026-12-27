@@ -17,10 +17,22 @@ interface MultipartPartLike {
   file?: NodeJS.ReadableStream & {
     truncated?: boolean;
     bytesRead?: number;
+    readableEnded?: boolean;
+    destroyed?: boolean;
     resume: () => void;
+    destroy?: (error?: Error) => void;
+    unpipe?: (dest?: NodeJS.WritableStream) => void;
     pipe: <T extends NodeJS.WritableStream>(dest: T) => T;
     on: (event: string, listener: (...args: unknown[]) => void) => unknown;
   };
+}
+
+/** Снимок числовых лимитов `options.limits` из `request.parts(options)` для мультифайлового replay (#1918). */
+export interface MultipartLimitsSnapshot {
+  fileSize?: number;
+  files?: number;
+  fields?: number;
+  parts?: number;
 }
 
 /** Расширение запроса Fastify методами `@fastify/multipart`. */
@@ -31,8 +43,29 @@ type MultipartRequestLike = FastifyRequest & {
 
 /** Трекер потокового хэширования multipart-запроса во время исполнения оригинального хендлера (#1918). */
 export interface MultipartHashTracker {
-  /** Возвращает финальный SHA-256 хэш и число обработанных частей (или `null`, если `parts()` не вызывался). */
-  finalize(): { bodyHash: string; partsCount: number; completed: boolean } | null;
+  /** Возвращает финальный SHA-256 хэш, число частей и лимиты (или `null`, если `parts()` не вызывался). */
+  finalize(): {
+    bodyHash: string;
+    partsCount: number;
+    completed: boolean;
+    limits?: MultipartLimitsSnapshot;
+  } | null;
+}
+
+/** Извлекает валидные числовые лимиты `options.limits` для безопасного воспроизведения на replay (#1918). */
+function extractMultipartLimits(options: unknown): MultipartLimitsSnapshot | undefined {
+  if (!options || typeof options !== 'object') return undefined;
+  const rawLimits = (options as { limits?: unknown }).limits;
+  if (!rawLimits || typeof rawLimits !== 'object') return undefined;
+  const src = rawLimits as Record<string, unknown>;
+  const snapshot: MultipartLimitsSnapshot = {};
+  for (const key of ['fileSize', 'files', 'fields', 'parts'] as const) {
+    const val = src[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      snapshot[key] = val;
+    }
+  }
+  return Object.keys(snapshot).length > 0 ? snapshot : undefined;
 }
 
 /** Проверяет, является ли ответ бинарным потоком/буфером, не подлежащим JSON-кэшированию. */
@@ -100,10 +133,12 @@ export function attachMultipartHashTracker(
   let touched = false;
   let partsCount = 0;
   let completed = false;
+  let capturedLimits: MultipartLimitsSnapshot | undefined;
   let finalizedDigest: string | null = null;
 
   req.parts = ((options?: unknown) => {
     touched = true;
+    capturedLimits = extractMultipartLimits(options) ?? capturedLimits;
     const source = originalParts(options);
     async function* wrapped(): AsyncIterableIterator<MultipartPartLike> {
       try {
@@ -121,7 +156,23 @@ export function attachMultipartHashTracker(
                 hasher.update('\0:endfile\0');
                 callback();
               },
+              destroy(err, callback) {
+                // При досрочном закрытии потребителя (throw в for await / ошибке pipeline)
+                // отсоединяем и закрываем исходный busboy-поток, чтобы сокет не зависал на backpressure (#1918).
+                origFile.unpipe?.(this);
+                if (!origFile.readableEnded && !origFile.destroyed) {
+                  if (typeof origFile.destroy === 'function') {
+                    origFile.destroy(err ?? undefined);
+                  } else {
+                    origFile.resume();
+                  }
+                }
+                callback(err);
+              },
             });
+            // Защитный слушатель error (как в @fastify/multipart на origFile): предотвращает
+            // uncaughtException при обрыве сокета до подписки потребителя или в ветке file.resume() (#1918).
+            tee.on('error', () => undefined);
             Object.defineProperty(tee, 'truncated', {
               get: () => origFile.truncated ?? false,
             });
@@ -129,7 +180,9 @@ export function attachMultipartHashTracker(
               get: () => origFile.bytesRead ?? 0,
             });
             origFile.on('error', (err) => {
-              tee.destroy(err instanceof Error ? err : new Error(String(err)));
+              if (!tee.destroyed) {
+                tee.destroy(err instanceof Error ? err : new Error(String(err)));
+              }
             });
             origFile.pipe(tee);
             part.file = tee as unknown as MultipartPartLike['file'];
@@ -152,20 +205,29 @@ export function attachMultipartHashTracker(
       if (finalizedDigest === null) {
         finalizedDigest = hasher.digest('hex');
       }
-      return { bodyHash: finalizedDigest, partsCount, completed };
+      return {
+        bodyHash: finalizedDigest,
+        partsCount,
+        completed,
+        ...(capturedLimits ? { limits: capturedLimits } : {}),
+      };
     },
   };
 }
 
 /**
  * Вычисляет SHA-256 multipart-запроса при повторном `Idempotency-Key` (replay),
- * когда контроллер не запускается (#1918). Потоково читает `request.parts()`,
- * дренируя остаток потока, чтобы HTTP-соединение не зависало.
+ * когда контроллер не запускается (#1918). Потоково читает `request.parts()` с теми же
+ * `limits`, что передавал оригинальный хендлер, дренируя остаток потока.
  */
 export async function hashMultipartForReplay(
   request: FastifyRequest,
   queryPairs: readonly [string, string][],
-  options: { maxHashedParts?: number; expectCompleted?: boolean },
+  options: {
+    maxHashedParts?: number;
+    expectCompleted?: boolean;
+    limits?: MultipartLimitsSnapshot;
+  },
 ): Promise<string | null> {
   const req = request as MultipartRequestLike;
   if (typeof req.parts !== 'function') return null;
@@ -177,7 +239,8 @@ export async function hashMultipartForReplay(
       ? options.maxHashedParts
       : Number.POSITIVE_INFINITY;
 
-  for await (const part of req.parts()) {
+  const partsIter = options.limits ? req.parts({ limits: options.limits }) : req.parts();
+  for await (const part of partsIter) {
     index += 1;
     const shouldHash = index <= maxHashed;
     if (shouldHash) {
@@ -220,7 +283,11 @@ export function computeNonMultipartHash(
 /** Вычисляет хэш входящего запроса для сверки при replay (для multipart читает поток `request.parts()`, #1918). */
 export async function resolveIdempotencyReplayHash(
   request: FastifyRequest,
-  cached: { multipartParts?: number; multipartCompleted?: boolean },
+  cached: {
+    multipartParts?: number;
+    multipartCompleted?: boolean;
+    multipartLimits?: MultipartLimitsSnapshot;
+  },
   fallbackHash: string,
   queryPairs: readonly [string, string][],
   multipart: boolean,
@@ -232,6 +299,7 @@ export async function resolveIdempotencyReplayHash(
     const digest = await hashMultipartForReplay(request, queryPairs, {
       maxHashedParts: cached.multipartParts,
       expectCompleted: cached.multipartCompleted,
+      limits: cached.multipartLimits,
     });
     return digest ?? fallbackHash;
   } catch {
@@ -240,4 +308,29 @@ export async function resolveIdempotencyReplayHash(
       'Idempotency key was used with a different payload',
     );
   }
+}
+
+/** Сериализует кэшируемую запись ответа идемпотентности (или sentinel при превышении `maxBytes`, #1431, #1918). */
+export function serializeIdempotentRecord(input: {
+  body: unknown;
+  bodyHash: string;
+  statusCode?: number;
+  multipart?: { partsCount: number; completed: boolean; limits?: MultipartLimitsSnapshot } | null;
+  maxBytes: number;
+}): string {
+  const meta = {
+    bodyHash: input.bodyHash,
+    ...(input.statusCode !== undefined ? { statusCode: input.statusCode } : {}),
+    ...(input.multipart
+      ? {
+          multipartParts: input.multipart.partsCount,
+          multipartCompleted: input.multipart.completed,
+          ...(input.multipart.limits ? { multipartLimits: input.multipart.limits } : {}),
+        }
+      : {}),
+  };
+  const raw = JSON.stringify({ body: input.body, ...meta });
+  return Buffer.byteLength(raw, 'utf8') > input.maxBytes
+    ? JSON.stringify({ ...meta, uncached: true })
+    : raw;
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser, FormulaNode } from '@nodus/contracts';
+import { ErrorCode, type AuthUser, type FormulaNode } from '@nodus/contracts';
 
 import { FormulaEngineProvider } from '../ports/formula-engine.provider.js';
 import { FormulaApiService } from './formula-api.service.js';
+import { assertFormulaEmployeesAccessible } from './formula-context.employees.js';
 import { FormulaContextService } from './formula-context.service.js';
 import type { FormulaMetaService } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
@@ -154,5 +155,63 @@ describe('W2-04-7: проверка Permission.DIRECTORY_READ при резол�
       value: 'ivan@nodus.local',
       error: null,
     });
+  });
+
+  it('assertFormulaEmployeesAccessible: без directory.read запрещает сохранять формулы с защищёнными полями сотрудника (422 FORMULA_SOURCE_FORBIDDEN)', () => {
+    const snap = makeEmployeeFormulaSnapshot();
+    const noDir = { id: U_OLYA, permissions: [] };
+    const withDir = { id: U_OLYA, permissions: ['directory.read'] };
+
+    // Защищённые системные поля через record_user и ref_field(user) → 422.
+    const recordUserEmail: FormulaNode = {
+      kind: 'system',
+      source: { kind: 'record_user', role: 'assignee' },
+      entity: 'employee',
+      key: 'email',
+    };
+    const refUserPhone: FormulaNode = {
+      kind: 'system',
+      source: { kind: 'ref_field', field: 11 },
+      entity: 'employee',
+      key: 'mobilePhone',
+    };
+    const recordUserCustom: FormulaNode = {
+      kind: 'field',
+      source: { kind: 'record_user', role: 'assignee' },
+      number: 10,
+    };
+    const refUserCustom: FormulaNode = {
+      kind: 'field',
+      source: { kind: 'ref_field', field: 11 },
+      number: 10,
+    };
+    const wrappedInOp: FormulaNode = {
+      kind: 'op',
+      op: 'concat',
+      args: [{ kind: 'literal', value: 'mail:' }, recordUserEmail],
+    };
+
+    for (const ast of [
+      recordUserEmail,
+      refUserPhone,
+      recordUserCustom,
+      refUserCustom,
+      wrappedInOp,
+    ]) {
+      expect(() => assertFormulaEmployeesAccessible(ast, snap, noDir)).toThrowError(
+        expect.objectContaining({ code: ErrorCode.FORMULA_SOURCE_FORBIDDEN }),
+      );
+      expect(() => assertFormulaEmployeesAccessible(ast, snap, withDir)).not.toThrow();
+    }
+
+    // Публичный displayName и системный вызов (без actor) разрешены.
+    const publicName: FormulaNode = {
+      kind: 'system',
+      source: { kind: 'record_user', role: 'assignee' },
+      entity: 'employee',
+      key: 'displayName',
+    };
+    expect(() => assertFormulaEmployeesAccessible(publicName, snap, noDir)).not.toThrow();
+    expect(() => assertFormulaEmployeesAccessible(recordUserEmail, snap, undefined)).not.toThrow();
   });
 });

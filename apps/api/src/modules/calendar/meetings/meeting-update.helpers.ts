@@ -213,7 +213,7 @@ export async function emitMeetingUpdatedEventsTx(
     fullAudience: string[];
     newlyInvited: string[];
     existingRecipients: string[];
-    accessRevoked?: { removedUserIds: string[]; retainUserIds?: string[] };
+    accessRevoked?: { eventId: string; removedUserIds: string[]; retainUserIds?: string[] };
   },
 ): Promise<void> {
   const meta = {
@@ -270,14 +270,18 @@ export async function emitMeetingUpdatedEventsTx(
       tx,
       CALENDAR_EVENTS.ACCESS_REVOKED,
       {
-        eventId: input.resultEventId,
+        eventId: input.accessRevoked.eventId,
         removedUserIds: input.accessRevoked.removedUserIds,
         ...(input.accessRevoked.retainUserIds
           ? { retainUserIds: input.accessRevoked.retainUserIds }
           : {}),
         actorId: input.actorId,
       },
-      meta,
+      {
+        actorId: input.actorId,
+        aggregateType: 'calendar_event',
+        aggregateId: input.accessRevoked.eventId,
+      },
     );
   }
 }
