@@ -68,17 +68,11 @@ export function AiProviderDialog({
   onApply: (
     id: string,
     patch: Partial<ProviderDraft>,
-    defaults: {
-      defaultProviderId: string | null;
-      defaultModelId: string | null;
-    },
+    defaults: { defaultProviderId: string | null; defaultModelId: string | null },
     instructions: string,
   ) => void | boolean | Promise<boolean | void>;
 }) {
   const editing = mode.kind === 'edit' ? mode.provider : null;
-  // Правка: фокус на контейнере окна, не на первом поле (канон окон правки —
-  // случайный Enter не должен менять название сущности). Создание — autoFocus
-  // названия, как в окне проекта.
   const contentRef = useRef<HTMLDivElement>(null);
   const first = ASSISTANT_PROVIDER_PRESETS[0];
   const [preset, setPreset] = useState<string>(first.key);
@@ -115,10 +109,10 @@ export function AiProviderDialog({
     (next: Partial<FormState>) => setForm((current) => ({ ...current, ...next })),
     [],
   );
-  /** Стабильный коллбэк смены списка моделей для `React.memo(AiProviderModels)` (#1920). */
+  /** Стабильный коллбэк смены моделей для `React.memo(AiProviderModels)` (#1920). */
   const handleModelsChange = useCallback(
-    (models: ProviderDraft['models']) => setForm((current) => ({ ...current, models })),
-    [],
+    (models: ProviderDraft['models']) => patch({ models }),
+    [patch],
   );
   const urlOk = assistantProviderUrlSchema.safeParse(form.baseUrl).success;
   const enabledModels = form.models.filter((model) => model.enabled);
