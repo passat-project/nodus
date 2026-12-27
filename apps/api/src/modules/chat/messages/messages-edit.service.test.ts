@@ -370,8 +370,10 @@ describe('MessagesService.edit (#188: текст + состав вложений
 
     await service.edit(ME, CONV, 'msg-1', { text: 'Новый' });
 
-    expect(repo.attachmentsFor).not.toHaveBeenCalled();
+    // Вложения читаются для защиты стикер-сообщений от правки (#1916), но не модифицируются.
+    expect(repo.attachmentsFor).toHaveBeenCalledWith(['msg-1'], TX);
     expect(attachmentsRepo.syncMessageAttachments).not.toHaveBeenCalled();
+    expect(attachmentsRepo.renameMessageAttachments).not.toHaveBeenCalled();
   });
 
   it('смена состава: sync вызван, реальная смена → editedAt + событие', async () => {

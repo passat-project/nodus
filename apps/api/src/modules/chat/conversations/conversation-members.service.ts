@@ -1,13 +1,7 @@
-/**
- * Сервис состава беседы (I5: превышает ориентир 300 строк, так как держит все
- * транзакционные операции под `lockConversation` — add/updateRole/remove/leave —
- * рядом с общим резолвером активных участников и передачей роли `owner`).
- */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   ErrorCode,
-  Permission,
   type ConversationListItem,
   type ConversationMember,
   type ListConversationMembersQuery,
@@ -21,7 +15,6 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -35,18 +28,14 @@ import {
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { CONVERSATION_ROLE_RANK } from '../permissions.js';
 import { assertConversationVisibleForAi } from './conversation-ai-privacy.js';
-import { resolveConversationReadAccess } from './conversation-read-access.helper.js';
 import { requireConversationAction } from './conversation-guards.js';
 import { ConversationItemMapper } from './conversation-item.mapper.js';
 import { mapConversationMembers } from './conversation-members.mapper.js';
 import { ConversationsRepository } from './conversations.repository.js';
 import { ConversationsWriteRepository } from './conversations-write.repository.js';
 import { ConversationMembersRepository } from './conversation-members.repository.js';
-import {
-  buildMembersPageResult,
-  decodeMemberCursor,
-  leaveConversation,
-} from './conversation-members-leave.helper.js';
+import { leaveConversation } from './conversation-members-leave.helper.js';
+import { listConversationMembers } from './conversation-members-list.helper.js';
 
 /** Лимит участников беседы (README модуля: ≤200). */
 export const MAX_MEMBERS = 200;
@@ -79,69 +68,24 @@ export class ConversationMembersService {
    *  читатель «Ленты» проекта (#456, #1916); по умолчанию уволенные скрыты (#1686).
    *  При `deactivatedOnly=true` доступны только владельцу, модератору или
    *  системному админу (`core.admin`, иначе 403). */
-  async list(
+  list(
     actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
     query: Omit<ListConversationMembersQuery, 'deactivatedOnly'> & { deactivatedOnly?: boolean },
   ): Promise<Paginated<ConversationMember>> {
-    const viewerPermissions = typeof actorOrUserId === 'string' ? [] : actorOrUserId.permissions;
-    const { membership } = await resolveConversationReadAccess(
+    return listConversationMembers(
       {
-        conversations: this.repo,
+        repo: this.repo,
+        userProfiles: this.userProfiles,
         projectChat: this.projectChat,
         taskChat: this.taskChat,
         letterChat: this.letterChat,
+        assertAiVisible: (id) => this.assertAiVisible(id),
       },
       actorOrUserId,
       conversationId,
-    );
-    await this.assertAiVisible(conversationId);
-    const deactivatedOnly = Boolean(query.deactivatedOnly);
-    const canSeeDeactivated =
-      membership?.role === 'owner' ||
-      membership?.role === 'admin' ||
-      viewerPermissions.includes(Permission.CORE_ADMIN);
-    if (deactivatedOnly && !canSeeDeactivated) {
-      throw DomainException.forbidden(
-        'Only chat owners, moderators, or admins can view deactivated members',
-      );
-    }
-    const allDeactivatedIds = this.userProfiles.listDeactivatedIds
-      ? await this.userProfiles.listDeactivatedIds()
-      : [];
-    const cursor = decodeMemberCursor(query.cursor);
-    const fetchMembersPage = async (
-      effectiveSearch: string,
-      pageOpts: { limit: number; cursor?: ReturnType<typeof decodeMemberCursor> },
-    ) => {
-      const searchUserIds = effectiveSearch
-        ? (
-            await (deactivatedOnly
-              ? (this.userProfiles.searchAllByDisplayName?.(effectiveSearch, MAX_MEMBERS) ??
-                this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS))
-              : this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS))
-          ).map((ref) => ref.id)
-        : undefined;
-      return this.repo.listMembersPage(conversationId, {
-        ...pageOpts,
-        searchUserIds,
-        ...(deactivatedOnly
-          ? { includeUserIds: allDeactivatedIds }
-          : { excludeUserIds: allDeactivatedIds }),
-      });
-    };
-    const { result: rows } = await runPaginatedWithLayoutFallback(
-      query.search,
-      Boolean(query.cursor),
-      (s) => fetchMembersPage(s, { limit: query.limit, cursor }),
-      (r) => r.length === 0,
-      (s) => fetchMembersPage(s, { limit: 1 }).then((r) => r.length > 0),
-    );
-    const page = rows.length > query.limit ? rows.slice(0, query.limit) : rows;
-    return buildMembersPageResult(
-      rows,
-      query.limit,
-      await mapConversationMembers(page, this.userProfiles),
+      query,
+      MAX_MEMBERS,
     );
   }
 
@@ -269,9 +213,10 @@ export class ConversationMembersService {
       }
       return current;
     });
-    const updated = await this.toMembers([
-      { userId: memberUserId, role: body.role, joinedAt: target.joinedAt },
-    ]);
+    const updated = await mapConversationMembers(
+      [{ userId: memberUserId, role: body.role, joinedAt: target.joinedAt }],
+      this.userProfiles,
+    );
     if (!updated[0]) throw DomainException.notFound('Member not found');
     return updated[0];
   }

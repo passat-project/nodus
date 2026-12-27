@@ -41,10 +41,7 @@ import { TaskProjectRights } from '../access/task-project-rights.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
-import {
-  buildTaskFormResultFilesMeta,
-  resolveTaskFormResultFileIds,
-} from './task-form-result.helper.js';
+import { applyTaskFormResult } from './task-form-result.helper.js';
 import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
@@ -266,47 +263,22 @@ export class TaskFormApplier {
     }
 
     if (input.result) {
-      if (!access.canCheck && !meta?.pressCompletion && !meta?.automation) {
-        throw DomainException.forbidden('Result change not allowed');
-      }
-      const messageIds = [...new Set(input.result.messageIds)];
-      const attachmentIds = [...new Set(input.result.attachmentIds ?? [])];
-      // Чужое/удалённое/чужая беседа — одинаковый 404 (без оракула).
-      const snaps = await this.messages.taskMessages(taskId, messageIds, actor.id, tx);
-      if (snaps.length !== messageIds.length) {
-        throw DomainException.notFound('Message not found');
-      }
-      // Выбранный файл обязан быть вложением этих сообщений (#965).
-      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
-      if (attachmentIds.some((id) => !allowed.has(id))) {
-        throw DomainException.notFound('Attachment not found');
-      }
-      // Прямые файлы результата (#1848, #1916): валидация переданных или наследование живых от предыдущей ревизии.
-      const fileIds = await resolveTaskFormResultFileIds(
-        { resultsRepo: this.resultsRepo, attachments: this.attachments },
-        taskId,
-        input.result.fileIds,
-        tx,
-      );
-      const filesMeta = await buildTaskFormResultFilesMeta(this.fileReader, fileIds, tx);
-      const created = await this.revisions.create(
-        tx,
-        actor.id,
-        current,
+      result = await applyTaskFormResult(
         {
-          text: input.result.text,
-          messageIds,
-          attachmentIds,
-          ...(fileIds.length > 0 ? { fileIds } : {}),
+          messages: this.messages,
+          revisions: this.revisions,
+          resultsRepo: this.resultsRepo,
+          attachments: this.attachments,
+          fileReader: this.fileReader,
         },
-        snaps,
-        { fromTransition: true, ...(filesMeta.length > 0 ? { filesMeta } : {}) },
+        tx,
+        taskId,
+        current,
+        actor,
+        access.canCheck,
+        input.result,
+        meta,
       );
-      result = {
-        resultId: created.result.id,
-        fileCount: created.fileCount,
-        messageCount: messageIds.length,
-      };
     }
 
     return { fields, timeEntryId, result };
