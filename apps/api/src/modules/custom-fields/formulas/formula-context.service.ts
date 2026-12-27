@@ -224,6 +224,7 @@ export class FormulaContextService {
       employeeValues: this.employeeValues,
       host,
       actingUserId,
+      visibilityActor,
       needed,
       deps,
       snapshot,

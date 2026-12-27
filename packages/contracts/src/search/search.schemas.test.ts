@@ -106,6 +106,15 @@ describe('searchRequestSchema', () => {
     expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: 'bad-uuid' }).success).toBe(false);
     expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: [] }).success).toBe(false);
   });
+
+  it('W2-10-4/5: отклоняет NUL-байт в q и год 0000 в from/to (#1918)', () => {
+    expect(searchRequestSchema.safeParse({ q: 'ab\u0000cd' }).success).toBe(false);
+    expect(searchRequestSchema.safeParse({ q: 'тест', from: '0000-01-01' }).success).toBe(false);
+    expect(searchRequestSchema.safeParse({ q: 'тест', to: '0000-01-01T00:00:00Z' }).success).toBe(
+      false,
+    );
+    expect(searchRequestSchema.safeParse({ q: 'тест', from: '2026-01-01' }).success).toBe(true);
+  });
 });
 
 describe('searchHitSchema', () => {

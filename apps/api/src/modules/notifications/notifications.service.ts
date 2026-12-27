@@ -11,7 +11,6 @@ import type {
 import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
-import { ErrorCode } from '@nodus/contracts';
 import { EventBus } from '../../core/events/event-bus.js';
 import { listNotificationsWithLayout } from './notifications-list.helper.js';
 import {
@@ -31,12 +30,15 @@ import {
   type MessageSentInsertEvent,
 } from './notification-builders.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
-import { NotificationsRepository, type NotificationInsert } from './notifications.repository.js';
+import {
+  NotificationsRepository,
+  parseNotificationSeqBigInt,
+  type NotificationInsert,
+} from './notifications.repository.js';
 import { isDndActive } from './dnd.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 
-const CURSOR_PATTERN = /^[0-9]+$/;
 /** Подписанный аватар в Web Push живёт столько же, сколько push на провайдере
  *  (24 ч): иначе телефон, пробывший офлайн дольше TTL, покажет уведомление с
  *  истёкшей иконкой. Аватар неконфиденциален, подпись ограничена одним файлом,
@@ -79,9 +81,7 @@ export class NotificationsService {
 
   /** Страница журнала уведомлений с поиском и автосменой раскладки (кроме дельты `afterSeq`, #1807). */
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
-    if (query.cursor !== undefined && !CURSOR_PATTERN.test(query.cursor)) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
-    }
+    if (query.cursor !== undefined) parseNotificationSeqBigInt(query.cursor);
     const { rows, hasMore } = await listNotificationsWithLayout(this.repo, userId, query);
     return {
       items: await this.repo.toDtos(rows),

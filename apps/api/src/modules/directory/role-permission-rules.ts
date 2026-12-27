@@ -22,15 +22,18 @@ export function isAdminExclusivePermission(permission: Permission): boolean {
 }
 
 /**
- * Операционные права, исключённые из дефолта «Администратора» не из соображений
- * секретности (как `project.view_secret` / `correspondence.view_confidential`),
- * а чтобы не шуметь чужой очередью и счётчиками (#1485, #1757). Владелец
- * `core.admin` вправе делегировать их (выдавать в матрице и назначать системные
- * роли `hr` и `office`).
+ * Права, исключённые из дефолта системной роли «Администратор» (#1485, #1757, #1918),
+ * чтобы администратор не видел чужие секретные проекты/письма и не получал чужой шум
+ * автоматически. Владелец `core.admin` (с правом управления ролями) вправе делегировать
+ * их пользовательским ролям и назначать системные роли (`hr`, `office`, `system-supervision`)
+ * без нарушения запрета самоэскалации неадминистраторов и запрета выдачи `core.admin`.
  */
 const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([
   Permission.ABSENCE_APPROVE,
   Permission.CORRESPONDENCE_REGISTER,
+  Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+  Permission.PROJECT_CHANNEL_POST,
+  Permission.PROJECT_VIEW_SECRET,
 ]);
 
 /** Права из набора, которых у актора нет (порядок — входной). */

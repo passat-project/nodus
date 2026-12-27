@@ -10,8 +10,31 @@ export const CALENDAR_EVENTS = {
   RSVP_CHANGED: 'calendar.rsvp_changed',
   REMINDER_TRIGGERED: 'calendar.reminder_triggered',
   RESOURCE_DETACHED: 'calendar.resource_detached',
+  ACCESS_REVOKED: 'calendar.access_revoked',
 } as const;
 export type CalendarEventType = (typeof CALENDAR_EVENTS)[keyof typeof CALENDAR_EVENTS];
+
+/**
+ * Событие потери доступа к встрече календаря (#1918): исключение участника,
+ * снятие общекорпоративного статуса или перевод встречи в приватный режим.
+ * Слушается модулем `notifications` для удаления прежних уведомлений и
+ * обновления счётчика непрочитанных.
+ */
+export const calendarAccessRevokedPayloadSchema = z
+  .object({
+    eventId: z.uuid(),
+    /** Конкретные пользователи, потерявшие доступ к встрече. */
+    removedUserIds: z.array(z.uuid()),
+    /**
+     * Полный список пользователей, сохранивших доступ (передаётся при сужении
+     * видимости встречи: `isCompanyEvent: true → false` или `visibility → 'private'`).
+     * Все остальные получатели уведомлений по `eventId` подлежат очистке.
+     */
+    retainUserIds: z.array(z.uuid()).optional(),
+    actorId: z.uuid().optional(),
+  })
+  .strict();
+export type CalendarAccessRevokedPayload = z.infer<typeof calendarAccessRevokedPayloadSchema>;
 
 /** Только этот сигнал идёт в WS. Список получателей остаётся на шлюзе. */
 export const calendarChangedPayloadSchema = z

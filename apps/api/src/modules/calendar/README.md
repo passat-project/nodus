@@ -5,7 +5,7 @@
 ## Контракты (`@nodus/contracts`)
 
 - `calendar/meeting.schemas.ts`, `calendar/meeting-query.schemas.ts`, `calendar/calendar-counters.schemas.ts` — встречи, RSVP (`pending | accepted | tentative | declined`), приватность (`default | private`), мульти-привязка ресурсов (1..10), проверка занятости с отсутствиями, слои дедлайнов задач и дней рождения, общий чат серии (`POST /calendar/events/:id/chat`), единые 4-уровневые счётчики (`GET /calendar/counters`), очередь приглашений (`GET /calendar/invitations`) и очередь заявок на ресурсы (`GET /resources/approval-requests`, #1495).
-- `events/calendar-events.ts` — каталог `CALENDAR_EVENTS` (`calendar.event_changed` в WS + 6 уведомлений `calendar.invited / event_updated / event_cancelled / rsvp_changed / reminder_triggered / resource_detached`).
+- `events/calendar-events.ts` — каталог `CALENDAR_EVENTS` (`calendar.event_changed` в WS, `calendar.access_revoked` для очистки уведомлений исключённых/потерявших доступ участников, + 6 уведомлений `calendar.invited / event_updated / event_cancelled / rsvp_changed / reminder_triggered / resource_detached`).
 - `calendar/resource-type.schemas.ts` — схемы типов ресурсов, правил (`allowOpenEnded`, `allowQuantityPool`, `requiresApproval`, `linkedResourceTypeId`, `linkedResourceOptional`), формы на Атрибутах (`form`) и лимитов (`RESOURCE_TYPE_LIMITS`).
 - `calendar/resource-access.ts` — матрица доступа типа (`book`, `manageResources`) и единый резолвер прав `resolveResourceTypeViewerAccess` (для API, Web и MSW).
 - `calendar/resource.schemas.ts` — паспорта ресурсов, статусы (`available | maintenance | archived`), количественный пул (`1..50`) и подсчёт доступных единиц (`availableNow`).

@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
+import { useReadEntityNotifications } from '../../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import { useChatDrafts } from '../../../../shared/chat/chat-drafts.js';
 import { registerCardBridge } from '../../../../shared/lib/card-bridge.js';
@@ -260,4 +261,20 @@ it('при открытии чужой личной встречи админи�
   expect(screen.queryByText(t.edit)).toBeNull();
   expect(screen.queryByText(t.discuss)).toBeNull();
   expect(screen.getByText(t.cancelMeeting)).toBeTruthy();
+});
+
+it('W2-10-1: при 404 (удалённая/недоступная встреча) всё равно гасит уведомления через useReadEntityNotifications (#1918)', async () => {
+  const missingId = '99999999-9999-4999-8999-999999999999';
+  server.use(
+    http.get(`/api/v1/calendar/events/${missingId}`, () =>
+      HttpResponse.json({ code: 'CALENDAR_EVENT_NOT_FOUND', message: t.missing }, { status: 404 }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <MeetingCard id={missingId} open onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole('heading', { name: t.missing });
+  expect(useReadEntityNotifications).toHaveBeenCalledWith('calendar_event', missingId);
 });

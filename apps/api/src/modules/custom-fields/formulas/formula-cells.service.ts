@@ -49,6 +49,7 @@ import {
 import { previewCells } from './formula-preview.js';
 import { applyTypeFormulas } from './formula-type-formulas.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
+import { assertFormulaEmployeesAccessible } from './formula-context.employees.js';
 import {
   createFormulaCache,
   formulaRecordCacheKey,
@@ -94,8 +95,10 @@ export class FormulaCellsService implements FormulaCells {
     // Прогреваем кэш записей уже загруженными строками хоста (без N+1 на чтение хоста).
     if (prefetchedHosts && prefetchedHosts.size > 0) {
       for (const [hostId, record] of prefetchedHosts) {
-        const key = formulaRecordCacheKey(hostKind, hostId, actor, true);
-        cache.records.set(key, Promise.resolve(record));
+        cache.records.set(
+          formulaRecordCacheKey(hostKind, hostId, actor, true),
+          Promise.resolve(record),
+        );
       }
     }
     await applyTypeFormulas({
@@ -132,16 +135,15 @@ export class FormulaCellsService implements FormulaCells {
   }
 
   async save(tx: TransactionClient, args: FormulaSaveArgs): Promise<FormulaComputation> {
+    const { hostKind, hostId, fieldId, ast, actorId, actor } = args;
     const snapshot = await this.meta.snapshot(tx);
-    const definition = snapshot.byId.get(args.fieldId);
+    const definition = snapshot.byId.get(fieldId);
     if (!definition) throw DomainException.notFound('Custom field not found');
-    assertFormulaAstValid(this.engine, args.ast, args.hostKind, snapshot, definition);
-    await assertFormulaRegistriesAccessible(this.registries, args.ast, args.actor, tx);
+    assertFormulaAstValid(this.engine, ast, hostKind, snapshot, definition);
+    await assertFormulaRegistriesAccessible(this.registries, ast, actor, tx);
+    assertFormulaEmployeesAccessible(ast, snapshot, actor);
 
-    const context = await this.context.build(
-      { hostKind: args.hostKind, hostId: args.hostId, asts: [args.ast], snapshot },
-      tx,
-    );
+    const context = await this.context.build({ hostKind, hostId, asts: [ast], snapshot }, tx);
     if (!context) throw DomainException.notFound('Formula host not found');
     // Ядовитая ячейка: атрибут, которому некуда записать значение, не должен
     // получать формулу (иначе ошибка writer'а проглатывается и ячейка вечно
@@ -160,7 +162,7 @@ export class FormulaCellsService implements FormulaCells {
       placeId: context.host.placeId,
     });
     const outcome = await computeFormula({
-      ast: args.ast,
+      ast,
       context,
       snapshot,
       fieldId: definition.id,
@@ -168,11 +170,11 @@ export class FormulaCellsService implements FormulaCells {
       values: this.values,
     });
     const cellId = await this.repo.upsert(tx, {
-      hostKind: args.hostKind,
-      hostId: args.hostId,
-      fieldId: args.fieldId,
-      ast: args.ast as never,
-      createdById: args.actorId,
+      hostKind,
+      hostId,
+      fieldId,
+      ast: ast as never,
+      createdById: actorId,
     });
     await this.repo.replaceDeps(tx, cellId, context.depKeys);
     await this.repo.updateState(tx, cellId, { error: outcome.error, depth: 0 });
@@ -200,14 +202,8 @@ export class FormulaCellsService implements FormulaCells {
     // Место хоста нужно только когда на портале есть формулы привязок.
     let placeId: string | null = null;
     if (snapshot.bindingFormulas.size > 0) {
-      const host = await this.context.record(
-        hostKind,
-        hostId,
-        undefined,
-        tx,
-        createFormulaCache(),
-        true,
-      );
+      const cache = createFormulaCache();
+      const host = await this.context.record(hostKind, hostId, undefined, tx, cache, true);
       placeId = host?.placeId ?? null;
     }
     return collectLockedFieldIds(fieldIds, own, snapshot, placeId);

@@ -67,6 +67,7 @@ import {
   TaskStageNotifyHandler,
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
+import { CalendarAccessLostHandler } from './events/calendar-access-lost.handler.js';
 import { CalendarNotificationsHandler } from './events/calendar-notifications.handler.js';
 import { AbsenceNotificationsHandler } from './events/absence-notifications.handler.js';
 import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.js';
@@ -196,8 +197,9 @@ import { WebPushWorker } from './web-push.worker.js';
     FileStorageNoticeHandler,
     // Уведомления о бронировании ресурсов (#470): resource.booking_*.
     ResourceBookingNotificationsHandler,
-    // Уведомления о встречах календаря (#471): calendar.*.
+    // Уведомления о встречах календаря (#471) и их очистка при потере доступа (#1918): calendar.*.
     CalendarNotificationsHandler,
+    CalendarAccessLostHandler,
     // Уведомления о заявках и напоминаниях об отсутствиях (#1485): absence.*.
     AbsenceNotificationsHandler,
     // Снят с задачи, задача перенесена в закрытый проект или закрыта (#311, #1710, #1794).

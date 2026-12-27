@@ -213,6 +213,19 @@ describe('evalFilterTree (Контур Б — пост-масочная прив
         dateSpec,
       ),
     ).toThrowError(DomainException);
+    // W3-02-2: год 0000 и отрицательный год отклоняются (422 вместо PG 22008 -> 500, #1918).
+    for (const badDate of ['0000-01-01', '0000-01-01T00:00:00Z', '-000001-01-01T00:00:00Z']) {
+      expect(() =>
+        filterTreeSql(
+          {
+            kind: 'group',
+            logic: 'and',
+            items: [{ kind: 'rule', field: 'ts', op: 'gte', value: badDate }],
+          },
+          dateSpec,
+        ),
+      ).toThrowError(DomainException);
+    }
   });
 
   it('evalFilterTree разворачивает ActorToken и календарный день для cf.* (Контур Б)', () => {

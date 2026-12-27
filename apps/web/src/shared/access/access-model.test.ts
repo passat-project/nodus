@@ -44,7 +44,7 @@ describe('access-model (#379)', () => {
     expect(isLockedRole(role({ code: 'head' }))).toBe(false);
   });
 
-  it('canActorGrantPermission: прямое владение и делегирование операционных прав через core.admin', () => {
+  it('canActorGrantPermission: прямое владение и делегирование всех 5 исключённых прав через core.admin (#1918)', () => {
     expect(canActorGrantPermission([Permission.WORKFLOW_MANAGE], Permission.WORKFLOW_MANAGE)).toBe(
       true,
     );
@@ -53,7 +53,26 @@ describe('access-model (#379)', () => {
     expect(
       canActorGrantPermission([Permission.CORE_ADMIN], Permission.CORRESPONDENCE_REGISTER),
     ).toBe(true);
+    expect(
+      canActorGrantPermission([Permission.CORE_ADMIN], Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL),
+    ).toBe(true);
+    expect(canActorGrantPermission([Permission.CORE_ADMIN], Permission.PROJECT_CHANNEL_POST)).toBe(
+      true,
+    );
     expect(canActorGrantPermission([Permission.CORE_ADMIN], Permission.PROJECT_VIEW_SECRET)).toBe(
+      true,
+    );
+    // Неадминистратор с role.manage без core.admin не может выдать ни одно из этих прав.
+    expect(canActorGrantPermission([Permission.ROLE_MANAGE], Permission.PROJECT_VIEW_SECRET)).toBe(
+      false,
+    );
+    expect(
+      canActorGrantPermission(
+        [Permission.ROLE_MANAGE],
+        Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+      ),
+    ).toBe(false);
+    expect(canActorGrantPermission([Permission.ROLE_MANAGE], Permission.PROJECT_CHANNEL_POST)).toBe(
       false,
     );
   });
@@ -122,32 +141,32 @@ describe('access-model (#379)', () => {
       });
       expect(revoke).toEqual({ granted: true, disabled: false });
 
-      // core.admin может выдавать операционные absence.approve и correspondence.register (#1485, #1757),
-      // но не секретный project.view_secret.
-      expect(
-        roleCell({
-          ...base,
-          permission: Permission.ABSENCE_APPROVE,
-          role: role(),
-          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
-        }),
-      ).toEqual({ granted: false, disabled: false });
-      expect(
-        roleCell({
-          ...base,
-          permission: Permission.CORRESPONDENCE_REGISTER,
-          role: role(),
-          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
-        }),
-      ).toEqual({ granted: false, disabled: false });
-      expect(
-        roleCell({
-          ...base,
-          permission: Permission.PROJECT_VIEW_SECRET,
-          role: role(),
-          actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
-        }),
-      ).toEqual({ granted: false, disabled: true, hint: ui.access.notHeldHint });
+      // core.admin может выдавать все 5 исключённых из дефолта прав (#1485, #1757, #1918),
+      // а держатель role.manage без core.admin — нет.
+      for (const perm of [
+        Permission.ABSENCE_APPROVE,
+        Permission.CORRESPONDENCE_REGISTER,
+        Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+        Permission.PROJECT_CHANNEL_POST,
+        Permission.PROJECT_VIEW_SECRET,
+      ]) {
+        expect(
+          roleCell({
+            ...base,
+            permission: perm,
+            role: role(),
+            actorPermissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+          }),
+        ).toEqual({ granted: false, disabled: false });
+        expect(
+          roleCell({
+            ...base,
+            permission: perm,
+            role: role(),
+            actorPermissions: [Permission.ROLE_MANAGE],
+          }),
+        ).toEqual({ granted: false, disabled: true, hint: ui.access.notHeldHint });
+      }
       // Право core.admin нельзя выдавать другим ролям даже самому администратору.
       expect(
         roleCell({

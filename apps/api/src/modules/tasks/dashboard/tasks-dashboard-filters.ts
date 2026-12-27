@@ -52,16 +52,32 @@ export interface TimeEntriesAccessScope {
   readonly scopeProjectIds?: readonly string[] | null;
 }
 
+/** Проверяет (без учёта регистра UUID), входит ли `projectId` в список скрытых проектов актора. */
+function isHiddenProject(
+  projectId: string | undefined,
+  hiddenProjectIds?: readonly string[],
+): boolean {
+  if (!projectId || !hiddenProjectIds || hiddenProjectIds.length === 0) return false;
+  const target = projectId.toLowerCase();
+  return hiddenProjectIds.some((id) => id.toLowerCase() === target);
+}
+
 /**
  * Накладывает кросс-фильтры полотна на задачи строго поверх RBAC-границы
- * через `AND` (инвариант I8 не ослабляется, #1201).
+ * через `AND` (инвариант I8 не ослабляется, #1201, #1918).
+ * Если `filters.projectId` входит в `hiddenProjectIds` актора, возвращает fail-closed
+ * предикат (как для несуществующего UUID), исключая оракул скрытых проектов (#1794).
  */
 export function applyTaskCrossFilters(
   base: Prisma.TaskWhereInput,
   filters?: DashboardCrossFilters,
   deptUserIds?: readonly string[],
+  hiddenProjectIds?: readonly string[],
 ): Prisma.TaskWhereInput {
   if (!filters && !deptUserIds) return base;
+  if (isHiddenProject(filters?.projectId, hiddenProjectIds)) {
+    return { id: { in: [] } };
+  }
   const extra: Prisma.TaskWhereInput[] = [];
   if (filters?.projectId) extra.push({ projectId: filters.projectId });
   if (filters?.taskStatus) extra.push({ systemState: filters.taskStatus });
@@ -117,8 +133,12 @@ export function buildClosedTimeWhere(
   access?: TimeEntriesAccessScope,
   opts?: { exclusiveEnd?: boolean; taskFiltersActive?: boolean; projectIdFilter?: string },
 ): Prisma.TimeEntryWhereInput {
-  // Принудительный fail-closed при рамке «Только мои данные» и чужом фильтре `userId`.
+  // Принудительный fail-closed при рамке «Только мои данные» и чужом фильтре `userId`,
+  // а также при фильтре по проекту, скрытому от текущего пользователя (#1794, #1918).
   if (access?.personalOnly && userId && userId !== access.viewer.id) {
+    return { id: { in: [] } };
+  }
+  if (isHiddenProject(opts?.projectIdFilter, access?.viewer.hiddenProjectIds)) {
     return { id: { in: [] } };
   }
   const effectiveUserId = access?.personalOnly ? access.viewer.id : userId;

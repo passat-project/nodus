@@ -163,6 +163,43 @@ describe('TaskFormulaService.movePreview (#632, Р10, критерий 1)', () =
     const { service } = setup();
     expect(await service.movePreview(creator, TASK, NODE)).toEqual({ changes: [] });
   });
+
+  it('W1-01-3: внешний участник задачи закрытого проекта получает одинаковый 403 для null, реального и случайного nodeId (#1918)', async () => {
+    const projects = {
+      visibilityOf: vi.fn(async () => 'secret' as const),
+      usersWithRoles: vi.fn(async () => ['63200000-0000-4000-8000-000000000999']),
+      assertTaskProjectVisible: vi.fn(async () => void 0),
+    };
+    const { query, repo, writer, cells, records, recalcWriter } = setup();
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+    const projectRights = { supplement: vi.fn(async (roles: unknown) => roles) };
+    const service = new TaskFormulaService(
+      txRunner as never,
+      query as never,
+      repo as never,
+      writer as never,
+      projectRights as never,
+      cells as never,
+      records as never,
+      recalcWriter as never,
+      undefined,
+      projects as never,
+    );
+
+    const randomNodeId = '63200000-0000-4000-8000-000000000998';
+    for (const candidate of [null, NODE, randomNodeId]) {
+      await expect(service.movePreview(creator, TASK, candidate)).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
+    }
+    expect(records.record).not.toHaveBeenCalled();
+    expect(cells.preview).not.toHaveBeenCalled();
+
+    // Участник закрытого проекта проходит проверку и получает корректный предпросмотр.
+    projects.usersWithRoles.mockResolvedValueOnce([CREATOR]);
+    await expect(service.movePreview(creator, TASK, NODE)).resolves.toEqual({ changes: [] });
+    expect(projects.assertTaskProjectVisible).toHaveBeenCalledWith(creator, PROJECT);
+  });
 });
 
 describe('TaskFormulaService.recalcCells: партия уходит писателю пересчёта (I5)', () => {

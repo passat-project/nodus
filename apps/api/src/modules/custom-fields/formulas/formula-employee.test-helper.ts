@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { AuthUser } from '@nodus/contracts';
+import { Permission, type AuthUser } from '@nodus/contracts';
 
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { EmployeeFormulaRecord } from '../../directory/ports/employee-formula-values.port.js';
@@ -16,12 +16,12 @@ export const CF_EMP_TAG = '30000000-0000-4000-8000-000000000001';
 export const CF_USER_REF = '30000000-0000-4000-8000-000000000002';
 export const DICT_ITEM_1 = '40000000-0000-4000-8000-000000000001';
 
-/** Тестовый авторизованный пользователь — Ольга Иванова. */
+/** Тестовый авторизованный пользователь — Ольга Иванова (базовая роль сотрудника с `directory.read`). */
 export const ACTOR_OLYA: AuthUser = {
   id: U_OLYA,
   email: 'olya@example.com',
   displayName: 'Ольга Иванова',
-  permissions: [],
+  permissions: [Permission.DIRECTORY_READ],
   departmentId: null,
   companyTimezone: 'Europe/Minsk',
 };

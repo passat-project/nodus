@@ -147,12 +147,22 @@ const searchSpaceIdsParam = z.preprocess(
     .optional(),
 );
 
+/** Проверяет, что год границы периода поиска лежит в диапазоне `0001..9999` (PostgreSQL не поддерживает год `0000`, #1918). */
+function isValidSearchBoundaryYear(raw: string): boolean {
+  const match = /^(\d{4})-/.exec(raw);
+  if (!match) return false;
+  const year = Number(match[1]);
+  return year >= 1 && year <= 9999;
+}
+
 /**
  * Граница периода поиска (#1264): календарная дата `YYYY-MM-DD` (трактуется как
  * UTC-день) или точный ISO-момент (например, локальная полночь пользователя в UTC,
  * чтобы фильтр «Сегодня» работал корректно с 00:00 до 02:59 в часовых поясах UTC+N).
  */
-const searchBoundarySchema = z.union([z.iso.datetime({ offset: true }), z.iso.date()]);
+const searchBoundarySchema = z
+  .union([z.iso.datetime({ offset: true }), z.iso.date()])
+  .refine(isValidSearchBoundaryYear, { message: 'Date year must be between 0001 and 9999' });
 
 /**
  * Запрос `GET /api/v1/search`. `q` обязателен (2..256, trim);
@@ -167,7 +177,14 @@ const searchBoundarySchema = z.union([z.iso.datetime({ offset: true }), z.iso.da
  * `cursor` — из `nextCursor`.
  */
 export const searchRequestSchema = z.object({
-  q: z.string().trim().min(SEARCH_LIMITS.queryMin).max(SEARCH_LIMITS.queryMax),
+  q: z
+    .string()
+    .trim()
+    .min(SEARCH_LIMITS.queryMin)
+    .max(SEARCH_LIMITS.queryMax)
+    .refine((value) => !value.includes('\u0000'), {
+      message: 'Query must not contain null byte',
+    }),
   types: searchTypesParam,
   projectId: z.uuid().optional(),
   /** Мягкий буст ранжирования для сущностей указанного проекта (для `++`/`@@` и окна скрепки, #1395).

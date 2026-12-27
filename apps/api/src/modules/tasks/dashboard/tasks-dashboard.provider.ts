@@ -163,11 +163,13 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
             filters.departmentId === 'no-department' ? null : filters.departmentId,
           )
         : undefined;
-    const where = applyTaskCrossFilters(rbacWhere, filters, deptUserIds);
+    const where = applyTaskCrossFilters(rbacWhere, filters, deptUserIds, viewer.hiddenProjectIds);
     // Для трудозатрат фильтры `userId` и `departmentId` применяются к автору списания.
     const laborTaskWhere = applyTaskCrossFilters(
       laborRbacWhere,
       filters ? { ...filters, userId: undefined } : undefined,
+      undefined,
+      viewer.hiddenProjectIds,
     );
     const timeAccess: TimeEntriesAccessScope = {
       viewer,

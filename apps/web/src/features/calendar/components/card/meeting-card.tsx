@@ -48,7 +48,9 @@ export function MeetingCard({
   const tasks = useModuleEnabled('tasks', 'tasks');
   const chatEnabled = useModuleEnabled('chat', 'chat');
   const canCreate = tasks && me?.permissions.includes(Permission.TASK_CREATE);
-  useReadEntityNotifications('calendar_event', open && data && !isError ? id : '');
+  // Гасим уведомления встречи даже при 404/isError (например, после удаления или потери доступа, #1918),
+  // чтобы красный бейдж колокольчика не зависал навсегда.
+  useReadEntityNotifications('calendar_event', open && (Boolean(data) || isError) ? id : '');
   const meeting = data && !isError && !data.opaqueBusy ? data : null;
   const canCancel = data?.opaqueBusy ? data.canAdminCancel : meeting?.canEdit;
   const canAnswer =

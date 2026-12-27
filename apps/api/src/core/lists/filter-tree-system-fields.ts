@@ -19,14 +19,16 @@ function assertUuid(val: string, field: string): string {
   return val;
 }
 
-/** Проверяет, является ли строка реальной календарной датой `YYYY-MM-DD` (отсекает `2026-99-99`). */
+/** Проверяет, является ли строка реальной календарной датой `YYYY-MM-DD` с годом `0001..9999` (отсекает `0000-01-01` и `2026-99-99`, #1918). */
 function isValidCalendarDay(raw: string): boolean {
   const m = ISO_DAY_RE.exec(raw);
   if (!m) return false;
   const y = Number(m[1]);
   const mo = Number(m[2]);
   const d = Number(m[3]);
-  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (y < 1 || y > 9999) return false;
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, mo - 1, d);
   return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === mo && dt.getUTCDate() === d;
 }
 
@@ -36,7 +38,7 @@ function assertCalendarDay(raw: string, field: string): string {
   return raw;
 }
 
-/** Парсит `YYYY-MM-DD` или ISO-дату в `Date` для колонки `timestamptz` (422 при `Invalid Date`). */
+/** Парсит `YYYY-MM-DD` или ISO-дату в `Date` для колонки `timestamptz` (422 при `Invalid Date`, годе `0000` или отрицательном годе, #1918). */
 function parseTimestamptz(
   raw: string,
   field: string,
@@ -48,8 +50,15 @@ function parseTimestamptz(
     const r = companyDayRangeToUtc(raw, raw, tz);
     return boundary === 'end' ? r.toUtc : r.fromUtc;
   }
-  const dt = new Date(raw);
-  if (Number.isNaN(dt.getTime())) invalidFilterField(field, 'invalid_date');
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('-') || /^0{4}-/.test(trimmed)) {
+    invalidFilterField(field, 'invalid_date');
+  }
+  const dt = new Date(trimmed);
+  const year = dt.getUTCFullYear();
+  if (Number.isNaN(dt.getTime()) || year < 1 || year > 9999) {
+    invalidFilterField(field, 'invalid_date');
+  }
   return dt;
 }
 

@@ -317,11 +317,12 @@ describe('IdempotencyInterceptor', () => {
     const result$ = await interceptor.intercept(context, createNext(huge));
     expect(await lastValueFrom(result$)).toEqual(huge);
 
-    // В Redis ушёл sentinel { bodyHash, uncached: true }, а не 270 КБ JSON.
+    // В Redis ушёл sentinel { bodyHash, statusCode, uncached: true }, а не 270 КБ JSON.
     const stored = redis._pipeline.set.mock.calls[0]![1] as string;
     expect(Buffer.byteLength(stored, 'utf8')).toBeLessThan(256);
     expect(JSON.parse(stored)).toEqual({
       bodyHash: sha256Hex(stableStringify(BODY)),
+      statusCode: 201,
       uncached: true,
     });
 

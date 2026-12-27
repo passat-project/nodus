@@ -199,6 +199,16 @@ describe('MeetingsService и MeetingUpdateService (#471)', () => {
     });
 
     expect(events.emit).toHaveBeenCalled();
+    // W2-10-1: при исключении участника (guestId) эмитится calendar.access_revoked (#1918).
+    expect(events.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'calendar.access_revoked',
+      expect.objectContaining({
+        eventId: seriesEv.id,
+        removedUserIds: expect.arrayContaining([guestId]),
+      }),
+      expect.anything(),
+    );
     expect(chatPort.openOrCreateMeetingGroup).toHaveBeenCalled();
     expect(repo.moveExceptionsToEvent).toHaveBeenCalled();
 

@@ -364,4 +364,39 @@ describe('TimeEntryEditService (#1374)', () => {
     expect(txRunner.runRetryable).toHaveBeenCalledTimes(1);
     expect(repo.update).not.toHaveBeenCalled();
   });
+
+  it('W3-09-5: администратор (task.manage_any) может остановить и отредактировать зависший таймер деактивированного сотрудника (#1918)', async () => {
+    const { service, repo, profiles, eventBus } = setup();
+    const running = makeEntry({
+      method: 'timer',
+      startedAt: new Date('2026-12-10T09:00:00Z'),
+      endedAt: null,
+      minutes: 0,
+    });
+    repo.findById.mockResolvedValue(running);
+    repo.findByIdInTx.mockResolvedValue(running);
+    (repo as Record<string, unknown>).lockUserTimer = vi.fn().mockResolvedValue(undefined);
+    (repo as Record<string, unknown>).closeTimer = vi.fn().mockResolvedValue(true);
+    repo.update.mockResolvedValue({ ...running, endedAt: new Date(), minutes: 45 });
+    (profiles as Record<string, unknown>).filterActiveUserIds = vi.fn().mockResolvedValue([]);
+
+    const admin = makeUser(OTHER_ID, [Permission.TASK_MANAGE_ANY]);
+    const res = await service.update(admin, ENTRY_ID, { minutes: 45 });
+    expect(res.changed).toBe(true);
+    expect((repo as Record<string, unknown>).closeTimer).toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      TASK_EVENTS.TIMER_STOPPED,
+      expect.objectContaining({ userId: USER_ID, entryId: ENTRY_ID, hidden: true }),
+      expect.anything(),
+    );
+
+    // Если автор активен — даже администратор получает 409 CONFLICT.
+    (profiles as Record<string, unknown>).filterActiveUserIds = vi
+      .fn()
+      .mockResolvedValue([USER_ID]);
+    await expect(service.update(admin, ENTRY_ID, { minutes: 45 })).rejects.toMatchObject({
+      code: ErrorCode.CONFLICT,
+    });
+  });
 });

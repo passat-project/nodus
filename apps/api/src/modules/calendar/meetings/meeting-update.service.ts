@@ -28,6 +28,7 @@ import {
   applyFollowingSplitTx,
   applyMasterOrSingleUpdateTx,
 } from './meeting-update-series.helper.js';
+import { computeMeetingAccessRevoked } from './meeting-access-revoked.helper.js';
 import {
   assertValidNewAttendees,
   buildSingleOccurrenceOverride,
@@ -277,6 +278,17 @@ export class MeetingUpdateService {
         }
 
         const fullAudience = [...new Set([...oldAudience, event.organizerId, ...nextAttendeeIds])];
+        const accessRevoked = computeMeetingAccessRevoked({
+          event,
+          single,
+          split,
+          timeOrRuleChanged,
+          stampDate,
+          oldAudience,
+          nextAttendeeIds,
+          nextIsCompanyEvent: nextBody.isCompanyEvent,
+          nextVisibility: nextBody.visibility,
+        });
         await emitMeetingUpdatedEventsTx(this.events, tx, {
           actorId: user.id,
           resultEventId,
@@ -289,6 +301,7 @@ export class MeetingUpdateService {
           fullAudience,
           newlyInvited,
           existingRecipients,
+          accessRevoked,
         });
         return { targetEventId: resultEventId, focusOccurrenceStart: focusOcc };
       },

@@ -256,4 +256,46 @@ describe('tasks-dashboard-filters (#1201)', () => {
     );
     expect(JSON.stringify(taskGroupBy.mock.calls[0]?.[0])).toContain('"assigneeId":"u-self"');
   });
+
+  it('W2-03-7: applyTaskCrossFilters и buildClosedTimeWhere возвращают fail-closed для скрытого проекта (#1918)', () => {
+    const secretProjectId = '11111111-1111-4111-8111-111111111111';
+    const openProjectId = '22222222-2222-4222-8222-222222222222';
+    const base = { deletedAt: null };
+
+    // Фильтр по скрытому проекту (в любом регистре UUID) отсекает все задачи.
+    expect(
+      applyTaskCrossFilters(base, { projectId: secretProjectId.toUpperCase() }, undefined, [
+        secretProjectId,
+      ]),
+    ).toEqual({ id: { in: [] } });
+
+    // Фильтр по открытому проекту работает штатно.
+    expect(
+      applyTaskCrossFilters(base, { projectId: openProjectId }, undefined, [secretProjectId]),
+    ).toEqual({ AND: [base, { projectId: openProjectId }] });
+
+    // Без фильтра по projectId общая статистика не отсекается.
+    expect(applyTaskCrossFilters(base, undefined, undefined, [secretProjectId])).toBe(base);
+
+    // В buildClosedTimeWhere фильтр по скрытому проекту также fail-closed.
+    const timeWhere = buildClosedTimeWhere(
+      base,
+      new Date('2026-12-01T00:00:00Z'),
+      new Date('2026-12-27T00:00:00Z'),
+      undefined,
+      undefined,
+      {
+        viewer: {
+          id: 'u-1',
+          permissions: [],
+          subordinateIds: [],
+          visibleProjectIds: [openProjectId],
+          hiddenProjectIds: [secretProjectId],
+        },
+        supervisedProjectIds: [],
+      },
+      { projectIdFilter: secretProjectId },
+    );
+    expect(timeWhere).toEqual({ id: { in: [] } });
+  });
 });

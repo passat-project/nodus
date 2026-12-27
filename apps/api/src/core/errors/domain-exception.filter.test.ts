@@ -228,4 +228,34 @@ describe('DomainExceptionFilter', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ code: ErrorCode.INTERNAL_ERROR }));
     expect(logger.error).toHaveBeenCalledOnce();
   });
+
+  it('W3-02-1: маппит коды ошибок входных данных Prisma 7 (P2000/P2007/P2020/P2039) и PG 22xxx в P2010 → 400 VALIDATION_FAILED (#1918)', () => {
+    const { filter } = createFilter();
+    for (const prismaCode of ['P2000', 'P2007', 'P2020', 'P2039']) {
+      const { host, status, send } = createHost();
+      const err = new Prisma.PrismaClientKnownRequestError('input err', {
+        code: prismaCode,
+        clientVersion: '7.0.0',
+      });
+      filter.catch(err, host);
+      expect(status).toHaveBeenCalledWith(400);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ code: ErrorCode.VALIDATION_FAILED }),
+      );
+    }
+
+    for (const pgCode of ['22001', '22003', '22007', '22008', '22021', '22P02']) {
+      const { host, status, send } = createHost();
+      const err = new Prisma.PrismaClientKnownRequestError('raw input err', {
+        code: 'P2010',
+        clientVersion: '7.0.0',
+        meta: { driverAdapterError: { cause: { originalCode: pgCode } } },
+      });
+      filter.catch(err, host);
+      expect(status).toHaveBeenCalledWith(400);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ code: ErrorCode.VALIDATION_FAILED }),
+      );
+    }
+  });
 });

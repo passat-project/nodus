@@ -218,10 +218,67 @@ export type ProjectTypeForm = z.infer<typeof projectTypeFormSchema>;
 /** Умолчание: атрибутов нет. */
 export const DEFAULT_PROJECT_TYPE_FORM: ProjectTypeForm = { fields: [] };
 
-/** Толерантное чтение формы типа (`{}`/битое → умолчание). */
+/**
+ * Восстанавливающее чтение формы при невалидной схеме (например, историческое
+ * превышение лимита слотов >30 или единичный битый элемент, #1918): сохраняет
+ * все валидные уникальные элементы (включая `required`-слоты), чтобы проверка
+ * обязательных полей никогда не отключалась молча сбросом в `{ fields: [] }`.
+ */
+function recoverProjectTypeForm(raw: unknown): ProjectTypeForm {
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { fields?: unknown }).fields)) {
+    return DEFAULT_PROJECT_TYPE_FORM;
+  }
+  const source = raw as { fields: unknown[]; windowWidth?: unknown };
+  const fields: ProjectTypeFormElement[] = [];
+  const seenFields = new Set<string>();
+  const seenSystem = new Set<string>();
+  const seenFolderNodes = new Set<string>();
+  const seenDecor = new Set<string>();
+  let hasTreePreview = false;
+  let hasStarterWorks = false;
+
+  for (const entry of source.fields) {
+    const parsedEl = projectTypeFormElementSchema.safeParse(entry);
+    if (!parsedEl.success) continue;
+    const el = parsedEl.data;
+    if (isFieldFormSlot(el)) {
+      if (seenFields.has(el.fieldId)) continue;
+      seenFields.add(el.fieldId);
+      fields.push(el);
+    } else if (isProjectSystemElement(el)) {
+      if (seenSystem.has(el.key)) continue;
+      seenSystem.add(el.key);
+      fields.push(el);
+    } else if (isProjectFolderNodeElement(el)) {
+      if (seenFolderNodes.has(el.treeNodeId)) continue;
+      seenFolderNodes.add(el.treeNodeId);
+      fields.push(el);
+    } else if (isProjectFolderTreePreviewElement(el)) {
+      if (hasTreePreview) continue;
+      hasTreePreview = true;
+      fields.push(el);
+    } else if (isProjectStarterWorksElement(el)) {
+      if (hasStarterWorks) continue;
+      hasStarterWorks = true;
+      fields.push(el);
+    } else {
+      if (seenDecor.has(el.id)) continue;
+      seenDecor.add(el.id);
+      fields.push(el);
+    }
+  }
+
+  const parsedWidth = formWindowWidthSchema.safeParse(source.windowWidth);
+  return {
+    fields,
+    ...(parsedWidth.success ? { windowWidth: parsedWidth.data } : {}),
+  };
+}
+
+/** Толерантное чтение формы типа: при ошибке полной валидации сохраняет валидные поля вместо сброса в `[]` (#1918). */
 export function projectTypeFormOf(type: { form?: unknown }): ProjectTypeForm {
   const parsed = projectTypeFormSchema.safeParse(type.form);
-  return parsed.success ? parsed.data : DEFAULT_PROJECT_TYPE_FORM;
+  return parsed.success ? parsed.data : recoverProjectTypeForm(type.form);
 }
 
 /** Добавляет недостающие системные строки формы проекта в конец, сохраняя ширину окна. */

@@ -1,18 +1,37 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единая точка SQL журнала (список/сводка/гашения/стопы/доставки/настройки): расщепление разорвёт инварианты гашения (read_at vs repeats_stopped_at) без выигрыша (I5) */
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
-import type {
-  ListNotificationsQuery,
-  Notification,
-  NotificationDelivery,
-  NotificationFilter,
-  NotificationSettings,
+import {
+  ErrorCode,
+  type ListNotificationsQuery,
+  type Notification,
+  type NotificationDelivery,
+  type NotificationFilter,
+  type NotificationSettings,
 } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { CHAT_MESSAGE_LIVENESS, type ChatMessageLiveness } from '../chat/message-liveness.port.js';
 import type { UserRef } from '@nodus/contracts';
+
+/** Верхняя граница PostgreSQL `bigint` (`int8`) для валидации курсора `seq` (#1918). */
+export const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
+
+/** Разбирает и проверяет курсор `seq` на корректный неотрицательный `int8` (400 вместо PG 22003). */
+export function parseNotificationSeqBigInt(raw: string | number): bigint {
+  const str = typeof raw === 'number' ? String(raw) : raw;
+  if (!/^[0-9]+$/.test(str)) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
+  }
+  const value = BigInt(str);
+  if (value > MAX_PG_BIGINT) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
+  }
+  return value;
+}
 
 export interface NotificationRow {
   id: string;
@@ -119,16 +138,19 @@ export class NotificationsRepository {
   ): Promise<{ rows: NotificationRow[]; hasMore: boolean }> {
     const conditions = [filterWhere(userId, query.filter), this.messageAliveGuard];
     if (query.afterSeq !== undefined) {
-      conditions.push(Prisma.sql`seq > ${BigInt(query.afterSeq)}::bigint`);
+      conditions.push(Prisma.sql`seq > ${parseNotificationSeqBigInt(query.afterSeq)}::bigint`);
     }
     if (query.q !== undefined && query.q.length > 0) {
+      if (query.q.includes('\u0000')) {
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid search query');
+      }
       const pattern = `%${query.q}%`;
       conditions.push(
         Prisma.sql`(preview ILIKE ${pattern} OR COALESCE(subject_title, '') ILIKE ${pattern} OR COALESCE(conversation_title, '') ILIKE ${pattern})`,
       );
     }
     if (query.cursor !== undefined) {
-      conditions.push(Prisma.sql`seq < ${BigInt(query.cursor)}::bigint`);
+      conditions.push(Prisma.sql`seq < ${parseNotificationSeqBigInt(query.cursor)}::bigint`);
     }
     const rows = await this.prisma.$queryRaw<NotificationRow[]>(Prisma.sql`
       SELECT ${NOTIFICATION_COLS} FROM notifications

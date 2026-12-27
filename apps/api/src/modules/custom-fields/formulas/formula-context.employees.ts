@@ -1,17 +1,101 @@
-import type { RecordUserRole } from '@nodus/contracts';
+import { ErrorCode, Permission, type FormulaNode, type RecordUserRole } from '@nodus/contracts';
 import type { FormulaDependency } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type {
   EmployeeFormulaRecord,
   EmployeeFormulaValues,
 } from '../../directory/ports/employee-formula-values.port.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
 import { neededSources, type NeededSources } from './formula-context.helpers.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
 /** Проверка формата UUID для безопасной передачи в `loadProfiles`. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Проверяет, что сохраняемая формула ячейки не читает защищённые поля профилей
+ * сотрудников (`email`, `roles`, `mobilePhone`, `birthDate`, `workRate`, кастомные
+ * поля `employeeCard` и т.д.) через `record_user` или `ref_field(user)` при
+ * отсутствии у актора `Permission.DIRECTORY_READ` (#1918).
+ * Предотвращает обход ограничения `W2-04-7` через `PUT /<host>/:id/formulas/:fieldId`.
+ */
+export function assertFormulaEmployeesAccessible(
+  ast: FormulaNode,
+  snapshot: FormulaRegistrySnapshot,
+  actor?: ProjectActor,
+): void {
+  if (!actor || actor.permissions.includes(Permission.DIRECTORY_READ)) return;
+  const isUserRef = (fieldNumber: number): boolean =>
+    snapshot.byNumber.get(fieldNumber)?.type === 'user';
+
+  const deny = (): never => {
+    throw new DomainException(
+      ErrorCode.FORMULA_SOURCE_FORBIDDEN,
+      'Formula references protected employee fields without directory.read permission',
+      {
+        issues: [
+          {
+            code: 'source_forbidden',
+            path: '',
+            message: 'directory.read permission required for employee fields',
+          },
+        ],
+      },
+      422,
+    );
+  };
+
+  const visit = (node: FormulaNode): void => {
+    switch (node.kind) {
+      case 'system':
+        if (node.source.kind === 'record_user' && node.key !== 'displayName') deny();
+        if (
+          node.source.kind === 'ref_field' &&
+          (node.entity === 'employee' || isUserRef(node.source.field)) &&
+          node.key !== 'displayName'
+        ) {
+          deny();
+        }
+        return;
+      case 'field':
+        if (node.source.kind === 'record_user') deny();
+        if (node.source.kind === 'ref_field' && isUserRef(node.source.field)) deny();
+        return;
+      case 'op':
+      case 'call':
+        for (const arg of node.args) visit(arg);
+        return;
+      case 'aggregate':
+        if (node.filter) visit(node.filter);
+        return;
+      case 'registry_lookup':
+        visit(node.lookup);
+        return;
+      case 'literal':
+        return;
+    }
+  };
+  visit(ast);
+}
+
+/**
+ * Урезает профиль чужого сотрудника до публично видимого минимума (`displayName`)
+ * при интерактивном вычислении формулы без права `Permission.DIRECTORY_READ` (#1918):
+ * защищает `email`, `roles`, `mobilePhone`, `birthDate`, `workRate`, оргструктуру и
+ * кастомные атрибуты карточки сотрудника от чтения в обход RBAC справочника.
+ */
+function redactEmployeeProfile(profile: EmployeeFormulaRecord): EmployeeFormulaRecord {
+  return {
+    id: profile.id,
+    values: {},
+    system: {
+      displayName: profile.system.displayName,
+    },
+  };
+}
 
 /** Результат батч-загрузки профилей сотрудников для контекста формулы (#1808 Р4). */
 export interface LoadedEmployeeSources {
@@ -31,13 +115,27 @@ export async function preloadEmployeeSources(args: {
   employeeValues?: EmployeeFormulaValues;
   host: FormulaRecordData;
   actingUserId?: string;
+  /** Интерактивный актор (`undefined` для системного/фонового пересчёта): без `directory.read` чужие профили урезаются. */
+  visibilityActor?: ProjectActor;
   needed: NeededSources;
   deps: readonly FormulaDependency[];
   snapshot: FormulaRegistrySnapshot;
   employeeCache: Map<string, EmployeeFormulaRecord | null>;
   tx?: TransactionClient;
 }): Promise<LoadedEmployeeSources> {
-  const { employeeValues, host, actingUserId, needed, deps, snapshot, employeeCache, tx } = args;
+  const {
+    employeeValues,
+    host,
+    actingUserId,
+    visibilityActor,
+    needed,
+    deps,
+    snapshot,
+    employeeCache,
+    tx,
+  } = args;
+  const canReadDirectory =
+    !visibilityActor || visibilityActor.permissions.includes(Permission.DIRECTORY_READ);
   const recordUserIds = new Map<RecordUserRole, string>();
   const refEmployeeIds = new Map<number, string>();
   const userIds = new Set<string>();
@@ -83,8 +181,13 @@ export async function preloadEmployeeSources(args: {
     }
   }
 
-  const getProfile = (id: string | undefined): EmployeeFormulaRecord | null =>
-    id ? (employeeCache.get(id) ?? null) : null;
+  const getProfile = (id: string | undefined): EmployeeFormulaRecord | null => {
+    if (!id) return null;
+    const raw = employeeCache.get(id) ?? null;
+    if (!raw) return null;
+    if (canReadDirectory || id === visibilityActor?.id) return raw;
+    return redactEmployeeProfile(raw);
+  };
 
   const currentUser = needed.currentUser ? getProfile(actingUserId) : null;
   const recordUsers = new Map<RecordUserRole, EmployeeFormulaRecord | null>();

@@ -150,6 +150,14 @@ export class TimeEntriesRepository {
     });
   }
 
+  /** Открытые таймеры конкретного сотрудника (для автоостановки при деактивации, #1918). */
+  findOpenTimersByUser(userId: string) {
+    return this.prisma.timeEntry.findMany({
+      where: { userId, method: 'timer', endedAt: null },
+      select: { id: true, taskId: true, userId: true },
+    });
+  }
+
   /** Открытые таймеры по задачам проекта (опционально ограниченные списком пользователей). */
   findOpenTimersByProject(projectId: string, userIds?: readonly string[]) {
     if (userIds && userIds.length === 0) return Promise.resolve([]);
