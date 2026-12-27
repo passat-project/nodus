@@ -157,12 +157,13 @@ function matchNumericFilter(raw: unknown, value: FilterValue): boolean {
   }
   if (value.op === 'empty') return actual === null;
   if (value.op === 'not_empty') return actual !== null;
-  if (actual === null) return false;
   if (value.op === 'between') {
     const r = value.value as { from?: unknown; to?: unknown } | undefined;
     if (!r || typeof r !== 'object') return true;
     const from = r.from !== undefined ? moneyOrNum(r.from) : null;
     const to = r.to !== undefined ? moneyOrNum(r.to) : null;
+    if (!from && !to) return true;
+    if (actual === null) return false;
     const sameCur = (t: { currencyId?: string }) =>
       !t.currencyId || actual.currencyId === t.currencyId;
     return (
@@ -172,6 +173,8 @@ function matchNumericFilter(raw: unknown, value: FilterValue): boolean {
   }
   const target = moneyOrNum(value.value);
   if (!target) return true;
+  // Паритет с сервером (`NOT (filled AND eq)`): пустое значение подходит под `ne`.
+  if (actual === null) return value.op === 'ne';
   if (target.currencyId && actual.currencyId !== target.currencyId) return value.op === 'ne';
   return NUM_OPS[value.op]?.(actual.amount, target.amount) ?? true;
 }

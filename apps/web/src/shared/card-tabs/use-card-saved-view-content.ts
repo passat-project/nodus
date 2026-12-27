@@ -38,7 +38,10 @@ import { useTaskTableFields } from '../views/task-table-fields.js';
 import { useListToolbar } from '../views/use-list-toolbar.js';
 import { useViewFields } from '../views/use-view-fields.js';
 import { useViewStore } from '../views/view-store.js';
-import type { ScopedTaskFilterParams } from './card-saved-view-queries.js';
+import {
+  extractScopedTaskFilterParams,
+  type ScopedTaskFilterParams,
+} from './card-saved-view-queries.js';
 import { useCardFolderListMeta } from './use-card-folder-filters.js';
 
 /** Параметры подготовки состояния сохранённого списка в рамке карточки (#637). */
@@ -197,35 +200,12 @@ export function useCardSavedViewContent({
   }, [entity, filterDefs, hasTree, taskSplitTree, toolbar.filters]);
   const taskFilter = useMemo<ScopedTaskFilterParams | undefined>(() => {
     if (entity !== 'task') return undefined;
-    const rawScope = toolbar.filters.scope;
-    const mode =
-      rawScope === 'my_actions' || rawScope === 'my_overdue' || rawScope === 'all'
-        ? rawScope
-        : undefined;
-    const rawRole = toolbar.filters.role;
-    const role =
-      rawRole === 'assignee' ||
-      rawRole === 'creator' ||
-      rawRole === 'coexecutor' ||
-      rawRole === 'observer' ||
-      rawRole === 'decider'
-        ? rawRole
-        : rawRole === 'participant'
-          ? 'coexecutor'
-          : undefined;
-    const overdue = toolbar.filters.overdue === 'yes' ? true : undefined;
-    const recentClosedDays =
-      taskSplitTree && taskSplitTree.closedSliceDays !== null && taskSplitTree.mainTree
-        ? taskSplitTree.closedSliceDays
-        : undefined;
-    if (!mode && !role && !overdue && !recentClosedDays) return undefined;
-    return {
-      ...(mode ? { mode } : {}),
-      ...(role ? { role } : {}),
-      ...(overdue ? { overdue } : {}),
-      ...(recentClosedDays ? { recentClosedDays } : {}),
-    };
-  }, [entity, taskSplitTree, toolbar.filters.overdue, toolbar.filters.role, toolbar.filters.scope]);
+    return extractScopedTaskFilterParams(
+      toolbar.filters,
+      taskSplitTree?.closedSliceDays ?? null,
+      Boolean(taskSplitTree?.mainTree),
+    );
+  }, [entity, taskSplitTree, toolbar.filters]);
   const extParams = useMemo<ListExtParams>(
     () =>
       hasTree

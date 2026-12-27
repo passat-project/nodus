@@ -193,6 +193,15 @@ describe('formula-evaluate: ветки employee, employeeCard, contains, ref_fie
       value: null,
       error: { code: 'type_mismatch', message: 'formula result does not fit number' },
     });
+    for (const fieldType of ['text', 'long_text', 'link'] as const) {
+      expect(
+        await evaluateFormula(deps, 'task', H1, lit('   '), {
+          actor: ACTOR_OLYA,
+          hostData,
+          fieldType,
+        }),
+      ).toEqual({ value: null, error: null });
+    }
   });
 
   it('обрабатывает ошибки вычисления, лимит выборки, пустой batch и конфликт проекта создания', async () => {

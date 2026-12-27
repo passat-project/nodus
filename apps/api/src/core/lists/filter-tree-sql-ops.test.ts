@@ -236,9 +236,9 @@ describe('filter-tree-cf-ops: ancestor.* и ind.* (#1319)', () => {
       { kind: 'rule', field: `ind.${IND_MONEY}`, op: 'gte', value: 50 },
       { kind: 'rule', field: `ind.${IND_MONEY}`, op: 'between', value: { from: 10, to: 500 } },
     ]);
-    expect(moneyNumSql.sql).toContain("amount')::numeric) =");
-    expect(moneyNumSql.sql).toContain("amount')::numeric) >=");
-    expect(moneyNumSql.sql).toContain("amount')::numeric) <=");
+    expect(moneyNumSql.sql).toContain("amount')::numeric ELSE NULL END) =");
+    expect(moneyNumSql.sql).toContain("amount')::numeric ELSE NULL END) >=");
+    expect(moneyNumSql.sql).toContain("amount')::numeric ELSE NULL END) <=");
     expect(moneyNumSql.values).toContain(100);
     expect(moneyNumSql.values).toContain(50);
 

@@ -3,6 +3,7 @@ import type { FolderListItem, LetterListItem, TaskListItem, ViewSort } from '@no
 import { listsStrings } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import type { ScopedTaskFilterParams } from '../../../shared/card-tabs/card-saved-view-queries.js';
 import { letterRows, useLettersInfinite } from '../../../shared/api/letters-list.js';
 import {
   customFieldValuesOf,
@@ -58,13 +59,14 @@ export function ProjectViewTasksTable({
   projectId,
   search,
   extParams,
+  taskFilter,
   viewKey,
   serverSort,
   ext,
   clientDefs,
   filterState,
-}: ViewTableProps) {
-  const query = useProjectTaskPages(projectId, search, extParams);
+}: ViewTableProps & { taskFilter?: ScopedTaskFilterParams }) {
+  const query = useProjectTaskPages(projectId, search, extParams, taskFilter);
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
   const defs = useTaskFilterDefs({ projectVisible: false });
   const filter = useMemo<ActiveListFilter<TaskListItem>>(

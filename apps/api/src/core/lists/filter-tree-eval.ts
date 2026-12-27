@@ -193,21 +193,16 @@ function evalValue(
     if (isEmpty(rawVal)) return false;
     const b = rule.value as BetweenValue;
     if (isMoney(rawVal)) {
-      if (
-        b.from &&
-        (!isMoney(b.from) ||
-          b.from.currencyId !== rawVal.currencyId ||
-          rawVal.amount < b.from.amount)
-      ) {
-        return false;
-      }
-      if (
-        b.to &&
-        (!isMoney(b.to) || b.to.currencyId !== rawVal.currencyId || rawVal.amount > b.to.amount)
-      ) {
-        return false;
-      }
-      return true;
+      const checkBound = (bound: unknown, cmp: 'min' | 'max'): boolean => {
+        if (bound === undefined) return true;
+        // Числовые границы из UI-фильтра сравниваются по `amount` без привязки к валюте (#1919).
+        if (typeof bound === 'number' && Number.isFinite(bound)) {
+          return cmp === 'min' ? rawVal.amount >= bound : rawVal.amount <= bound;
+        }
+        if (!isMoney(bound) || bound.currencyId !== rawVal.currencyId) return false;
+        return cmp === 'min' ? rawVal.amount >= bound.amount : rawVal.amount <= bound.amount;
+      };
+      return checkBound(b.from, 'min') && checkBound(b.to, 'max');
     }
     if (typeof rawVal === 'number') {
       if (typeof b.from === 'number' && rawVal < b.from) return false;
@@ -274,8 +269,12 @@ function matchDateInRange(rawVal: unknown, fromMs: number, toMs: number): boolea
 
 function matchEq(rawVal: unknown, target: unknown, kind: InternalEvalKind, tz: string): boolean {
   if (isEmpty(rawVal)) return false;
-  if (isMoney(rawVal) && isMoney(target)) {
-    return rawVal.currencyId === target.currencyId && rawVal.amount === target.amount;
+  if (isMoney(rawVal)) {
+    if (isMoney(target)) {
+      return rawVal.currencyId === target.currencyId && rawVal.amount === target.amount;
+    }
+    if (typeof target === 'number' && Number.isFinite(target)) return rawVal.amount === target;
+    return false;
   }
   if (kind === 'date' && typeof target === 'string' && ISO_DAY_ONLY_RE.test(target)) {
     const r = companyDayRangeToUtc(target, target, tz);
@@ -298,6 +297,10 @@ function matchOrder(
     if (rawVal.currencyId !== target.currencyId) return false;
     a = rawVal.amount;
     b = target.amount;
+  } else if (isMoney(rawVal) && typeof target === 'number' && Number.isFinite(target)) {
+    // Числовое сравнение суммы `amount` из UI-фильтра в Контуре Б (#1919).
+    a = rawVal.amount;
+    b = target;
   } else if (typeof rawVal === 'number' && typeof target === 'number') {
     a = rawVal;
     b = target;

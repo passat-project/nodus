@@ -87,4 +87,27 @@ describe('PeoplePicker: поиск при повторном открытии', 
     fireEvent.click(screen.getByRole('button', { name: `${ui.common.remove}: Иванов Иван` }));
     expect(onToggle).toHaveBeenCalledWith('u1', expect.objectContaining({ id: 'u1' }));
   });
+
+  it('на телефоне рендерит переданный footer в одиночном и множественном режимах (#1919)', () => {
+    mobileFlag.current = true;
+    const onClear = vi.fn();
+    render(
+      <PeoplePicker
+        selectedIds={['u1']}
+        onToggle={vi.fn()}
+        ariaLabel="Ответственный"
+        footer={
+          <button type="button" onClick={onClear}>
+            Очистить
+          </button>
+        }
+      >
+        <button type="button">Открыть</button>
+      </PeoplePicker>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
 });

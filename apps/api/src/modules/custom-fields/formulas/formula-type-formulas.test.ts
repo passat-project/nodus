@@ -133,12 +133,19 @@ describe('applyTypeFormulas: формулы типа на чтении (#632, Р
     expect(overflow.result.get(HOST)?.formulas[FIELD]?.error?.code).toBe('selection_limit');
   });
 
-  it('ЛОЖЬ в bool — пустое значение без ошибки; несовпадение типа — ошибка', async () => {
+  it('ЛОЖЬ в bool и пустая строка в text/long_text/link — пустое значение без ошибки (#1919)', async () => {
     const boolFalse = run(stubs({ evalValue: false, definitionType: 'bool', materialized: null }));
     await boolFalse.promise;
     const boolState = boolFalse.result.get(HOST);
     expect(boolState?.values[FIELD]).toBeUndefined();
     expect(boolState?.formulas[FIELD]).toEqual({ origin: 'type' });
+    for (const definitionType of ['text', 'long_text', 'link'] as const) {
+      const emptyText = run(stubs({ evalValue: '   ', definitionType, materialized: null }));
+      await emptyText.promise;
+      const state = emptyText.result.get(HOST);
+      expect(state?.values[FIELD]).toBeUndefined();
+      expect(state?.formulas[FIELD]).toEqual({ origin: 'type' });
+    }
     const mismatch = run(
       stubs({ evalValue: 'текст', definitionType: 'number', materialized: null }),
     );

@@ -283,12 +283,13 @@ export async function executeLettersDrilldown(
   if (body.dimension === 'letterDirection' && body.bucketKey) {
     extra.push(Prisma.sql`l."direction" = ${body.bucketKey}`);
   }
-  if (
-    body.dimension === 'letterStageId' &&
-    body.bucketKey &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.bucketKey)
-  ) {
-    extra.push(Prisma.sql`l."stage_id" = ${body.bucketKey}::uuid`);
+  if (body.dimension === 'letterStageId' && body.bucketKey) {
+    // Fail-closed: невалидный UUID стадии не должен снимать фильтр и отдавать все письма (#1919).
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.bucketKey)) {
+      extra.push(Prisma.sql`l."stage_id" = ${body.bucketKey}::uuid`);
+    } else {
+      extra.push(Prisma.sql`false`);
+    }
   }
   return executeBiDrilldown(prisma, body, spec, rbacSql, bounds, extra);
 }

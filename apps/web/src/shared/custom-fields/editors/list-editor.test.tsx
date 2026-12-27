@@ -105,5 +105,21 @@ describe('ListEditor: сброс поиска при выборе (#843)', () =>
     );
     fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
     expect(screen.queryByRole('button', { name: ui.customFields.multiPicker.clearAll })).toBeNull();
+
+    // При disabled кнопка очистки также не рендерится и триггер заблокирован.
+    rerender(
+      <ListEditor
+        definition={DEFINITION}
+        value="b"
+        refs={[]}
+        disabled={true}
+        variant="inline"
+        onCommit={onCommit}
+      />,
+    );
+    expect((screen.getByRole('button', { name: 'Статус' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(screen.queryByRole('button', { name: ui.customFields.multiPicker.clearAll })).toBeNull();
   });
 });

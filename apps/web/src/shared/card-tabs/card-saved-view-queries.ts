@@ -4,6 +4,7 @@ import type { FolderListItem, ListResult, TaskListItem, TaskListMode } from '@no
 import { api } from '../api-client.js';
 import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import type { FilterState } from '../views/list-filters.js';
 import {
   applyExtParams,
   hasListExtParams,
@@ -16,6 +17,40 @@ export interface ScopedTaskFilterParams {
   role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider';
   overdue?: boolean;
   recentClosedDays?: number;
+}
+
+/** Извлекает серверные query-параметры пресетов задач (`mode`/`role`/`overdue`/`recentClosedDays`)
+ *  из состояния панели фильтров для вкладок «Сохранённый список» (#1919). */
+export function extractScopedTaskFilterParams(
+  filters: FilterState,
+  closedSliceDays: number | null,
+  hasMainTree: boolean,
+): ScopedTaskFilterParams | undefined {
+  const rawScope = filters.scope;
+  const mode =
+    rawScope === 'my_actions' || rawScope === 'my_overdue' || rawScope === 'all'
+      ? rawScope
+      : undefined;
+  const rawRole = filters.role;
+  const role =
+    rawRole === 'assignee' ||
+    rawRole === 'creator' ||
+    rawRole === 'coexecutor' ||
+    rawRole === 'observer' ||
+    rawRole === 'decider'
+      ? rawRole
+      : rawRole === 'participant'
+        ? 'coexecutor'
+        : undefined;
+  const overdue = filters.overdue === 'yes' ? true : undefined;
+  const recentClosedDays = closedSliceDays !== null && hasMainTree ? closedSliceDays : undefined;
+  if (!mode && !role && !overdue && !recentClosedDays) return undefined;
+  return {
+    ...(mode ? { mode } : {}),
+    ...(role ? { role } : {}),
+    ...(overdue ? { overdue } : {}),
+    ...(recentClosedDays ? { recentClosedDays } : {}),
+  };
 }
 
 /**

@@ -13,6 +13,7 @@ import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaComputation } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
+import { isEmptyMaterializedResult } from './formula-compute.js';
 import { isSlotOverflowed } from './formula-context.helpers.js';
 import {
   createFormulaCache,
@@ -177,8 +178,9 @@ export async function evaluateFormula(
   if (!type) {
     return { value: (evaluation.value ?? null) as CustomFieldValue | null, error: null };
   }
-  // Грамматика `bool`: хранится только `true`, а `false` материализуется в пусто (null) без ошибки.
-  if (type === 'bool' && evaluation.value === false) {
+  // Грамматически пустой результат (`false` в `bool`, пустая/пробельная строка
+  // в `text`/`long_text`/`link`) материализуется в `null` без `type_mismatch` (#1919).
+  if (isEmptyMaterializedResult(type, evaluation.value)) {
     return { value: null, error: null };
   }
   const materialized = await deps.values.materialize(

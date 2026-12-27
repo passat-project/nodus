@@ -6,6 +6,7 @@ import type { FeatureFlagService } from '../../../core/feature-flags/feature-fla
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
+import { executeLettersDrilldown } from './correspondence-dashboard-builder.provider.js';
 import { CorrespondenceDashboardProvider } from './correspondence-dashboard.provider.js';
 
 const regularUser: AuthUser = {
@@ -257,5 +258,52 @@ describe('CorrespondenceDashboardProvider (#1201)', () => {
     );
     expect(chartVisible.data).toMatchObject({ kind: 'chart', total: 7 });
     expect(groupBy).toHaveBeenCalledTimes(1);
+  });
+
+  it('executeLettersDrilldown: валидный UUID стадии фильтрует по stage_id, не-UUID даёт fail-closed false (#1919)', async () => {
+    const queries: string[] = [];
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn(async (...args: unknown[]) => {
+        const dump = (x: unknown): string => {
+          if (Array.isArray(x)) return x.map(dump).join(' ');
+          if (x && typeof x === 'object' && 'strings' in x) {
+            const obj = x as { strings?: readonly string[]; values?: readonly unknown[] };
+            return `${(obj.strings ?? []).join('?')} ${(obj.values ?? []).map(dump).join(' ')}`;
+          }
+          return String(x);
+        };
+        queries.push(dump(args));
+        return [{ total: 0 }];
+      }),
+    };
+    const prisma = {
+      fieldDefinition: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
+    } as unknown as PrismaService;
+    const validStage = '00000000-0000-4000-8000-000000000101';
+    const baseQuery = {
+      kind: 'chart' as const,
+      source: 'correspondence' as const,
+      metric: 'letters_by_stage' as const,
+      period: '30d' as const,
+    };
+
+    await executeLettersDrilldown(
+      prisma,
+      { query: baseQuery, dimension: 'letterStageId', bucketKey: validStage, limit: 20 },
+      registrarUser,
+    );
+    expect(queries.some((q) => q.includes('l."stage_id" ='))).toBe(true);
+
+    queries.length = 0;
+    await executeLettersDrilldown(
+      prisma,
+      { query: baseQuery, dimension: 'letterStageId', bucketKey: 'not-a-uuid', limit: 20 },
+      registrarUser,
+    );
+    expect(queries.some((q) => q.includes('false'))).toBe(true);
+    expect(queries.some((q) => q.includes('l."stage_id" ='))).toBe(false);
   });
 });

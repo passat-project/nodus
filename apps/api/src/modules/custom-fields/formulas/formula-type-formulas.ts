@@ -6,6 +6,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaStateMap } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
+import { isEmptyMaterializedResult } from './formula-compute.js';
 import { isSlotOverflowed } from './formula-context.helpers.js';
 import type { FormulaContextCache, FormulaContextService } from './formula-context.service.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
@@ -142,8 +143,9 @@ export async function applyTypeFormulas(args: {
       if (materialized !== null) {
         state.values[slot.definitionId] = materialized;
       } else if (evaluation.value !== null) {
-        // ЛОЖЬ в bool-поле — пустое значение, а не ошибка (как в compute).
-        if (definition.type === 'bool' && evaluation.value === false) {
+        // Грамматически пустой результат (`false` в `bool`, пустая/пробельная строка
+        // в `text`/`long_text`/`link`) — честное пустое значение без `type_mismatch` (#1919).
+        if (isEmptyMaterializedResult(definition.type as CustomFieldType, evaluation.value)) {
           continue;
         }
         // Непустой результат, не влезающий в тип поля (устаревший вариант

@@ -24,6 +24,7 @@ import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { applyServerTask } from '../../../shared/api/task-cache.js';
 import { invalidateAfterTaskMutation } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
+import type { ScopedTaskFilterParams } from '../../../shared/card-tabs/card-saved-view-queries.js';
 import {
   applyExtParams,
   hasListExtParams,
@@ -112,10 +113,18 @@ export function projectKanbanFeedUrl(
  *  поиск (#956) — своя ветка кэша под префиксом журнала. #435: ext
  *  (фильтр-предикаты/сортировка/группировка/итоги) — сервер считает по всей
  *  выборке проекта, ответ — ListResult. */
-export function useProjectTaskPages(projectId: string, search?: string, ext?: ListExtParams) {
+export function useProjectTaskPages(
+  projectId: string,
+  search?: string,
+  ext?: ListExtParams,
+  taskFilter?: ScopedTaskFilterParams,
+) {
   const query = search?.trim() ?? '';
   const extActive = ext !== undefined && hasListExtParams(ext);
   const extKey = extActive ? JSON.stringify(ext) : undefined;
+  const hasTaskFilter = Boolean(
+    taskFilter?.mode || taskFilter?.role || taskFilter?.overdue || taskFilter?.recentClosedDays,
+  );
   return useInfiniteQuery({
     queryKey: [
       ...tasksKeys.listPages({
@@ -124,11 +133,18 @@ export function useProjectTaskPages(projectId: string, search?: string, ext?: Li
         ...(query ? { search: query } : {}),
       }),
       ...(extKey ? [{ ext: extKey }] : []),
+      ...(hasTaskFilter ? [{ taskFilter }] : []),
     ],
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
       params.set('scope', 'all');
       params.set('limit', '100');
+      if (taskFilter?.mode) params.set('mode', taskFilter.mode);
+      if (taskFilter?.role) params.set('role', taskFilter.role);
+      if (taskFilter?.overdue) params.set('overdue', 'true');
+      if (taskFilter?.recentClosedDays) {
+        params.set('recentClosedDays', String(taskFilter.recentClosedDays));
+      }
       if (query) params.set('search', query);
       if (pageParam) params.set('cursor', pageParam);
       if (extActive) applyExtParams(params, ext!);

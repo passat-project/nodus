@@ -174,7 +174,7 @@ describe('FormulaApiService.evaluate (#632, Р7/Р12)', () => {
     expect(response).toEqual({ value: 1, error: null });
   });
 
-  it('несовпадение типа — type_mismatch; материализация — значение', async () => {
+  it('несовпадение типа — type_mismatch; пустая строка для text/long_text/link — null без ошибки (#1919)', async () => {
     const mismatch = stubs({
       definition: { type: 'number' },
       evalValue: 'текст',
@@ -182,6 +182,15 @@ describe('FormulaApiService.evaluate (#632, Р7/Р12)', () => {
     });
     const response = await mismatch.service.evaluate(hostBody, ACTOR as never);
     expect(response.error?.code).toBe('type_mismatch');
+    for (const type of ['text', 'long_text', 'link'] as const) {
+      const emptyStr = stubs({
+        definition: { type },
+        evalValue: '   ',
+        materialized: null,
+      });
+      const res = await emptyStr.service.evaluate(hostBody, ACTOR as never);
+      expect(res).toEqual({ value: null, error: null });
+    }
     const ok = stubs({ definition: { type: 'number' }, materialized: 7 });
     const fine = await ok.service.evaluate(hostBody, ACTOR as never);
     expect(fine).toEqual({ value: 7, error: null });

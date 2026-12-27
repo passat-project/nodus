@@ -126,6 +126,13 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
       applyListFilters(moneyData, [money], { [money.id]: cond }, '').map((r) => r.id);
     expect(runMoney({ __cond: true, op: 'gte', value: 100 })).toEqual(['m2', 'm3']);
     expect(runMoney({ __cond: true, op: 'eq', value: 50 })).toEqual(['m1']);
+    expect(runMoney({ __cond: true, op: 'ne', value: 50 })).toEqual(['m2', 'm3', 'm4']);
+    expect(runMoney({ __cond: true, op: 'gte', value: undefined })).toEqual([
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+    ]);
     expect(runMoney({ __cond: true, op: 'between', value: { from: 60, to: 200 } })).toEqual([
       'm2',
       'm3',
