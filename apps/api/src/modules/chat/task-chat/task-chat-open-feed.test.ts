@@ -84,7 +84,15 @@ describe('TaskChatService.openForUser via project feed (#1794)', () => {
   });
 
   it('LIVE-01 (#1916): работает с реальным экземпляром класса-провайдера (методы на прототипе читают this.prisma)', async () => {
-    const findUnique = vi.fn(async () => ({
+    const findUnique = vi.fn<
+      (args: unknown) => Promise<{
+        projectId: string;
+        systemState: string;
+        deletedAt: Date | null;
+        confidential: boolean;
+        typeId: string;
+      }>
+    >(async () => ({
       projectId: 'p-1',
       systemState: 'active',
       deletedAt: null,

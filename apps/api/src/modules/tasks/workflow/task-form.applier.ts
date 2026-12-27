@@ -5,7 +5,6 @@ import {
   mergeLocks,
   TASK_EVENTS,
   type FormLock,
-  type SystemFileRef,
   type TransitionFormInput,
 } from '@nodus/contracts';
 
@@ -39,11 +38,13 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
-import { extractDirectResultFileIds } from '../activity/result-files.helper.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
-import { assertTaskResultFilesExist } from '../activity/results-mutation.helper.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import {
+  buildTaskFormResultFilesMeta,
+  resolveTaskFormResultFileIds,
+} from './task-form-result.helper.js';
 import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
@@ -280,12 +281,14 @@ export class TaskFormApplier {
       if (attachmentIds.some((id) => !allowed.has(id))) {
         throw DomainException.notFound('Attachment not found');
       }
-      // Прямые файлы результата (#1848, #1916):
-      // - при явной передаче `fileIds` проверяем принадлежность всех файлов живым вложениям задачи;
-      // - если `fileIds` не передан (`undefined`), наследуем живые прямые `fileIds` актуального итога,
-      //   чтобы правка текста в окне перехода не затирала уже прикреплённые файлы в `[]`.
-      const fileIds = await this.resolveResultFileIds(taskId, input.result.fileIds, tx);
-      const filesMeta = await this.buildResultFilesMeta(fileIds, tx);
+      // Прямые файлы результата (#1848, #1916): валидация переданных или наследование живых от предыдущей ревизии.
+      const fileIds = await resolveTaskFormResultFileIds(
+        { resultsRepo: this.resultsRepo, attachments: this.attachments },
+        taskId,
+        input.result.fileIds,
+        tx,
+      );
+      const filesMeta = await buildTaskFormResultFilesMeta(this.fileReader, fileIds, tx);
       const created = await this.revisions.create(
         tx,
         actor.id,
@@ -307,49 +310,6 @@ export class TaskFormApplier {
     }
 
     return { fields, timeEntryId, result };
-  }
-
-  /**
-   * Валидирует переданные прямые `fileIds` итога или наследует живые прямые файлы
-   * предыдущей актуальной ревизии, если поле `fileIds` не передано (#1848, #1916).
-   */
-  private async resolveResultFileIds(
-    taskId: string,
-    requestedFileIds: readonly string[] | undefined,
-    tx: TransactionClient,
-  ): Promise<string[]> {
-    if (requestedFileIds !== undefined) {
-      const unique = [...new Set(requestedFileIds)];
-      if (unique.length > 0) {
-        await assertTaskResultFilesExist(taskId, unique, this.attachments, tx);
-      }
-      return unique;
-    }
-    if (!this.resultsRepo) return [];
-    const previous = await this.resultsRepo.findCurrent(taskId, tx);
-    if (!previous) return [];
-    const prevIds = extractDirectResultFileIds(previous);
-    if (prevIds.length === 0 || !this.attachments) return prevIds;
-    const live = await this.attachments.findLiveByTaskAndFileIds(taskId, prevIds, tx);
-    const liveSet = new Set(live.map((item) => item.fileId));
-    return prevIds.filter((id) => liveSet.has(id));
-  }
-
-  /** Собирает метаданные прямых файлов итога для системной карточки `task_result_set` (#1848). */
-  private async buildResultFilesMeta(
-    fileIds: readonly string[],
-    tx: TransactionClient,
-  ): Promise<SystemFileRef[]> {
-    if (fileIds.length === 0 || !this.fileReader) return [];
-    const refs = await this.fileReader.refs(fileIds, tx);
-    const byId = new Map(refs.map((ref) => [ref.id, ref]));
-    const out: SystemFileRef[] = [];
-    for (const fileId of fileIds.slice(0, 20)) {
-      const ref = byId.get(fileId);
-      if (!ref) continue;
-      out.push({ fileId, name: ref.name, mime: ref.mime, size: ref.size });
-    }
-    return out;
   }
 
   /**

@@ -110,39 +110,39 @@ export class ConversationMembersService {
       ? await this.userProfiles.listDeactivatedIds()
       : [];
     const cursor = decodeMemberCursor(query.cursor);
-    // Выборка страницы участников с автосменой раскладки при пустой выдаче (#1807).
     const fetchMembersPage = async (
       effectiveSearch: string,
       pageOpts: { limit: number; cursor?: ReturnType<typeof decodeMemberCursor> },
     ) => {
-      let searchUserIds: string[] | undefined;
-      if (effectiveSearch) {
-        const found = deactivatedOnly
-          ? await (this.userProfiles.searchAllByDisplayName?.(effectiveSearch, MAX_MEMBERS) ??
-              this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS))
-          : await this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS);
-        searchUserIds = found.map((ref) => ref.id);
-      }
+      const searchUserIds = effectiveSearch
+        ? (
+            await (deactivatedOnly
+              ? (this.userProfiles.searchAllByDisplayName?.(effectiveSearch, MAX_MEMBERS) ??
+                this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS))
+              : this.userProfiles.searchByDisplayName(effectiveSearch, MAX_MEMBERS))
+          ).map((ref) => ref.id)
+        : undefined;
       return this.repo.listMembersPage(conversationId, {
-        limit: pageOpts.limit,
-        cursor: pageOpts.cursor,
+        ...pageOpts,
         searchUserIds,
         ...(deactivatedOnly
           ? { includeUserIds: allDeactivatedIds }
           : { excludeUserIds: allDeactivatedIds }),
       });
     };
-
     const { result: rows } = await runPaginatedWithLayoutFallback(
       query.search,
       Boolean(query.cursor),
-      (effectiveSearch) => fetchMembersPage(effectiveSearch, { limit: query.limit, cursor }),
+      (s) => fetchMembersPage(s, { limit: query.limit, cursor }),
       (r) => r.length === 0,
-      (originalSearch) =>
-        fetchMembersPage(originalSearch, { limit: 1, cursor: undefined }).then((r) => r.length > 0),
+      (s) => fetchMembersPage(s, { limit: 1 }).then((r) => r.length > 0),
     );
     const page = rows.length > query.limit ? rows.slice(0, query.limit) : rows;
-    return buildMembersPageResult(rows, query.limit, await this.toMembers(page));
+    return buildMembersPageResult(
+      rows,
+      query.limit,
+      await mapConversationMembers(page, this.userProfiles),
+    );
   }
 
   /**
@@ -345,13 +345,6 @@ export class ConversationMembersService {
     if (!row) throw DomainException.notFound('Conversation not found');
     const members = await this.repo.listMembers([conversationId]);
     return this.items.toItem(row, { viewerId: userId, viewerPermissions, members });
-  }
-
-  /** Строки участия → DTO участников (профили — read-порт справочника). */
-  private toMembers(
-    rows: Array<{ userId: string; role: string; joinedAt: Date }>,
-  ): Promise<ConversationMember[]> {
-    return mapConversationMembers(rows, this.userProfiles);
   }
 
   /** Проверяет доступность беседы для облачного ИИ-ассистента (fail-closed). */
