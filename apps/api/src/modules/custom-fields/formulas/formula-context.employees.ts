@@ -1,4 +1,4 @@
-import type { RecordUserRole } from '@nodus/contracts';
+import { Permission, type RecordUserRole } from '@nodus/contracts';
 import type { FormulaDependency } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -6,12 +6,29 @@ import type {
   EmployeeFormulaRecord,
   EmployeeFormulaValues,
 } from '../../directory/ports/employee-formula-values.port.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
 import { neededSources, type NeededSources } from './formula-context.helpers.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
 /** Проверка формата UUID для безопасной передачи в `loadProfiles`. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Урезает профиль чужого сотрудника до публично видимого минимума (`displayName`)
+ * при интерактивном вычислении формулы без права `Permission.DIRECTORY_READ` (#1918):
+ * защищает `email`, `roles`, `mobilePhone`, `birthDate`, `workRate`, оргструктуру и
+ * кастомные атрибуты карточки сотрудника от чтения в обход RBAC справочника.
+ */
+function redactEmployeeProfile(profile: EmployeeFormulaRecord): EmployeeFormulaRecord {
+  return {
+    id: profile.id,
+    values: {},
+    system: {
+      displayName: profile.system.displayName,
+    },
+  };
+}
 
 /** Результат батч-загрузки профилей сотрудников для контекста формулы (#1808 Р4). */
 export interface LoadedEmployeeSources {
@@ -31,13 +48,27 @@ export async function preloadEmployeeSources(args: {
   employeeValues?: EmployeeFormulaValues;
   host: FormulaRecordData;
   actingUserId?: string;
+  /** Интерактивный актор (`undefined` для системного/фонового пересчёта): без `directory.read` чужие профили урезаются. */
+  visibilityActor?: ProjectActor;
   needed: NeededSources;
   deps: readonly FormulaDependency[];
   snapshot: FormulaRegistrySnapshot;
   employeeCache: Map<string, EmployeeFormulaRecord | null>;
   tx?: TransactionClient;
 }): Promise<LoadedEmployeeSources> {
-  const { employeeValues, host, actingUserId, needed, deps, snapshot, employeeCache, tx } = args;
+  const {
+    employeeValues,
+    host,
+    actingUserId,
+    visibilityActor,
+    needed,
+    deps,
+    snapshot,
+    employeeCache,
+    tx,
+  } = args;
+  const canReadDirectory =
+    !visibilityActor || visibilityActor.permissions.includes(Permission.DIRECTORY_READ);
   const recordUserIds = new Map<RecordUserRole, string>();
   const refEmployeeIds = new Map<number, string>();
   const userIds = new Set<string>();
@@ -83,8 +114,13 @@ export async function preloadEmployeeSources(args: {
     }
   }
 
-  const getProfile = (id: string | undefined): EmployeeFormulaRecord | null =>
-    id ? (employeeCache.get(id) ?? null) : null;
+  const getProfile = (id: string | undefined): EmployeeFormulaRecord | null => {
+    if (!id) return null;
+    const raw = employeeCache.get(id) ?? null;
+    if (!raw) return null;
+    if (canReadDirectory || id === visibilityActor?.id) return raw;
+    return redactEmployeeProfile(raw);
+  };
 
   const currentUser = needed.currentUser ? getProfile(actingUserId) : null;
   const recordUsers = new Map<RecordUserRole, EmployeeFormulaRecord | null>();

@@ -83,16 +83,20 @@ function withPermission(role: Role, permission: Permission, granted: boolean): R
 
 const can = (permission: Permission) => getMockActor().permissions.includes(permission);
 
-/** Права, которых нет у актора (защита от эскалации, Р5; core.admin делегирует absence.approve и correspondence.register #1485, #1757). */
+/** Права, делегируемые владельцем `core.admin` (зеркало `ADMIN_DELEGABLE_PERMISSIONS`, #1918). */
+const ADMIN_DELEGABLE = new Set<Permission>([
+  PermissionCatalog.ABSENCE_APPROVE,
+  PermissionCatalog.CORRESPONDENCE_REGISTER,
+  PermissionCatalog.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+  PermissionCatalog.PROJECT_CHANNEL_POST,
+  PermissionCatalog.PROJECT_VIEW_SECRET,
+]);
+
+/** Права, которых нет у актора (защита от эскалации, Р5; core.admin делегирует права из `ADMIN_DELEGABLE`). */
 const notHeld = (permissions: readonly Permission[]) =>
   permissions.filter(
     (permission) =>
-      !can(permission) &&
-      !(
-        (permission === PermissionCatalog.ABSENCE_APPROVE ||
-          permission === PermissionCatalog.CORRESPONDENCE_REGISTER) &&
-        can(PermissionCatalog.CORE_ADMIN)
-      ),
+      !can(permission) && !(ADMIN_DELEGABLE.has(permission) && can(PermissionCatalog.CORE_ADMIN)),
   );
 
 /** Типовой путь: id роли → роль (404 для «Временной роли» после её удаления). */

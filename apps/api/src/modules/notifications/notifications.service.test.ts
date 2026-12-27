@@ -303,4 +303,21 @@ describe('NotificationsService.actorRef (#1325)', () => {
     );
     await expect(service.actorRef('missing')).resolves.toBeNull();
   });
+
+  it('W2-10-3: list отклоняет курсор за пределами PostgreSQL bigint (400 VALIDATION_FAILED, #1918)', async () => {
+    const service = new NotificationsService(
+      { list: vi.fn() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      service.list('actor-1', {
+        filter: 'attention',
+        limit: 20,
+        cursor: '99999999999999999999',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
 });

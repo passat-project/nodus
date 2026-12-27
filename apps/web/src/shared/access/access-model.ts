@@ -36,9 +36,21 @@ export function orderColumns(roles: readonly Role[]): Role[] {
   return [...roles.filter(isLockedRole), ...roles.filter((role) => !isLockedRole(role))];
 }
 
+/**
+ * Права, исключённые из дефолта роли «Администратор», но доступные к делегированию
+ * владельцу `core.admin` (зеркало `ADMIN_DELEGABLE_PERMISSIONS` в API, #1485, #1757, #1918).
+ */
+const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([
+  Permission.ABSENCE_APPROVE,
+  Permission.CORRESPONDENCE_REGISTER,
+  Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+  Permission.PROJECT_CHANNEL_POST,
+  Permission.PROJECT_VIEW_SECRET,
+]);
+
 /** Может ли текущий актор выдать право `permission` роли: право `core.admin`
  *  назначать другим ролям запрещено всегда; остальные права — если актор владеет
- *  ими сам, либо `core.admin` делегирует операционные права кадров и канцелярии (#1485, #1757). */
+ *  ими сам, либо `core.admin` делегирует права из `ADMIN_DELEGABLE_PERMISSIONS`. */
 export function canActorGrantPermission(
   actorPermissions: readonly string[],
   permission: Permission,
@@ -47,8 +59,7 @@ export function canActorGrantPermission(
   return (
     actorPermissions.includes(permission) ||
     (actorPermissions.includes(Permission.CORE_ADMIN) &&
-      (permission === Permission.ABSENCE_APPROVE ||
-        permission === Permission.CORRESPONDENCE_REGISTER))
+      ADMIN_DELEGABLE_PERMISSIONS.has(permission))
   );
 }
 

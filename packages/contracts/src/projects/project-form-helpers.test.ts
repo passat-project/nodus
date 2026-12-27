@@ -70,6 +70,29 @@ describe('form мест: чтение и обязательные слоты', (
     expect(projectTypeFormOf({ form: { fields: 'мусор' } })).toEqual({ fields: [] });
   });
 
+  it('projectTypeFormOf: при >30 слотах или единичном битом элементе сохраняет обязательные поля вместо сброса в [] (#1918)', () => {
+    const thirtyOneSlots = Array.from({ length: 31 }, (_, i) => ({
+      fieldId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+      state: i === 0 ? ('required' as const) : ('optional' as const),
+    }));
+    const recovered = projectTypeFormOf({ form: { fields: thirtyOneSlots, windowWidth: 'wide' } });
+    expect(recovered.fields).toHaveLength(31);
+    expect(recovered.windowWidth).toBe('wide');
+    expect(requiredProjectFields(recovered)).toEqual([thirtyOneSlots[0]!.fieldId]);
+
+    const withBadItem = projectTypeFormOf({
+      form: {
+        fields: [
+          { fieldId: CODE, state: 'required' },
+          { broken: true },
+          { fieldId: CODE, state: 'optional' },
+        ],
+      },
+    });
+    expect(withBadItem.fields).toEqual([{ fieldId: CODE, state: 'required' }]);
+    expect(requiredProjectFields(withBadItem)).toEqual([CODE]);
+  });
+
   it('requiredProjectFields — только required-слоты', () => {
     expect(requiredProjectFields(form)).toEqual([CODE]);
   });

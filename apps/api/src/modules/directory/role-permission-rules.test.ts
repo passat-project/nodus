@@ -25,23 +25,21 @@ describe('role-permission-rules', () => {
     expect(notHeld([], [])).toEqual([]);
   });
 
-  it('core.admin может делегировать absence.approve и correspondence.register, но не секретные права (#1485, #1757)', () => {
-    expect(
-      notHeld(
-        [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
-        [
-          Permission.ABSENCE_APPROVE,
-          Permission.CORRESPONDENCE_REGISTER,
-          Permission.PROJECT_VIEW_SECRET,
-        ],
-      ),
-    ).toEqual([Permission.PROJECT_VIEW_SECRET]);
-    expect(
-      notHeld(
-        [Permission.ROLE_MANAGE],
-        [Permission.ABSENCE_APPROVE, Permission.CORRESPONDENCE_REGISTER],
-      ),
-    ).toEqual([Permission.ABSENCE_APPROVE, Permission.CORRESPONDENCE_REGISTER]);
+  it('core.admin может делегировать все 5 исключённых из дефолта прав, а не-админ получает отказ (#1485, #1757, #1918)', () => {
+    const adminDelegable = [
+      Permission.ABSENCE_APPROVE,
+      Permission.CORRESPONDENCE_REGISTER,
+      Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+      Permission.PROJECT_CHANNEL_POST,
+      Permission.PROJECT_VIEW_SECRET,
+    ];
+    expect(notHeld([Permission.CORE_ADMIN, Permission.ROLE_MANAGE], adminDelegable)).toEqual([]);
+    // Обычный держатель role.manage без core.admin по-прежнему не может делегировать права, которых у него нет.
+    expect(notHeld([Permission.ROLE_MANAGE], adminDelegable)).toEqual(adminDelegable);
+    // Неделегируемые права без владения всё ещё блокируются даже при core.admin (кроме 5 делегируемых).
+    expect(notHeld([Permission.CORE_ADMIN], [Permission.WORKFLOW_MANAGE])).toEqual([
+      Permission.WORKFLOW_MANAGE,
+    ]);
   });
 
   it('permissionsDiff: добавленные и снятые', () => {

@@ -197,18 +197,35 @@ export class TimeService {
       }
       throw err;
     }
-    this.assertRemovable(user, entry);
+    await this.assertRemovable(user, entry);
     const viewer = await this.resolveViewer(user);
     await runRetryableTx(this.txRunner, async (tx) => {
       if (typeof this.repo.lockTask === 'function') await this.repo.lockTask(tx, taskId);
-      const current = await this.repo.findByIdInTx(tx, entryId);
+      let current = await this.repo.findByIdInTx(tx, entryId);
       if (!current?.taskId || current.taskId !== taskId) {
         throw DomainException.notFound('Time entry not found');
       }
       const freshTask = await loadVisibleTaskInTx(tx, this.visDeps(), user, taskId, viewer);
       if (!freshTask) throw DomainException.notFound('Time entry not found');
-      this.assertRemovable(user, current);
+      if (isRunningTimer(current) && typeof this.repo.lockUserTimer === 'function') {
+        // Соблюдаем порядок блокировок `tasks → userTimer → time_entries` при очистке зависшего таймера (#1918).
+        await this.repo.lockUserTimer(tx, current.userId);
+        current = await this.repo.findByIdInTx(tx, entryId);
+        if (!current?.taskId || current.taskId !== taskId) {
+          throw DomainException.notFound('Time entry not found');
+        }
+      }
+      await this.assertRemovable(user, current, tx);
+      const wasRunning = isRunningTimer(current);
       await this.repo.delete(tx, entryId);
+      if (wasRunning) {
+        await this.eventBus.emit(
+          tx,
+          TASK_EVENTS.TIMER_STOPPED,
+          { audience: [current.userId], entryId, userId: current.userId, hidden: true },
+          { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
+        );
+      }
       await this.logged(tx, user.id, taskId, entryId, -current.minutes, this.deletedMeta(current));
     });
   }
@@ -396,16 +413,31 @@ export class TimeService {
     return 'stopped';
   }
 
-  private assertRemovable(
+  private async assertRemovable(
     user: AuthUser,
     entry: { userId: string; method: string; endedAt: Date | null },
-  ) {
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (entry.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
       throw DomainException.forbidden('Only author can delete time entry');
     }
     if (isRunningTimer(entry)) {
-      throw DomainException.conflict('Running timer cannot be deleted, stop it first');
+      // Администратор с `task.manage_any` вправе удалить зависший таймер деактивированного сотрудника (#1918).
+      const canCleanupDeactivated =
+        entry.userId !== user.id &&
+        user.permissions.includes(Permission.TASK_MANAGE_ANY) &&
+        (await this.isDeactivatedUser(entry.userId, tx));
+      if (!canCleanupDeactivated) {
+        throw DomainException.conflict('Running timer cannot be deleted, stop it first');
+      }
     }
+  }
+
+  /** Проверяет, деактивирован ли автор записи времени (fail-closed: без метода порта — активен). */
+  private async isDeactivatedUser(userId: string, tx?: TransactionClient): Promise<boolean> {
+    if (typeof this.profiles.filterActiveUserIds !== 'function') return false;
+    const active = await this.profiles.filterActiveUserIds([userId], tx);
+    return !active.includes(userId);
   }
 
   private deletedMeta(entry: {

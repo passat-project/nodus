@@ -4,7 +4,6 @@ import {
   Inject,
   Injectable,
   type NestInterceptor,
-  StreamableFile,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -18,7 +17,16 @@ import { DomainException } from '../errors/domain-exception.js';
 import { normalizeRequestPath } from '../openapi/docs-auth.middleware.js';
 import { runRedisCommand } from '../redis/redis-command.js';
 import { REDIS_CLIENT } from '../redis/redis.module.js';
-import { sha256Hex, stableStringify } from './stable-stringify.js';
+import {
+  attachMultipartHashTracker,
+  computeNonMultipartHash,
+  extractSortedQueryPairs,
+  isBinaryIdempotentResponse,
+  isMultipartRequest,
+  resolveIdempotencyReplayHash,
+  type MultipartHashTracker,
+} from './idempotency-multipart.helper.js';
+import { sha256Hex } from './stable-stringify.js';
 
 /** TTL сохранённого ответа и замка (ADR-0005). */
 const RESPONSE_TTL_SECONDS = 86_400; // 24 ч
@@ -92,14 +100,15 @@ export function isIdempotencyExcluded(path: string): boolean {
   );
 }
 
-/** Проверяет, является ли ответ бинарным потоком/буфером, не подлежащим JSON-кэшированию. */
-function isBinaryResponse(body: unknown): boolean {
-  return body instanceof StreamableFile || Buffer.isBuffer(body) || body instanceof Uint8Array;
-}
-
 interface CachedResponse {
   body?: unknown;
   bodyHash: string;
+  /** Фактический HTTP-статус оригинального ответа (например, `204 No Content` или динамический `201`, #1918). */
+  statusCode?: number;
+  /** Число частей multipart-запроса, вошедших в `bodyHash` (для потоковой сверки при replay, #1918). */
+  multipartParts?: number;
+  /** Истина, если оригинальный хендлер дочитал итератор `request.parts()` до конца (#1918). */
+  multipartCompleted?: boolean;
   /** Истина, когда ответ превысил MAX_CACHED_BODY_BYTES: защищает от повтора мутации без хранения тела. */
   uncached?: boolean;
 }
@@ -149,13 +158,16 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
     let scopedKey: string;
     let bodyHash: string;
+    let queryPairs: [string, string][];
+    const multipart = isMultipartRequest(request);
     try {
       const user = (request as FastifyRequest & { [REQUEST_USER_KEY]?: AuthUser })[
         REQUEST_USER_KEY
       ];
       const actor = user?.id ?? 'anonymous';
       scopedKey = `nodus:core:idempotency:${actor}:${request.method}:${canonicalPath}:${sha256Hex(keyHeader)}`;
-      bodyHash = sha256Hex(stableStringify(request.body ?? null));
+      queryPairs = extractSortedQueryPairs(request.url);
+      bodyHash = computeNonMultipartHash(request.body ?? null, queryPairs, multipart);
     } catch {
       return next.handle();
     }
@@ -165,22 +177,28 @@ export class IdempotencyInterceptor implements NestInterceptor {
     try {
       const cached = await this.getCached(scopedKey);
       if (cached) {
-        return this.replay(
-          JSON.parse(cached) as CachedResponse,
+        const parsed = JSON.parse(cached) as CachedResponse;
+        const replayHash = await resolveIdempotencyReplayHash(
+          request,
+          parsed,
           bodyHash,
-          http.getResponse(),
-          scopedKey,
+          queryPairs,
+          multipart,
         );
+        return this.replay(parsed, replayHash, http.getResponse(), scopedKey);
       }
       if (!(await this.tryLock(lockKey, lockToken))) {
         const appeared = await this.waitForResultOrLock(scopedKey, lockKey, lockToken);
         if (appeared !== null) {
-          return this.replay(
-            JSON.parse(appeared) as CachedResponse,
+          const parsed = JSON.parse(appeared) as CachedResponse;
+          const replayHash = await resolveIdempotencyReplayHash(
+            request,
+            parsed,
             bodyHash,
-            http.getResponse(),
-            scopedKey,
+            queryPairs,
+            multipart,
           );
+          return this.replay(parsed, replayHash, http.getResponse(), scopedKey);
         }
         // null — замок взят нами после падения оригинала: исполняемся.
       }
@@ -192,26 +210,48 @@ export class IdempotencyInterceptor implements NestInterceptor {
       return next.handle();
     }
 
+    const multipartTracker: MultipartHashTracker | null = multipart
+      ? attachMultipartHashTracker(request, queryPairs)
+      : null;
+
     return defer(() => {
       const stopHeartbeat = this.startHeartbeat(lockKey, lockToken);
+      const reply = http.getResponse<FastifyReply>();
       return next.handle().pipe(
         tap({
           next: (body: unknown) => {
             // Бинарные потоки/буферы (StreamableFile, Buffer) не сериализуем в Redis — только снимаем замок.
-            if (isBinaryResponse(body)) {
+            if (isBinaryIdempotentResponse(body)) {
               void this.releaseLock(lockKey, lockToken);
               return;
             }
-            // Успех обработчика (исключения уходят в ветку error) — кэшируем ответ.
-            // Статус-код не храним: в интерсепторе он ещё не финальный (Nest применит
-            // @HttpCode/дефолт 201 позже); при replay статус выставит сам Nest.
-            const record: CachedResponse = { body, bodyHash };
+            const multipartResult = multipartTracker?.finalize() ?? null;
+            const finalHash = multipartResult ? multipartResult.bodyHash : bodyHash;
+            const statusCode = typeof reply.statusCode === 'number' ? reply.statusCode : undefined;
+            const multipartMeta = multipartResult
+              ? {
+                  multipartParts: multipartResult.partsCount,
+                  multipartCompleted: multipartResult.completed,
+                }
+              : {};
+            const statusMeta = statusCode !== undefined ? { statusCode } : {};
+            const record: CachedResponse = {
+              body,
+              bodyHash: finalHash,
+              ...statusMeta,
+              ...multipartMeta,
+            };
             const rawSerialized = JSON.stringify(record);
             // При превышении лимита пишем компактный sentinel, чтобы повтор с тем же ключом
             // не перевыполнил мутацию заново (#1431).
             const toStore =
               Buffer.byteLength(rawSerialized, 'utf8') > MAX_CACHED_BODY_BYTES
-                ? JSON.stringify({ bodyHash, uncached: true } satisfies CachedResponse)
+                ? JSON.stringify({
+                    bodyHash: finalHash,
+                    ...statusMeta,
+                    ...multipartMeta,
+                    uncached: true,
+                  } satisfies CachedResponse)
                 : rawSerialized;
             void runRedisCommand(this.redis, () =>
               this.redis
@@ -232,7 +272,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
     });
   }
 
-  /** Повтор с иным телом — CONFLICT с продлением TTL (переждать нельзя, ADR-0005). */
+  /** Повтор с иным телом/query/файлом — CONFLICT с продлением TTL (переждать нельзя, ADR-0005). */
   private replay(
     cached: CachedResponse,
     bodyHash: string,
@@ -255,7 +295,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
         { reason: 'response_too_large' },
       );
     }
-    // Статус НЕ выставляем вручную — финальный статус маршрута применит Nest.
+    if (typeof cached.statusCode === 'number') {
+      void reply.status(cached.statusCode);
+    }
     void reply.header('Idempotent-Replay', 'true');
     return of(cached.body);
   }

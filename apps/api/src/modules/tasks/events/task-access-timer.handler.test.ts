@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PROJECT_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+import { DIRECTORY_EVENTS, PROJECT_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import { TaskAccessTimerHandler } from './task-access-timer.handler.js';
 
@@ -274,5 +274,43 @@ describe('TaskAccessTimerHandler (W3-20)', () => {
     const { handler, timeEntries } = setup({ projectSecret: true });
     await handler.handle(makeEvent(TASK_EVENTS.UPDATED, { taskId: TASK_ID, fields: ['title'] }));
     expect(timeEntries.findOpenTimersByTask).not.toHaveBeenCalled();
+  });
+
+  it('W3-09-5: DIRECTORY_EVENTS.USER_DEACTIVATED останавливает открытый таймер сотрудника с фиксацией времени (#1918)', async () => {
+    const { handler, timeEntries, tx, eventBus } = setup({
+      projectSecret: false,
+      openEntries: [
+        {
+          id: ENTRY_ID,
+          userId: USER_MEMBER,
+          startedAt: new Date('2026-12-24T09:50:00Z'),
+          pausedAt: null,
+          accumulatedSeconds: 0,
+          date: new Date('2026-12-24T00:00:00Z'),
+          comment: null,
+        },
+      ],
+    });
+    (timeEntries as Record<string, unknown>).findOpenTimersByUser = vi
+      .fn()
+      .mockResolvedValue([{ id: ENTRY_ID, taskId: TASK_ID, userId: USER_MEMBER }]);
+
+    await handler.handle(makeEvent(DIRECTORY_EVENTS.USER_DEACTIVATED, { userId: USER_MEMBER }));
+
+    expect((timeEntries as Record<string, unknown>).findOpenTimersByUser).toHaveBeenCalledWith(
+      USER_MEMBER,
+    );
+    expect(tx.timeEntry.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: ENTRY_ID, endedAt: null },
+        data: expect.objectContaining({ pausedAt: null }),
+      }),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
+      TASK_EVENTS.TIMER_STOPPED,
+      expect.objectContaining({ userId: USER_MEMBER, hidden: true }),
+      expect.anything(),
+    );
   });
 });

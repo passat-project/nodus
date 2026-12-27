@@ -12,8 +12,8 @@ import { ZodError } from 'zod';
 import { ErrorCode, type ApiErrorResponse } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
-import { isRetryableTransactionError } from '../database/transaction-runner.js';
 import { DomainException } from './domain-exception.js';
+import { mapPrismaKnownError } from './prisma-error.mapper.js';
 
 /** Единый текст 5xx наружу: реальные детали — только в лог (api-conventions, I7; #538). */
 const INTERNAL_ERROR_MESSAGE = 'Internal server error';
@@ -391,74 +391,17 @@ export class DomainExceptionFilter implements ExceptionFilter {
     traceId: string,
   ): { status: number; body: ApiErrorResponse } {
     this.logger.warn({ traceId, prismaCode: exception.code }, exception.message);
-    // Конфликт сериализации / deadlock: Prisma P2034 (OPS-06) и raw SQL P2010 (@prisma/adapter-pg, #1109).
-    if (
-      exception.code === 'P2034' ||
-      (exception.code === 'P2010' && isRetryableTransactionError(exception))
-    ) {
-      return {
-        status: HttpStatus.CONFLICT,
-        body: {
-          code: ErrorCode.CONFLICT,
-          message: 'Concurrent update conflict, please retry',
-          traceId,
-        },
-      };
-    }
-    switch (exception.code) {
-      case 'P2002': // уникальное ограничение
-        return {
-          status: HttpStatus.CONFLICT,
-          body: {
-            code: ErrorCode.CONFLICT,
-            message: 'A record with this value already exists',
-            details: { fields: (exception.meta?.target as string[]) ?? [] },
-            traceId,
-          },
-        };
-      case 'P2025': // запись не найдена
-        return {
-          status: HttpStatus.NOT_FOUND,
-          body: { code: ErrorCode.NOT_FOUND, message: 'Record not found', traceId },
-        };
-      case 'P2003': // FK-ограничение
-        return {
-          status: HttpStatus.BAD_REQUEST,
-          body: {
-            code: ErrorCode.VALIDATION_FAILED,
-            message: 'Referenced record does not exist',
-            traceId,
-          },
-        };
-      case 'P2023': // невалидный UUID / формат колонки БД (OPS-06)
-        return {
-          status: HttpStatus.BAD_REQUEST,
-          body: {
-            code: ErrorCode.VALIDATION_FAILED,
-            message: 'Invalid identifier format',
-            traceId,
-          },
-        };
-      case 'P2024': // таймаут ожидания соединения из пула БД (OPS-06)
-        return {
-          status: HttpStatus.SERVICE_UNAVAILABLE,
-          body: {
-            code: ErrorCode.INTERNAL_ERROR,
-            message: 'Service temporarily unavailable',
-            traceId,
-          },
-        };
-      default:
-        this.logger.error({ traceId, err: exception }, 'Unhandled Prisma error');
-        return {
-          status: HttpStatus.INTERNAL_SERVER_ERROR,
-          body: {
-            code: ErrorCode.INTERNAL_ERROR,
-            message: INTERNAL_ERROR_MESSAGE,
-            traceId,
-          },
-        };
-    }
+    const mapped = mapPrismaKnownError(exception, traceId);
+    if (mapped) return mapped;
+    this.logger.error({ traceId, err: exception }, 'Unhandled Prisma error');
+    return {
+      status: HttpStatus.INTERNAL_SERVER_ERROR,
+      body: {
+        code: ErrorCode.INTERNAL_ERROR,
+        message: INTERNAL_ERROR_MESSAGE,
+        traceId,
+      },
+    };
   }
 
   /** Ошибка Fastify-плагина: объект со числовым statusCode (не Nest HttpException). */

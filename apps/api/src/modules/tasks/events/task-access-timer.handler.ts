@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  DIRECTORY_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
@@ -8,6 +9,7 @@ import {
   type ProjectRosterSyncedPayload,
   type ProjectUpdatedPayload,
   type TaskUpdatedPayload,
+  type UserDeactivatedPayload,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -19,9 +21,12 @@ import { ALL_PROJECT_ROLES } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { runRetryableTx, stopOpenTimersForTaskUsers } from '../time/task-timer-stop.helper.js';
 import { TimeEntriesRepository } from '../time/time-entries.repository.js';
+import { timerMinutesOf } from '../time/timer-math.js';
 
 /**
- * Обработчик отзыва доступа для открытых таймеров задач:
+ * Обработчик отзыва доступа и деактивации для открытых таймеров задач:
+ * - `directory.user.deactivated` — автоматически останавливает все активные таймеры
+ *   деактивированного сотрудника с фиксацией времени и капа (#1918);
  * - `project.participants_changed` / `project.roster_synced` — проверяет открытые таймеры
  *   затронутых пользователей на задачах проекта;
  * - `project.updated` (`fields.includes('visibility')`) — проверяет все открытые таймеры
@@ -34,6 +39,7 @@ import { TimeEntriesRepository } from '../time/time-entries.repository.js';
 @Injectable()
 export class TaskAccessTimerHandler implements DomainEventHandler<Record<string, unknown>> {
   static readonly eventTypes = [
+    DIRECTORY_EVENTS.USER_DEACTIVATED,
     PROJECT_EVENTS.PARTICIPANTS_CHANGED,
     PROJECT_EVENTS.ROSTER_SYNCED,
     PROJECT_EVENTS.UPDATED,
@@ -50,6 +56,15 @@ export class TaskAccessTimerHandler implements DomainEventHandler<Record<string,
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const actorId = event.actorId ?? null;
+
+    if (event.type === DIRECTORY_EVENTS.USER_DEACTIVATED) {
+      const payload = event.payload as unknown as UserDeactivatedPayload;
+      const userId = typeof payload?.userId === 'string' ? payload.userId : null;
+      if (!userId) return;
+      const timers = await this.timeEntries.findOpenTimersByUser(userId);
+      await this.stopDeactivatedUserTimers(timers, userId, actorId);
+      return;
+    }
 
     if (
       event.type === PROJECT_EVENTS.PARTICIPANTS_CHANGED ||
@@ -84,6 +99,50 @@ export class TaskAccessTimerHandler implements DomainEventHandler<Record<string,
       if (!taskId || (!fields.includes('projectId') && !fields.includes('confidential'))) return;
       const timers = await this.timeEntries.findOpenTimersByTask(taskId);
       await this.reconcileTimersByTask(timers, actorId);
+    }
+  }
+
+  /** Останавливает все открытые таймеры деактивированного сотрудника (как по задачам, так и без задачи, #1918). */
+  private async stopDeactivatedUserTimers(
+    timers: readonly { id: string; taskId: string | null; userId: string }[],
+    userId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    if (timers.length === 0) return;
+    const taskIds = [
+      ...new Set(timers.map((t) => t.taskId).filter((id): id is string => typeof id === 'string')),
+    ].sort();
+    for (const taskId of taskIds) {
+      await runRetryableTx(this.txRunner, async (tx) => {
+        await this.tasksRepo.lock(tx, taskId);
+        await stopOpenTimersForTaskUsers(
+          tx,
+          {
+            eventBus: this.eventBus,
+            projects: this.projects,
+            alreadyLockedTask: true,
+            hidden: true,
+          },
+          taskId,
+          [userId],
+          actorId,
+        );
+      });
+    }
+    const hasTaskless = timers.some((t) => t.taskId === null);
+    if (hasTaskless) {
+      await runRetryableTx(this.txRunner, async (tx) => {
+        if (typeof this.timeEntries.lockUserTimer === 'function') {
+          await this.timeEntries.lockUserTimer(tx, userId);
+        }
+        const running = await this.timeEntries.findRunningTimer(userId, tx);
+        if (!running || running.taskId !== null || running.endedAt !== null) return;
+        const now = new Date();
+        const minutes = running.startedAt
+          ? timerMinutesOf({ ...running, startedAt: running.startedAt }, now)
+          : 0;
+        await this.timeEntries.closeTimer(tx, running.id, now, minutes);
+      });
     }
   }
 

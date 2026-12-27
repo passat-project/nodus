@@ -197,7 +197,7 @@ export async function persistSkippedResourcesTx(
   }
 }
 
-/** Публикует outbox-события после обновления встречи (`event_changed`, `invited`, `event_updated`). */
+/** Публикует outbox-события после обновления встречи (`event_changed`, `invited`, `event_updated`, `access_revoked`). */
 export async function emitMeetingUpdatedEventsTx(
   events: EventBus,
   tx: TransactionClient,
@@ -213,6 +213,7 @@ export async function emitMeetingUpdatedEventsTx(
     fullAudience: string[];
     newlyInvited: string[];
     existingRecipients: string[];
+    accessRevoked?: { removedUserIds: string[]; retainUserIds?: string[] };
   },
 ): Promise<void> {
   const meta = {
@@ -259,6 +260,21 @@ export async function emitMeetingUpdatedEventsTx(
         visibility: input.visibility,
         startsAt: input.startsAt,
         recipientIds: input.existingRecipients,
+        actorId: input.actorId,
+      },
+      meta,
+    );
+  }
+  if (input.accessRevoked) {
+    await events.emit(
+      tx,
+      CALENDAR_EVENTS.ACCESS_REVOKED,
+      {
+        eventId: input.resultEventId,
+        removedUserIds: input.accessRevoked.removedUserIds,
+        ...(input.accessRevoked.retainUserIds
+          ? { retainUserIds: input.accessRevoked.retainUserIds }
+          : {}),
         actorId: input.actorId,
       },
       meta,

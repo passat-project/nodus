@@ -4,7 +4,9 @@ import {
   formSlots,
   Permission,
   PROJECT_ROLE_LIMITS,
+  PROJECT_TYPE_LIMITS,
   projectSchemeOf,
+  projectTypeFormSchema,
   type AuthUser,
   type CreateProjectTypeRoleBody,
   type ProjectRoleSource,
@@ -101,7 +103,9 @@ export class ProjectTypeRolesService {
         showInForm: dto.showInForm,
       };
       const nextRoles = [...currentRoles, role];
-      const nextForm = dto.showInForm ? appendRoleSlotIfMissing(type.form, fieldId) : type.form;
+      const nextForm = dto.showInForm
+        ? appendRoleSlotIfMissing(type.form, fieldId, typeId)
+        : type.form;
       await this.types.update(tx, typeId, {
         roles: nextRoles,
         ...(nextForm !== type.form ? { form: nextForm } : {}),
@@ -144,7 +148,7 @@ export class ProjectTypeRolesService {
       const nextRoles = currentRoles.map((r, i) => (i === idx ? updatedRole : r));
       const nextForm =
         dto.showInForm === true
-          ? appendRoleSlotIfMissing(type.form, prev.fieldId)
+          ? appendRoleSlotIfMissing(type.form, prev.fieldId, typeId)
           : dto.showInForm === false
             ? removeRoleSlot(type.form, prev.fieldId)
             : type.form;
@@ -281,14 +285,38 @@ export function schemeReferencesRoleField(
   );
 }
 
-/** Добавляет слот атрибута роли в форму типа, если его там ещё нет. */
-function appendRoleSlotIfMissing<T extends { fields: unknown[] }>(form: T, fieldId: string): T {
+/**
+ * Добавляет слот атрибута роли в форму типа, если его там ещё нет.
+ * Перед записью проверяет лимит `PROJECT_TYPE_LIMITS.fields` (30) и валидность
+ * итоговой схемы формы, чтобы добавление 31-й роли с `showInForm: true` не
+ * записывало невалидную форму в БД и не сбрасывало обязательные поля (#1918).
+ */
+function appendRoleSlotIfMissing<T extends { fields: unknown[] }>(
+  form: T,
+  fieldId: string,
+  typeId: string,
+): T {
   const slots = formSlots(form as never);
   if (slots.some((slot) => slot.fieldId === fieldId)) return form;
-  return {
+  if (slots.length >= PROJECT_TYPE_LIMITS.fields) {
+    throw new DomainException(
+      ErrorCode.PROJECT_TYPE_FORM_INVALID,
+      'Project type form fields limit reached',
+      { typeId, limit: PROJECT_TYPE_LIMITS.fields, reason: 'fields_limit_reached' },
+    );
+  }
+  const nextForm = {
     ...form,
     fields: [...form.fields, { fieldId, state: 'optional' }],
   };
+  if (!projectTypeFormSchema.safeParse(nextForm).success) {
+    throw new DomainException(
+      ErrorCode.PROJECT_TYPE_FORM_INVALID,
+      'Project type form exceeds schema limits',
+      { typeId, limit: PROJECT_TYPE_LIMITS.fields, reason: 'form_schema_invalid' },
+    );
+  }
+  return nextForm;
 }
 
 /** Убирает слот атрибута роли из формы типа. */

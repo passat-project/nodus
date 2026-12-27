@@ -26,6 +26,7 @@ import {
   RECORD_VALUES_READER,
   type RecordValuesReader,
 } from '../../custom-fields/ports/record-values.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -33,6 +34,7 @@ import {
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
+import { assertMovePreviewProjectAccess } from './task-formula-move.helper.js';
 import { TaskFormulaRecalcService } from './task-formula-recalc.service.js';
 import { TasksQueryService } from './tasks-query.service.js';
 import { TasksRepository } from './tasks.repository.js';
@@ -68,6 +70,7 @@ export class TaskFormulaService {
     @Inject(RECORD_VALUES_READER) private readonly records: RecordValuesReader,
     private readonly recalcWriter: TaskFormulaRecalcService,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Эффективная формула ячейки для редактора: смотреть может любой зритель. */
@@ -201,7 +204,11 @@ export class TaskFormulaService {
     nodeId: string | null,
   ): Promise<FormulaMovePreviewResponse> {
     const row = await this.requireEdit(user, taskId);
+    await assertMovePreviewProjectAccess(this.projects, user, row.projectId, nodeId);
     if (nodeId !== null) {
+      if (!row.projectId) {
+        throw DomainException.notFound('Node not found', { nodeId });
+      }
       const node = await this.records.record('node', nodeId);
       // Чужой/несуществующий узел неотличимы: перенос всё равно запрещён.
       if (!node || node.projectId !== row.projectId) {

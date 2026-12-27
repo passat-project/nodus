@@ -9,7 +9,10 @@ import {
   type TimeEntryUpdateBody,
 } from '@nodus/contracts';
 
-import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -87,16 +90,14 @@ export class TimeEntryEditService {
     if (entry.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
       throw DomainException.forbidden('Only author or admin can edit time entry');
     }
-    if (isRunningTimer(entry)) {
-      throw DomainException.conflict('Running timer cannot be edited, stop it first');
-    }
+    await this.assertNotBlockedRunningTimer(user, entry);
     if (body.date !== undefined) assertWorkDateNotInFuture(body.date);
     const viewer =
       typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
 
     const txResult = await runRetryableTx(this.txRunner, async (tx) => {
       await this.repo.lockTask(tx, taskId);
-      const current = await this.repo.findByIdInTx(tx, entryId);
+      let current = await this.repo.findByIdInTx(tx, entryId);
       if (!current?.taskId || current.taskId !== taskId) {
         throw DomainException.notFound('Time entry not found');
       }
@@ -112,12 +113,31 @@ export class TimeEntryEditService {
       if (current.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
         throw DomainException.forbidden('Only author or admin can edit time entry');
       }
-      if (isRunningTimer(current)) {
-        throw DomainException.conflict('Running timer cannot be edited, stop it first');
+      if (isRunningTimer(current) && typeof this.repo.lockUserTimer === 'function') {
+        // Соблюдаем порядок блокировок `tasks → userTimer → time_entries` при правке зависшего таймера (#1918).
+        await this.repo.lockUserTimer(tx, current.userId);
+        current = await this.repo.findByIdInTx(tx, entryId);
+        if (!current?.taskId || current.taskId !== taskId) {
+          throw DomainException.notFound('Time entry not found');
+        }
+      }
+      await this.assertNotBlockedRunningTimer(user, current, tx);
+      const wasRunning = isRunningTimer(current);
+      if (wasRunning) {
+        const now = new Date();
+        if (typeof this.repo.closeTimer === 'function') {
+          await this.repo.closeTimer(tx, entryId, now, current.minutes);
+        }
+        await this.eventBus.emit(
+          tx,
+          TASK_EVENTS.TIMER_STOPPED,
+          { audience: [current.userId], entryId, userId: current.userId, hidden: true },
+          { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
+        );
       }
       // Вычисляем diff строго внутри транзакции по актуальному `current` под блокировкой.
       const diff = computeTimeEntryChanges(current, body);
-      if (!diff.changed) return { saved: current, changed: false as const };
+      if (!diff.changed && !wasRunning) return { saved: current, changed: false as const };
 
       const saved = await this.repo.update(tx, entryId, {
         minutes: diff.nextMinutes,
@@ -136,7 +156,7 @@ export class TimeEntryEditService {
           entryId,
           userId: user.id,
           entryUserId: current.userId,
-          minutes: diff.nextMinutes - current.minutes,
+          minutes: wasRunning ? diff.nextMinutes : diff.nextMinutes - current.minutes,
           spentMinutes: task.spentMinutes,
           changes: diff.changes,
           ...(task.parentId ? { parentId: task.parentId } : {}),
@@ -155,6 +175,27 @@ export class TimeEntryEditService {
       return { entry: await this.toDto(txResult.saved, edited), changed: false };
     }
     return { entry: await this.toDto(txResult.saved, true), changed: true };
+  }
+
+  /**
+   * Запрещает редактирование активного таймера, кроме случая зависшего чужого
+   * таймера деактивированного сотрудника, который правит администратор (`task.manage_any`, #1918).
+   */
+  private async assertNotBlockedRunningTimer(
+    user: AuthUser,
+    entry: { userId: string; method: string; endedAt: Date | null },
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (!isRunningTimer(entry)) return;
+    if (
+      entry.userId !== user.id &&
+      user.permissions.includes(Permission.TASK_MANAGE_ANY) &&
+      typeof this.profiles.filterActiveUserIds === 'function'
+    ) {
+      const active = await this.profiles.filterActiveUserIds([entry.userId], tx);
+      if (!active.includes(entry.userId)) return;
+    }
+    throw DomainException.conflict('Running timer cannot be edited, stop it first');
   }
 
   /** Преобразует запись БД в клиентский DTO с профилем автора. */

@@ -108,7 +108,11 @@ previousClientId для crm-проекции, `status` при статусном
 
 Обязательные слоты формы типа (I7/I8): создание без значения / очистка
 патчем — 422 `PROJECT_FIELDS_REQUIRED {typeId, fields, reason: create|clear}`
-(#631 Р10; «Шифр» — обычный атрибут в слоте).
+(#631 Р10; «Шифр» — обычный атрибут в слоте). Лимит слотов формы — 30
+(`PROJECT_TYPE_LIMITS.fields`): `ProjectTypeRolesService` проверяет лимит до
+записи при `showInForm: true` (`422 PROJECT_TYPE_FORM_INVALID`), а
+`projectTypeFormOf` при сбое полной схемы сохраняет валидные поля вместо сброса
+в `[]` (#1918).
 
 ## Счётчики, держатели и просмотры (#1416)
 
