@@ -165,8 +165,9 @@ export class ProcessTypesRepository {
     return new Map(rows.map((row) => [row.id, row.startBranches]));
   }
 
-  /** Копия маршрута-основы: новые id, каталог-кодов нет, route_if цели
-   *  перемапливаются на новые стадии. Возвращает id нового маршрута. */
+  /** Копия маршрута-основы: новые id, каталог-кодов нет, ссылки на стадии,
+   *  переходы и исходный тип процесса (`stageId`/`toStageId`/`transitionId`/`typeId`)
+   *  перемапливаются на копию, а `readOnlyFields` стадий переносятся. Возвращает id нового маршрута. */
   async copyWorkflow(
     tx: TransactionClient,
     source: LoadedWorkflow,
@@ -179,6 +180,10 @@ export class ProcessTypesRepository {
       publishedAt?: Date | null;
       /** Форма создания основы (#432): копия типа работает как оригинал. */
       creation?: unknown;
+      /** Идентификатор исходного копируемого типа процесса (для ремапа `typeId` в правилах и выборках). */
+      sourceTypeId?: string;
+      /** Идентификатор нового типа процесса (цель ремапа `typeId`). */
+      targetTypeId?: string;
     },
   ): Promise<string> {
     const created = await tx.workflow.create({
@@ -206,19 +211,25 @@ export class ProcessTypesRepository {
           sortOrder: stage.sortOrder,
           systemState: stage.systemState,
           outcome: stage.outcome,
-          // «Результат выдан» (#635): копия типа работает как оригинал.
+          // «Результат выдан» (#635) и поля «только чтение» (#557): копия типа работает как оригинал.
           resultIssued: stage.resultIssued,
+          readOnlyFields: (stage.readOnlyFields ?? []) as Prisma.InputJsonValue,
           isInitial: stage.isInitial,
         },
       });
       idMap.set(stage.id, copy.id);
     }
+    const transitionIdMap = new Map<string, string>();
+    const refMap: WorkflowRefRemap = {
+      stageIdMap: idMap,
+      transitionIdMap,
+      sourceTypeId: def.sourceTypeId,
+      targetTypeId: def.targetTypeId,
+    };
     for (const transition of source.transitions) {
       const rules = parseRules(transition.rules);
-      const steps = rules.steps.map((pf) =>
-        pf.kind === 'route_if' ? { ...pf, toStageId: idMap.get(pf.toStageId) ?? pf.toStageId } : pf,
-      );
-      await tx.workflowTransition.create({
+      const remappedRules = remapWorkflowNode(rules, refMap);
+      const copy = await tx.workflowTransition.create({
         data: {
           workflowId: created.id,
           code: null,
@@ -228,7 +239,7 @@ export class ProcessTypesRepository {
           display: transition.display,
           intent: transition.intent,
           sortOrder: transition.sortOrder,
-          rules: { ...rules, steps } as Prisma.InputJsonValue,
+          rules: remappedRules as Prisma.InputJsonValue,
           // Окно при нажатии — часть документа маршрута (#380): копия типа
           // несёт его вместе с правилами; коллективная кнопка (#434) — тоже,
           // иначе копия молча теряет сбор отметок.
@@ -238,6 +249,7 @@ export class ProcessTypesRepository {
             : Prisma.DbNull,
         },
       });
+      if (copy?.id) transitionIdMap.set(transition.id, copy.id);
     }
     // Действия без смены статуса (#633): копия типа работает как оригинал.
     for (const action of source.actions ?? []) {
@@ -250,13 +262,13 @@ export class ProcessTypesRepository {
           display: action.display,
           intent: action.intent ?? 'service',
           sortOrder: action.sortOrder,
-          rules: action.rules as Prisma.InputJsonValue,
+          rules: remapWorkflowNode(action.rules, refMap) as Prisma.InputJsonValue,
           form: action.form as Prisma.InputJsonValue,
         },
       });
     }
-    // BIZ-10 + #1808: копируем правила автоматизации (`workflows.rules`) и условные ветки
-    // старта (`workflows.start_branches`) с перемапливанием id стадий и новыми UUID.
+    // BIZ-10 + #1808 + #1920: копируем правила автоматизации (`workflows.rules`) и условные
+    // ветки старта (`workflows.start_branches`) с ремапом id стадий, переходов и типа процесса.
     if (source.id && source.id !== 'simple' && tx.workflow?.findUnique) {
       const sourceRow = await tx.workflow.findUnique({
         where: { id: source.id },
@@ -264,17 +276,13 @@ export class ProcessTypesRepository {
       });
       const nextData: Prisma.WorkflowUpdateInput = {};
       if (Array.isArray(sourceRow?.rules) && sourceRow.rules.length > 0) {
-        nextData.rules = remapRulesStageIds(sourceRow.rules, idMap) as Prisma.InputJsonValue;
+        nextData.rules = remapRulesRefs(sourceRow.rules, refMap) as Prisma.InputJsonValue;
       }
       if (Array.isArray(sourceRow?.startBranches) && sourceRow.startBranches.length > 0) {
         nextData.startBranches = sourceRow.startBranches.map((item) => {
           if (typeof item !== 'object' || item === null) return item;
-          const branch = item as Record<string, unknown>;
-          const toStageId =
-            typeof branch.toStageId === 'string'
-              ? (idMap.get(branch.toStageId) ?? branch.toStageId)
-              : branch.toStageId;
-          return { ...branch, id: randomUUID(), toStageId };
+          const remapped = remapWorkflowNode(item, refMap) as Record<string, unknown>;
+          return { ...remapped, id: randomUUID() };
         }) as Prisma.InputJsonValue;
       }
       if (Object.keys(nextData).length > 0) {
@@ -405,30 +413,53 @@ const SIMPLE_WORKFLOW: LoadedWorkflow = {
   ],
 };
 
+/** Карта перемапливания ссылок при копировании маршрута и типа процесса. */
+interface WorkflowRefRemap {
+  stageIdMap: ReadonlyMap<string, string>;
+  transitionIdMap: ReadonlyMap<string, string>;
+  sourceTypeId?: string;
+  targetTypeId?: string;
+}
+
 /**
- * Перемапливает `stageId`/`toStageId` внутри JSONB-правил маршрута при копировании
- * типа процесса и назначает новым правилам свежие UUID (BIZ-10).
+ * Рекурсивно перемапливает `stageId`, `toStageId`, `transitionId` и `typeId`/`typeIds`
+ * (если ссылаются на исходный копируемый тип) внутри JSONB-структур маршрута.
  */
-function remapRulesStageIds(
-  rules: readonly unknown[],
-  stageIdMap: ReadonlyMap<string, string>,
-): unknown[] {
-  const remapNode = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(remapNode);
-    if (!value || typeof value !== 'object') return value;
-    const obj = value as Record<string, unknown>;
-    const copy: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj)) {
-      if ((k === 'stageId' || k === 'toStageId') && typeof v === 'string') {
-        copy[k] = stageIdMap.get(v) ?? v;
-      } else {
-        copy[k] = remapNode(v);
-      }
+function remapWorkflowNode(value: unknown, map: WorkflowRefRemap): unknown {
+  if (Array.isArray(value)) return value.map((item) => remapWorkflowNode(item, map));
+  if (!value || typeof value !== 'object') return value;
+  const obj = value as Record<string, unknown>;
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if ((k === 'stageId' || k === 'toStageId') && typeof v === 'string') {
+      copy[k] = map.stageIdMap.get(v) ?? v;
+    } else if (k === 'transitionId' && typeof v === 'string') {
+      copy[k] = map.transitionIdMap.get(v) ?? v;
+    } else if (
+      k === 'typeId' &&
+      typeof v === 'string' &&
+      map.sourceTypeId &&
+      map.targetTypeId &&
+      v === map.sourceTypeId
+    ) {
+      copy[k] = map.targetTypeId;
+    } else if (k === 'typeIds' && Array.isArray(v) && map.sourceTypeId && map.targetTypeId) {
+      copy[k] = v.map((item) => (item === map.sourceTypeId ? map.targetTypeId : item));
+    } else {
+      copy[k] = remapWorkflowNode(v, map);
     }
-    return copy;
-  };
+  }
+  return copy;
+}
+
+/**
+ * Перемапливает ссылки (`stageId`, `toStageId`, `transitionId`, `typeId`/`typeIds`)
+ * внутри JSONB-правил маршрута при копировании типа процесса и назначает новым
+ * правилам свежие UUID (BIZ-10, #1920).
+ */
+function remapRulesRefs(rules: readonly unknown[], map: WorkflowRefRemap): unknown[] {
   return rules.map((raw) => {
-    const remapped = remapNode(raw);
+    const remapped = remapWorkflowNode(raw, map);
     if (remapped && typeof remapped === 'object' && !Array.isArray(remapped)) {
       return { ...(remapped as Record<string, unknown>), id: randomUUID() };
     }

@@ -146,12 +146,17 @@ export function windowFieldLayout(element: TransitionWindowItem): FormFieldLayou
   return isFormDecor(element) ? {} : element;
 }
 
+/**
+ * Проверяет состав раздела `fields` окна перехода: дубли ключей, лимиты полей
+ * и декора, соответствие формул выбранным полям. Секция из одного оформления
+ * без полей допустима (пустой массив `[]` отвергается `.min(1)`, а пустой текст
+ * заголовка/пояснения — проверкой `form_decor_empty` в `checkWorkflowDocument`).
+ */
 function checkFieldElements(
   v: { fields: readonly TransitionWindowElement[]; formulas?: Record<string, unknown> },
   ctx: z.RefinementCtx,
 ): void {
   const keys = windowFieldKeys(v);
-  if (keys.length === 0) ctx.addIssue({ code: 'custom', message: 'no fields' });
   if (new Set(keys).size !== keys.length) {
     ctx.addIssue({ code: 'custom', message: 'duplicate fields' });
   }

@@ -116,7 +116,7 @@ export class ProcessTypesService {
         catalogRevision: 2,
         sortOrder,
       });
-      const { workflowId, baseConfig } = await this.copyBase(tx, user.id, type.name, body);
+      const { workflowId, baseConfig } = await this.copyBase(tx, user.id, type.id, type.name, body);
       // Копия типа несёт привязки атрибутов и настройки (`config`) основы: окна,
       // доступ, места создания и вкладки карточки не теряются (#432, Р8, BIZ-10).
       let effectiveConfig: unknown = type.config;
@@ -156,6 +156,7 @@ export class ProcessTypesService {
   private async copyBase(
     tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
     actorId: string,
+    targetTypeId: string,
     name: string,
     body: CreateProcessTypeBody,
   ): Promise<{ workflowId: string; baseConfig: ReturnType<typeof normalizeTypeConfig> | null }> {
@@ -177,13 +178,15 @@ export class ProcessTypesService {
     }
     const workflowId = await this.repo.workflowIdOf(body.base.typeId);
     const source = await this.workflows.load(workflowId, tx);
-    // Копия типа работает как оригинал: форма создания едет вместе с маршрутом.
+    // Копия типа работает как оригинал: форма создания и ссылки правил на свой тип едут вместе с маршрутом.
     const creation = await this.workflows.creationOf(workflowId, tx);
     const copiedWorkflowId = await this.repo.copyWorkflow(tx, source, {
       name,
       publishedById: actorId,
       kind,
       creation,
+      sourceTypeId: body.base.typeId,
+      targetTypeId,
     });
     return { workflowId: copiedWorkflowId, baseConfig: normalizeTypeConfig(base.config) };
   }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { AssistantModelCatalogItem } from '@nodus/contracts';
+import { MAX_ASSISTANT_PROVIDER_MODELS, type AssistantModelCatalogItem } from '@nodus/contracts';
 
 /**
  * Нормализация каталога `/models` провайдера (ADR-0044): модели приходят в
@@ -10,8 +10,8 @@ import type { AssistantModelCatalogItem } from '@nodus/contracts';
  * помогает админу выбрать модель; ручной ввод всегда доступен).
  */
 
-/** Потолок количества моделей в нормализованном каталоге провайдера. */
-const MAX_CATALOG_MODELS = 500;
+/** Потолок количества моделей в нормализованном каталоге (синхронизирован с контрактом PUT). */
+const MAX_CATALOG_MODELS = MAX_ASSISTANT_PROVIDER_MODELS;
 
 const openAiModelSchema = z.object({
   id: z.string().min(1).max(200),

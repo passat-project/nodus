@@ -4,6 +4,7 @@ import {
   aiSettingsBodySchema,
   assistantHeaderSchema,
   assistantProviderUrlSchema,
+  MAX_ASSISTANT_PROVIDER_MODELS,
 } from './ai-settings.schemas.js';
 
 const PROVIDER_ID = '11111111-1111-4111-8111-111111111111';
@@ -50,6 +51,46 @@ describe('aiSettingsBodySchema: провайдер по умолчанию (#138
     if (!parsed.success) {
       expect(parsed.error.issues[0]?.path).toEqual(['defaultProviderId']);
     }
+  });
+
+  it('W2-06-2 (#1920): принимает до MAX_ASSISTANT_PROVIDER_MODELS (500) моделей и отклоняет больше', () => {
+    const makeModels = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({ id: `openrouter/model-${idx}` }));
+    const ok = aiSettingsBodySchema.safeParse(
+      body({
+        providers: [
+          {
+            id: PROVIDER_ID,
+            name: 'OpenRouter',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            apiFormat: 'openai-chat',
+            authType: 'bearer',
+            headers: [],
+            enabled: true,
+            models: makeModels(MAX_ASSISTANT_PROVIDER_MODELS),
+          },
+        ],
+      }),
+    );
+    expect(ok.success).toBe(true);
+
+    const tooMany = aiSettingsBodySchema.safeParse(
+      body({
+        providers: [
+          {
+            id: PROVIDER_ID,
+            name: 'OpenRouter',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            apiFormat: 'openai-chat',
+            authType: 'bearer',
+            headers: [],
+            enabled: true,
+            models: makeModels(MAX_ASSISTANT_PROVIDER_MODELS + 1),
+          },
+        ],
+      }),
+    );
+    expect(tooMany.success).toBe(false);
   });
 });
 
