@@ -103,9 +103,16 @@ describe('KbSpaceDialog — куратор по умолчанию и подтв
     fireEvent.click(screen.getByRole('button', { name: ui.kb.archiveSpaceConfirmAction }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
 
-    // Для архивной базы доступна «Восстановить базу», а кнопка «Сохранить» скрыта.
+    // Для архивной базы доступна «Восстановить базу», кнопка «Сохранить» скрыта, а Enter не шлёт PATCH.
     cleanup();
     onOpenChange.mockReset();
+    let patchCalls = 0;
+    server.use(
+      http.patch(`/api/v1/kb/spaces/${EXISTING.id}`, () => {
+        patchCalls += 1;
+        return HttpResponse.json({ message: 'archived' }, { status: 409 });
+      }),
+    );
     renderQ(
       <KbSpaceDialog
         open
@@ -115,6 +122,9 @@ describe('KbSpaceDialog — куратор по умолчанию и подтв
     );
     expect(screen.getByRole('button', { name: ui.kb.restoreSpace })).toBeTruthy();
     expect(screen.queryByRole('button', { name: ui.common.save })).toBeNull();
+    const form = screen.getByRole('button', { name: ui.kb.restoreSpace }).closest('form');
+    if (form) fireEvent.submit(form);
+    expect(patchCalls).toBe(0);
   });
 
   it('инвалидирует кэш страниц при архивации/восстановлении БЗ и даёт свернуть архивные в переключателе', async () => {

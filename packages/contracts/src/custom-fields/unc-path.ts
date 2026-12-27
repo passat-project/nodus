@@ -320,7 +320,7 @@ const SAFE_OPEN_EXTENSION_SET: ReadonlySet<string> = new Set(SAFE_OPEN_EXTENSION
 /** Проверяет, содержит ли сегмент UNC-пути Windows Shell Namespace Junction / CLSID-суффикс (`.{GUID}`). */
 function hasClsidSuffix(segment: string): boolean {
   const dot = segment.lastIndexOf('.');
-  if (dot <= 0) return false;
+  if (dot < 0) return false;
   const ext = segment.slice(dot + 1);
   return ext.includes('{') || ext.includes('}');
 }

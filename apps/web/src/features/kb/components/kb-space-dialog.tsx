@@ -137,6 +137,7 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving || space?.archivedAt || confirmArchive) return;
     const trimmed = name.trim();
     if (!trimmed) return;
 
@@ -199,7 +200,11 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-4">
-          <div data-mobile-form-body="" className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+          <fieldset
+            disabled={Boolean(space?.archivedAt)}
+            data-mobile-form-body=""
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1"
+          >
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">{t.fieldName}</label>
               <Input
@@ -257,7 +262,7 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
               onAddRule={handleAddRule}
               onRemoveRule={handleRemoveRule}
             />
-          </div>
+          </fieldset>
 
           <KbSpaceDialogFooter
             space={space}
