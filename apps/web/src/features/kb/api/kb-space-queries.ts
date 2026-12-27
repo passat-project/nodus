@@ -95,6 +95,8 @@ export function useUpdateKbSpaceAccess(spaceId: string) {
     onSuccess: (updated) => {
       qc.setQueryData(kbKeys.space(spaceId), updated);
       void qc.invalidateQueries({ queryKey: kbKeys.spaces() });
+      // Обновляем права уже открытых статей (`page.access.canEdit`) без ожидания WS/F5 (#1917).
+      void qc.invalidateQueries({ queryKey: kbKeys.pages() });
     },
     onError: (err) => toastApiError(err),
   });
@@ -108,6 +110,8 @@ export function useToggleArchiveKbSpace(spaceId: string) {
     onSuccess: (updated) => {
       qc.setQueryData(kbKeys.space(spaceId), updated);
       void qc.invalidateQueries({ queryKey: kbKeys.spaces() });
+      // Инвалидируем кэш страниц, чтобы кнопки редактирования/вложений сразу обновились после архивации/восстановления (#1917).
+      void qc.invalidateQueries({ queryKey: kbKeys.pages() });
       if (updated.projectId) {
         void qc.invalidateQueries({ queryKey: kbKeys.project(updated.projectId) });
       }

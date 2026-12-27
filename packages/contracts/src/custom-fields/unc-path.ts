@@ -314,13 +314,27 @@ export const SAFE_OPEN_EXTENSIONS = [
   'e57',
 ] as const;
 
+const REVEAL_ONLY_EXTENSION_SET: ReadonlySet<string> = new Set(REVEAL_ONLY_EXTENSIONS);
 const SAFE_OPEN_EXTENSION_SET: ReadonlySet<string> = new Set(SAFE_OPEN_EXTENSIONS);
+
+/** Проверяет, содержит ли сегмент UNC-пути Windows Shell Namespace Junction / CLSID-суффикс (`.{GUID}`). */
+function hasClsidSuffix(segment: string): boolean {
+  const dot = segment.lastIndexOf('.');
+  if (dot < 0) return false;
+  const ext = segment.slice(dot + 1);
+  return ext.includes('{') || ext.includes('}');
+}
 
 /**
  * Файл такого типа разрешено только показать в папке (не запускать).
- * Политика allowlist-first (W15-02, W15-07): прямое открытие разрешено только
- * расширениям из `SAFE_OPEN_EXTENSIONS`; папки (`\\server\share` из 2 сегментов)
- * и файлы без расширения / с хвостовой точкой или пробелом трактуются безопасно.
+ * Политика allowlist-first (W15-02, W15-07, #1917):
+ * - прямое открытие разрешено для расширений из `SAFE_OPEN_EXTENSIONS`;
+ * - корень шары (`\\server\share`), сетевые подпапки без точки-расширения
+ *   (`\\server\share\2026\Объект А`) и явно помеченные хвостовым `\` директории
+ *   (не маскирующиеся под исполняемое расширение и не содержащие Windows CLSID-суффикс `.{GUID}`)
+ *   открываются кнопкой «Открыть» (если на ФС по такому пути окажется не-директория, Rust-сторона
+ *   проверяет `should_block_direct_open(&path, meta.is_dir())` и переводит в `reveal_only`);
+ * - файлы с опасным/неизвестным расширением (в т.ч. `.exe`, `.bat`, `.v1.2`) и пути с CLSID — только «Показать в папке».
  */
 export function isRevealOnlyUncPath(raw: unknown): boolean {
   const path = parseUncPath(raw);
@@ -328,12 +342,23 @@ export function isRevealOnlyUncPath(raw: unknown): boolean {
   const segments = path.path.slice(2).split('\\');
   // Корень шары `\\server\share` — это всегда папка, её открытие безопасно в Проводнике.
   if (segments.length <= 2) return false;
+  // Защита от Windows Shell Namespace Junction / Folder Shortcut CLSID (`.{GUID}`) в любом сегменте пути.
+  if (segments.slice(2).some((segment) => hasClsidSuffix(segment))) {
+    return true;
+  }
   const name = segments[segments.length - 1] ?? '';
   if (!name || name.endsWith('.') || name.endsWith(' ') || CONTROL_OR_BIDI.test(name)) {
     return true;
   }
   const dot = name.lastIndexOf('.');
-  if (dot <= 0 || dot === name.length - 1) return true;
+  // Сетевая подпапка без точки-расширения — разрешаем «Открыть» в Проводнике (#1917).
+  if (dot === -1) return false;
+  // Ведущая точка (`.exe`, `.env`) или хвостовая точка — только «Показать в папке».
+  if (dot === 0 || dot === name.length - 1) return true;
   const extension = name.slice(dot + 1).toLowerCase();
+  // Явно помеченная директория с хвостовым `\` (например `\\server\share\archive.v1.2\`)
+  // открывается в Проводнике, если расширение не входит в список опасных исполняемых.
+  const explicitDir = typeof raw === 'string' && raw.endsWith('\\');
+  if (explicitDir && !REVEAL_ONLY_EXTENSION_SET.has(extension)) return false;
   return !SAFE_OPEN_EXTENSION_SET.has(extension);
 }

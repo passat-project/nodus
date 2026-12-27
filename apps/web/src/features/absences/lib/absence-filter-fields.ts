@@ -133,11 +133,32 @@ export function absenceFilterDefs(
       defaultVisible: true,
       options: departments.map((item) => ({ value: item.id, label: item.name })),
       match: ({ user }, value) => {
+        /** Проверяет принадлежность отдела сотрудника хотя бы к одному поддереву без лишних аллокаций Set (#1917). */
+        const matchesAnyDept = (ids: readonly string[]): boolean => {
+          const deptId = user.departmentId;
+          if (!deptId) return false;
+          return ids.some((id) => {
+            const sub = scopeOf(id);
+            return sub.size > 0 ? sub.has(deptId) : id === deptId;
+          });
+        };
         if (isFilterConditionValue(value)) {
           if (value.op === 'empty') return !user.departmentId;
           if (value.op === 'not_empty') return Boolean(user.departmentId);
+          if (value.op === 'in' || value.op === 'not_in') {
+            const rawIds = Array.isArray(value.value)
+              ? value.value.filter(
+                  (item): item is string => typeof item === 'string' && item.length > 0,
+                )
+              : typeof value.value === 'string' && value.value.length > 0
+                ? [value.value]
+                : [];
+            if (rawIds.length === 0) return true;
+            const inAny = matchesAnyDept(rawIds);
+            return value.op === 'not_in' ? !inAny : inAny;
+          }
           if (typeof value.value !== 'string') return true;
-          const inDept = Boolean(user.departmentId && scopeOf(value.value).has(user.departmentId));
+          const inDept = matchesAnyDept([value.value]);
           return value.op === 'ne' ? !inDept : inDept;
         }
         if (typeof value !== 'string') return true;

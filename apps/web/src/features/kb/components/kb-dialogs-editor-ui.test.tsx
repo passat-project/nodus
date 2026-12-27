@@ -134,6 +134,7 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     renderQ(<KbSpaceDialog open space={existing} onOpenChange={onOpenChange} />);
     fireEvent.click(screen.getByLabelText(ui.common.remove));
     fireEvent.click(screen.getByRole('button', { name: ui.kb.archiveSpace }));
+    fireEvent.click(screen.getByRole('button', { name: ui.kb.archiveSpaceConfirmAction }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 

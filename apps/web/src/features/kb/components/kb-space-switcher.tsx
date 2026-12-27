@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import {
+  Archive,
   BookOpen,
   Check,
   ChevronDown,
@@ -20,6 +22,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { kbSpaceIconComponent, kbSpaceToneColor } from '../lib/kb-icons.js';
+import { KbSpaceMenuItem } from './kb-space-menu-item.js';
 
 const t = ui.kb;
 
@@ -48,14 +51,24 @@ export function KbSpaceSwitcher({
   onCreateSpace,
   onOpenSpaceSettings,
 }: KbSpaceSwitcherProps) {
+  // Явный override видимости архивных для текущей базы: позволяет свернуть список даже внутри архивной БЗ (#1917).
+  const [archivedOverride, setArchivedOverride] = useState<{
+    spaceId: string;
+    visible: boolean;
+  } | null>(null);
   const active = spaces.find((s) => s.id === activeSpaceId) ?? spaces[0] ?? null;
-  const corporate = spaces.filter((s) => s.kind === 'corporate');
-  const project = spaces.filter((s) => s.kind === 'project');
+  const corporate = spaces.filter((s) => s.kind === 'corporate' && !s.archivedAt);
+  const project = spaces.filter((s) => s.kind === 'project' && !s.archivedAt);
+  const archived = spaces.filter((s) => Boolean(s.archivedAt));
+  const archivedVisible =
+    archivedOverride?.spaceId === activeSpaceId
+      ? archivedOverride.visible
+      : Boolean(active?.archivedAt);
   const ActiveIcon = active ? kbSpaceIconComponent(active.icon) : null;
   const showSettings = Boolean(canManageSpace && onOpenSpaceSettings);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => !open && setArchivedOverride(null)}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -85,7 +98,7 @@ export function KbSpaceSwitcher({
               {t.spacesCorporate}
             </DropdownMenuLabel>
             {corporate.map((space) => (
-              <SpaceMenuItem
+              <KbSpaceMenuItem
                 key={space.id}
                 space={space}
                 active={space.id === activeSpaceId}
@@ -102,13 +115,47 @@ export function KbSpaceSwitcher({
               {t.spacesProject}
             </DropdownMenuLabel>
             {project.map((space) => (
-              <SpaceMenuItem
+              <KbSpaceMenuItem
                 key={space.id}
                 space={space}
                 active={space.id === activeSpaceId}
                 onSelect={onSelectSpace}
               />
             ))}
+          </>
+        ) : null}
+
+        {archived.length > 0 ? (
+          <>
+            {corporate.length > 0 || project.length > 0 ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem
+              onSelect={(e) => {
+                e.preventDefault();
+                setArchivedOverride({ spaceId: activeSpaceId, visible: !archivedVisible });
+              }}
+              className="gap-2 text-xs text-muted-foreground"
+            >
+              <Archive className="size-3.5" />
+              <span className="flex-1">
+                {archivedVisible ? t.hideArchivedSpaces : t.showArchivedSpaces}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums">{archived.length}</span>
+            </DropdownMenuItem>
+            {archivedVisible ? (
+              <>
+                <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                  {t.spacesArchived}
+                </DropdownMenuLabel>
+                {archived.map((space) => (
+                  <KbSpaceMenuItem
+                    key={space.id}
+                    space={space}
+                    active={space.id === activeSpaceId}
+                    onSelect={onSelectSpace}
+                  />
+                ))}
+              </>
+            ) : null}
           </>
         ) : null}
 
@@ -131,36 +178,6 @@ export function KbSpaceSwitcher({
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** Пункт одной базы знаний в выпадающем меню переключения пространств. */
-function SpaceMenuItem({
-  space,
-  active,
-  onSelect,
-}: {
-  space: KbSpaceSummary;
-  active: boolean;
-  onSelect: (spaceId: string) => void;
-}) {
-  const Icon = kbSpaceIconComponent(space.icon);
-  return (
-    <DropdownMenuItem onSelect={() => onSelect(space.id)} className="gap-2 py-1.5">
-      <span
-        style={{ color: kbSpaceToneColor(space.tone) }}
-        className="flex size-5 shrink-0 items-center justify-center rounded bg-muted ring-1 ring-border"
-      >
-        <Icon className="size-3" />
-      </span>
-      <span className={cn('min-w-0 flex-1 leading-snug text-sm', active && 'font-medium')}>
-        {space.name}
-      </span>
-      <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-        {space.pageCount}
-      </span>
-      {active ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
-    </DropdownMenuItem>
   );
 }
 

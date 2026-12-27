@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import {
   RouterProvider,
   createMemoryHistory,
@@ -226,5 +226,35 @@ describe('KbMarkdownView', () => {
     expect(container.textContent).toContain('+ Плюс');
     expect(container.textContent).toContain('+ Экранированный плюс');
     expect(container.textContent).not.toContain('\\+');
+  });
+
+  it('рендерит <br> в многострочных ячейках GFM-таблиц и синхронизирует id заголовков с TOC (#1917)', () => {
+    const md = [
+      '## Вопросы &amp; ответы',
+      '',
+      '| Статья | Сумма |',
+      '| --- | --- |',
+      '| Пункт 1 | 100<br>200 |',
+      '',
+      '## {c:red}Важный раздел{/c}',
+      '',
+      'Текст раздела',
+    ].join('\n');
+    const toc = extractMarkdownToc(md);
+    expect(toc).toEqual([
+      { id: 'voprosy-otvety', level: 2, title: 'Вопросы & ответы' },
+      { id: 'vazhnyy-razdel', level: 2, title: 'Важный раздел' },
+    ]);
+
+    const { container } = render(
+      <StrictMode>
+        <KbMarkdownView markdown={md} />
+      </StrictMode>,
+    );
+    const headings = Array.from(container.querySelectorAll('h2'));
+    expect(headings.map((h) => h.id)).toEqual(toc.map((item) => item.id));
+    const valueCell = container.querySelectorAll('td')[1];
+    expect(valueCell?.querySelectorAll('br')).toHaveLength(1);
+    expect(valueCell?.innerHTML).toMatch(/100<br>\s*200/);
   });
 });

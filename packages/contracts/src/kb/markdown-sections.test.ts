@@ -54,6 +54,28 @@ describe('markdown-sections (#1208)', () => {
     ]);
   });
 
+  it('очищает цветовые расширения {c:...}, {bg:...}, ++ и HTML-сущности в TOC (#1917)', () => {
+    const md = [
+      '## Вопросы &amp; ответы',
+      '## {c:red}Важный раздел{/c}',
+      '### {bg:yellow}++Выделенный++ &gt; пункт &#39;А&#39;{/bg}',
+      '### Заголовок \\& экранирование',
+      '### Защита &constructor; и &toString;',
+    ].join('\n\n');
+    const toc = extractMarkdownToc(md);
+    expect(toc).toEqual([
+      { id: 'voprosy-otvety', level: 2, title: 'Вопросы & ответы' },
+      { id: 'vazhnyy-razdel', level: 2, title: 'Важный раздел' },
+      { id: 'vydelennyy-punkt-a', level: 3, title: "Выделенный > пункт 'А'" },
+      { id: 'zagolovok-ekranirovanie', level: 3, title: 'Заголовок & экранирование' },
+      {
+        id: 'zaschita-constructor-i-tostring',
+        level: 3,
+        title: 'Защита &constructor; и &toString;',
+      },
+    ]);
+  });
+
   it('очищает Markdown в plain-text без nodus-file:// и разметки', () => {
     const md = [
       '> [!NOTE]',

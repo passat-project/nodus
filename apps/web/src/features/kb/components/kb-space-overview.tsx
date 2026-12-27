@@ -1,4 +1,5 @@
-import { AlertTriangle, FilePlus2, FolderPlus, Pin } from 'lucide-react';
+import type { RefObject } from 'react';
+import { AlertTriangle, FilePlus2, FolderPlus, Pin, RotateCcw } from 'lucide-react';
 import { ui, type KbPageDetail, type KbSpaceDetail, type KbTreeItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -153,19 +154,43 @@ export function KbNodeTitleDialog({
   );
 }
 
+/** Прокручивает контейнер статьи к заголовку с указанным `id` без коллизий вне статьи (#1917). */
+export function scrollKbArticleToHeading(container: HTMLElement | null, slug: string): void {
+  const target = container
+    ? Array.from(container.querySelectorAll<HTMLElement>('[id]')).find((node) => node.id === slug)
+    : document.getElementById(slug);
+  if (!target) return;
+  if (container && typeof container.scrollTo === 'function') {
+    const top =
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      24;
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    return;
+  }
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+}
+
 /** Область чтения статьи базы знаний (папки работают как чистые контейнеры в дереве слева). */
 export function KbPageReaderBody({
   page,
   onNavigatePage,
   followUrlHash = true,
+  articleRef,
 }: {
   page: KbPageDetail;
   onNavigatePage: (pageId: string) => void;
   /** Прокручивать ли к `#hash` из URL (выключается во встроенной БЗ внутри слайдера проекта, #1264). */
   followUrlHash?: boolean;
+  /** Ref скролл-контейнера статьи для точной прокрутки по клику в оглавлении TOC (#1917). */
+  articleRef?: RefObject<HTMLElement | null>;
 }) {
   return (
-    <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6">
+    <article
+      ref={articleRef}
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6"
+    >
       <div className="mx-auto max-w-3xl">
         <h1 className="mb-4 text-xl font-semibold tracking-tight text-foreground md:mb-5 md:text-2xl">
           {page.title}
@@ -182,7 +207,18 @@ export function KbPageReaderBody({
 }
 
 /** Предупреждающий баннер режима «Только чтение» для архивной базы или архивного проекта. */
-export function KbReadOnlyBanner({ reason }: { reason: string | null | undefined }) {
+export function KbReadOnlyBanner({
+  reason,
+  canRestoreSpace = false,
+  restoringSpace = false,
+  onRestoreSpace,
+}: {
+  reason: string | null | undefined;
+  /** Показывать кнопку быстрого восстановления архивной БЗ для её управляющего (#1917). */
+  canRestoreSpace?: boolean;
+  restoringSpace?: boolean;
+  onRestoreSpace?: () => void;
+}) {
   const message =
     reason === 'project_archived'
       ? t.projectArchivedBanner
@@ -191,9 +227,24 @@ export function KbReadOnlyBanner({ reason }: { reason: string | null | undefined
         : null;
   if (!message) return null;
   return (
-    <div className="flex items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-xs text-foreground">
-      <AlertTriangle className="size-3.5 shrink-0 text-warning" />
-      <span>{message}</span>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-xs text-foreground">
+      <div className="flex items-center gap-2">
+        <AlertTriangle className="size-3.5 shrink-0 text-warning" />
+        <span>{message}</span>
+      </div>
+      {reason === 'space_archived' && canRestoreSpace && onRestoreSpace ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          disabled={restoringSpace}
+          onClick={onRestoreSpace}
+        >
+          <RotateCcw className="mr-1 size-3.5" />
+          {t.restoreSpace}
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -67,7 +67,12 @@ export class BookingPresenterService {
     const rowVisibility = rows.map((row) => {
       const viewer = this.access.viewerFor(row.resource.type.accessJson, resolvedActor);
       const activeChild = activeChildOf(row);
-      const displayChild = activeChild ?? row.linkedChildBookings[0] ?? null;
+      const isParentActive = row.status === 'pending' || row.status === 'confirmed';
+      // Для активной брони отдаём только активную дочернюю бронь (исключаем `cancelled`),
+      // чтобы правка брони авто не воскрешала ранее снятого водителя (#1917).
+      const displayChild = isParentActive
+        ? activeChild
+        : (activeChild ?? row.linkedChildBookings.find((c) => c.status !== 'cancelled') ?? null);
       const canSee = this.access.canSeeRowDetails({
         actor: resolvedActor,
         row,

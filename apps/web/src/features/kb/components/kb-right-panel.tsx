@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type RefObject } from 'react';
 import { Download, History, ListTree, Paperclip, Trash2, Upload, X } from 'lucide-react';
 import {
   ErrorCode,
@@ -25,6 +25,7 @@ import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useKbPageFiles } from '../api/kb-queries.js';
 import { KbRevisionsPanel } from './kb-revisions-panel.js';
+import { scrollKbArticleToHeading } from './kb-space-overview.js';
 
 const t = ui.kb;
 
@@ -32,6 +33,8 @@ export interface KbRightPanelProps {
   open: boolean;
   tab: 'toc' | 'revisions';
   page: KbPageDetail | null;
+  /** Скролл-контейнер текущей статьи: исключает коллизии id в DOM и крутит именно статью (#1917). */
+  articleRef?: RefObject<HTMLElement | null>;
   onTabChange: (tab: 'toc' | 'revisions') => void;
   onClose: () => void;
 }
@@ -41,7 +44,14 @@ export interface KbRightPanelProps {
  * обёртка смонтирована постоянно (`w-0` / `w-56` для плавного раскрытия без рывка, канон `nodus-ui-style`),
  * содержит оглавление TOC, метаданные и вложения статьи, а также историю версий с восстановлением.
  */
-export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightPanelProps) {
+export function KbRightPanel({
+  open,
+  tab,
+  page,
+  articleRef,
+  onTabChange,
+  onClose,
+}: KbRightPanelProps) {
   const isMobile = useIsMobile();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const visible = open && page !== null;
@@ -60,13 +70,10 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
     if (isMobile) {
       onClose();
       // На мобильном дожидаемся кадра закрытия шторки, чтобы снялся scroll-lock.
-      requestAnimationFrame(() => {
-        document.getElementById(slug)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-      });
+      requestAnimationFrame(() => scrollKbArticleToHeading(articleRef?.current ?? null, slug));
       return;
     }
-    const el = document.getElementById(slug);
-    el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    scrollKbArticleToHeading(articleRef?.current ?? null, slug);
   };
 
   const handleFilePicked = async (file: File) => {

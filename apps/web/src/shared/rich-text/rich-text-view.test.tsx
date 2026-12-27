@@ -207,4 +207,20 @@ describe('RichTextView (расширенный безопасный Markdown + X
     expect(css).toMatch(/\[data-rt-bg='purple'\]\s*\{[^}]*padding:\s*0;/);
     expect(css).not.toMatch(/\[data-rt-bg='purple'\]\s*\{[^}]*padding:\s*0\s+[1-9]/);
   });
+
+  it('сохраняет переносы <br> / <br /> в многострочных ячейках GFM-таблиц без XSS (#1917)', () => {
+    const md = [
+      '| Показатель | Значение |',
+      '| --- | --- |',
+      '| Сумма | 100<br>200<br />300 |',
+      '| Безопасность | A<br onclick="alert(1)">B |',
+    ].join('\n');
+    const { container } = render(<RichTextView markdown={md} density="card" />);
+    const cells = Array.from(container.querySelectorAll('td'));
+    expect(cells[1]?.querySelectorAll('br')).toHaveLength(2);
+    expect(cells[1]?.innerHTML).toMatch(/100<br>\s*200<br>\s*300/);
+    // Тег `<br>` с атрибутом `onclick` отбрасывается (никакого XSS и rehype-raw).
+    expect(cells[3]?.querySelector('br')).toBeNull();
+    expect(container.querySelector('[onclick]')).toBeNull();
+  });
 });

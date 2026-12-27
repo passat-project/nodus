@@ -16,17 +16,18 @@ import {
 import type { OrgStructureReader } from '../../core/ports/org-structure.port.js';
 import type { SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 
-/** Запись отсутствия для пост-масочной фильтрации Контура Б (#1319). */
+/** Запись отсутствия для пост-масочной фильтрации Контура Б (#1319, #1917). */
 export interface MaskedAbsenceTarget {
   dto: Absence;
-  departmentId: string | null;
+  /** Отдел сотрудника и все его активные родительские управленческие отделы (для иерархического фильтра). */
+  departmentIds: readonly string[];
 }
 
 /** Спецификация системных полей `LIST_SYSTEM_FIELDS_BY_ENTITY.absence` после маскировки DTO. */
 export const ABSENCE_EVAL_SPEC: FilterEvalSpec<MaskedAbsenceTarget> = {
   fields: {
     user: { kind: 'actor', get: (row) => row.dto.userId },
-    department: { kind: 'department', get: (row) => row.departmentId },
+    department: { kind: 'department', get: (row) => row.departmentIds },
     // `dto.type` уже прошёл маскировку `publicAbsenceType`: чужие прогулы видны как `other`.
     type: { kind: 'scalar', get: (row) => row.dto.type },
     status: { kind: 'scalar', get: (row) => row.dto.status },
@@ -148,24 +149,54 @@ export async function filterMaskedAbsences(input: {
       ? await actorResolver.resolveTokens(actor, tokens)
       : EMPTY_RESOLVED_ACTORS;
 
-  let deptByUser = new Map<string, string | null>();
+  let deptIdsByUser = new Map<string, readonly string[]>();
   if (hasFilterField([viewTree, filterTree], 'department') && org && items.length > 0) {
-    const uniqueUserIds = [...new Set(items.map((item) => item.userId))];
+    // Детерминированный порядок userId повышает hit-rate кэша `org:anc:<repUserId>` между окнами (#1917).
+    const uniqueUserIds = [...new Set(items.map((item) => item.userId))].sort();
+    let directByUser: Map<string, string | null>;
     if (org.departmentsOf) {
-      deptByUser = await org.departmentsOf(uniqueUserIds);
+      directByUser = await org.departmentsOf(uniqueUserIds);
     } else {
       const pairs = await Promise.all(
         uniqueUserIds.map(async (id) => [id, await org.departmentOf(id)] as const),
       );
-      deptByUser = new Map(pairs);
+      directByUser = new Map(pairs);
     }
+    // Собираем цепочку предков ровно по одному детерминированному представителю на уникальный отдел (#1917).
+    const repByDept = new Map<string, string>();
+    for (const userId of uniqueUserIds) {
+      const deptId = directByUser.get(userId);
+      if (deptId && !repByDept.has(deptId)) repByDept.set(deptId, userId);
+    }
+    const ancestorsByDept = new Map<string, readonly string[]>();
+    if (typeof org.departmentAncestorIds === 'function' && repByDept.size > 0) {
+      // Ограничиваем параллельность (4), чтобы на холодном кэше не исчерпать пул PostgreSQL (max = 20).
+      const ANCESTOR_LOOKUP_CONCURRENCY = 4;
+      const deptEntries = [...repByDept.entries()];
+      for (let i = 0; i < deptEntries.length; i += ANCESTOR_LOOKUP_CONCURRENCY) {
+        const batch = deptEntries.slice(i, i + ANCESTOR_LOOKUP_CONCURRENCY);
+        const resolved = await Promise.all(
+          batch.map(async ([deptId, repUserId]) => {
+            const chain = await org.departmentAncestorIds(repUserId);
+            return [deptId, chain.length > 0 ? chain : [deptId]] as const;
+          }),
+        );
+        for (const [deptId, chain] of resolved) ancestorsByDept.set(deptId, chain);
+      }
+    }
+    deptIdsByUser = new Map(
+      uniqueUserIds.map((userId) => {
+        const deptId = directByUser.get(userId) ?? null;
+        return [userId, deptId ? (ancestorsByDept.get(deptId) ?? [deptId]) : []];
+      }),
+    );
   }
 
   const now = new Date();
   return items.filter((dto) => {
     const target: MaskedAbsenceTarget = {
       dto,
-      departmentId: deptByUser.get(dto.userId) ?? null,
+      departmentIds: deptIdsByUser.get(dto.userId) ?? [],
     };
     if (
       viewTree &&

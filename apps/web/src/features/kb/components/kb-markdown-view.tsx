@@ -5,8 +5,6 @@ import remarkGfm from 'remark-gfm';
 import {
   isRichTextColor,
   KB_FILE_TOKEN_PREFIX,
-  KB_HEADING_SLUG_MAX,
-  slugifyKbText,
   type KbCalloutKind,
   type KbPageAttachment,
   type RichTextColor,
@@ -23,9 +21,11 @@ import { escapeLeadingPlusListLines } from '../../../shared/rich-text/rich-text-
 import { NODUS_RICH_TEXT_SANITIZE_SCHEMA } from '../../../shared/rich-text/rich-text-view.js';
 import '../../../shared/rich-text/rich-text.css';
 import {
+  buildKbHeadingIdByLine,
   extractMarkdownNodeText as extractText,
   KB_CALLOUT_STYLES as CALLOUT_STYLES,
   KbCodeBlock,
+  resolveKbHeadingId,
   resolveKbMarkdownLink,
   stripKbCalloutMarker as stripCalloutMarker,
 } from './kb-markdown-helpers.js';
@@ -102,15 +102,15 @@ export const KbMarkdownView = memo(function KbMarkdownView({
     [attachmentByToken],
   );
 
-  // Счётчик дублей заголовков пересоздаётся на каждый проход рендера статьи,
-  // чтобы `id` на H1–H3 1-в-1 совпадали с `extractMarkdownToc`.
-  const headingCounts = new Map<string, number>();
-  const nextHeadingId = (children: ReactNode): string => {
-    const base = slugifyKbText(extractText(children), KB_HEADING_SLUG_MAX, 'section');
-    const count = (headingCounts.get(base) ?? 0) + 1;
-    headingCounts.set(base, count);
-    return count === 1 ? base : `${base}-${count}`;
-  };
+  // Детерминированная карта `строка -> id` из `extractMarkdownToc` (чистая при React StrictMode, #1917).
+  const headingIdByLine = useMemo(
+    () => buildKbHeadingIdByLine(preparedMarkdown),
+    [preparedMarkdown],
+  );
+  const headingIdOf = (
+    node: { position?: { start?: { line?: number } } } | undefined,
+    children: ReactNode,
+  ): string => resolveKbHeadingId(headingIdByLine, node, children);
 
   return (
     <div
@@ -122,16 +122,16 @@ export const KbMarkdownView = memo(function KbMarkdownView({
         rehypePlugins={[[rehypeSanitize, NODUS_RICH_TEXT_SANITIZE_SCHEMA]]}
         urlTransform={urlTransform}
         components={{
-          h1: ({ children }) => {
-            const id = nextHeadingId(children);
+          h1: ({ node, children }) => {
+            const id = headingIdOf(node, children);
             return (
               <h1 id={id} className="mt-6 mb-3 scroll-mt-6 text-2xl font-semibold first:mt-0">
                 {children}
               </h1>
             );
           },
-          h2: ({ children }) => {
-            const id = nextHeadingId(children);
+          h2: ({ node, children }) => {
+            const id = headingIdOf(node, children);
             return (
               <h2
                 id={id}
@@ -141,8 +141,8 @@ export const KbMarkdownView = memo(function KbMarkdownView({
               </h2>
             );
           },
-          h3: ({ children }) => {
-            const id = nextHeadingId(children);
+          h3: ({ node, children }) => {
+            const id = headingIdOf(node, children);
             return (
               <h3 id={id} className="mt-5 mb-2 scroll-mt-6 text-base font-semibold">
                 {children}

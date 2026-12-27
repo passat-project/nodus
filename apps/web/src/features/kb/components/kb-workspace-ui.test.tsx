@@ -131,8 +131,14 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     fireEvent.pointerDown(headerMore, { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByText(ui.kb.copyLink));
     fireEvent.click(screen.getAllByRole('button', { name: ui.kb.toc })[0]!);
+    const articleEl = document.querySelector('article')!;
+    const articleScrollTo = vi.fn();
+    articleEl.scrollTo = articleScrollTo;
     const tocBtn = await screen.findByRole('button', { name: /Зачем нужен портал Nodus/i });
     fireEvent.click(tocBtn);
+    expect(articleScrollTo).toHaveBeenCalledWith(
+      expect.objectContaining({ behavior: 'smooth', top: expect.any(Number) }),
+    );
 
     // Фильтр дерева внутри строки поиска (переключение «Показать архив») и ПКМ-меню по узлу дерева.
     const filterBtn = screen.getByTitle(ui.kb.filterButton);

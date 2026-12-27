@@ -241,4 +241,71 @@ describe('Переключение баз знаний без мигания (#1
       expect(screen.getAllByRole('button', { name: 'Добро пожаловать в Nodus' }).length).toBe(1);
     });
   });
+
+  it('открывает архивную БЗ по прямому URL, показывает её в переключателе и позволяет восстановить (#1917)', async () => {
+    loginKbAdmin();
+    const archivedSpaceId = '00000000-0000-4000-8000-00000000b777';
+    let restored = false;
+    const makeArchivedSummary = () => ({
+      id: archivedSpaceId,
+      kind: 'corporate' as const,
+      projectId: null,
+      project: null,
+      name: 'Архивный справочник',
+      slug: 'arhivnyy-spravochnik',
+      description: 'Старые правила',
+      icon: 'book-open' as const,
+      tone: 1,
+      readMode: 'all' as const,
+      editMode: 'restricted' as const,
+      projectEditMode: 'participants' as const,
+      curator: null,
+      createdBy: null,
+      pageCount: 0,
+      isSystem: false,
+      archivedAt: restored ? null : '2026-12-20T00:00:00.000Z',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      access: {
+        canRead: true,
+        canEdit: restored,
+        canManage: true,
+        readOnlyReason: restored ? null : ('space_archived' as const),
+      },
+    });
+    server.use(
+      http.get('/api/v1/kb/spaces', ({ request }) => {
+        const includeArchived = new URL(request.url).searchParams.get('includeArchived') === 'true';
+        return HttpResponse.json({
+          items: includeArchived || restored ? [makeArchivedSummary()] : [],
+        });
+      }),
+      http.get(`/api/v1/kb/spaces/${archivedSpaceId}`, () =>
+        HttpResponse.json({ ...makeArchivedSummary(), accessRules: [] }),
+      ),
+      http.get(`/api/v1/kb/spaces/${archivedSpaceId}/tree`, () => HttpResponse.json({ items: [] })),
+      http.post(`/api/v1/kb/spaces/${archivedSpaceId}/restore`, () => {
+        restored = true;
+        return HttpResponse.json({ ...makeArchivedSummary(), accessRules: [] });
+      }),
+    );
+
+    navMocks.params = { spaceId: archivedSpaceId };
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    // Архивная база открывается по прямому URL с баннером архива и кнопкой восстановления.
+    await screen.findByText(ui.kb.spaceArchivedBanner);
+    const restoreBtn = screen.getByRole('button', { name: ui.kb.restoreSpace });
+    fireEvent.click(restoreBtn);
+    await waitFor(() => {
+      expect(screen.queryByText(ui.kb.spaceArchivedBanner)).toBeNull();
+    });
+  });
 });

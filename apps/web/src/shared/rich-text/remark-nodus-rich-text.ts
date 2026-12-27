@@ -24,6 +24,19 @@ const INLINE_TOKEN_RE = /(\{(?:c|bg):([a-z]+)\}|\{\/(?:c|bg)\}|\+\+|==)/g;
 
 /** Типы контейнеров, внутри которых нельзя разбирать inline-разметку. */
 const SKIP_TYPES = new Set(['code', 'inlineCode', 'html']);
+/** Phrasing-контейнеры, в которых `<br>` / `<br />` безопасно превращается в MDAST `break` (#1917). */
+const PHRASING_PARENTS = new Set([
+  'paragraph',
+  'tableCell',
+  'heading',
+  'emphasis',
+  'strong',
+  'delete',
+  'link',
+  'linkReference',
+]);
+/** Строгий шаблон безопасного HTML-переноса строки без атрибутов (исключает XSS). */
+const SAFE_HTML_BR_RE = /^<br\s*\/?>$/i;
 
 type InlinePiece =
   | { kind: 'node'; node: MdastNode }
@@ -59,8 +72,12 @@ function visitContainer(node: MdastNode, enableMentions: boolean, breaks: boolea
     visitContainer(child, enableMentions, breaks);
   }
 
+  // Шаг 0: безопасная конвертация `<br>` / `<br />` (из многострочных ячеек GFM-таблиц и абзацев)
+  // в MDAST-узел `break` без включения `rehype-raw` (#1917).
+  let children = PHRASING_PARENTS.has(node.type) ? convertHtmlBreaks(node.children) : node.children;
+
   // Шаг 1: склеиваем `@` + link(`user:uuid|all`) в узел упоминания.
-  let children = enableMentions ? mergeMentionNodes(node.children) : node.children;
+  children = enableMentions ? mergeMentionNodes(children) : children;
 
   // Шаг 2: разбираем `{c:tone}...{/c}`, `{bg:tone}...{/bg}`, `++...++`, `==...==`.
   children = parseInlineFormatting(children);
@@ -71,6 +88,25 @@ function visitContainer(node: MdastNode, enableMentions: boolean, breaks: boolea
   }
 
   node.children = children;
+}
+
+/** Заменяет безопасные HTML-узлы `<br>` / `<br />` (без атрибутов) на MDAST-узлы `break` (#1917). */
+function convertHtmlBreaks(children: MdastNode[]): MdastNode[] {
+  let changed = false;
+  const out: MdastNode[] = [];
+  for (const child of children) {
+    if (
+      child.type === 'html' &&
+      typeof child.value === 'string' &&
+      SAFE_HTML_BR_RE.test(child.value.trim())
+    ) {
+      out.push({ type: 'break' });
+      changed = true;
+    } else {
+      out.push(child);
+    }
+  }
+  return changed ? out : children;
 }
 
 /** Извлекает плоский текст из дочерних узлов ссылки для label упоминания. */

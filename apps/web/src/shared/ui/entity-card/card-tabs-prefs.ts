@@ -255,17 +255,24 @@ export function prefFromState(
   if (groups.length === 0) return null;
 
   const kept = groups.slice(0, 2);
+  // Нормализация ширин до целых [0..10000]: защищает parse от дробных px при зуме (#1917).
+  const clampIntWidth = (value: number | undefined): number | undefined =>
+    value !== undefined && Number.isFinite(value)
+      ? Math.max(0, Math.min(10_000, Math.round(value)))
+      : undefined;
   // Ширины не могут описывать больше областей, чем осталось: после закрытия
   // файла/скрытия вкладки группа исчезает, а `widths.groups` из прошлого
   // состояния остаётся — схема отвергла бы это и карточка падала бы.
   const widths =
     options.widths && kept.length > 1
       ? {
-          data: options.widths.data,
-          groups: options.widths.groups?.slice(0, kept.length),
+          data: clampIntWidth(options.widths.data),
+          groups: options.widths.groups
+            ?.slice(0, kept.length)
+            .map((value) => clampIntWidth(value) ?? 0),
         }
       : options.widths
-        ? { data: options.widths.data }
+        ? { data: clampIntWidth(options.widths.data) }
         : undefined;
 
   return cardTabsPrefSchema.parse({

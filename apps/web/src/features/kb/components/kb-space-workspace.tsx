@@ -11,6 +11,7 @@ import {
   useKbSpace,
   useKbTree,
   useMoveKbPage,
+  useToggleArchiveKbSpace,
   useUpdateKbPage,
 } from '../api/kb-queries.js';
 import { KbArticleHeader } from './kb-article-header.js';
@@ -72,6 +73,8 @@ export function KbSpaceWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** ID только что созданной статьи, которую нужно открыть сразу в редакторе после смены `selectedPageId`. */
   const pendingEditPageIdRef = useRef<string | null>(null);
+  /** Ref скролл-контейнера статьи для точной прокрутки из оглавления TOC (#1917). */
+  const articleRef = useRef<HTMLElement | null>(null);
 
   const spaceQuery = useKbSpace(spaceId);
   const { data: space } = spaceQuery;
@@ -80,33 +83,21 @@ export function KbSpaceWorkspace({
   const pageQuery = useKbPage(selectedPageId);
   const { data: page, isLoading: pageLoading, refetch: refetchPage } = pageQuery;
 
-  const {
-    editing,
-    dirty,
-    setDirty,
-    dirtyRef,
-    editorSessionSeq,
-    editingBaseVersion,
-    conflict,
-    setConflict,
-    resetEditor,
-    startEdit,
-    loadFresh,
-  } = useKbEditorSession({
+  const editor = useKbEditorSession({
     page,
     pageIsPlaceholder: pageQuery.isPlaceholderData,
     refetchPage,
     onDirtyChange,
   });
+  const { editing, dirty, setDirty, dirtyRef, resetEditor, startEdit } = editor;
 
-  if (resetEditorRef) {
-    resetEditorRef.current = resetEditor;
-  }
+  if (resetEditorRef) resetEditorRef.current = resetEditor;
 
   const createPage = useCreateKbPage(spaceId);
   const updatePage = useUpdateKbPage(spaceId, { silentConflict: true });
   const movePage = useMoveKbPage(spaceId);
   const lifecycle = useKbPageLifecycle(spaceId);
+  const toggleArchiveSpace = useToggleArchiveKbSpace(spaceId);
   const pageFiles = useKbPageFiles(selectedPageId ?? '');
 
   // При внешней смене страницы или базы сбрасываем редактор, фильтры и диалог настроек (#1219).
@@ -158,22 +149,23 @@ export function KbSpaceWorkspace({
   }) => {
     if (!page) return;
     try {
+      const versionGuard = payload.forceOverwrite
+        ? {}
+        : { expectedVersion: editor.editingBaseVersion ?? page.version };
       await updatePage.mutateAsync({
         pageId: page.id,
         input: {
           title: payload.title,
           contentMarkdown: payload.contentMarkdown,
           changeNote: payload.changeNote,
-          ...(payload.forceOverwrite
-            ? {}
-            : { expectedVersion: editingBaseVersion ?? page.version }),
+          ...versionGuard,
         },
       });
       resetEditor();
       toast.success(t.saved);
     } catch (error) {
       const info = parseKbVersionConflict(error, page.version);
-      if (info) setConflict(info);
+      if (info) editor.setConflict(info);
     }
   };
 
@@ -185,6 +177,7 @@ export function KbSpaceWorkspace({
     deletePage: (id) => lifecycle.remove.mutateAsync(id),
   });
 
+  const canRestoreSpace = !isMobile && Boolean(space?.access.canManage && space?.archivedAt);
   const canEdit = Boolean(space?.access.canEdit);
   const treeItems = tree?.items ?? [];
   const activePage = page?.kind === 'folder' ? null : (page ?? null);
@@ -238,7 +231,12 @@ export function KbSpaceWorkspace({
         dirtyRef={dirtyRef}
         enableRouterBlocker={!embedded}
       />
-      <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
+      <KbReadOnlyBanner
+        reason={space?.access.readOnlyReason}
+        canRestoreSpace={canRestoreSpace}
+        restoringSpace={toggleArchiveSpace.isPending}
+        onRestoreSpace={() => toggleArchiveSpace.mutate(false)}
+      />
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!isMobile ? <KbTreePane {...treePaneProps} /> : null}
@@ -292,18 +290,19 @@ export function KbSpaceWorkspace({
             onMobileTreeOpenChange={setMobileTreeOpen}
             canEdit={canEdit}
             editing={editing}
-            editorSessionSeq={editorSessionSeq}
+            editorSessionSeq={editor.editorSessionSeq}
             dirty={dirty}
             embedded={embedded}
             saving={updatePage.isPending}
-            conflict={conflict}
+            conflict={editor.conflict}
             onSelectPage={guardSelectPage}
             onCreateNode={openCreate}
             onSaveEditor={handleSaveEditor}
             onResetEditor={resetEditor}
-            onLoadFresh={loadFresh}
+            onLoadFresh={editor.loadFresh}
             onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
             onDirtyChange={setDirty}
+            articleRef={articleRef}
           />
         </div>
 
@@ -311,6 +310,7 @@ export function KbSpaceWorkspace({
           open={Boolean(activePage) && rightOpen && !editing}
           tab={rightTab}
           page={activePage}
+          articleRef={articleRef}
           onTabChange={setRightTab}
           onClose={() => setRightOpen(false)}
         />

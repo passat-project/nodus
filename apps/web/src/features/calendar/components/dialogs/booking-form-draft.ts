@@ -70,6 +70,13 @@ export function buildInitialDraft(
   meId: string,
 ): BookingFormDraft {
   if (booking) {
+    // Отменённая/завершённая дочерняя бронь не должна автоматически включать тумблер связанного ресурса (#1917).
+    const activeLinkedChild =
+      booking.linkedChildBooking &&
+      (booking.linkedChildBooking.status === 'pending' ||
+        booking.linkedChildBooking.status === 'confirmed')
+        ? booking.linkedChildBooking
+        : null;
     return {
       selectionKey: booking.resourceId,
       startsAt: minskPickerDate(booking.startsAt),
@@ -77,8 +84,8 @@ export function buildInitialDraft(
       openEnded: booking.endsAt === null,
       recurrenceFreq: RECURRENCE_NONE,
       recurrenceUntil: null,
-      withLinked: Boolean(booking.linkedChildBooking),
-      linkedResourceId: booking.linkedChildBooking?.resourceId ?? LINKED_ANY,
+      withLinked: Boolean(activeLinkedChild),
+      linkedResourceId: activeLinkedChild?.resourceId ?? LINKED_ANY,
       holderUserId: booking.holderUserId,
       title: booking.title ?? '',
       comment: booking.comment ?? '',

@@ -77,7 +77,7 @@ export function NodeRail() {
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
-  const resetPersonal = useUiPrefsStore((s) => s.resetPersonal);
+  const resetNav = useUiPrefsStore((s) => s.resetNav);
 
   const canOpenSettings = useAuthStore(
     (s) => s.user?.permissions.includes(Permission.PORTAL_SETTINGS_MANAGE) ?? false,
@@ -314,7 +314,7 @@ export function NodeRail() {
                 {personal.navOrder !== undefined || personal.navHidden !== undefined ? (
                   <DropdownMenuItem
                     onSelect={() => {
-                      resetPersonal();
+                      resetNav();
                       remeasure();
                     }}
                   >

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CardTabAreas } from './card-tab-areas.js';
@@ -202,6 +202,47 @@ describe('CardTabAreas: клик, клавиатура, меню (WCAG 2.5.7)', 
       expect(w0 + w1).toBe(700);
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('округляет дробную ширину borderBoxSize (DPR 1.25 / zoom 110%) при dblclick по разделителю (#1917)', () => {
+    const onGroupWidthsChange = vi.fn();
+    const roCallbacks: ResizeObserverCallback[] = [];
+    const origRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        roCallbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      render(
+        <CardTabAreas
+          label="Вкладки"
+          tabs={TABS}
+          state={twoGroups()}
+          onStateChange={vi.fn()}
+          onGroupWidthsChange={onGroupWidthsChange}
+          renderPanel={(id) => <div>{id}</div>}
+          groupW={[600, 600]}
+        />,
+      );
+      // Имитируем дробную ширину контейнера при масштабе Windows 125% / zoom 110%.
+      act(() => {
+        for (const cb of roCallbacks) {
+          cb([{ borderBoxSize: [{ inlineSize: 1200.8, blockSize: 600 }] } as never], {} as never);
+        }
+      });
+      const sep = screen.getByRole('separator');
+      fireEvent.doubleClick(sep);
+      expect(onGroupWidthsChange).toHaveBeenCalledTimes(1);
+      const committed = onGroupWidthsChange.mock.calls[0]?.[0] as number[];
+      expect(committed).toEqual([601, 600]);
+      expect(committed.every((value) => Number.isInteger(value))).toBe(true);
+    } finally {
+      globalThis.ResizeObserver = origRO;
     }
   });
 });

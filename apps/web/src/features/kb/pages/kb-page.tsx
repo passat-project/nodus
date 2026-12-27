@@ -46,13 +46,15 @@ export function KbPage() {
     ),
   );
 
+  // Включаем архивные базы знаний: сервер отдаёт их ТОЛЬКО пользователям с canManage,
+  // чтобы архивную БЗ можно было открыть по прямому URL и восстановить (#1917).
   const {
     data: spacesData,
     isLoading: spacesLoading,
     isError: spacesError,
     error: spacesErrorObj,
     refetch: refetchSpaces,
-  } = useKbSpaces();
+  } = useKbSpaces({ includeArchived: true });
   const {
     data: directPage,
     isLoading: directPageLoading,
@@ -62,8 +64,15 @@ export function KbPage() {
   } = useKbPage(params.pageId ?? null);
 
   const spaces = useMemo(() => spacesData?.items ?? [], [spacesData?.items]);
-  const corporateSpaces = useMemo(() => spaces.filter((s) => s.kind === 'corporate'), [spaces]);
-  const projectSpaces = useMemo(() => spaces.filter((s) => s.kind === 'project'), [spaces]);
+  const activeCorporateSpaces = useMemo(
+    () => spaces.filter((s) => s.kind === 'corporate' && !s.archivedAt),
+    [spaces],
+  );
+  const activeProjectSpaces = useMemo(
+    () => spaces.filter((s) => s.kind === 'project' && !s.archivedAt),
+    [spaces],
+  );
+  const archivedSpaces = useMemo(() => spaces.filter((s) => Boolean(s.archivedAt)), [spaces]);
 
   /** Явно определённая база: из загруженной статьи или из URL `/company/kb/spaces/$spaceId`. */
   const resolvedSpaceId =
@@ -97,14 +106,15 @@ export function KbPage() {
     !spaces.some((s) => s.id === params.spaceId),
   );
 
-  // Определяем активную базу: текущая статья → URL spaceId → последняя открытая база → первая доступная.
+  // Определяем активную базу: текущая статья → URL spaceId → последняя открытая база → первая активная (или архивная).
   const activeSpaceId =
     waitingInitialDirectPage || requestedSpaceMissing
       ? null
       : (resolvedSpaceId ??
         rememberedSpaceId ??
-        corporateSpaces[0]?.id ??
-        projectSpaces[0]?.id ??
+        activeCorporateSpaces[0]?.id ??
+        activeProjectSpaces[0]?.id ??
+        archivedSpaces[0]?.id ??
         null);
 
   const selectedPageId = params.pageId ?? null;

@@ -114,7 +114,10 @@ export function CardTabAreas({
     // rect, а ResizeObserver на transform не срабатывает — полоса оставалась
     // уже карточки и справа чернел зазор до перезагрузки (фидбек 11.11).
     // useLayoutEffect измеряет ширину ДО первого paint, без скачка колонок.
-    const measure = (layoutWidth?: number) => setWidth(layoutWidth ?? el.offsetWidth);
+    // Округляем borderBoxSize до целого px: на дробном DPR (125% / zoom 110%)
+    // сырой float ломал cardTabsPrefSchema (int) при dblclick по разделителю (#1917).
+    const measure = (layoutWidth?: number) =>
+      setWidth(Math.max(0, Math.round(layoutWidth ?? el.offsetWidth)));
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
@@ -283,14 +286,19 @@ export function CardTabAreas({
           totalW={width}
           minLeft={groupMin?.(groups[0]!) ?? CARD_TAB_WIDTH.groupMin}
           minRight={groupMin?.(groups[1]!) ?? CARD_TAB_WIDTH.groupMin}
-          onChange={(left) => setDragWidths([left, width - left])}
+          onChange={(left) => {
+            const roundedLeft = Math.round(left);
+            setDragWidths([roundedLeft, Math.max(0, width - roundedLeft)]);
+          }}
           onCommit={(left) => {
             setDragWidths(null);
-            onGroupWidthsChange?.([Math.round(left), Math.round(width - left)]);
+            const roundedLeft = Math.round(left);
+            onGroupWidthsChange?.([roundedLeft, Math.max(0, Math.round(width - roundedLeft))]);
           }}
           onReset={() => {
             setDragWidths(null);
-            onGroupWidthsChange?.([Math.round(width / 2), width - Math.round(width / 2)]);
+            const half = Math.round(width / 2);
+            onGroupWidthsChange?.([half, Math.max(0, Math.round(width - half))]);
           }}
         />
       ) : null}

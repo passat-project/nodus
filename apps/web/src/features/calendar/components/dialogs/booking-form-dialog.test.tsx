@@ -268,4 +268,48 @@ describe('BookingFormDialog', () => {
       ),
     );
   });
+
+  it('не воскрешает снятого (cancelled) водителя при редактировании брони автомобиля (#1917)', async () => {
+    const { types, resources } = makeCatalog();
+    mockUpdateBooking.mockResolvedValue(makeBooking());
+    const bookingWithCancelledChild: ResourceBooking = {
+      ...makeBooking(),
+      linkedChildBooking: {
+        id: 'b-driver-old',
+        resourceId: MOCK_RESOURCE_IDS.driverMain,
+        resourceName: 'Иванов (водитель)',
+        ownerUserId: null,
+        status: 'cancelled',
+      },
+    };
+
+    render(
+      <BookingFormDialog
+        open
+        booking={bookingWithCancelledChild}
+        types={types}
+        resources={resources}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Тумблер «Водители» выключен, несмотря на наличие отменённой дочерней брони.
+    expect(screen.getByText(t.linkedDriveSelf)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText(t.titlePlaceholder), {
+      target: { value: 'Выезд без водителя' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t.submitSave }));
+    await waitFor(() =>
+      expect(mockUpdateBooking).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'b-edit-1',
+          patch: expect.objectContaining({
+            title: 'Выезд без водителя',
+            withLinked: false,
+            linkedResourceId: null,
+          }),
+        }),
+      ),
+    );
+  });
 });
