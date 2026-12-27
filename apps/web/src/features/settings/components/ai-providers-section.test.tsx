@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ui, type AiSettingsResponse } from '@nodus/contracts';
+import { AI_SETTINGS_LIMITS, ui, type AiSettingsResponse } from '@nodus/contracts';
 
 const { mutateAsync, responseRef } = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
@@ -70,6 +70,7 @@ beforeEach(() => {
     defaultProviderId: PROVIDER_ID,
     defaultModelId: 'm-1',
     instructions: '',
+    limits: AI_SETTINGS_LIMITS,
   };
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
