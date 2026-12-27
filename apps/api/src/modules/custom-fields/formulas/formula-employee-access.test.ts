@@ -3,6 +3,7 @@ import { ErrorCode, type AuthUser, type FormulaNode } from '@nodus/contracts';
 
 import { FormulaEngineProvider } from '../ports/formula-engine.provider.js';
 import { FormulaApiService } from './formula-api.service.js';
+import { FormulaBindingService } from './formula-binding.service.js';
 import { assertFormulaEmployeesAccessible } from './formula-context.employees.js';
 import { FormulaContextService } from './formula-context.service.js';
 import type { FormulaMetaService } from './formula-meta.service.js';
@@ -213,5 +214,74 @@ describe('W2-04-7: проверка Permission.DIRECTORY_READ при резол�
     };
     expect(() => assertFormulaEmployeesAccessible(publicName, snap, noDir)).not.toThrow();
     expect(() => assertFormulaEmployeesAccessible(recordUserEmail, snap, undefined)).not.toThrow();
+  });
+
+  it('FormulaBindingService.setFormula и applyWithinTx: без directory.read отклоняют 422 FORMULA_SOURCE_FORBIDDEN формулу привязки с защищённым полем сотрудника', async () => {
+    const snap = makeEmployeeFormulaSnapshot();
+    const engine = new FormulaEngineProvider();
+    const defId = '18080000-0000-4000-8000-000000000777';
+    const targetId = '18080000-0000-4000-8000-000000000888';
+    const row = {
+      id: defId,
+      isCompany: false,
+      type: 'text',
+      settings: {},
+      bindings: [{ targetKind: 'process_type', targetId }],
+    };
+    const setBindingFormula = vi.fn(async () => true);
+    const definitions = {
+      lockRegistry: vi.fn(async () => undefined),
+      findById: vi.fn(async () => row),
+      setBindingFormula,
+    };
+    const mapper = { toDto: vi.fn(async () => ({ id: defId })) };
+    const meta = { snapshot: vi.fn(async () => snap) };
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    const catalog = { typeCategoryById: vi.fn(async () => 'task') };
+    const logger = { setContext: vi.fn(), debug: vi.fn() };
+    const service = new FormulaBindingService(
+      definitions as never,
+      mapper as never,
+      meta as never,
+      txRunner as never,
+      eventBus as never,
+      engine,
+      catalog as never,
+      logger as never,
+    );
+
+    const protectedAst: FormulaNode = {
+      kind: 'system',
+      source: { kind: 'record_user', role: 'creator' },
+      entity: 'employee',
+      key: 'email',
+    };
+    const noDir = { id: U_OLYA, permissions: ['custom_field.manage'] };
+    const withDir = { id: U_OLYA, permissions: ['custom_field.manage', 'directory.read'] };
+
+    // setFormula и applyWithinTx без directory.read падают 422 до записи в БД.
+    await expect(
+      service.setFormula(defId, targetId, protectedAst, U_OLYA, noDir),
+    ).rejects.toMatchObject({ code: ErrorCode.FORMULA_SOURCE_FORBIDDEN });
+    await expect(
+      service.applyWithinTx({} as never, row as never, { [targetId]: protectedAst }, U_OLYA, noDir),
+    ).rejects.toMatchObject({ code: ErrorCode.FORMULA_SOURCE_FORBIDDEN });
+    expect(setBindingFormula).not.toHaveBeenCalled();
+
+    // С directory.read оба пути успешно сохраняют формулу привязки.
+    await expect(
+      service.setFormula(defId, targetId, protectedAst, U_OLYA, withDir),
+    ).resolves.toEqual({ id: defId });
+    await expect(
+      service.applyWithinTx(
+        {} as never,
+        row as never,
+        { [targetId]: protectedAst },
+        U_OLYA,
+        withDir,
+      ),
+    ).resolves.toBeUndefined();
+    expect(setBindingFormula).toHaveBeenCalledTimes(2);
   });
 });

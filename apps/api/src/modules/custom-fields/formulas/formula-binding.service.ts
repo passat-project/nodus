@@ -26,6 +26,7 @@ import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port
 import { formulaErrorCodeOf } from './formula-api.service.js';
 import { findBindingFormulaCycle } from './formula-binding-cycle.helper.js';
 import { assertFormulaRegistriesAccessible } from './formula-cells.support.js';
+import { assertFormulaEmployeesAccessible } from './formula-context.employees.js';
 import { FormulaMetaService } from './formula-meta.service.js';
 
 /**
@@ -274,5 +275,7 @@ export class FormulaBindingService {
       }
     }
     await assertFormulaRegistriesAccessible(this.registries, ast, actor, tx);
+    // Защита от утечки профилей через материализацию формул привязки без directory.read (W2-04-7).
+    assertFormulaEmployeesAccessible(ast, snapshot, actor);
   }
 }
