@@ -48,6 +48,8 @@ export const tasksKeys = {
   /** Префикс всех веток навигатора — инвалидация (структура дерева меняется). */
   branchAll: () => [...tasksKeys.all, 'branch'] as const,
   relations: (id: string) => [...tasksKeys.all, 'relations', id] as const,
+  /** Префикс всех связей задач — инвалидация при смене состава/видимости проекта (#1910). */
+  relationsAll: () => [...tasksKeys.all, 'relations'] as const,
   /** Доступные переходы маршрута задачи (кнопки бара, ADR-0020). */
   transitions: (id: string) => [...tasksKeys.all, 'transitions', id] as const,
   /** Префикс всех переходов задач — догон открытых карточек после реконнекта WS. */

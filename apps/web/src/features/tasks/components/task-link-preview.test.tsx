@@ -15,7 +15,7 @@ vi.mock('../api/tasks-api.js', () => ({
   useTaskDetail: (id: string) => mocks.useTaskDetail(id),
 }));
 
-import { TaskHoverPreview, TaskLinkPreview } from './task-link-preview.js';
+import { TaskHoverCardById, TaskHoverPreview, TaskLinkPreview } from './task-link-preview.js';
 
 /** Превью ссылки на задачу в чате (#645): состав карточки, клик, недоступность. */
 
@@ -137,5 +137,13 @@ describe('TaskLinkPreview (инлайн-ссылка #645, #1412)', () => {
     );
     expect(screen.getByText('Срочный')).toBeTruthy();
     expect(screen.getByText('Просрочена')).toBeTruthy();
+  });
+
+  it('TaskHoverCardById скрывает кэшированную задачу при isError=true (#1910)', () => {
+    mockTask({ data: taskFixture(), isError: true });
+    render(<TaskHoverCardById id={TASK} />);
+
+    expect(screen.getByText('Задача недоступна')).toBeTruthy();
+    expect(screen.queryByText('Подготовить раздел АР стадии П')).toBeNull();
   });
 });

@@ -2,8 +2,9 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TaskDetail } from '@nodus/contracts';
+import { ErrorCode, errorMessages, type TaskDetail } from '@nodus/contracts';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { PanelExpandedContext } from '../../../shared/lib/panel-expanded.js';
 import { TaskCard } from './task-card.js';
 
@@ -16,8 +17,16 @@ const task = {
   access: { canEdit: true },
 } as unknown as TaskDetail;
 
+const h = vi.hoisted(() => ({
+  compact: false,
+  error: null as unknown,
+  isMobile: false,
+}));
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => h.isMobile,
+}));
 vi.mock('../api/tasks-api.js', () => ({
-  useTaskDetail: () => ({ data: task, isLoading: false, error: null }),
+  useTaskDetail: () => ({ data: task, isLoading: false, error: h.error }),
   useTaskRelations: () => ({ data: { items: [], nextCursor: null } }),
 }));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
@@ -47,7 +56,6 @@ vi.mock('../lib/task-card-type-layout.js', () => ({
     roleLabel: (key: string) => key,
   }),
 }));
-const h = vi.hoisted(() => ({ compact: false }));
 vi.mock('../../../shared/ui/entity-card/use-action-bar-width.js', () => ({
   useCardActionBarWidth: () => ({
     actionBarRef: vi.fn(),
@@ -93,6 +101,8 @@ vi.mock('./task-card-skeleton.js', () => ({ TaskCardSkeleton: () => <div>ске�
 afterEach(() => {
   cleanup();
   h.compact = false;
+  h.error = null;
+  h.isMobile = false;
 });
 
 describe('карточка задачи', () => {
@@ -150,6 +160,33 @@ describe('карточка задачи', () => {
       expect(
         container.querySelectorAll('[class*="duration-[240ms]"]').length,
       ).toBeGreaterThanOrEqual(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('скрывает кэшированную карточку при 404/403 от фонового рефетча, сохраняя панель ветки (#1910, #1879)', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    try {
+      const { rerender } = render(<TaskCard taskId="task-1" />);
+      fireEvent.click(screen.getByRole('button', { name: 'ветка' }));
+      expect(screen.getByTestId('task-panel-compact')).not.toBeNull();
+      expect(screen.getByText('ветка', { selector: 'div' })).not.toBeNull();
+
+      // При рефетче после потери доступа React Query оставляет прежний `data`, но выставляет `error`.
+      h.error = new ApiError(ErrorCode.NOT_FOUND, 'Task not found', 404);
+      rerender(<TaskCard taskId="task-1" />);
+      expect(screen.getByText(errorMessages[ErrorCode.NOT_FOUND])).not.toBeNull();
+      expect(screen.queryByTestId('task-panel-compact')).toBeNull();
+      // Панель ветки остаётся смонтированной для навигации «Назад» (#1879).
+      expect(screen.getByText('ветка', { selector: 'div' })).not.toBeNull();
+
+      // То же самое на мобильном при 403.
+      h.isMobile = true;
+      h.error = new ApiError(ErrorCode.FORBIDDEN, 'Forbidden', 403);
+      rerender(<TaskCard taskId="task-1" />);
+      expect(screen.getByText(errorMessages[ErrorCode.NOT_FOUND])).not.toBeNull();
+      expect(screen.queryByTestId('task-panel-compact')).toBeNull();
     } finally {
       spy.mockRestore();
     }

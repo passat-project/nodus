@@ -43,6 +43,11 @@ const ABOUT_W = 360;
 export function TaskCard({ taskId }: { taskId: string }) {
   const isMobile = useIsMobile();
   const { data: task, isLoading, error } = useTaskDetail(taskId);
+  // Потеря доступа или удаление уже открытой задачи (#1910): при 403/404 от
+  // фонового перечитывания React Query сохраняет прежний `task` в кэше —
+  // сразу скрываем тело карточки и показываем экран недоступности без F5,
+  // сохраняя панель ветки для навигации «Назад» (#1879).
+  const isNotFound = error instanceof ApiError && (error.status === 404 || error.status === 403);
   const { data: relationsPage } = useTaskRelations(taskId);
   useReadEntityNotifications('task', taskId);
   useMarkTaskViewed(taskId);
@@ -138,8 +143,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   );
 
   // Состав карточки по типу (#432, Р7) — хук до ранних возвратов.
-  const layout = useTaskCardLayout(task ?? null);
-  const isNotFound = !task && error instanceof ApiError && error.status === 404;
+  const layout = useTaskCardLayout(isNotFound ? null : (task ?? null));
   const showChat = layout.blockVisible('chat');
   const showBranch = layout.blockVisible('subtasks') || layout.blockVisible('relations');
   const openChat = showChat ? () => activateTab('chat') : undefined;

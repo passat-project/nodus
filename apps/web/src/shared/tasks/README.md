@@ -7,7 +7,8 @@
 ## Единое окно создания (#432, В1/Р9)
 
 - `task-create-store.ts` — zustand-стор: `open(prefill)` / `close()`;
-  `openTaskCreate(prefill)` из любого места.
+  `openTaskCreate(prefill)` из любого места; подписан на `registerSessionReset`
+  (окно закрывается при выходе/смене пользователя, #1915).
 - `task-create-host.tsx` — ЕДИНСТВЕННЫЙ хост, смонтирован в `app-shell.tsx`
   рядом с `ChatDialogHosts`. Вторых форм в приложении нет. Новое открытие
   монтирует свежий экземпляр окна (`key` по поколению открытия) — черновик и

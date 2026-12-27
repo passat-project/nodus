@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { PollView } from '@nodus/contracts';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /**
  * Сторы глобальных диалогов линии A (#87): пересылка и подтверждение
  * удаления. Диалог один на приложение (хосты — в app-shell), инициатор
@@ -136,3 +138,13 @@ export const useEntityLinkPickerDialog = create<EntityLinkPickerDialogState>((se
   open: (focusId, projectId) => set({ request: { focusId, projectId } }),
   close: () => set({ request: null }),
 }));
+
+// Закрываем открытые глобальные диалоги чата и очищаем подпись при смене сессии (#1915).
+registerSessionReset(() => {
+  useForwardDialog.getState().close();
+  useUnpinDialog.getState().close();
+  useAttachSendDialog.getState().close();
+  useDeleteDialog.getState().close();
+  usePollDialog.getState().close();
+  useEntityLinkPickerDialog.getState().close();
+});

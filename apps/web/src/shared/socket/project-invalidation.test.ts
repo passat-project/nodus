@@ -85,4 +85,32 @@ describe('pushProjectKeys — адресные события проекта (#6
     expect(keys).toContain(JSON.stringify(counterpartyRelationsKeys.projectsByClientAll()));
     expect(keys).toContain(JSON.stringify(counterpartiesKeys.all));
   });
+
+  it('инвалидирует детали, ветку, связи задач и активный таймер при смене состава/видимости проекта (#1910)', () => {
+    const timerKey = JSON.stringify(tasksKeys.timer());
+    const detailsKey = JSON.stringify(tasksKeys.detailsAll());
+    const branchKey = JSON.stringify(tasksKeys.branchAll());
+    const relationsKey = JSON.stringify(tasksKeys.relationsAll());
+
+    const part = batcherOf();
+    pushProjectKeys(part.batcher, 'project.participants_changed', { projectId: 'p1' });
+    expect(part.keys).toContain(detailsKey);
+    expect(part.keys).toContain(branchKey);
+    expect(part.keys).toContain(relationsKey);
+    expect(part.keys).toContain(timerKey);
+
+    const roster = batcherOf();
+    pushProjectKeys(roster.batcher, 'project.roster_synced', { projectId: 'p1' });
+    expect(roster.keys).toContain(detailsKey);
+    expect(roster.keys).toContain(branchKey);
+    expect(roster.keys).toContain(relationsKey);
+    expect(roster.keys).toContain(timerKey);
+
+    const vis = batcherOf();
+    pushProjectKeys(vis.batcher, 'project.updated', { projectId: 'p1', fields: ['visibility'] });
+    expect(vis.keys).toContain(detailsKey);
+    expect(vis.keys).toContain(branchKey);
+    expect(vis.keys).toContain(relationsKey);
+    expect(vis.keys).toContain(timerKey);
+  });
 });

@@ -146,10 +146,10 @@ export function TaskLinkPreview({ id, passive }: LinkPreviewProps) {
 }
 
 /** Содержимое `HoverCard` задачи по `id` для живого чипа в композере (#1395). */
-function TaskHoverCardById({ id }: EntityHoverCardBodyProps) {
-  const { data: task, isLoading } = useTaskDetail(id);
+export function TaskHoverCardById({ id }: EntityHoverCardBodyProps) {
+  const { data: task, isLoading, isError } = useTaskDetail(id);
   if (isLoading) return <EntityInlineSkeleton />;
-  if (!task) {
+  if (isError || !task) {
     return <p className="text-xs text-muted-foreground">{ui.tasks.linkPreviewUnavailable}</p>;
   }
   return <TaskHoverPreview task={task} />;

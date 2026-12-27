@@ -60,8 +60,9 @@ export function pushProjectKeys(
   // Правка атрибутов проекта/папки меняет формульные значения записей-
   // наследников (шифры читают атрибуты папки/проекта): списки задач и канбан
   // перечитываются — свежесть без F5 (#632). Смена видимости или состава
-  // закрытого проекта меняет `project.visibility`/`accessible`/`externalParticipantIds`
-  // и доступ к задачам (#1794) — обновляем открытые карточки, списки и доски.
+  // закрытого проекта меняет `project.visibility`/`accessible`/`externalParticipantIds`,
+  // доступ к задачам (#1794) и активность запущенного таймера (#1910) —
+  // обновляем открытые карточки, списки, доски и плашку таймера без F5.
   const fields = Array.isArray(payload.fields) ? payload.fields : [];
   const affectsTaskVisibility =
     type === PROJECT_EVENT_NAMES.PARTICIPANTS_CHANGED ||
@@ -69,8 +70,11 @@ export function pushProjectKeys(
     fields.includes('visibility');
   if (affectsTaskVisibility) {
     batcher.push(tasksKeys.detailsAll(), 'list');
+    batcher.push(tasksKeys.branchAll(), 'list');
+    batcher.push(tasksKeys.relationsAll(), 'list');
     batcher.push(tasksKeys.listPages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');
+    batcher.push(tasksKeys.timer(), 'list');
   } else if (fields.some((field) => typeof field === 'string' && field.startsWith('cf.'))) {
     batcher.push(tasksKeys.listPages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');

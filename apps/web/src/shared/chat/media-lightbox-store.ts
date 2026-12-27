@@ -2,6 +2,8 @@ import { createContext, useContext } from 'react';
 import { create } from 'zustand';
 import type { GalleryKind, GalleryMediaItem, GalleryScope } from '@nodus/contracts';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /**
  * Глобальный стор и React-контекст области сквозной медиа-галереи чата (#1465).
  *
@@ -55,6 +57,11 @@ export const useMediaLightboxStore = create<MediaLightboxState>((set) => ({
   open: (request) => set({ request }),
   close: () => set({ request: null }),
 }));
+
+// Закрываем медиа-просмотрщик с кадрами прошлой сессии при выходе/смене пользователя (#1915).
+registerSessionReset(() => {
+  useMediaLightboxStore.getState().close();
+});
 
 /** Подписчики на живое удаление сообщений по WebSocket (для открытой галереи). */
 type DeletedListener = (messageId: string) => void;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ui } from '@nodus/contracts';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
 import { useTaskDetail } from '../api/tasks-api.js';
 import { useUpdateTask } from '../api/task-edit-api.js';
@@ -9,9 +10,12 @@ import { useUpdateTask } from '../api/task-edit-api.js';
  *  рядом с X, в теле не дублируется) — правится на месте кликом (модель
  *  Jira/Битрикс24): Enter/blur — сохранить, Esc — отмена. Без права правки —
  *  просто текст. Закреплённое название (#496, Р10) правит постановщик или
- *  право `task.edit_locked` — через окно причины. */
+ *  право `task.edit_locked` — через окно причины. При потере доступа (403/404)
+ *  скрывает кэшированное название задачи без F5 (#1910). */
 export function TaskTitle({ taskId }: { taskId: string }) {
-  const { data: task } = useTaskDetail(taskId);
+  const { data: task, error } = useTaskDetail(taskId);
+  const isRevokedOrNotFound =
+    error instanceof ApiError && (error.status === 404 || error.status === 403);
   const update = useUpdateTask(taskId);
   const [draft, setDraft] = useState<string | null>(null);
   const lock = task?.fieldLocks.find((entry) => entry.key === 'title');
@@ -19,7 +23,7 @@ export function TaskTitle({ taskId }: { taskId: string }) {
   const field = useFieldLock(lock);
   const canEdit = Boolean(task?.access.canEdit) && field.editable && !stageReadOnly;
 
-  if (!task) return <>{ui.tasks.task}</>;
+  if (!task || isRevokedOrNotFound) return <>{ui.tasks.task}</>;
   if (!canEdit) return <>{task.title}</>;
 
   function commit() {
