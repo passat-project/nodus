@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ASSISTANT_PROVIDER_PRESETS, ui } from '@nodus/contracts';
 
 vi.mock('./ai-provider-models.js', () => ({
@@ -122,7 +122,7 @@ describe('AiProviderDialog: создание', () => {
     expect(urlInput().value).toBe('https://openrouter.ai/api/v1');
   });
 
-  it('«Создать» отдаёт обрезанные поля и введённый ключ, затем закрывает окно', () => {
+  it('«Создать» отдаёт обрезанные поля и введённый ключ, затем закрывает окно', async () => {
     const { onCreate, onApply, onClose } = renderCreate();
     fireEvent.change(nameInput(), { target: { value: '  Мой провайдер  ' } });
     fireEvent.change(urlInput(), { target: { value: '  https://api.example.com/v1  ' } });
@@ -137,7 +137,7 @@ describe('AiProviderDialog: создание', () => {
       apiKey: 'sk-1',
     });
     expect(onApply).not.toHaveBeenCalled();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
   it('без ключа apiKey в создание не попадает', () => {
@@ -195,7 +195,7 @@ describe('AiProviderDialog: правка', () => {
     expect(screen.getByTestId('provider-models')).toBeTruthy();
   });
 
-  it('дефолт: тумблер сам выбирает первую включённую модель, сохранение отдаёт дефолт и правила', () => {
+  it('дефолт: тумблер сам выбирает первую включённую модель, сохранение отдаёт дефолт и правила', async () => {
     const draft = provider({
       models: [model({ id: 'm-off', enabled: false }), model({ id: 'm-on' })],
     });
@@ -222,7 +222,7 @@ describe('AiProviderDialog: правка', () => {
       { defaultProviderId: draft.id, defaultModelId: 'm-on' },
       'Отвечай по-русски',
     );
-    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
   it('тумблер дефолта без включённых моделей требует модель и блокирует сохранение', () => {

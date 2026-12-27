@@ -1,9 +1,10 @@
 import { FolderOpen, Plus, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterWithLayoutFallback, Permission, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../api/projects-list.js';
+import { useAuthStore } from '../auth-store.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { MobileOptionPicker } from './mobile-option-picker.js';
 import { openProjectCreate } from '../projects/project-create-store.js';
@@ -42,6 +43,10 @@ export function ProjectPicker({
   excludedProjectTypeIds?: readonly string[];
 }) {
   const { data, isPending, isError, refetch } = useProjectsList();
+  // Кнопка «Создать проект» в пикере доступна только пользователям с правом `project.create` (I8, #1920).
+  const canCreateProject = useAuthStore(
+    (state) => state.user?.permissions.includes(Permission.PROJECT_CREATE) ?? false,
+  );
   const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -87,7 +92,11 @@ export function ProjectPicker({
           label: p.code ? `${p.code} — ${p.name}` : p.name,
           icon: <ProjectIdentityIcon color={p.color} className="size-7 shrink-0" />,
         }))}
-        extra={{ label: ui.projects.createProject, run: openProjectCreate }}
+        extra={
+          canCreateProject
+            ? { label: ui.projects.createProject, run: openProjectCreate }
+            : undefined
+        }
       >
         {children}
       </MobileOptionPicker>
@@ -158,18 +167,20 @@ export function ProjectPicker({
       }
       footer={
         // «Создать проект» — единое окно модуля (вердикт владельца 15.09.2026):
-        // открывается из любого пикера, вторых форм нет.
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false);
-            openProjectCreate();
-          }}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-        >
-          <Plus className="size-4" strokeWidth={1.75} />
-          {ui.projects.createProject}
-        </button>
+        // открывается из любого пикера, но только при праве `project.create` (I8).
+        canCreateProject ? (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              openProjectCreate();
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          >
+            <Plus className="size-4" strokeWidth={1.75} />
+            {ui.projects.createProject}
+          </button>
+        ) : undefined
       }
     >
       {filtered.map((project) => (

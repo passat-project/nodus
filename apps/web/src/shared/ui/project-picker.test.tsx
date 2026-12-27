@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Permission, ui } from '@nodus/contracts';
+
+import { useAuthStore } from '../auth-store.js';
 
 const projects = vi.hoisted(() => ({
   list: [
@@ -26,9 +28,16 @@ vi.mock('../projects/project-create-store.js', () => ({
 
 import { ProjectPicker } from './project-picker.js';
 
+beforeEach(() => {
+  useAuthStore.setState({
+    user: { id: 'u1', permissions: [Permission.PROJECT_CREATE] } as never,
+  });
+});
+
 afterEach(() => {
   cleanup();
   projects.create.mockReset();
+  useAuthStore.setState({ user: null });
 });
 
 /** Пикер проекта (#1195): поиск, выбор и футер «Создать проект» в единой
@@ -72,5 +81,14 @@ describe('ProjectPicker (#1195)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
     expect(screen.queryByRole('option', { name: /Тендер УП/ })).toBeNull();
     expect(screen.getByRole('option', { name: /Офис/ })).toBeTruthy();
+  });
+
+  it('без права `project.create` скрывает кнопку «Создать проект» в футере (I8, #1920)', () => {
+    useAuthStore.setState({
+      user: { id: 'u-emp', permissions: [] } as never,
+    });
+    render(<ProjectPicker value={undefined} onChange={vi.fn()} ariaLabel="Проект" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
+    expect(screen.queryByRole('button', { name: ui.projects.createProject })).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Loader2, PlugZap, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { ui, type AssistantModel } from '@nodus/contracts';
+import { MAX_ASSISTANT_PROVIDER_MODELS, ui, type AssistantModel } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -53,19 +53,21 @@ export function AiProviderModels({
     try {
       const response = await loadModels.mutateAsync(provider.id);
       const known = new Map(provider.models.map((model) => [model.id, model]));
-      const merged: AssistantModel[] = response.models.map((catalog) => ({
-        ...(known.get(catalog.id) ?? {
-          id: catalog.id,
-          tools: true,
-          vision: false,
-          enabled: true,
-        }),
-        label: known.get(catalog.id)?.label ?? catalog.label ?? undefined,
-        contextWindow: catalog.contextWindow ?? undefined,
-        maxOutput: catalog.maxOutput ?? undefined,
-        inputPricePerM: catalog.inputPricePerM ?? undefined,
-        outputPricePerM: catalog.outputPricePerM ?? undefined,
-      }));
+      const merged: AssistantModel[] = response.models
+        .slice(0, MAX_ASSISTANT_PROVIDER_MODELS)
+        .map((catalog) => ({
+          ...(known.get(catalog.id) ?? {
+            id: catalog.id,
+            tools: true,
+            vision: false,
+            enabled: true,
+          }),
+          label: known.get(catalog.id)?.label ?? catalog.label ?? undefined,
+          contextWindow: catalog.contextWindow ?? undefined,
+          maxOutput: catalog.maxOutput ?? undefined,
+          inputPricePerM: catalog.inputPricePerM ?? undefined,
+          outputPricePerM: catalog.outputPricePerM ?? undefined,
+        }));
       onChange({ models: merged });
     } catch {
       setTestOk(false);
@@ -156,13 +158,22 @@ export function AiProviderModels({
           ))}
         </div>
       )}
-      <ManualModelAdd onAdd={(model) => onChange({ models: [...provider.models, model] })} />
+      <ManualModelAdd
+        disabled={provider.models.length >= MAX_ASSISTANT_PROVIDER_MODELS}
+        onAdd={(model) => onChange({ models: [...provider.models, model] })}
+      />
     </div>
   );
 }
 
 /** Ручное добавление модели: id обязателен, остальное — по желанию. */
-function ManualModelAdd({ onAdd }: { onAdd: (model: AssistantModel) => void }) {
+function ManualModelAdd({
+  disabled,
+  onAdd,
+}: {
+  disabled?: boolean;
+  onAdd: (model: AssistantModel) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [id, setId] = useState('');
   return open ? (
@@ -207,7 +218,7 @@ function ManualModelAdd({ onAdd }: { onAdd: (model: AssistantModel) => void }) {
       </Button>
     </div>
   ) : (
-    <PanelAction icon={Plus} onClick={() => setOpen(true)}>
+    <PanelAction icon={Plus} disabled={disabled} onClick={() => setOpen(true)}>
       {strings.addModelManually}
     </PanelAction>
   );

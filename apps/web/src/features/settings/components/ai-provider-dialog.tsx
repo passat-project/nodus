@@ -21,8 +21,9 @@ import {
 
 import { ModeChoices, PanelAction, PanelField } from '../../../shared/ui/panel/panel-kit.js';
 import type { ProviderDraft } from './ai-provider-columns.js';
-import { resolveProviderDefaults } from './ai-provider-defaults.js';
+import { buildProviderApplyPatch, resolveProviderDefaults } from './ai-provider-defaults.js';
 import { ProviderEditBlock } from './ai-provider-edit-block.js';
+import { headerValidationError } from './ai-provider-headers.js';
 import { providerPresetOptions } from './ai-provider-presets.js';
 
 const strings = ui.assistant.settings;
@@ -63,7 +64,7 @@ export function AiProviderDialog({
   onClose: () => void;
   onCreate: (
     fields: Pick<FormState, 'name' | 'baseUrl' | 'authType'> & { apiKey?: string },
-  ) => void;
+  ) => void | boolean | Promise<boolean | void>;
   onApply: (
     id: string,
     patch: Partial<ProviderDraft>,
@@ -72,7 +73,7 @@ export function AiProviderDialog({
       defaultModelId: string | null;
     },
     instructions: string,
-  ) => void;
+  ) => void | boolean | Promise<boolean | void>;
 }) {
   const editing = mode.kind === 'edit' ? mode.provider : null;
   // Правка: фокус на контейнере окна, не на первом поле (канон окон правки —
@@ -108,11 +109,23 @@ export function AiProviderDialog({
     editing?.id === defaultProviderId ? defaultModelId : null,
   );
   const [rules, setRules] = useState(instructions);
+  const [submitting, setSubmitting] = useState(false);
 
   const patch = (next: Partial<FormState>) => setForm((current) => ({ ...current, ...next }));
   const urlOk = assistantProviderUrlSchema.safeParse(form.baseUrl).success;
   const enabledModels = form.models.filter((model) => model.enabled);
-  const canSubmit = form.name.trim().length > 0 && urlOk && (!isDefault || Boolean(pickedModel));
+  // Если выбранная модель по умолчанию была удалена или выключена — сбрасываем выбор,
+  // чтобы не отправлять на сервер ссылку на отсутствующую модель (#1920).
+  const effectivePickedModel =
+    pickedModel && enabledModels.some((model) => model.id === pickedModel) ? pickedModel : null;
+  // Полностью пустые строки заголовков отбрасываем при сохранении; заполненные проверяем схемой.
+  const headersValid = form.headers.every((header) => headerValidationError(header) === null);
+  const canSubmit =
+    !submitting &&
+    form.name.trim().length > 0 &&
+    urlOk &&
+    headersValid &&
+    (!isDefault || Boolean(effectivePickedModel));
   const hasKey = editing?.hasKey && !clearKey;
 
   function pickPreset(value: string) {
@@ -121,49 +134,39 @@ export function AiProviderDialog({
     if (found) patch({ name: found.name, baseUrl: found.baseUrl, authType: found.authType });
   }
 
-  function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
-    if (editing) {
-      // При назначении провайдера по умолчанию модель обязательна.
-      const defaults = resolveProviderDefaults({
-        editingId: editing.id,
-        defaultProviderId,
-        defaultModelId,
-        isDefault,
-        pickedModel,
-      });
-      const nextKey = keyDraft.trim();
-      // «Заменить» и «Удалить ключ» взаимоисключающие: введённый ключ сильнее
-      // нажатого ранее «Удалить», иначе при сохранении новый ключ терялся.
-      const keyPatch = nextKey
-        ? { apiKey: nextKey, clearKey: false }
-        : clearKey
-          ? { clearKey: true, apiKey: undefined, hasKey: false, keyHint: null }
-          : {};
-      onApply(
-        editing.id,
-        {
+    setSubmitting(true);
+    try {
+      let ok: boolean | void;
+      if (editing) {
+        const defaults = resolveProviderDefaults({
+          editingId: editing.id,
+          defaultProviderId,
+          defaultModelId,
+          isDefault,
+          pickedModel: effectivePickedModel,
+        });
+        ok = await onApply(
+          editing.id,
+          buildProviderApplyPatch({ ...form, keyDraft, clearKey }),
+          defaults,
+          rules,
+        );
+      } else {
+        ok = await onCreate({
           name: form.name.trim(),
           baseUrl: form.baseUrl.trim(),
           authType: form.authType,
-          headers: form.headers,
-          enabled: form.enabled,
-          models: form.models,
-          ...keyPatch,
-        },
-        defaults,
-        rules,
-      );
-    } else {
-      onCreate({
-        name: form.name.trim(),
-        baseUrl: form.baseUrl.trim(),
-        authType: form.authType,
-        ...(keyDraft.trim() ? { apiKey: keyDraft.trim() } : {}),
-      });
+          ...(keyDraft.trim() ? { apiKey: keyDraft.trim() } : {}),
+        });
+      }
+      // Закрываем диалог только если сохранение не завершилось ошибкой (#1920).
+      if (ok !== false) onClose();
+    } finally {
+      setSubmitting(false);
     }
-    onClose();
   }
 
   return (
@@ -191,7 +194,7 @@ export function AiProviderDialog({
         <DialogTitle className="px-5 pt-4 text-base font-semibold">
           {editing ? strings.editTitle : strings.createTitle}
         </DialogTitle>
-        <form onSubmit={submit} className="flex max-h-[80vh] flex-col">
+        <form onSubmit={(event) => void submit(event)} className="flex max-h-[80vh] flex-col">
           <div className="flex flex-col gap-4 overflow-y-auto px-5 py-4">
             {!editing ? (
               <PanelField label={strings.presetLabel}>
@@ -292,7 +295,7 @@ export function AiProviderDialog({
                 onEnabled={(enabled) => patch({ enabled })}
                 isDefault={isDefault}
                 onDefault={setIsDefault}
-                pickedModel={pickedModel}
+                pickedModel={effectivePickedModel}
                 onPickedModel={setPickedModel}
                 enabledModels={enabledModels}
                 headers={form.headers}

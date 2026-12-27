@@ -1,7 +1,8 @@
 import type { LetterAttachedRef, LetterDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
+import { useAuthStore } from '../../../../shared/auth-store.js';
 import { useUpdateLetter } from '../../api/letters-mutations.js';
 import { draftOf, type RefDraft } from '../attached-ref-dialog.js';
 import { AttachedRefsList } from '../attached-refs-list.js';
@@ -14,10 +15,17 @@ import { AttachedRefsList } from '../attached-refs-list.js';
  * дубль строки и пустая организация — 422 (`duplicate`/`required`).
  * Вложения-файлы сюда не входят: это реестр вложенных ДОКУМЕНТОВ. Пустой
  * блок у того, кто не правит, не показывается (мёртвых плашек нет).
+ * Синхронно с `letters-mutation.service.ts` (`hasIncomingOnlyFields`):
+ * редактировать приложенные письма может только пользователь с правом
+ * `correspondence.register` (у автора черновика исходящего без этого права
+ * PATCH возвращает 409).
  */
 export function LetterAttachedRefsBlock({ letter }: { letter: LetterDetail }) {
   const update = useUpdateLetter(letter.id);
-  const editable = letter.access.canEdit;
+  const canRegister = useAuthStore(
+    (state) => state.user?.permissions.includes(Permission.CORRESPONDENCE_REGISTER) ?? false,
+  );
+  const editable = letter.access.canEdit && canRegister;
   const refs = letter.attachedRefs;
   if (!editable && refs.length === 0) return null;
 

@@ -71,17 +71,21 @@ export function AiProvidersSection({
   const selection = useRowSelection(rowKeys);
 
   /** Один PUT на действие: черновик применяется сразу, при ошибке — откат
-   *  к серверной правде (канон оптимистичных мутаций I4). */
+   *  к серверной правде (канон оптимистичных мутаций I4); возвращает успех,
+   *  чтобы диалог закрывался только после подтверждения сервера (#1920). */
   const persist = useCallback(
-    async (next: AiSettingsBody) => {
+    async (next: AiSettingsBody): Promise<boolean> => {
       setDraft(next);
       try {
         await save.mutateAsync(next);
         toast.success(strings.saved);
+        setDraft(null);
+        return true;
       } catch {
         toast.error(strings.saveError);
+        setDraft(null);
+        return false;
       }
-      setDraft(null);
     },
     [save],
   );
@@ -91,8 +95,8 @@ export function AiProvidersSection({
     baseUrl: string;
     authType: ProviderDraft['authType'];
     apiKey?: string;
-  }) {
-    if (!draft) return;
+  }): Promise<boolean> {
+    if (!draft) return Promise.resolve(false);
     const provider: ProviderDraft = {
       id: crypto.randomUUID(),
       ...fields,
@@ -104,7 +108,7 @@ export function AiProvidersSection({
       hasKey: Boolean(fields.apiKey),
       keyHint: null,
     };
-    void persist({ ...draft, providers: [...providers, provider] });
+    return persist({ ...draft, providers: [...providers, provider] });
   }
 
   function applyProvider(
@@ -115,9 +119,9 @@ export function AiProvidersSection({
       defaultModelId: string | null;
     },
     instructions: string,
-  ) {
-    if (!draft) return;
-    void persist({
+  ): Promise<boolean> {
+    if (!draft) return Promise.resolve(false);
+    return persist({
       ...draft,
       providers: providers.map((provider) =>
         provider.id === id ? { ...provider, ...patch } : provider,
