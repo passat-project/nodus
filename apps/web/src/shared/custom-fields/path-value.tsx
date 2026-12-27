@@ -17,9 +17,11 @@ import { useFileServersStore } from '../desktop/file-servers-store.js';
  *  съедала и то, и другое. Значение не меняется: полный путь остаётся в
  *  `title`, копировании и командах моста. */
 export function splitPathValue(path: string): { dir: string | null; name: string } {
-  const index = path.lastIndexOf('\\');
-  if (index <= 0 || index === path.length - 1) return { dir: null, name: path };
-  return { dir: path.slice(0, index), name: path.slice(index + 1) };
+  // Снимаем хвостовой слэш директории при разбиении для отображения, сохраняя полный путь в `title` и действиях (#1917).
+  const normalized = path.replace(/\\+$/, '');
+  const index = normalized.lastIndexOf('\\');
+  if (index <= 1 || index === normalized.length - 1) return { dir: null, name: path };
+  return { dir: normalized.slice(0, index), name: normalized.slice(index + 1) };
 }
 
 /** Текст пути: одна строка (таблицы, триггеры форм) или две (карточка). */

@@ -40,7 +40,9 @@ interface UiPrefsState {
   setCalendarView: (calendarView: CalendarViewPref) => void;
   /** Полная замена личного слоя (гидратация с сервера). */
   replacePersonal: (preferences: UiPreferences) => void;
-  /** Сброс ЛИЧНОГО слоя — «Вернуть по умолчанию». */
+  /** Точечный сброс порядка и скрытых модулей левой рейки без потери остальных личных настроек (#1917). */
+  resetNav: () => void;
+  /** Полный сброс ЛИЧНОГО слоя (для тестов и полной очистки). */
   resetPersonal: () => void;
 }
 
@@ -113,6 +115,13 @@ export const useUiPrefsStore = create<UiPrefsState>()(
           localRevision: s.localRevision + 1,
         })),
       replacePersonal: (preferences) => set({ personal: preferences }),
+      resetNav: () =>
+        set((s) => {
+          const next = { ...s.personal };
+          delete next.navOrder;
+          delete next.navHidden;
+          return { personal: next, localRevision: s.localRevision + 1 };
+        }),
       resetPersonal: () => set((s) => ({ personal: {}, localRevision: s.localRevision + 1 })),
     }),
     {

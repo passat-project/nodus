@@ -314,13 +314,19 @@ export const SAFE_OPEN_EXTENSIONS = [
   'e57',
 ] as const;
 
+const REVEAL_ONLY_EXTENSION_SET: ReadonlySet<string> = new Set(REVEAL_ONLY_EXTENSIONS);
 const SAFE_OPEN_EXTENSION_SET: ReadonlySet<string> = new Set(SAFE_OPEN_EXTENSIONS);
 
 /**
  * Файл такого типа разрешено только показать в папке (не запускать).
- * Политика allowlist-first (W15-02, W15-07): прямое открытие разрешено только
- * расширениям из `SAFE_OPEN_EXTENSIONS`; папки (`\\server\share` из 2 сегментов)
- * и файлы без расширения / с хвостовой точкой или пробелом трактуются безопасно.
+ * Политика allowlist-first (W15-02, W15-07, #1917):
+ * - прямое открытие разрешено для расширений из `SAFE_OPEN_EXTENSIONS`;
+ * - корень шары (`\\server\share`), сетевые подпапки без точки-расширения
+ *   (`\\server\share\2026\Объект А`) и явно помеченные хвостовым `\` директории
+ *   (не маскирующиеся под исполняемое расширение) открываются кнопкой «Открыть»
+ *   (если на ФС по такому пути окажется файл без расширения, Rust-сторона
+ *   проверяет `meta.is_file() && is_reveal_only(&path)` и переводит его в `reveal_only`);
+ * - файлы с опасным/неизвестным расширением (в т.ч. `.exe`, `.bat`, `.v1.2`) — только «Показать в папке».
  */
 export function isRevealOnlyUncPath(raw: unknown): boolean {
   const path = parseUncPath(raw);
@@ -333,7 +339,14 @@ export function isRevealOnlyUncPath(raw: unknown): boolean {
     return true;
   }
   const dot = name.lastIndexOf('.');
-  if (dot <= 0 || dot === name.length - 1) return true;
+  // Сетевая подпапка без точки-расширения — разрешаем «Открыть» в Проводнике (#1917).
+  if (dot === -1) return false;
+  // Ведущая точка (`.exe`, `.env`) или хвостовая точка — только «Показать в папке».
+  if (dot === 0 || dot === name.length - 1) return true;
   const extension = name.slice(dot + 1).toLowerCase();
+  // Явно помеченная директория с хвостовым `\` (например `\\server\share\archive.v1.2\`)
+  // открывается в Проводнике, если расширение не входит в список опасных исполняемых.
+  const explicitDir = typeof raw === 'string' && raw.endsWith('\\');
+  if (explicitDir && !REVEAL_ONLY_EXTENSION_SET.has(extension)) return false;
   return !SAFE_OPEN_EXTENSION_SET.has(extension);
 }

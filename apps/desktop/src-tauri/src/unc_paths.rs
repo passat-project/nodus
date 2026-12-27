@@ -353,6 +353,13 @@ pub(crate) fn is_reveal_only(path: &Path) -> bool {
         .any(|allowed| allowed.eq_ignore_ascii_case(extension))
 }
 
+/// Определяет, нужно ли блокировать прямое системное открытие UNC-пути (#1917):
+/// для директорий (`is_file == false`) открытие в Проводнике разрешено (включая подпапки без расширения),
+/// для файлов (`is_file == true`) действует строгий белый список `SAFE_OPEN_EXTENSIONS`.
+pub(crate) fn should_block_direct_open(path: &Path, is_file: bool) -> bool {
+    is_file && is_reveal_only(path)
+}
+
 fn now_unix_sec() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -558,7 +565,7 @@ async fn run_command(app: AppHandle, raw: String, open: bool) -> Result<(), Stri
         let path = canonical_unc_path(&path, &key).map_err(|code| code.to_string())?;
         match std::fs::metadata(&path) {
             Ok(meta) => {
-                if open && meta.is_file() && is_reveal_only(&path) {
+                if open && should_block_direct_open(&path, meta.is_file()) {
                     return Err("reveal_only".into());
                 }
                 if open {
@@ -780,6 +787,39 @@ mod tests {
         ] {
             assert!(!is_reveal_only(Path::new(name)), "{name}");
         }
+    }
+
+    #[test]
+    fn unc_subfolders_open_directly_while_files_without_safe_ext_stay_reveal_only() {
+        // Сетевые подпапки (`is_file == false`) открываются в Проводнике напрямую (#1917).
+        for folder in [
+            "\\\\FS01\\Projects\\2026\\Объект А",
+            "\\\\FS01\\Projects\\2026\\Объект А\\",
+            "\\\\FS01\\Projects\\archive.v1.2",
+        ] {
+            expect_ok(folder);
+            assert!(
+                !should_block_direct_open(Path::new(folder), false),
+                "folder should open directly: {folder}"
+            );
+        }
+        // Если на ФС по тому же пути оказался файл (`is_file == true`), allowlist-first остаётся строгим.
+        assert!(should_block_direct_open(
+            Path::new("\\\\FS01\\Projects\\2026\\Объект А"),
+            true
+        ));
+        assert!(should_block_direct_open(
+            Path::new("\\\\FS01\\Projects\\script.bat"),
+            true
+        ));
+        assert!(should_block_direct_open(
+            Path::new("\\\\FS01\\Projects\\archive.v1.2"),
+            true
+        ));
+        assert!(!should_block_direct_open(
+            Path::new("\\\\FS01\\Projects\\file.pdf"),
+            true
+        ));
     }
 
     #[test]

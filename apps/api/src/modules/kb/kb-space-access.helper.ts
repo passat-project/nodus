@@ -179,7 +179,13 @@ export async function resolveCreateKbSpaceData(
     editMode = 'restricted';
   }
 
-  const curatorId = input.curatorId !== undefined ? input.curatorId : actor.id;
+  // Защита от самоблокировки создателя без `kb.manage_all`: если куратор не выбран
+  // (undefined или null), создатель автоматически назначается куратором (#1917).
+  const hasManageAll = actor.permissions.includes(Permission.KB_MANAGE_ALL);
+  const curatorId =
+    input.curatorId === undefined || (input.curatorId === null && !hasManageAll)
+      ? actor.id
+      : input.curatorId;
   if (curatorId) await assertKbUserExists(deps.users, curatorId);
 
   return {

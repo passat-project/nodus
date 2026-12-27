@@ -7,7 +7,13 @@ import {
   type ReactNode,
 } from 'react';
 import { AlertTriangle, Check, Copy, Info, Lightbulb } from 'lucide-react';
-import { ui, type KbCalloutKind } from '@nodus/contracts';
+import {
+  extractMarkdownToc,
+  KB_HEADING_SLUG_MAX,
+  slugifyKbText,
+  ui,
+  type KbCalloutKind,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { normalizeKbHref, parseKbPageHref } from '../../../shared/lib/kb-page-link.js';
@@ -48,6 +54,68 @@ export function resolveKbMarkdownLink(href: string): KbMarkdownLinkInfo {
  * Хелперы рендерера `KbMarkdownView`: разбор текста заголовков, выноски GitHub Alerts
  * и блок кода с кнопкой копирования (#1208). Вынесены по правилу I5 (≤ 300 строк).
  */
+
+/**
+ * Строит детерминированную карту `1-based номер строки → id заголовка` по `extractMarkdownToc` (#1917).
+ * Исключает мутабельный счётчик при рендере H1–H3 (в React StrictMode / concurrent rendering
+ * мутабельная Map удваивала счётчик и вешала `-2` на каждый заголовок, ломая клик по TOC).
+ */
+export function buildKbHeadingIdByLine(markdown: string): Map<number, string> {
+  const toc = extractMarkdownToc(markdown);
+  const byLine = new Map<number, string>();
+  if (toc.length === 0) return byLine;
+  const lines = markdown.replace(/\r\n/gu, '\n').split('\n');
+  let inFence = false;
+  let fenceMarker = '';
+  let tocIdx = 0;
+  for (let i = 0; i < lines.length && tocIdx < toc.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      const marker = trimmed[0]!;
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker;
+      } else if (marker === fenceMarker) {
+        inFence = false;
+        fenceMarker = '';
+      }
+      continue;
+    }
+    if (inFence) continue;
+    let hashes = 0;
+    while (hashes < 3 && hashes < line.length && line[hashes] === '#') hashes += 1;
+    if (hashes > 0 && hashes < line.length && (line[hashes] === ' ' || line[hashes] === '\t')) {
+      const raw = line
+        .slice(hashes + 1)
+        .trim()
+        .replace(/(?:^|\s)#+$/, '')
+        .trim();
+      if (raw.length > 0) {
+        byLine.set(i + 1, toc[tocIdx]!.id);
+        tocIdx += 1;
+      }
+    }
+  }
+  return byLine;
+}
+
+/**
+ * Возвращает детерминированный `id` заголовка из карты `строка → id` с безопасным фолбеком
+ * на `slugifyKbText`, если у узла отсутствует исходная позиция строки (#1917).
+ */
+export function resolveKbHeadingId(
+  headingIdByLine: ReadonlyMap<number, string>,
+  node: { position?: { start?: { line?: number } } } | undefined,
+  children: ReactNode,
+): string {
+  const line = node?.position?.start?.line;
+  if (line !== undefined) {
+    const mapped = headingIdByLine.get(line);
+    if (mapped) return mapped;
+  }
+  return slugifyKbText(extractMarkdownNodeText(children), KB_HEADING_SLUG_MAX, 'section');
+}
 
 /** Извлекает плоский текст из React-дерева узла (для генерации якоря заголовка и выносок). */
 export function extractMarkdownNodeText(node: ReactNode): string {

@@ -152,7 +152,7 @@ describe('UNC-путь значения', () => {
       'note.one',
       'legacy.doc',
       'archive.zip',
-      'без-точки',
+      'archive.v1.2',
     ]) {
       expect(isRevealOnlyUncPath(`\\\\FS01\\Projects\\${name}`), name).toBe(true);
     }
@@ -163,6 +163,8 @@ describe('UNC-путь значения', () => {
       'чертёж.dwg',
       'модель.rvt',
       'фото.png',
+      'Объект А',
+      '2026\\Папка проекта',
     ]) {
       expect(isRevealOnlyUncPath(`\\\\FS01\\Projects\\${name}`), name).toBe(false);
     }

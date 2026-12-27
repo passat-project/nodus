@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { ui, type KbPageDetail, type KbSpaceDetail, type KbTreeItem } from '@nodus/contracts';
 
 import { KbEditor, type KbVersionConflictInfo } from './kb-editor.js';
@@ -39,6 +40,7 @@ export function KbArticleBody({
   onLoadFresh,
   onUploadFile,
   onDirtyChange,
+  articleRef,
 }: {
   spaceId: string;
   space: KbSpaceDetail | undefined;
@@ -71,6 +73,7 @@ export function KbArticleBody({
   onLoadFresh: () => void;
   onUploadFile: React.ComponentProps<typeof KbEditor>['onUploadFile'];
   onDirtyChange: (dirty: boolean) => void;
+  articleRef?: RefObject<HTMLElement | null>;
 }) {
   const treeSheet = isMobile ? (
     <KbMobileTreeSheet
@@ -153,6 +156,7 @@ export function KbArticleBody({
           page={activePage}
           onNavigatePage={onSelectPage}
           followUrlHash={!embedded}
+          articleRef={articleRef}
         />
       )}
       {treeSheet}

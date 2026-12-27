@@ -133,7 +133,9 @@ describe('ProjectSidePanel — единая панель «О проекте» �
 
     // Копирование ссылки, открытие витрины, обратных ссылок и участников.
     fireEvent.click(screen.getByRole('button', { name: ui.common.copyLink }));
-    expect(h.copyText).toHaveBeenCalledWith(`${window.location.origin}/projects/${PROJECT.id}`);
+    expect(h.copyText).toHaveBeenCalledWith(
+      `${window.location.origin}/projects?cards=project:${PROJECT.id}`,
+    );
 
     fireEvent.click(screen.getByText(ui.chat.vaultImages));
     expect(screen.getByTestId('vault-window').textContent).toContain('image');

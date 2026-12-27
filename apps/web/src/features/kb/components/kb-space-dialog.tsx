@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, RotateCcw } from 'lucide-react';
 import {
   KB_LIMITS,
   ui,
@@ -8,14 +7,7 @@ import {
   type KbSpaceDetail,
   type KbSpaceIcon,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 import { Textarea } from '@nodus/ui/components/textarea';
 
@@ -30,6 +22,7 @@ import {
 } from '../api/kb-queries.js';
 import { KbSpaceAccessSection, type DraftKbAccessRule } from './kb-space-access-section.js';
 import { KbSpaceAppearanceSection } from './kb-space-appearance-section.js';
+import { KbSpaceDialogFooter } from './kb-space-dialog-footer.js';
 
 const t = ui.kb;
 
@@ -57,6 +50,8 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
   const [editMode, setEditMode] = useState<KbAccessMode>('restricted');
   const [projectEditMode, setProjectEditMode] = useState<KbProjectEditMode>('participants');
   const [rules, setRules] = useState<DraftKbAccessRule[]>([]);
+  /** Состояние inline-подтверждения переноса базы знаний в архив (#1917). */
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
   const { data: roles = [] } = useRoles();
   const departments = useDepartmentsList();
@@ -73,11 +68,13 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
   useEffect(() => {
     if (!open) {
       initializedKeyRef.current = null;
+      setConfirmArchive(false);
       return;
     }
     const initKey = space ? `edit:${space.id}` : 'create';
     if (initializedKeyRef.current === initKey) return;
     initializedKeyRef.current = initKey;
+    setConfirmArchive(false);
     if (space) {
       setName(space.name);
       setDescription(space.description);
@@ -153,7 +150,8 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
         readMode,
         editMode,
         projectEditMode: 'participants',
-        curatorId: curatorId || null,
+        // Невыбранный куратор при создании уходит как undefined, чтобы сервер назначил создателя куратором (#1917).
+        curatorId: curatorId || undefined,
         accessRules: rules.map(({ subjectKind, subjectId, level }) => ({
           subjectKind,
           subjectId,
@@ -194,14 +192,14 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         onInteractOutside={(event) => event.preventDefault()}
-        className="max-h-[88vh] overflow-y-auto p-5 sm:max-w-xl"
+        className="flex max-h-[88vh] flex-col overflow-hidden p-5 sm:max-w-xl"
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{isEdit ? t.spaceDialogEditTitle : t.spaceDialogCreateTitle}</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-4">
-          <div data-mobile-form-body="" className="space-y-4">
+          <div data-mobile-form-body="" className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">{t.fieldName}</label>
               <Input
@@ -261,46 +259,24 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
             />
           </div>
 
-          <DialogFooter className="flex flex-col-reverse items-stretch gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-            {space ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={toggleArchive.isPending}
-                onClick={() => {
-                  void toggleArchive.mutateAsync(!space.archivedAt).then(() => onOpenChange(false));
-                }}
-              >
-                {space.archivedAt ? (
-                  <>
-                    <RotateCcw className="mr-1.5 size-3.5" />
-                    {t.restoreSpace}
-                  </>
-                ) : (
-                  <>
-                    <Archive className="mr-1.5 size-3.5" />
-                    {t.archiveSpace}
-                  </>
-                )}
-              </Button>
-            ) : (
-              <span className="hidden sm:inline" />
-            )}
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="sm:ml-auto"
-              onClick={() => onOpenChange(false)}
-            >
-              {ui.common.cancel}
-            </Button>
-            <Button type="submit" size="sm" disabled={saving || !name.trim()}>
-              {ui.common.save}
-            </Button>
-          </DialogFooter>
+          <KbSpaceDialogFooter
+            space={space}
+            confirmArchive={confirmArchive}
+            archiving={toggleArchive.isPending}
+            saving={saving}
+            canSave={Boolean(name.trim())}
+            onConfirmArchiveChange={setConfirmArchive}
+            onArchive={() => {
+              void toggleArchive.mutateAsync(true).then(() => {
+                setConfirmArchive(false);
+                onOpenChange(false);
+              });
+            }}
+            onRestore={() => {
+              void toggleArchive.mutateAsync(false).then(() => onOpenChange(false));
+            }}
+            onClose={() => onOpenChange(false)}
+          />
         </form>
       </DialogContent>
     </Dialog>

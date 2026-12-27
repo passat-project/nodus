@@ -35,6 +35,12 @@ function Harness({
       <button type="button" onClick={() => tabs.splitIntoTwo(splitActiveTab(tabs.state), 800)}>
         split
       </button>
+      <button type="button" onClick={() => tabs.splitIntoTwo(splitActiveTab(tabs.state), 1200.8)}>
+        split-float
+      </button>
+      <button type="button" onClick={() => tabs.setGroupWidths([600.4, 600.4])}>
+        widths-float
+      </button>
       <button type="button" onClick={() => tabs.setState(mergeAllGroups(tabs.state))}>
         merge
       </button>
@@ -172,6 +178,23 @@ describe('useCardTabs: внешнее обновление prefs', () => {
     expect(screen.getByTestId('groups').textContent).toBe('tasks+about+structure');
     expect(screen.getByTestId('widths').textContent).toBe('');
     expect(useUiPrefsStore.getState().personal.cardTabs?.project?.widths?.groups).toBeUndefined();
+  });
+
+  it('дробные ширины из splitIntoTwo и setGroupWidths округляются до целых без ZodError (#1917)', async () => {
+    render(<Harness />);
+    await act(async () => {
+      screen.getByRole('button', { name: 'split-float' }).click();
+    });
+    expect(useUiPrefsStore.getState().personal.cardTabs?.project?.widths?.groups).toEqual([
+      601, 600,
+    ]);
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'widths-float' }).click();
+    });
+    expect(useUiPrefsStore.getState().personal.cardTabs?.project?.widths?.groups).toEqual([
+      600, 600,
+    ]);
   });
 });
 

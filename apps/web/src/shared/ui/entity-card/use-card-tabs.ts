@@ -191,12 +191,10 @@ export function useCardTabs(options: UseCardTabsOptions) {
 
   const splitIntoTwo = useCallback(
     (next: CardTabsState, areaWidth: number) => {
-      if (next.groups.length < 2 || areaWidth <= 0) {
-        updateState(next);
-        return;
-      }
-      const left = Math.round(areaWidth / 2);
-      const nextWidths: CardTabsWidths = { ...widths, groups: [left, areaWidth - left] };
+      const total = Math.round(areaWidth);
+      if (next.groups.length < 2 || total <= 0) return updateState(next);
+      const left = Math.round(total / 2);
+      const nextWidths: CardTabsWidths = { ...widths, groups: [left, Math.max(0, total - left)] };
       setState(next);
       setWidths(nextWidths);
       persist(next, hidden, nextWidths, panelOpen);
@@ -206,7 +204,7 @@ export function useCardTabs(options: UseCardTabsOptions) {
 
   const setGroupWidths = useCallback(
     (groups: number[]) => {
-      const next = { ...widths, groups };
+      const next = { ...widths, groups: groups.map((value) => Math.max(0, Math.round(value))) };
       setWidths(next);
       persist(state, hidden, next, panelOpen);
     },
@@ -215,7 +213,10 @@ export function useCardTabs(options: UseCardTabsOptions) {
 
   const setDataWidth = useCallback(
     (data: number | undefined) => {
-      const next = { ...widths, data: data === undefined ? undefined : Math.round(data) };
+      const next = {
+        ...widths,
+        data: data === undefined ? undefined : Math.max(0, Math.round(data)),
+      };
       setWidths(next);
       persist(state, hidden, next, panelOpen);
     },

@@ -90,7 +90,10 @@ export function ProjectSidePanel({
 
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}/projects/${project.id}`);
+      // Канонический URL открытия карточки проекта через стек карточек (#1917).
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/projects?cards=project:${project.id}`,
+      );
       toast(ui.common.linkCopied);
     } catch {
       /* буфер обмена недоступен */

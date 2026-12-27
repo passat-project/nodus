@@ -58,6 +58,28 @@ describe('ui-prefs-store: скоупы навигации', () => {
     expect(s.company.navOrder).toEqual(['tasks']);
   });
 
+  it('resetNav сбрасывает только navOrder/navHidden, сохраняя cardTabs, timerWidget и calendarView (#1917)', () => {
+    const store = useUiPrefsStore.getState();
+    store.applyNav(['tasks', 'home'], ['chat']);
+    store.setCardTabs('project', {
+      version: 1,
+      groups: [{ tabs: ['about', 'structure'], active: 'about' }],
+      widths: { groups: [500, 500] },
+    });
+    store.setTimerWidget({ expanded: true, showSeconds: true });
+    store.setCalendarView('week');
+    const revBefore = useUiPrefsStore.getState().localRevision;
+
+    useUiPrefsStore.getState().resetNav();
+    const after = useUiPrefsStore.getState();
+    expect(after.personal.navOrder).toBeUndefined();
+    expect(after.personal.navHidden).toBeUndefined();
+    expect(after.personal.cardTabs?.project?.groups[0]?.tabs).toEqual(['about', 'structure']);
+    expect(after.personal.timerWidget).toEqual({ expanded: true, showSeconds: true });
+    expect(after.personal.calendarView).toBe('week');
+    expect(after.localRevision).toBe(revBefore + 1);
+  });
+
   it('rehydrate: валидная форма восстанавливается', async () => {
     localStorage.setItem(
       'nodus-ui-prefs-v1:anonymous',

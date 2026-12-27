@@ -1,4 +1,5 @@
 import { KB_FILE_TOKEN_PREFIX } from './kb-primitives.schemas.js';
+import { cleanKbHeadingInlineText } from './markdown-entities.js';
 import { stripRichTextExtensions } from '../rich-text/rich-text-strip-ext.js';
 
 /**
@@ -161,13 +162,9 @@ function stripMarkdownLinksInLine(line: string, imageSuffix = ''): string {
   return out;
 }
 
-/** Снимает встроенную Markdown-разметку со строки заголовка за линейное время. */
-function stripInlineFormatting(text: string): string {
-  return stripMarkdownLinksInLine(text)
-    .replace(/[`*_~]/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim();
-}
+/** Снимает встроенную Markdown-разметку, цветовые расширения и HTML-сущности со строки заголовка (#1917). */
+const stripInlineFormatting = (text: string): string =>
+  cleanKbHeadingInlineText(text, stripMarkdownLinksInLine);
 
 /** Проверяет, является ли очищенная строка разделителем заголовка GFM-таблицы (`| --- | :---: |`). */
 function isTableDividerLine(trimmed: string): boolean {
