@@ -13,6 +13,7 @@ import {
   parseLiveStackRunning,
   validateGateStamp,
 } from './lib/gate-verify.mjs';
+import { withSlotLock } from './lib/slot-lock.mjs';
 import { resolveLintHeapLimitMb } from './lint-monorepo.mjs';
 
 /**
@@ -40,6 +41,12 @@ function git(args) {
 function getStampPath() {
   const gitDir = git(['rev-parse', '--git-dir']);
   return path.resolve(gitDir, STAMP_FILENAME);
+}
+
+/** Возвращает общий каталог очереди слотов внутри `git-common-dir` (единый для всех worktree, #1986). */
+function getSlotsDir() {
+  const commonDir = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  return path.resolve(commonDir, 'nodus-gate-slots');
 }
 
 /** Проверяет, активна ли живая песочница live-stack в текущем рабочем дереве. */
@@ -153,38 +160,46 @@ function runEslintJson(stepArgs) {
   }
 }
 
-/** Выполняет шаг плана; для точечного ESLint при предупреждении в легаси-файле проверяет `base`, прежде чем гонять полный `pnpm lint`. */
-function runStep(step, base, { includeWorking = false } = {}) {
+/** Выполняет шаг плана; тяжёлый полный `test:coverage` занимает общий слот очереди между worktree (#1986). */
+async function runStep(step, base, { includeWorking = false, slotsDir = null } = {}) {
   const startedAt = Date.now();
-  const effectiveArgs =
-    includeWorking && step.supportsWorkingFlag ? [...step.args, '--working'] : step.args;
-  let exitCode = runCommand(step.cmd, effectiveArgs);
-  let note = exitCode === 0 ? 'OK' : `exit ${exitCode}`;
+  const execute = () => {
+    const effectiveArgs =
+      includeWorking && step.supportsWorkingFlag ? [...step.args, '--working'] : step.args;
+    let exitCode = runCommand(step.cmd, effectiveArgs);
+    let note = exitCode === 0 ? 'OK' : `exit ${exitCode}`;
 
-  if (exitCode !== 0 && step.escalateWarningsToFullLint) {
-    // Разбираем JSON-вывод точечного ESLint: если ошибок 0 и все warning-и — это
-    // `max-lines-warn` в файлах, которые уже были >300 строк в `base`, не тратим 2.5 мин на полный `pnpm lint`.
-    const jsonRun = runEslintJson(step.args);
-    if (jsonRun.status === 0 && jsonRun.results) {
-      if (isOnlyLegacyMaxLinesWarnings(jsonRun.results, (fp) => isLegacyLongFileInBase(fp, base))) {
-        exitCode = 0;
-        note = 'OK (только легаси max-lines-warn из base — полный pnpm lint не нужен)';
-        console.log(
-          '✓ Все warning-и — легаси max-lines-warn из базовой ветки, храповик I5 не нарушен.',
-        );
-      } else {
-        console.log(
-          '⚠️  Точечный eslint нашёл новый warning — проверяем общий храповик I5 через `pnpm lint`...',
-        );
-        exitCode = runCommand('pnpm', ['lint']);
-        note =
-          exitCode === 0
-            ? 'OK (храповик I5 подтверждён pnpm lint)'
-            : `exit ${exitCode} (нарушен храповик I5)`;
+    if (exitCode !== 0 && step.escalateWarningsToFullLint) {
+      // Разбираем JSON-вывод точечного ESLint: если ошибок 0 и все warning-и — это
+      // `max-lines-warn` в файлах, которые уже были >300 строк в `base`, не тратим 2.5 мин на полный `pnpm lint`.
+      const jsonRun = runEslintJson(step.args);
+      if (jsonRun.status === 0 && jsonRun.results) {
+        if (
+          isOnlyLegacyMaxLinesWarnings(jsonRun.results, (fp) => isLegacyLongFileInBase(fp, base))
+        ) {
+          exitCode = 0;
+          note = 'OK (только легаси max-lines-warn из base — полный pnpm lint не нужен)';
+          console.log(
+            '✓ Все warning-и — легаси max-lines-warn из базовой ветки, храповик I5 не нарушен.',
+          );
+        } else {
+          console.log(
+            '⚠️  Точечный eslint нашёл новый warning — проверяем общий храповик I5 через `pnpm lint`...',
+          );
+          exitCode = runCommand('pnpm', ['lint']);
+          note =
+            exitCode === 0
+              ? 'OK (храповик I5 подтверждён pnpm lint)'
+              : `exit ${exitCode} (нарушен храповик I5)`;
+        }
       }
     }
-  }
+    return { exitCode, note };
+  };
 
+  const { exitCode, note } = step.requiresSlot
+    ? await withSlotLock(slotsDir, step.id, execute)
+    : execute();
   const durationSec = (Date.now() - startedAt) / 1000;
   return {
     id: step.id,
@@ -211,7 +226,7 @@ function parseArgs(argv) {
 }
 
 /** Точка входа CLI. */
-function main() {
+async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const headSha = git(['rev-parse', 'HEAD']);
   const treeSha = git(['rev-parse', 'HEAD^{tree}']);
@@ -255,6 +270,7 @@ function main() {
   }
 
   const liveStackActive = plan.steps.some((s) => s.affectsDist) && isLiveStackActive();
+  const slotsDir = plan.steps.some((s) => s.requiresSlot) ? getSlotsDir() : null;
   const checks = [];
   let allPassed = true;
 
@@ -279,7 +295,7 @@ function main() {
       continue;
     }
     console.log(`\n▶ [${step.id}] ${step.label}`);
-    const result = runStep(step, opts.base, { includeWorking: !isClean });
+    const result = await runStep(step, opts.base, { includeWorking: !isClean, slotsDir });
     checks.push(result);
     if (result.status !== 'pass') {
       allPassed = false;
@@ -323,5 +339,5 @@ function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main();
+  await main();
 }

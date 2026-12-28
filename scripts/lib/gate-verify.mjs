@@ -22,6 +22,9 @@ const FULL_LINT_PATTERNS = [/^eslint\.config\./, /^packages\/config\//, /^pnpm-l
  * Файлы, правка которых требует полного `turbo test:coverage` по затронутым пакетам
  * (глобальные конфиги, зависимости, общие workspace-библиотеки с потребителями и
  * пакетные конфиги Vitest/Vite/package.json), а не быстрого `scoped-coverage.mjs` (#1884).
+ * Исключение (#1986): чистые словари переводов `packages/contracts/src/i18n/ru*.ts`
+ * проверяются локальными тестами словарей и `typecheck`/`build` потребителей —
+ * полный прогон всех 15 000+ тестов ради строки перевода делает GitHub CI.
  */
 const FULL_COVERAGE_PATTERNS = [
   /^pnpm-lock\.yaml$/,
@@ -35,6 +38,15 @@ const FULL_COVERAGE_PATTERNS = [
   /^(?:apps|packages)\/[^/]+\/(?:vite|vitest(?:\.[^/]+)?)\.config\./,
   /^(?:apps|packages)\/[^/]+\/package\.json$/,
 ];
+
+/** Чистые русские словари i18n в контрактах — не эскалируют в полный `turbo test:coverage` (#1986). */
+const CONTRACTS_I18N_DICT_RE = /^packages\/contracts\/src\/i18n\/ru(?:-[a-z0-9-]+)?\.ts$/;
+
+/** Определяет, требует ли изменение конкретного файла полного `turbo test:coverage`. */
+export function requiresFullCoverage(file) {
+  if (CONTRACTS_I18N_DICT_RE.test(file)) return false;
+  return FULL_COVERAGE_PATTERNS.some((re) => re.test(file));
+}
 
 /** Расширения файлов, проверяемых ESLint. */
 const LINTABLE_EXT_RE = /\.(?:[cm]?[jt]sx?)$/;
@@ -254,15 +266,14 @@ export function buildGatePlan(
     );
     const hasCoverageSourceDiff = files.some((f) => isCoverageSource(f));
     const needFullCoverage =
-      full ||
-      flags.prettier_full ||
-      filesForCi.some((f) => FULL_COVERAGE_PATTERNS.some((re) => re.test(f)));
+      full || flags.prettier_full || filesForCi.some((f) => requiresFullCoverage(f));
     if (full) {
       steps.push({
         id: 'test:coverage',
         label: 'pnpm test:coverage (full)',
         cmd: 'pnpm',
         args: ['exec', 'turbo', 'test:coverage', '--concurrency=1'],
+        requiresSlot: true,
       });
       if (hasCoverageSourceDiff) {
         steps.push({
@@ -280,6 +291,7 @@ export function buildGatePlan(
           label: `turbo test:coverage (${pkgNames.join(', ')})`,
           cmd: 'pnpm',
           args: ['exec', 'turbo', 'test:coverage', '--concurrency=1', ...coverageFilters],
+          requiresSlot: true,
         });
       } else {
         steps.push({
