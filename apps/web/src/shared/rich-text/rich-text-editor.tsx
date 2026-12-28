@@ -1,4 +1,4 @@
-import { Suspense, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 export interface RichTextEditorProps {
@@ -29,12 +29,14 @@ export interface RichTextEditorProps {
 
 type EditorModule = { default: ComponentType<RichTextEditorProps> };
 
-/** Синхронный кэш загруженного компонента редактора (паттерн `page-loader.ts`, #1978):
- *  после фонового прогрева рендерится синхронно без `<Suspense>`-промаргивания и без смены дерева. */
+/** Синхронный кэш загруженного компонента редактора (#1978): после фонового прогрева
+ *  новый экземпляр `RichTextEditor` берёт `loadedEditor` синхронно без `<Suspense>`-промаргивания. */
 let loadedEditor: ComponentType<RichTextEditorProps> | undefined;
 let pendingEditor: Promise<EditorModule> | undefined;
+let lazyEditor: ComponentType<RichTextEditorProps> | undefined;
 
-/** Загружает ленивый чанк Tiptap-редактора; при ошибке сбрасывает `pendingEditor` для повторной попытки. */
+/** Загружает ленивый чанк Tiptap-редактора; при ошибке сбрасывает `pendingEditor` и `lazyEditor`
+ *  для повторной попытки при следующем монтировании (текущий `React.lazy` пробросит ошибку в `ErrorBoundary`). */
 function loadRichTextEditor(): Promise<EditorModule> {
   pendingEditor ??= import('./rich-text-editor-impl.js').then(
     (m) => {
@@ -43,20 +45,11 @@ function loadRichTextEditor(): Promise<EditorModule> {
     },
     (error: unknown) => {
       pendingEditor = undefined;
+      lazyEditor = undefined;
       throw error;
     },
   );
   return pendingEditor;
-}
-
-/** Внутренний синхронно-кэшируемый компонент внутри постоянной границы `<Suspense>` (#1978):
- *  до загрузки бросает промис, после загрузки рендерит редактор напрямую (без перемонтирования). */
-function CachedRichTextEditor(props: RichTextEditorProps) {
-  if (!loadedEditor) {
-    throw loadRichTextEditor();
-  }
-  const Editor = loadedEditor;
-  return <Editor {...props} />;
 }
 
 /** Безопасная предзагрузка чанка редактора для фонового конвейера `module-warmup.ts` (#1978):
@@ -108,6 +101,16 @@ export function RichTextEditorFallback({
  * Поддерживает тулбар, плавающую панель на выделении, `Ctrl/Cmd+Enter` и `Esc`.
  */
 export function RichTextEditor(props: RichTextEditorProps) {
+  // Фиксируем тип рендер-компонента один раз на экземпляр (#1978):
+  // - после прогрева сразу `loadedEditor` (синхронно, без `<Suspense>`-промаргивания);
+  // - при холодном старте — `React.lazy` (стабильное дерево без перемонтирования и честный проброс
+  //   ошибки загрузки чанка в `ErrorBoundary` без бесконечного цикла).
+  const [EditorComponent] = useState<ComponentType<RichTextEditorProps>>(() => {
+    if (loadedEditor) return loadedEditor;
+    lazyEditor ??= lazy(loadRichTextEditor);
+    return lazyEditor;
+  });
+
   return (
     <Suspense
       fallback={
@@ -120,7 +123,7 @@ export function RichTextEditor(props: RichTextEditorProps) {
         />
       }
     >
-      <CachedRichTextEditor {...props} />
+      <EditorComponent {...props} />
     </Suspense>
   );
 }

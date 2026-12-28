@@ -275,9 +275,7 @@ function themeColorTokens(css: string): Set<string> {
   return declared;
 }
 
-/** Номера строк, где в одном JSX-атрибуте `className` совмещены `optical-center`
- *  (`text-box-trim: trim-both; cap alphabetic`) и `truncate` (`overflow: hidden`):
- *  браузер физически срезает нижние выносные хвосты букв (р/у/д/ф) и верх Й/Ё (#1978). */
+/** Номера строк с `optical-center` + `truncate` в одном JSX `className` (#1978). */
 function opticalCenterTruncateOffenders(source: string): number[] {
   const offenders: number[] = [];
   for (const match of source.matchAll(/\bclassName\s*=\s*/g)) {
@@ -291,24 +289,17 @@ function opticalCenterTruncateOffenders(source: string): number[] {
       let depth = 0;
       let quote: string | null = null;
       for (let i = start; i < source.length; i += 1) {
-        const ch = source[i];
-        const next = source[i + 1];
+        const [ch, next] = [source[i], source[i + 1]];
         if (quote) {
           if (ch === '\\') i += 1;
           else if (ch === quote) quote = null;
-          continue;
-        }
-        if (ch === '/' && next === '/') {
-          const lineEnd = source.indexOf('\n', i);
-          i = lineEnd === -1 ? source.length : lineEnd;
-          continue;
-        }
-        if (ch === '/' && next === '*') {
-          const commentEnd = source.indexOf('*/', i + 2);
-          i = commentEnd === -1 ? source.length : commentEnd + 1;
-          continue;
-        }
-        if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+        } else if (ch === '/' && next === '/') {
+          const nl = source.indexOf('\n', i);
+          i = nl === -1 ? source.length : nl;
+        } else if (ch === '/' && next === '*') {
+          const ce = source.indexOf('*/', i + 2);
+          i = ce === -1 ? source.length : ce + 1;
+        } else if (ch === '"' || ch === "'" || ch === '`') quote = ch;
         else if (ch === '{') depth += 1;
         else if (ch === '}' && --depth === 0) {
           end = i;
@@ -320,12 +311,8 @@ function opticalCenterTruncateOffenders(source: string): number[] {
       .slice(start, end + 1)
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '');
-    if (
-      /(?<![-\w])optical-center(?![-\w])/.test(expr) &&
-      /(?<![-\w])truncate(?![-\w])/.test(expr)
-    ) {
+    if (/(?<![-\w])optical-center(?![-\w])/.test(expr) && /(?<![-\w])truncate(?![-\w])/.test(expr))
       offenders.push(source.slice(0, match.index).split('\n').length);
-    }
   }
   return offenders;
 }
