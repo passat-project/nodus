@@ -99,6 +99,7 @@ export class TasksRepository {
         systemState: true,
         creatorId: true,
         assigneeId: true,
+        commentsCount: true,
         participants: true,
       },
     });

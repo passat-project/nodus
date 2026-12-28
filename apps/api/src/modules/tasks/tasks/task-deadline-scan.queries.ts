@@ -1,4 +1,5 @@
 import { statesOfPhase } from '@nodus/contracts';
+import { Prisma } from '../../../generated/prisma/client.js';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
@@ -28,19 +29,39 @@ export function queryOverdueToNotify(tx: TransactionClient, now: Date, limit: nu
   });
 }
 
-/** Проставляет метку отправки уведомления о просрочке по id задачи. */
+/** SQL-список открытых состояний для сырых UPDATE захвата меток. */
+function openStatesSql() {
+  return Prisma.join(
+    statesOfPhase('open').map((state) => Prisma.sql`${state}::text`),
+    ', ',
+  );
+}
+
+/**
+ * Проставляет метку отправки уведомления о просрочке по id задачи.
+ *
+ * Пишем сырым SQL без колонки `updated_at`: техническая метка сканера не
+ * является активностью задачи и не должна пересортировывать канбан/список (#1902).
+ * Prisma `@updatedAt` проставляется клиентом на каждый `update`/`updateMany`,
+ * поэтому ORM-обновление здесь не подходит.
+ */
 export async function updateOverdueNotified(
   tx: TransactionClient,
   id: string,
   at: Date,
 ): Promise<void> {
-  await tx.task.update({ where: { id }, data: { overdueNotifiedAt: at } });
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE tasks
+       SET overdue_notified_at = ${at}::timestamptz
+     WHERE id = ${id}::uuid`);
 }
 
 /**
  * Атомарный захват задачи на отправку `task.overdue` (#1676):
  * исключает TOCTOU между выборкой и чанками записи (перенос срока, смена
  * ответственного, сдача «На утверждении» или перекрытие проходов).
+ * Сырой UPDATE не трогает `updated_at` (#1902), условия WHERE сохранены
+ * эквивалентом прежнему `updateMany`.
  */
 export async function claimOverdueTaskNotified(
   tx: TransactionClient,
@@ -48,18 +69,16 @@ export async function claimOverdueTaskNotified(
   at: Date,
 ): Promise<boolean> {
   if (!task.deadline) return false;
-  const res = await tx.task.updateMany({
-    where: {
-      id: task.id,
-      deletedAt: null,
-      overdueNotifiedAt: null,
-      deadline: task.deadline,
-      assigneeId: task.assigneeId,
-      systemState: { in: statesOfPhase('open') },
-    },
-    data: { overdueNotifiedAt: at },
-  });
-  return res.count === 1;
+  const res = await tx.$executeRaw(Prisma.sql`
+    UPDATE tasks
+       SET overdue_notified_at = ${at}::timestamptz
+     WHERE id = ${task.id}::uuid
+       AND deleted_at IS NULL
+       AND overdue_notified_at IS NULL
+       AND deadline = ${task.deadline}::timestamptz
+       AND assignee_id = ${task.assigneeId}::uuid
+       AND system_state IN (${openStatesSql()})`);
+  return res === 1;
 }
 
 /**
@@ -102,6 +121,7 @@ export function queryDeadlineSoonToNotify(
  * Атомарный захват задачи на отправку `task.deadline_soon` (#1676):
  * исключает TOCTOU при параллельном переносе срока, смене ответственного,
  * сдаче «На утверждении» или перекрытии двух проходов сканера.
+ * Сырой UPDATE не трогает `updated_at` (#1902).
  */
 export async function claimDeadlineSoonTaskNotified(
   tx: TransactionClient,
@@ -110,17 +130,15 @@ export async function claimDeadlineSoonTaskNotified(
 ): Promise<boolean> {
   // Срок уже наступил/прошёл между выборкой и захватом — задачу обработает ветка просрочки.
   if (!task.deadline || task.deadline <= at) return false;
-  const res = await tx.task.updateMany({
-    where: {
-      id: task.id,
-      deletedAt: null,
-      deadlineSoonNotifiedAt: null,
-      overdueNotifiedAt: null,
-      deadline: task.deadline,
-      assigneeId: task.assigneeId,
-      systemState: { in: statesOfPhase('open') },
-    },
-    data: { deadlineSoonNotifiedAt: at },
-  });
-  return res.count === 1;
+  const res = await tx.$executeRaw(Prisma.sql`
+    UPDATE tasks
+       SET deadline_soon_notified_at = ${at}::timestamptz
+     WHERE id = ${task.id}::uuid
+       AND deleted_at IS NULL
+       AND deadline_soon_notified_at IS NULL
+       AND overdue_notified_at IS NULL
+       AND deadline = ${task.deadline}::timestamptz
+       AND assignee_id = ${task.assigneeId}::uuid
+       AND system_state IN (${openStatesSql()})`);
+  return res === 1;
 }

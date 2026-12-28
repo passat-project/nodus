@@ -264,4 +264,21 @@ describe('центр точки вкладки при наличии счётч�
     const cardGeo = measureCircuit('/chat', true);
     expect(cardGeo?.tabs).toEqual([{ active: true, x: 240, label: 'Чаты' }]);
   });
+
+  it('кнопка «Ещё» со скрытой активной вкладкой отдаёт контуру подпись из data-tab-label (#1881)', () => {
+    mountShellDom();
+    const header = document.querySelector('[data-topbar]')!;
+    const more = document.createElement('button');
+    more.setAttribute('data-tab-port', '');
+    more.setAttribute('data-active', 'true');
+    more.setAttribute('data-tab-label', 'Права доступа');
+    more.getBoundingClientRect = () => rect(300, 12, 88, 32);
+    const text = document.createElement('span');
+    text.textContent = 'Ещё';
+    more.append(text);
+    header.append(more);
+
+    const shellGeo = measureCircuit('/reports/access', false);
+    expect(shellGeo?.tabs).toEqual([{ active: true, x: 344, label: 'Права доступа' }]);
+  });
 });

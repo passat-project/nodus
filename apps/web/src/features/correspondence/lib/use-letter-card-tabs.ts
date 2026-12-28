@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { LetterDetail } from '@nodus/contracts';
 
 import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
@@ -31,6 +31,13 @@ function defaultTabOf(letter: LetterDetail): LetterTabId {
  */
 export function useLetterCardTabs(letterId: string, letter: LetterDetail | undefined) {
   const [tabsState, setTabsState] = useState<LetterTabsState | null>(null);
+  // Синхронный сброс вкладок при смене письма (как useTaskTabs #1879/#1887):
+  // без кадра со старым active/файлами прошлого письма до эффекта.
+  const [tabsForLetterId, setTabsForLetterId] = useState(letterId);
+  if (tabsForLetterId !== letterId) {
+    setTabsForLetterId(letterId);
+    setTabsState(null);
+  }
   const tabHost: CardTabHostContext = useMemo(
     () => ({ hostKind: 'letter', recordId: letterId, projectId: letter?.project?.id ?? null }),
     [letter?.project?.id, letterId],
@@ -51,6 +58,10 @@ export function useLetterCardTabs(letterId: string, letter: LetterDetail | undef
     defaultActive: letter ? defaultTabOf(letter) : 'body',
     requestedActive:
       prunedTabs?.active && fileIdOf(prunedTabs.active) ? prunedTabs.active : undefined,
+    // Сброс движка при смене письма (и при приходе данных, когда переход по
+    // связи начинался со скелетона): новая карточка стартует со своей
+    // дефолтной/сохранённой активной вкладки, а не с вкладки прошлого письма (#1887).
+    resetKey: letter ? letterId : undefined,
   });
   useLetterHostActive(
     cardTabs.state.groups,
@@ -58,10 +69,6 @@ export function useLetterCardTabs(letterId: string, letter: LetterDetail | undef
     prunedTabs?.active,
     setTabsState,
   );
-
-  useEffect(() => {
-    setTabsState(null);
-  }, [letterId]);
 
   const updateTabs = (change: (state: LetterTabsState) => LetterTabsState) => {
     if (!letter) return;

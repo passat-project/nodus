@@ -105,9 +105,14 @@ vi.mock('../../features/projects/components/project-card.js', () => ({ ProjectCa
 vi.mock('../../features/projects/components/project-title.js', () => ({
   ProjectTitle: () => null,
 }));
-vi.mock('../../features/correspondence/components/card/letter-card.js', () => ({
-  LetterCard: () => null,
-}));
+vi.mock('../../features/correspondence/components/card/letter-card.js', async () => {
+  const { useState } = await import('react');
+  const LetterCard = ({ letterId }: { letterId: string }) => {
+    const [mountToken] = useState(() => Math.random().toString(36).slice(2));
+    return <div data-testid="letter-card" data-letter-id={letterId} data-mount={mountToken} />;
+  };
+  return { LetterCard };
+});
 vi.mock('../../features/correspondence/components/card/letter-title.js', () => ({
   LetterTitle: () => null,
 }));
@@ -225,6 +230,23 @@ describe('CardStackHost — MessengerEntry навигация из Ctrl+K (#1264
     const cardAfter = screen.getByTestId('lazy-task-card');
     expect(cardAfter.getAttribute('data-task-id')).toBe('task-2');
     // Тот же экземпляр TaskCard: левая панель ветки и история «Назад» не сбрасываются.
+    expect(cardAfter.getAttribute('data-mount')).toBe(mountBefore);
+  });
+
+  it('замена верхней карточки письма (replaceTopCard) не перемонтирует LetterCard (#1887)', () => {
+    mocks.stack = [{ kind: 'letter', id: 'letter-1' }];
+    const { rerender } = render(<CardStackHost />);
+
+    const cardBefore = screen.getByTestId('letter-card');
+    const mountBefore = cardBefore.getAttribute('data-mount');
+    expect(cardBefore.getAttribute('data-letter-id')).toBe('letter-1');
+
+    mocks.stack = [{ kind: 'letter', id: 'letter-2' }];
+    rerender(<CardStackHost />);
+
+    const cardAfter = screen.getByTestId('letter-card');
+    expect(cardAfter.getAttribute('data-letter-id')).toBe('letter-2');
+    // Та же карточка письма: «ёлочка» и история «Назад» не сбрасываются.
     expect(cardAfter.getAttribute('data-mount')).toBe(mountBefore);
   });
 
