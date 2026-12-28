@@ -3,10 +3,30 @@ import { useNavigate } from '@tanstack/react-router';
 import { ui, type WidgetQueryPayload, type WidgetTableRow } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { formatDateTimeShort } from '../../lib/format.js';
 import { useDashboardRuntime } from '../model/dashboard-runtime.js';
 import { isInternalPortalPath } from './widget-icons.js';
 
 type TablePayload = Extract<WidgetQueryPayload, { kind: 'table' }>;
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** Сырой timestamp из SQL (`YYYY-MM-DD HH:MM:SS[.SSS]±HH[:MM]`) или ISO. */
+const TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?$/;
+
+/** Приводит ячейку табличного виджета к человекочитаемому тексту (даты BI приходят как SQL-строки). */
+export function formatTableCellValue(raw: string | number | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  if (typeof raw === 'string') {
+    const dateOnly = DATE_ONLY_RE.exec(raw);
+    if (dateOnly) return `${dateOnly[3]}.${dateOnly[2]}.${dateOnly[1]}`;
+    if (TIMESTAMP_RE.test(raw)) {
+      const parsed = new Date(raw);
+      if (!Number.isNaN(parsed.getTime())) return formatDateTimeShort(parsed.toISOString());
+    }
+  }
+  return String(raw);
+}
 
 interface TableWidgetProps {
   data: TablePayload;
@@ -72,7 +92,7 @@ export function TableWidget({ data, isEditing }: TableWidgetProps) {
                           typeof raw === 'number' && 'font-mono tabular-nums',
                         )}
                       >
-                        {raw === null || raw === undefined || raw === '' ? '—' : String(raw)}
+                        {formatTableCellValue(raw)}
                       </td>
                     );
                   })}
