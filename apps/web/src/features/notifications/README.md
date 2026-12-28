@@ -71,7 +71,9 @@
 - `model/format-notification.ts` (реэкспорт из `shared/notifications/format-notification.ts`) —
   чистый форматер `presentNotification` для единообразного отображения карточек в
   Центре, веб-тостах, встроенном ридере и десктоп-попапах.
-- `components/notification-toasts.tsx` — веб-тосты под топбаром; клик по
+- `components/notification-toasts.tsx` — веб-тосты под шапкой раздела (ниже
+  топбара и h-14 шапки страницы) слоем `z-40` — под модальными карточками и
+  диалогами (`z-50`), не перекрывают фильтры и кнопки шапки (#1811); клик по
   сводной «Требуют внимания» открывает `NotificationsCenterDialog` поверх
   текущего экрана.
 - `model/detail-store.ts` — состояние `centerOpen`, `notificationId`,

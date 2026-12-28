@@ -1,5 +1,6 @@
 import { CheckCheck, X, Zap } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -31,16 +32,17 @@ import { formatCount } from '../model/group-notifications.js';
 
 /**
  * Тост-контур (#100, вердикты 30.09; геометрия — #1038): личный стак
- * колонкой ПОД линией топбара СПРАВА. Якорь — сама мягкая рама (компонент
- * смонтирован в app-shell сразу после TopBar): absolute right-4 = px-4
- * топбара (правый край по правой группе иконок при любом --ui-scale),
- * top = calc(3.5rem + 14px) — НИЗ h-14 шапки в том же rem-пространстве
- * плюс ясный зазор, карточка не налезает на линию разделителя. Карточки —
- * вида десктопных попапов
+ * колонкой под топбаром и шапкой раздела СПРАВА. Якорь — сама мягкая рама
+ * (компонент смонтирован в app-shell сразу после TopBar): absolute right-4 = px-4
+ * топбара (правый край по правой группе иконок при любом --ui-scale).
+ * Отступ сверху — ниже топбара и типовых шапок/фильтров страниц: 10rem+14px,
+ * а в «Отчётах» с двумя рядами шапки (дерево + заголовок/фильтры) — 15rem+14px,
+ * чтобы плашка не перекрывала кнопки «Настроить»/фильтры (#1811). Карточки — вида десктопных попапов
  * (ADR-0019): 360px, зазор 5, предел 3, автоскрытие ~8 с (hover — пауза),
  * клик — переход в источник (F1). ОДНА сводная карточка действий «Требуют
  * внимания: N» — персистентная до открытия (F3), той же колонкой. Низкий
- * приоритет — тостов не имеет никогда (F4). Поверх карточек (z-[70]).
+ * приоритет — тостов не имеет никогда (F4). Слой z-40 — под модальными
+ * карточками и диалогами (z-50) и контуром (z-60), выше обычного контента (#1811).
  * Подавления (mute/snooze/DND/открытый чат) — в shouldToast (toast-store).
  *
  * В десктоп-оболочке компонент не рендерится ВООБЩЕ: всплывающий канал один
@@ -53,6 +55,9 @@ export function NotificationToasts() {
 
 function ToastColumn() {
   const isMobile = useIsMobile();
+  const onReports = useRouterState({
+    select: (state) => state.location.pathname.startsWith('/reports'),
+  });
   const personal = useNotificationsToastStore((s) => s.personal);
   const actions = useNotificationsToastStore((s) => s.actions);
   const mutedSync = useMutedSnoozeSync();
@@ -74,7 +79,8 @@ function ToastColumn() {
       aria-label={ui.notifications.bellLabel}
       data-notification-toasts
       className={cn(
-        'pointer-events-none absolute top-[calc(3.5rem+14px)] z-[70] flex flex-col gap-[5px]',
+        'pointer-events-none absolute z-40 flex flex-col gap-[5px]',
+        onReports ? 'top-[calc(15rem+14px)]' : 'top-[calc(10rem+14px)]',
         isMobile ? 'right-2 left-2 w-auto' : 'right-4 w-[360px]',
       )}
     >
