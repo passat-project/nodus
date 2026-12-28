@@ -28,6 +28,7 @@ import {
   applyFollowingSplitTx,
   applyMasterOrSingleUpdateTx,
 } from './meeting-update-series.helper.js';
+import { splitSingleSkippedResources } from './meeting-update-split.helper.js';
 import { computeMeetingAccessRevoked } from './meeting-access-revoked.helper.js';
 import {
   assertValidNewAttendees,
@@ -35,7 +36,6 @@ import {
   emitMeetingUpdatedEventsTx,
   hasPrivateVisibilityInScope,
   parseMergedMeetingBody,
-  splitSkippedResources,
 } from './meeting-update.helpers.js';
 import { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
 import { MeetingsQueryService } from './meetings-query.service.js';
@@ -202,11 +202,11 @@ export class MeetingUpdateService {
           );
           // Правка названия/описания одного вхождения не должна заново упираться
           // в конфликт ресурса, который уже был пропущен при `conflictPolicy: 'skip'`.
-          const { toReserve, preservedSkippedIds } = splitSkippedResources(
+          const { toReserve, preservedSkippedIds } = splitSingleSkippedResources(
             nextBody.resources,
-            patch.resources === undefined && !timeOrRuleChanged
-              ? current.skippedResourceIds
-              : new Set<string>(),
+            current,
+            patch.resources !== undefined,
+            timeOrRuleChanged,
           );
           const { skippedByOccurrence } = await this.resourceSync.reserveForOccurrencesTx(tx, {
             user,

@@ -13,6 +13,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
+import { meetingResourceInputKey } from './meeting-resources-linked.helper.js';
 import {
   parseMeetingResources,
   parseRecurrenceRule,
@@ -87,13 +88,17 @@ export function parseMergedMeetingBody(
   return preserveCompanyRsvp ? { ...parsed.data, attendeeIds: baseAttendees } : parsed.data;
 }
 
-/** Сравнивает два набора ресурсов встречи на предмет необходимости перебронирования. */
+/** Сравнивает два набора ресурсов встречи по составу (порядок не важен). */
 export function sameMeetingResources(
   a: readonly CreateMeetingBody['resources'][number][],
   b: readonly CreateMeetingBody['resources'][number][],
 ): boolean {
   if (a.length !== b.length) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  const keys = (list: readonly CreateMeetingBody['resources'][number][]) =>
+    list.map(meetingResourceInputKey).sort();
+  const keysA = keys(a);
+  const keysB = keys(b);
+  return keysA.every((key, index) => key === keysB[index]);
 }
 
 /** Формирует поля исключения одиночного вхождения (`scope: 'this'`) для upsert. */
