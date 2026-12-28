@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
+import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import {
   prepareForeignReadEvent,
@@ -55,6 +56,9 @@ export function dispatchMessageReadInvalidation({
         );
       }
       push(batcher, conversationId, 'states');
+      if (payload.threadRootId !== null && payload.threadRootId !== undefined) {
+        batcher.push(chatKeys.channelThreads(conversationId), 'list');
+      }
       if (
         !cachedConversation(queryClient, conversationId) &&
         hasCachedMessages(queryClient, conversationId)
@@ -75,6 +79,9 @@ export function dispatchMessageReadInvalidation({
       }
       if (payload.threadRootId != null) {
         push(batcher, conversationId, 'states');
+        if (payload.threadRootId !== null && payload.threadRootId !== undefined) {
+          batcher.push(chatKeys.channelThreads(conversationId), 'list');
+        }
       }
     }
   }

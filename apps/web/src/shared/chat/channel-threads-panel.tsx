@@ -10,7 +10,7 @@ import {
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
+import { Empty, EmptyContent, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -44,7 +44,7 @@ function formatThreadSnippet(
 
 /**
  * Правая панель «Обсуждения» канала (#1955): список тредов канала, отсортированный
- * по последнему ответу сверху, с переключателем `Мои` (наблюдаемые треды) / `Все`.
+ * по последнему ответу сверху, с переключателем `Отслеживаю` (наблюдаемые треды) / `Все`.
  * Клик по строке открывает тред и подматывает ленту канала к его корневому посту.
  */
 export function ChannelThreadsPanel({
@@ -110,6 +110,22 @@ export function ChannelThreadsPanel({
             {[0, 1, 2, 3].map((idx) => (
               <Skeleton key={idx} className="h-16 w-full rounded-lg" />
             ))}
+          </div>
+        ) : query.isError && items.length === 0 ? (
+          <div className="flex h-full min-h-40 items-center justify-center px-3 py-8">
+            <Empty>
+              <EmptyTitle>{ui.common.loadError}</EmptyTitle>
+              <EmptyContent>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void query.refetch()}
+                >
+                  {ui.common.retry}
+                </Button>
+              </EmptyContent>
+            </Empty>
           </div>
         ) : items.length === 0 ? (
           <div className="flex h-full min-h-40 items-center justify-center px-3 py-8">

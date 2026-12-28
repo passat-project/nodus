@@ -24,6 +24,7 @@ describe('ProjectSpaceRepository (#1955)', () => {
     for (const sql of [aggSql, previewSql]) {
       expect(sql).toContain("c.type <> 'project_channel' OR m.thread_root_id IS NULL");
       expect(sql).toContain('FROM thread_participants tp');
+      expect(sql).toContain('WHERE r.conversation_id = c.id');
       expect(sql).toContain("c.type = 'project_channel'");
     }
   });

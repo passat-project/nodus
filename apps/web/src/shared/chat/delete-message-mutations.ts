@@ -70,6 +70,11 @@ export function useDeleteMessage() {
         // Сохраняем пометку `recentlyDeleted` и для надгробия (#1956), чтобы устаревший
         // in-flight GET /conversations или запоздалое WS-эхо не вернули живой текст.
         markMessagesDeleted([vars.messageId]);
+        // Надгробие ответа в треде не является живым ответом для превью/сортировки канала
+        // (`LAST_MESSAGE_JOIN` фильтрует `r.deleted_at IS NULL`) — откатываем превью (#1955).
+        if (server.threadRootId !== null) {
+          patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set([vars.messageId]));
+        }
         upsertMessage(qc, vars.conversationId, server);
       } else {
         markMessagesDeleted([vars.messageId]);
@@ -138,8 +143,17 @@ export function useBatchDeleteMessages() {
         // Сохраняем пометку `recentlyDeleted` и для надгробий (#1956), чтобы устаревший
         // рефетч списка бесед не перезатёр надгробие живым текстом.
         markMessagesDeleted(result.tombstones.map((m) => m.id));
+        const threadTombstoneIds: string[] = [];
         for (const tombstone of result.tombstones) {
+          if (tombstone.threadRootId !== null) threadTombstoneIds.push(tombstone.id);
           upsertMessage(qc, vars.conversationId, tombstone);
+        }
+        if (threadTombstoneIds.length > 0) {
+          patchConversationLastMessageOnDelete(
+            qc,
+            vars.conversationId,
+            new Set(threadTombstoneIds),
+          );
         }
       }
     },

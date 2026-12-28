@@ -7,6 +7,7 @@ import type {
 } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
@@ -153,6 +154,7 @@ function markRepliedRead(
       if (!isSameSession(epoch, userId)) return;
       if (effectiveThreadRootId || readThreadRootId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
+        void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
       }
     })
     .catch(() => undefined);

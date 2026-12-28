@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
 import { fetchTaskDetail } from '../api/task-detail.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { openTaskCreate } from '../tasks/task-create-store.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { cachedConversation } from './chat-queries.js';
@@ -80,8 +81,7 @@ export function useWatchThread(conversationId: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.channelThreads(conversationId) });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
+      void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
       void invalidateConversationLists(queryClient);
     },
   });

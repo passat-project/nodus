@@ -68,7 +68,7 @@ function renderPanel(props: {
 }
 
 describe('ChannelThreadsPanel (#1955)', () => {
-  it('показывает «Мои» обсуждения, переключает на «Все» и открывает тред по клику', async () => {
+  it('показывает «Отслеживаю» обсуждения, переключает на «Все» и открывает тред по клику', async () => {
     useAuthStore.setState({
       user: { id: 'u1', displayName: 'Климович Александр', permissions: [] } as never,
     });
@@ -122,5 +122,16 @@ describe('ChannelThreadsPanel (#1955)', () => {
     apiMock.mockResolvedValue({ items: [], nextCursor: null });
     renderPanel({});
     await waitFor(() => expect(screen.getByText(ui.chat.threadsEmptyMine)).toBeTruthy());
+  });
+
+  it('показывает состояние ошибки с кнопкой «Повторить» и перезапрашивает данные при клике', async () => {
+    apiMock
+      .mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValueOnce({ items: [makeItem()], nextCursor: null });
+    renderPanel({});
+    await waitFor(() => expect(screen.getByText(ui.common.loadError)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    await waitFor(() => expect(screen.getByText('График отпусков на лето')).toBeTruthy());
   });
 });

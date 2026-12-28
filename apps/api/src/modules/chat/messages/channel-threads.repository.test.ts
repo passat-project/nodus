@@ -38,8 +38,10 @@ describe('ChannelThreadsRepository (#1955)', () => {
       limit: 15,
     });
     const mineSql = flattenSql(prisma.$queryRaw.mock.calls[0]![0]);
+    expect(mineSql).toContain('WITH active_threads AS');
     expect(mineSql).toContain('JOIN thread_participants tp');
-    expect(mineSql).toContain('ORDER BY lr.seq DESC');
+    expect(mineSql).toContain('ORDER BY MAX(r.seq) DESC');
+    expect(mineSql).toContain('ORDER BY at.last_reply_seq DESC');
 
     await repo.listThreads({
       conversationId: CONV,
@@ -51,7 +53,7 @@ describe('ChannelThreadsRepository (#1955)', () => {
     });
     const allSql = flattenSql(prisma.$queryRaw.mock.calls[1]![0]);
     expect(allSql).toContain('LEFT JOIN thread_participants tp');
-    expect(allSql).toContain('lr.seq <');
+    expect(allSql).toContain('HAVING MAX(r.seq) <');
 
     await repo.listThreads({
       conversationId: CONV,

@@ -141,7 +141,8 @@ export function prepareForeignReadEvent(
   const isDirect = conversation?.type === 'direct';
   const reader = readerRefFromCache(queryClient, payload.conversationId, payload.userId);
   if (!reader || !hasCachedMessages(queryClient, payload.conversationId)) {
-    if (payload.threadRootId == null) patchConversationReadAt(queryClient, payload, meId);
+    // `patchConversationReadAt` сверяет `threadRootId`, поэтому обновляет галку и для корня, и для ответа в треде канала (#1955).
+    patchConversationReadAt(queryClient, payload, meId);
     return null;
   }
   return {

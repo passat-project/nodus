@@ -157,10 +157,8 @@ export function useForwardMessages() {
       const threadRootId = vars.body.threadRootId ?? null;
       const scope = resolveForwardScrollScope(qc, vars.targetId, threadRootId, vars.scrollScope);
       const status = applyForwardedMessages(qc, vars.targetId, threadRootId, created);
+      // `invalidateChatConversationMutation` уже инвалидирует `channelThreads` через `invalidateNow` (#1051, #1955).
       invalidateChatConversationMutation(qc, vars.targetId);
-      if (threadRootId !== null) {
-        void qc.invalidateQueries({ queryKey: chatKeys.channelThreads(vars.targetId) });
-      }
 
       const refetchTasks: Promise<void>[] = [];
       if (status.needListRefetch) {

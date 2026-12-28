@@ -19,17 +19,29 @@ import {
 } from '../../correspondence/ports/letter-chat-reader.port.js';
 import {
   PROJECT_CHAT_READER,
+  PROJECT_READER,
   type ProjectChatReader,
+  type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { ChannelThreadsRepository, type ChannelThreadRow } from './channel-threads.repository.js';
 import { fallbackRef } from './message-reply-preview.js';
 import { normalizeTaskChatActor, type TaskChatActor } from './task-conversation-access.helper.js';
 
+/** Максимальное знаковое 64-битное целое PostgreSQL (`bigint`), защищает `::bigint` от переполнения. */
+const INT8_MAX = 9_223_372_036_854_775_807n;
+
 const threadCursorSchema = z.object({
-  seq: z.string().regex(/^\d+$/),
+  seq: z
+    .string()
+    .regex(/^\d{1,19}$/)
+    .refine((value) => {
+      const parsed = BigInt(value);
+      return parsed >= 1n && parsed <= INT8_MAX;
+    }, 'Cursor seq out of int8 range'),
 });
 
 const ATTACHMENT_KINDS = new Set<ChannelThreadAttachmentKind>([
@@ -60,6 +72,7 @@ export class ChannelThreadsService {
     private readonly conversations: ConversationsRepository,
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
   ) {}
@@ -81,6 +94,12 @@ export class ChannelThreadsService {
       actor,
       conversationId,
     );
+    // Облачный ИИ-контур (ADR-0044/0050): fail-closed 404 для конфиденциальных бесед/секретных проектов.
+    await assertConversationVisibleForAi(this.conversations, conversationId, {
+      letterChat: this.letterChat,
+      taskChat: this.taskChat,
+      projectReader: this.projectReader,
+    });
 
     const decoded = query.cursor ? decodeCursor(query.cursor, threadCursorSchema) : null;
     const cursorSeq = decoded ? BigInt(decoded.seq) : undefined;

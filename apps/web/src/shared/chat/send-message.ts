@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { usersListKey } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
@@ -296,7 +297,7 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
       // пришедшая квитанция chat.message_read нашла актуальный seq.
       patchConversationLastMessage(queryClient, conversationId, confirmed, user?.id ?? null);
       if (confirmed.threadRootId !== null) {
-        void queryClient.invalidateQueries({ queryKey: chatKeys.channelThreads(conversationId) });
+        void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
       }
       // Подсказка приглашения упомянутых не-участников в наблюдатели (#440).
       if (draftScope && server.mentionInvite && server.mentionInvite.users.length > 0) {

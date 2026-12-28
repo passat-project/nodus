@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 
+import { encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { ChannelThreadsService } from './channel-threads.service.js';
 import type { ChannelThreadRow } from './channel-threads.repository.js';
 
@@ -37,11 +39,12 @@ function makeRow(over: Partial<ChannelThreadRow> = {}): ChannelThreadRow {
 }
 
 describe('ChannelThreadsService (#1955)', () => {
-  function setup() {
+  function setup(opts: { projectReader?: { knowledgeStates: ReturnType<typeof vi.fn> } } = {}) {
     const repo = { listThreads: vi.fn<(...args: unknown[]) => Promise<ChannelThreadRow[]>>() };
     const conversations = {
       findMembership: vi.fn(),
       findTaskId: vi.fn().mockResolvedValue(null),
+      findLetterId: vi.fn().mockResolvedValue(null),
       findTypeAndPermissions: vi.fn().mockResolvedValue(null),
     };
     const userProfiles = {
@@ -54,6 +57,8 @@ describe('ChannelThreadsService (#1955)', () => {
       repo as never,
       conversations as never,
       userProfiles as never,
+      undefined,
+      opts.projectReader as never,
     );
     return { service, repo, conversations, userProfiles };
   }
@@ -123,5 +128,35 @@ describe('ChannelThreadsService (#1955)', () => {
     });
     expect(repo.listThreads).toHaveBeenLastCalledWith(expect.objectContaining({ cursorSeq: 42n }));
     expect(next).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('скрывает 404 конфиденциальный канал проекта в облачном ИИ-контуре (AiPrivacyContext)', async () => {
+    const projectId = '00000000-0000-4000-8000-000000000999';
+    const projectReader = {
+      knowledgeStates: vi.fn().mockResolvedValue(new Map([[projectId, { visibility: 'secret' }]])),
+    };
+    const { service, conversations, repo } = setup({ projectReader });
+    conversations.findMembership.mockResolvedValue({ conversationId: CONV, userId: ME });
+    conversations.findTypeAndPermissions.mockResolvedValue({
+      type: 'project_channel',
+      projectId,
+      permissions: {},
+    });
+
+    await expect(
+      AiPrivacyContext.run(true, () => service.list(ME, CONV, { scope: 'mine', limit: 20 })),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    expect(repo.listThreads).not.toHaveBeenCalled();
+  });
+
+  it('отклоняет курсор с seq вне диапазона PostgreSQL int8 (1..INT8_MAX)', async () => {
+    const { service, conversations, repo } = setup();
+    conversations.findMembership.mockResolvedValue({ conversationId: CONV, userId: ME });
+    const overflowCursor = encodeCursor({ seq: '9223372036854775808' });
+
+    await expect(
+      service.list(ME, CONV, { scope: 'mine', limit: 20, cursor: overflowCursor }),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    expect(repo.listThreads).not.toHaveBeenCalled();
   });
 });

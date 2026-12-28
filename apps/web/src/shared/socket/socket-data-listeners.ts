@@ -101,11 +101,12 @@ export function bindSocketDataListeners(
   });
 }
 
-/** Инвалидирует сообщения и треды открытых бесед после восстановления сети. */
+/** Инвалидирует сообщения, состояния тредов и панель «Обсуждения» открытых бесед после восстановления сети. */
 export function invalidateOpenConversations(queryClient: QueryClient): void {
   for (const conversationId of getJoinedConversations()) {
     void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
     void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: chatKeys.channelThreads(conversationId) });
   }
 }
 

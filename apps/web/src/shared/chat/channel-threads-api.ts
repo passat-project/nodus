@@ -13,7 +13,7 @@ const CHANNEL_THREADS_POLL_CONNECTED_MS = 60_000;
 /**
  * Загружает список обсуждений канала (`GET /chat/conversations/:id/threads`)
  * с курсорной пагинацией, отсортированный по последнему ответу сверху (#1955).
- * `placeholderData: keepPreviousData` исключает мерцание при переключении `Мои ↔ Все`.
+ * `placeholderData: keepPreviousData` исключает мерцание при переключении `Отслеживаю ↔ Все`.
  */
 export function useChannelThreads(
   conversationId: string,

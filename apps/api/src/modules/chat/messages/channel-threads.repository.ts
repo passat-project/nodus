@@ -48,22 +48,54 @@ export interface ListChannelThreadsOpts {
 export class ChannelThreadsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Возвращает страницу тредов канала (`limit + 1` для определения `hasMore`). */
+  /** Возвращает страницу тредов канала (`limit + 1` для определения `hasMore`).
+   *  Агрегирует живые ответы через CTE по partial-индексу `(conversation_id, thread_root_id, seq DESC)`,
+   *  затем добирает корень, последний ответ и первые вложения строго для отобранной страницы (`≤ limit + 1`). */
   async listThreads(opts: ListChannelThreadsOpts): Promise<ChannelThreadRow[]> {
     const { conversationId, userId, isMember, scope, cursorSeq, limit } = opts;
     if (scope === 'mine' && !isMember) return [];
 
     const joinParticipants =
       scope === 'mine'
-        ? Prisma.sql`JOIN thread_participants tp ON tp.thread_root_id = root.id AND tp.user_id = ${userId}::uuid`
+        ? Prisma.sql`JOIN thread_participants tp ON tp.thread_root_id = r.thread_root_id AND tp.user_id = ${userId}::uuid`
         : isMember
-          ? Prisma.sql`LEFT JOIN thread_participants tp ON tp.thread_root_id = root.id AND tp.user_id = ${userId}::uuid`
+          ? Prisma.sql`LEFT JOIN thread_participants tp ON tp.thread_root_id = r.thread_root_id AND tp.user_id = ${userId}::uuid`
           : Prisma.sql`LEFT JOIN (SELECT NULL::uuid AS user_id, 0::bigint AS last_read_seq WHERE false) tp ON true`;
 
-    const cursorWhere =
-      cursorSeq !== undefined ? Prisma.sql`AND lr.seq < ${cursorSeq}::bigint` : Prisma.empty;
+    const cursorHaving =
+      cursorSeq !== undefined ? Prisma.sql`HAVING MAX(r.seq) < ${cursorSeq}::bigint` : Prisma.empty;
 
     return this.prisma.$queryRaw<ChannelThreadRow[]>(Prisma.sql`
+      WITH active_threads AS (
+        SELECT
+          r.thread_root_id,
+          MAX(r.seq) AS last_reply_seq,
+          COUNT(*)::int AS replies_count,
+          CASE
+            WHEN tp.user_id IS NOT NULL THEN COUNT(*) FILTER (
+              WHERE r.author_id <> ${userId}::uuid AND r.seq > tp.last_read_seq
+            )::int
+            ELSE 0
+          END AS unread_count,
+          (tp.user_id IS NOT NULL) AS watching
+        FROM messages r
+        ${joinParticipants}
+        JOIN messages root_check
+          ON root_check.id = r.thread_root_id
+          AND root_check.conversation_id = ${conversationId}::uuid
+          AND root_check.thread_root_id IS NULL
+          AND NOT root_check.obliterated
+          AND root_check.kind <> 'system'
+        WHERE r.conversation_id = ${conversationId}::uuid
+          AND r.thread_root_id IS NOT NULL
+          AND r.kind <> 'system'
+          AND r.deleted_at IS NULL
+          AND NOT r.obliterated
+        GROUP BY r.thread_root_id, tp.user_id, tp.last_read_seq
+        ${cursorHaving}
+        ORDER BY MAX(r.seq) DESC
+        LIMIT ${limit + 1}
+      )
       SELECT
         root.id AS thread_root_id,
         root.seq AS root_seq,
@@ -81,9 +113,9 @@ export class ChannelThreadsRepository {
           ELSE NULL
         END AS root_attachment_kind,
         root.created_at AS root_created_at,
-        stats.replies_count,
-        CASE WHEN tp.user_id IS NOT NULL THEN stats.unread_count ELSE 0 END AS unread_count,
-        (tp.user_id IS NOT NULL) AS watching,
+        at.replies_count,
+        at.unread_count,
+        at.watching,
         lr.id AS last_reply_id,
         lr.seq AS last_reply_seq,
         lr.author_id AS last_reply_author_id,
@@ -96,41 +128,12 @@ export class ChannelThreadsRepository {
           LIMIT 1
         ) AS last_reply_attachment_kind,
         lr.created_at AS last_reply_created_at
-      FROM messages root
-      ${joinParticipants}
-      JOIN LATERAL (
-        SELECT r.id, r.seq, r.author_id, r.text, r.text_format, r.created_at
-        FROM messages r
-        WHERE r.conversation_id = ${conversationId}::uuid
-          AND r.thread_root_id = root.id
-          AND r.kind <> 'system'
-          AND r.deleted_at IS NULL
-          AND NOT r.obliterated
-        ORDER BY r.seq DESC
-        LIMIT 1
-      ) lr ON true
-      JOIN LATERAL (
-        SELECT
-          COUNT(*)::int AS replies_count,
-          COUNT(*) FILTER (
-            WHERE tp.user_id IS NOT NULL
-              AND r.author_id <> ${userId}::uuid
-              AND r.seq > tp.last_read_seq
-          )::int AS unread_count
-        FROM messages r
-        WHERE r.conversation_id = ${conversationId}::uuid
-          AND r.thread_root_id = root.id
-          AND r.kind <> 'system'
-          AND r.deleted_at IS NULL
-          AND NOT r.obliterated
-      ) stats ON true
-      WHERE root.conversation_id = ${conversationId}::uuid
-        AND root.thread_root_id IS NULL
-        AND NOT root.obliterated
-        AND root.kind <> 'system'
-        ${cursorWhere}
-      ORDER BY lr.seq DESC
-      LIMIT ${limit + 1}
+      FROM active_threads at
+      JOIN messages root ON root.id = at.thread_root_id
+      JOIN messages lr
+        ON lr.conversation_id = ${conversationId}::uuid
+        AND lr.seq = at.last_reply_seq
+      ORDER BY at.last_reply_seq DESC
     `);
   }
 }

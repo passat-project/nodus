@@ -72,7 +72,8 @@ const PROJECT_VISIBLE_LAST_MESSAGE_LATERAL = (userId: string): Prisma.Sql => Pri
       JOIN LATERAL (
         SELECT r.id, r.seq, r.author_id, r.text, r.kind, r.created_at
         FROM messages r
-        WHERE r.thread_root_id = tp.thread_root_id
+        WHERE r.conversation_id = c.id
+          AND r.thread_root_id = tp.thread_root_id
           AND r.kind IN ('text', 'poll')
           AND r.deleted_at IS NULL
           AND NOT r.obliterated
