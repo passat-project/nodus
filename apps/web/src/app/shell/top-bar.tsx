@@ -1,34 +1,20 @@
-import { Plus } from 'lucide-react';
 import { useLayoutEffect } from 'react';
-import { Link, useRouterState } from '@tanstack/react-router';
-import { Permission, ui } from '@nodus/contracts';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from '@nodus/ui/components/context-menu';
-import { cn } from '@nodus/ui/lib/utils';
+import { useRouterState } from '@tanstack/react-router';
+import { Permission } from '@nodus/contracts';
 
 import { HomeGreeting } from '../../features/home/components/home-greeting.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
-import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
 import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
-import { TabUnreadBadge } from '../../shared/chat/tab-unread-badge.js';
 import { useRegistryAccessSummary } from '../../shared/registries/api/registries-api.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
 import { GlobalUtilities } from './global-utilities.js';
-import {
-  navModuleForPath,
-  visibleNavTabs,
-  type NavModuleDef,
-  type NavTabDef,
-} from './nav-registry.js';
+import { navModuleForPath, visibleNavTabs } from './nav-registry.js';
+import { TopBarTabs, type TopBarTabItem } from './top-bar-tabs.js';
 
 /**
  * Топбар «инструмента»: моно-вкладки раздела с портом на оси ИЗ ЕДИНОГО
@@ -41,13 +27,6 @@ import {
  * ВЕРХ служебной полосы за пределами мягкой рамы (ProfileMenu, план R3/R4).
  */
 const NO_PERMISSIONS: readonly string[] = [];
-
-/** Адрес моно-вкладки для новой вкладки (pathname+search, как Link строит). */
-function tabUrl(module: NavModuleDef, tab: NavTabDef): string {
-  const base = tab.to ?? module.to;
-  const params = new URLSearchParams(tab.search).toString();
-  return params ? `${base}?${params}` : base;
-}
 
 export function TopBar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -105,7 +84,12 @@ export function TopBar() {
   // из DOM и о смене подмодуля сам не узнаёт (deps замера — только режимы).
   // Шлём перемер ПОСЛЕ коммита нового data-active (грамматика MessengerTabs),
   // иначе точка фокуса и вспышка застревают на прежнем подмодуле (баг #91).
-  const activeTabId = tabs.find((t) => t.isActive(search, permissions, pathname))?.id ?? null;
+  const tabItems: TopBarTabItem[] = tabs.map((tab) => ({
+    tab,
+    active: tab.isActive(search, permissions, pathname),
+    unread: tabUnread(module?.id, tab.id),
+  }));
+  const activeTabId = tabItems.find((item) => item.active)?.tab.id ?? null;
   const unreadKey = unread
     ? `${unread.chats.urgent}:${unread.chats.important}:${unread.chats.normal}:${unread.chats.quiet}|${unread.projects.urgent}:${unread.projects.important}:${unread.projects.normal}:${unread.projects.quiet}`
     : '';
@@ -135,65 +119,17 @@ export function TopBar() {
   // чёрного хэдера»).
   return (
     <header data-topbar className="flex h-14 shrink-0 items-center gap-3 px-4">
-      <nav className="flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden">
-        {/* Главная без вкладок: пустую полосу занимает приветствие — лента
-            начинается выше (вердикт владельца 12.09.2026). «Настройки
-            портала» (#558) — обычная страница с вкладками топбара
-            («Файловые серверы», «Права доступа»), приветствие не нужно. */}
-        {!module || tabs.length === 0 ? (
+      {!module || tabs.length === 0 ? (
+        <nav className="flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden">
+          {/* Главная без вкладок: пустую полосу занимает приветствие — лента
+              начинается выше (вердикт владельца 12.09.2026). «Настройки
+              портала» (#558) — обычная страница с вкладками топбара
+              («Файловые серверы», «Права доступа»), приветствие не нужно. */}
           <HomeGreeting />
-        ) : (
-          tabs.map((tab) => {
-            const active = tab.isActive(search, permissions, pathname);
-            const link = (
-              <Link
-                key={tab.id}
-                to={tab.to ?? module.to}
-                search={tab.search}
-                data-tab-port
-                data-active={active ? 'true' : undefined}
-                className={cn(
-                  'relative flex h-full items-center px-4 text-sm font-medium transition-colors',
-                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground/80',
-                )}
-                // Средний клик — «Открыть в новой вкладке» (только в оболочке:
-                // в браузере штатный middle-click ссылки; preventDefault
-                // гасит автоскролл и перехват target=_blank оболочки).
-                onMouseDown={(event) => {
-                  if (inShell && event.button === 1) event.preventDefault();
-                }}
-                onAuxClick={(event) => {
-                  if (event.defaultPrevented || !inShell || event.button !== 1) return;
-                  event.preventDefault();
-                  openInNewTab(tabUrl(module, tab), { focus: false });
-                }}
-              >
-                <span data-tab-label className="whitespace-nowrap">
-                  {tab.label}
-                </span>
-                <TabUnreadBadge unread={tabUnread(module?.id, tab.id)} />
-              </Link>
-            );
-            // ПКМ по моно-вкладке — пункт «Открыть в новой вкладке»; в
-            // браузере родное меню ссылки (обёртки нет).
-            return inShell ? (
-              <ContextMenu key={tab.id}>
-                <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
-                <ContextMenuContent className="w-56">
-                  <ContextMenuItem
-                    onClick={() => openInNewTab(tabUrl(module, tab), { focus: false })}
-                  >
-                    <Plus className="size-4" strokeWidth={1.75} />
-                    {ui.desktop.tabOpenInNew}
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-            ) : (
-              link
-            );
-          })
-        )}
-      </nav>
+        </nav>
+      ) : (
+        <TopBarTabs module={module} items={tabItems} inShell={inShell} />
+      )}
 
       <div className="flex shrink-0 items-center justify-end">
         <GlobalUtilities surface="topbar" />

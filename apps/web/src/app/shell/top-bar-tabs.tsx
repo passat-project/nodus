@@ -1,0 +1,215 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { ChevronDown, Plus } from 'lucide-react';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@nodus/ui/components/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { openInNewTab } from '../../shared/lib/tab-bridge.js';
+import { TabUnreadBadge } from '../../shared/chat/tab-unread-badge.js';
+import { useElementWidth } from '../../shared/ui/use-element-width.js';
+import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
+import type { NavModuleDef, NavTabDef } from './nav-registry.js';
+import { fitTopBarTabs, TOP_BAR_MORE_WIDTH_FALLBACK } from './top-bar-tabs-overflow.js';
+
+export interface TopBarTabItem {
+  tab: NavTabDef;
+  active: boolean;
+  unread?: UnreadBuckets;
+}
+
+/** Адрес моно-вкладки для новой вкладки (pathname+search, как Link строит). */
+function tabUrl(module: NavModuleDef, tab: NavTabDef): string {
+  const base = tab.to ?? module.to;
+  const params = new URLSearchParams(tab.search).toString();
+  return params ? `${base}?${params}` : base;
+}
+
+const TAB_LINK_CLASS =
+  'relative flex h-full shrink-0 items-center px-4 text-sm font-medium transition-colors';
+
+/**
+ * Полоса моно-вкладок TopBar (#1881): фактическая ширина вкладок измеряется
+ * скрытым рядом, и при нехватке места хвост сворачивается в меню «Ещё» с
+ * ChevronDown. Подписи вкладок не сжимаются и не обрезаются до одной буквы;
+ * активная скрытая вкладка подсвечивает «Ещё» и становится портом контура,
+ * чтобы вспышка/точка фокуса оставались на месте (см. `data-tab-port`).
+ */
+export function TopBarTabs({
+  module,
+  items,
+  inShell,
+}: {
+  module: NavModuleDef;
+  items: readonly TopBarTabItem[];
+  inShell: boolean;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const containerWidth = useElementWidth(wrapRef);
+  const measureRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const moreMeasureRef = useRef<HTMLSpanElement | null>(null);
+  const [widths, setWidths] = useState<number[]>([]);
+  const [moreWidth, setMoreWidth] = useState(0);
+
+  // Измеряем все вкладки в скрытом ряду с теми же шрифтами/отступами/бейджами,
+  // что и видимые; setState только при реальном изменении, чтобы не зациклиться.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- разметка скрытого ряда меняется с каждым рендером (бейджи/подписи)
+  useLayoutEffect(() => {
+    const next = items.map((_, index) => Math.round(measureRefs.current[index]?.offsetWidth ?? 0));
+    const nextMore = Math.round(moreMeasureRef.current?.offsetWidth ?? 0);
+    setWidths((prev) =>
+      prev.length === next.length && prev.every((width, i) => width === next[i]) ? prev : next,
+    );
+    setMoreWidth((prev) => (prev === nextMore ? prev : nextMore));
+  });
+
+  const measured =
+    containerWidth > 0 && widths.length === items.length && widths.some((width) => width > 0);
+  const visibleCount = measured
+    ? fitTopBarTabs(widths, containerWidth, moreWidth || TOP_BAR_MORE_WIDTH_FALLBACK)
+    : items.length;
+  const hidden = items.slice(visibleCount);
+  const activeHidden = hidden.find((item) => item.active);
+
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
+  }, [visibleCount, activeHidden?.tab.id, module.id]);
+
+  const renderVisibleTab = ({ tab, active, unread }: TopBarTabItem) => {
+    const link = (
+      <Link
+        key={tab.id}
+        to={tab.to ?? module.to}
+        search={tab.search}
+        data-tab-port
+        data-active={active ? 'true' : undefined}
+        className={cn(
+          TAB_LINK_CLASS,
+          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground/80',
+        )}
+        // Средний клик — «Открыть в новой вкладке» (только в оболочке:
+        // в браузере штатный middle-click ссылки; preventDefault
+        // гасит автоскролл и перехват target=_blank оболочки).
+        onMouseDown={(event) => {
+          if (inShell && event.button === 1) event.preventDefault();
+        }}
+        onAuxClick={(event) => {
+          if (event.defaultPrevented || !inShell || event.button !== 1) return;
+          event.preventDefault();
+          openInNewTab(tabUrl(module, tab), { focus: false });
+        }}
+      >
+        <span data-tab-label className="whitespace-nowrap">
+          {tab.label}
+        </span>
+        <TabUnreadBadge unread={unread} />
+      </Link>
+    );
+    // ПКМ по моно-вкладке — пункт «Открыть в новой вкладке»; в
+    // браузере родное меню ссылки (обёртки нет).
+    return inShell ? (
+      <ContextMenu key={tab.id}>
+        <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
+        <ContextMenuContent className="w-56">
+          <ContextMenuItem onClick={() => openInNewTab(tabUrl(module, tab), { focus: false })}>
+            <Plus className="size-4" strokeWidth={1.75} />
+            {ui.desktop.tabOpenInNew}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    ) : (
+      link
+    );
+  };
+
+  return (
+    <div ref={wrapRef} className="relative flex h-full min-w-0 flex-1 items-center">
+      <nav className="flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden">
+        {items.slice(0, visibleCount).map(renderVisibleTab)}
+        {hidden.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-tab-port={activeHidden ? '' : undefined}
+                data-active={activeHidden ? 'true' : undefined}
+                data-tab-label={activeHidden ? activeHidden.tab.label : undefined}
+                aria-label={
+                  activeHidden
+                    ? `${ui.topbar.moreTabs}: ${activeHidden.tab.label}`
+                    : ui.topbar.moreTabs
+                }
+                className={cn(
+                  TAB_LINK_CLASS,
+                  'gap-1 data-[state=open]:text-foreground',
+                  activeHidden
+                    ? 'text-foreground'
+                    : 'text-muted-foreground hover:text-foreground/80',
+                )}
+              >
+                <span className="whitespace-nowrap">{ui.topbar.moreTabs}</span>
+                <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto min-w-48">
+              {hidden.map(({ tab, active, unread }) => (
+                <DropdownMenuItem
+                  key={tab.id}
+                  asChild
+                  className={cn(active && 'bg-accent font-medium text-foreground')}
+                >
+                  <Link
+                    to={tab.to ?? module.to}
+                    search={tab.search}
+                    aria-current={active ? 'page' : undefined}
+                    className="flex w-full items-center gap-2"
+                  >
+                    <span className="whitespace-nowrap">{tab.label}</span>
+                    <TabUnreadBadge unread={unread} />
+                  </Link>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </nav>
+
+      {/* Скрытый ряд для замера natural-ширины вкладок и кнопки «Ещё».
+          В jsdom/без ширины не рендерится — там все вкладки и так видны. */}
+      {containerWidth > 0 ? (
+        <div
+          aria-hidden
+          className="pointer-events-none invisible absolute top-0 left-0 flex h-0 overflow-hidden"
+        >
+          {items.map(({ tab, unread }, index) => (
+            <span
+              key={tab.id}
+              ref={(node) => {
+                measureRefs.current[index] = node;
+              }}
+              className={cn(TAB_LINK_CLASS, 'pointer-events-none')}
+            >
+              <span className="whitespace-nowrap">{tab.label}</span>
+              <TabUnreadBadge unread={unread} />
+            </span>
+          ))}
+          <span ref={moreMeasureRef} className={cn(TAB_LINK_CLASS, 'pointer-events-none gap-1')}>
+            <span className="whitespace-nowrap">{ui.topbar.moreTabs}</span>
+            <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
