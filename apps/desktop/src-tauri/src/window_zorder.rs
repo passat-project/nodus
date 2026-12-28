@@ -178,7 +178,7 @@ pub(crate) fn inspect_above_main(main_hwnd: HWND) -> ZOrderSnapshot {
     let target_is_topmost = is_window_topmost(main_hwnd);
     let mut cur = main_hwnd;
 
-    for step in 0..MAX_Z_ORDER_WALK {
+    for _ in 0..MAX_Z_ORDER_WALK {
         let Ok(prev) = (unsafe { GetWindow(cur, GW_HWNDPREV) }) else {
             return snap;
         };
@@ -234,12 +234,11 @@ pub(crate) fn inspect_above_main(main_hwnd: HWND) -> ZOrderSnapshot {
                 }
             }
         }
-
-        if step + 1 == MAX_Z_ORDER_WALK {
-            snap.walk_exhausted = true;
-        }
     }
 
+    // Все штатные завершения (`Err`/`null`/`prev == main_hwnd`/`StopBand`) выходят
+    // через `return snap;` выше; достижение конца цикла означает исчерпание лимита.
+    snap.walk_exhausted = true;
     snap
 }
 
