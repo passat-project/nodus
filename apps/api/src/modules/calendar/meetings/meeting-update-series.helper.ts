@@ -156,7 +156,7 @@ export async function applyFollowingSplitTx(
     conflictPolicy: input.conflictPolicy,
     lockedMap: input.lockedMap,
   });
-  mergeCarriedSkippedResources(skippedByOccurrence, stamp, carriedStampSkipped);
+  mergeCarriedSkippedResources(skippedByOccurrence, stampDate.toISOString(), carriedStampSkipped);
   await persistSkippedResourcesTx(deps.repo, tx, tailEventId, skippedByOccurrence, keptExceptions);
   await deps.reminders.syncForEventTx(tx, event.id);
   await deps.reminders.syncForEventTx(tx, tailEventId);

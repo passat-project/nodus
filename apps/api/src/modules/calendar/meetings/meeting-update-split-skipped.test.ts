@@ -118,7 +118,7 @@ describe('пропущенные ресурсы серии: split и scope=this'
     const deleteExceptions = vi.fn(async () => undefined);
     const upsertException = vi.fn(async () => ({}));
     const reserveForOccurrencesTx = vi.fn(async () => ({
-      skippedByOccurrence: new Map<string, string[]>(),
+      skippedByOccurrence: new Map<string, string[]>([[OCC2, [RES_B]]]),
     }));
     const event = mkEvent({
       exceptions: [mkException(OCC2, { skippedResourceIds: [RES_A] })],
@@ -147,7 +147,7 @@ describe('пропущенные ресурсы серии: split и scope=this'
         actor,
         event: event as never,
         baseRule: { frequency: 'weekly', interval: 1, count: 3 },
-        stamp: OCC2,
+        stamp: '2027-04-14T06:00:00Z',
         stampDate: new Date(OCC2),
         nextBody,
         nextAttendeeIds: [],
@@ -179,11 +179,12 @@ describe('пропущенные ресурсы серии: split и scope=this'
     expect(splitOcc?.resources?.map((r) => r.resourceId)).toEqual([RES_B]);
     const nextOcc = reserveInput.occurrences.find((o) => o.occurrenceStart === OCC3);
     expect(nextOcc?.resources).toBeUndefined();
+    expect(upsertException).toHaveBeenCalledTimes(1);
     expect(upsertException).toHaveBeenCalledWith(
       tailEventId,
       new Date(OCC2),
-      expect.objectContaining({ skippedResourceIds: [RES_A] }),
-      { skippedResourceIds: [RES_A] },
+      expect.objectContaining({ skippedResourceIds: [RES_A, RES_B] }),
+      { skippedResourceIds: [RES_A, RES_B] },
       expect.anything(),
     );
   });
