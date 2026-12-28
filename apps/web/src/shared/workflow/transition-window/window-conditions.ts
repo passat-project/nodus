@@ -7,7 +7,7 @@ import type {
 import { canFixGateReason, customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
 
 import { timeEntryBody, timeEntryError } from '../../tasks/time-entry-fields.js';
-import { draftMessageIds, type WindowDraft } from './use-window-draft.js';
+import { draftFileIds, draftMessageIds, type WindowDraft } from './use-window-draft.js';
 import type { TransitionWindowContext } from './window-context.js';
 
 /** Строка живого списка условий окна: ✓/✗, исправимость окном и живые детали (#1441). */
@@ -167,10 +167,11 @@ export function windowConditionLines({
         };
       case 'result_present':
         // `draft.resultText` инициализируется из `context.lastResult?.text ?? ''` (#1441):
-        // очистка существующего итога в окне честно снимает галочку.
+        // очистка текста без файлов снимает галочку; прямые файлы результата (#1848, #1916)
+        // удовлетворяют `hasResult` на сервере и учитываются здесь.
         return {
           validator,
-          ok: draft.resultText.trim().length > 0,
+          ok: draft.resultText.trim().length > 0 || draftFileIds(draft).length > 0,
           fixable: context.access.canCheck,
           ...(reason ? { reason } : {}),
         };

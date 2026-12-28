@@ -61,6 +61,24 @@ describe('findLastMine', () => {
     expect(findLastMine(items, ME)?.id).toBe('fwd-own');
   });
 
+  it('пропускает стикер-сообщения и берёт предыдущее редактируемое текстовое сообщение (#1916, W1-10-2)', () => {
+    const stickerAttachment = {
+      id: 'att-st-1',
+      fileId: 'f-st-1',
+      kind: 'sticker' as const,
+      name: 'sticker.webp',
+      mime: 'image/webp',
+      size: 100,
+      url: '/s.webp',
+    };
+    const items = [
+      msg('text-1', { text: 'Обычный текст' }),
+      msg('sticker-1', { text: '', attachments: [stickerAttachment as never] }),
+    ];
+    expect(findLastMine(items, ME)?.id).toBe('text-1');
+    expect(findLastMine([items[1]!], ME)).toBeUndefined();
+  });
+
   it('без пользователя — ничего', () => {
     expect(findLastMine([msg('a')], undefined)).toBeUndefined();
   });

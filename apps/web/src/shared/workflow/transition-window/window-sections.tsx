@@ -68,6 +68,7 @@ export interface WindowSectionApi {
     allAttachmentIds: readonly string[],
     keep: DraftFile[],
   ) => void;
+  removeDirectFile: (fileId: string) => void;
   toggleMessage: (messageId: string) => void;
   setRegistration: (value: LetterRegistrationInput | null) => void;
   setDeliveryMail: (value: LetterDeliveryMailInput | null) => void;
@@ -165,6 +166,7 @@ export function WindowSection({
           addFiles={api.addFiles}
           toggleFile={api.toggleFile}
           detachCarried={api.detachCarried}
+          removeDirectFile={api.removeDirectFile}
           disabled={api.disabled}
         />
       );

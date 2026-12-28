@@ -12,6 +12,10 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
+import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
@@ -35,6 +39,9 @@ import {
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
+import { ResultsRepository } from '../activity/results.repository.js';
+import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
+import { applyTaskFormResult } from './task-form-result.helper.js';
 import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
@@ -69,6 +76,9 @@ export class TaskFormApplier {
     private readonly titleEvaluator?: FormulaTitleEvaluator,
     @Optional() private readonly projectRights?: TaskProjectRights,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() private readonly resultsRepo?: ResultsRepository,
+    @Optional() private readonly attachments?: TaskAttachmentsRepository,
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly fileReader?: FileObjectReader,
   ) {}
 
   async apply(
@@ -253,34 +263,22 @@ export class TaskFormApplier {
     }
 
     if (input.result) {
-      if (!access.canCheck && !meta?.pressCompletion && !meta?.automation) {
-        throw DomainException.forbidden('Result change not allowed');
-      }
-      const messageIds = [...new Set(input.result.messageIds)];
-      const attachmentIds = [...new Set(input.result.attachmentIds ?? [])];
-      // Чужое/удалённое/чужая беседа — одинаковый 404 (без оракула).
-      const snaps = await this.messages.taskMessages(taskId, messageIds, actor.id, tx);
-      if (snaps.length !== messageIds.length) {
-        throw DomainException.notFound('Message not found');
-      }
-      // Выбранный файл обязан быть вложением этих сообщений (#965).
-      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
-      if (attachmentIds.some((id) => !allowed.has(id))) {
-        throw DomainException.notFound('Attachment not found');
-      }
-      const created = await this.revisions.create(
+      result = await applyTaskFormResult(
+        {
+          messages: this.messages,
+          revisions: this.revisions,
+          resultsRepo: this.resultsRepo,
+          attachments: this.attachments,
+          fileReader: this.fileReader,
+        },
         tx,
-        actor.id,
+        taskId,
         current,
-        { text: input.result.text, messageIds, attachmentIds },
-        snaps,
-        { fromTransition: true },
+        actor,
+        access.canCheck,
+        input.result,
+        meta,
       );
-      result = {
-        resultId: created.result.id,
-        fileCount: created.fileCount,
-        messageCount: messageIds.length,
-      };
     }
 
     return { fields, timeEntryId, result };

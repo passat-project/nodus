@@ -155,6 +155,7 @@ export function buildWindowSectionApi(params: {
     addFiles: draftState.addFiles,
     toggleFile: draftState.toggleFile,
     detachCarried: draftState.detachCarried,
+    removeDirectFile: draftState.removeDirectFile,
     toggleMessage: draftState.toggleMessage,
     setRegistration: draftState.setRegistration,
     setDeliveryMail: draftState.setDeliveryMail,

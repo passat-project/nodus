@@ -97,8 +97,14 @@ export interface TransitionWindowContext {
   currentStageName: string;
   fields: WindowFieldValues;
   spentMinutes: number;
-  /** Последняя ревизия итога (префилл и перенос её сообщений/файлов). */
-  lastResult: { text: string; messageIds: string[]; attachmentIds: string[] } | null;
+  /** Последняя ревизия итога (префилл и перенос её сообщений и прямых файлов, #1848, #1916). */
+  lastResult: {
+    text: string;
+    messageIds: string[];
+    attachmentIds: string[];
+    fileIds?: string[];
+    files?: TaskResultFile[];
+  } | null;
   access: Pick<TaskAccess, 'canEdit' | 'canLogTime' | 'canCheck'>;
   /** Этап «Утверждение» и есть итог — блок сдачи сверху. */
   submission: WindowSubmission | null;

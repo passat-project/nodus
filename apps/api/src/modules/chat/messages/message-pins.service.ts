@@ -25,6 +25,7 @@ import {
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
+import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import {
   ConversationsRepository,
   type MemberRow,
@@ -96,17 +97,24 @@ export class MessagePinsService {
 
   // ===== Закрепы =====
 
-  /** Лента закрепов (снапшоты целых сообщений, свежие первыми). */
+  /** Лента закрепов (снапшоты целых сообщений, свежие первыми):
+   *  доступна участникам, решающим задачи (#433) и читателям «Ленты» проекта (#456, #1916). */
   async listPins(
     actorOrUserId: string | TaskChatActor,
     conversationId: string,
   ): Promise<MessagePin[]> {
     const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
-    if (!(await this.conversations.findMembership(conversationId, userId))) {
-      throw DomainException.notFound('Conversation not found');
-    }
-    await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await resolveConversationReadAccess(
+      {
+        conversations: this.conversations,
+        projectChat: this.projectChat,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
+      actor,
+      conversationId,
+    );
     await assertConversationVisibleForAi(this.conversations, conversationId, this.privacyPorts());
     const records = await this.pins.listWithMessages(conversationId);
     const members = await this.conversations.listMembers([conversationId]);

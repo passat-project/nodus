@@ -1,4 +1,4 @@
-import { FileText, Loader2, Upload, X } from 'lucide-react';
+import { Loader2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { EffectiveSection, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -10,11 +10,10 @@ import { toast } from 'sonner';
 import { useMessagesLookup } from '../../../chat/message-lookup-api.js';
 import { useSendChatMessage } from '../../../chat/send-message.js';
 import { uploadAttachment } from '../../../chat/upload-attachment.js';
-import { toViewerTarget } from '../../../chat/vault-list.js';
-import { useViewerStore } from '../../../files/viewer-store.js';
 import { ChatFilePicker } from '../chat-file-picker.js';
 import { selectedDraftAttachments, type DraftAttachment } from '../draft-files.js';
 import { draftMessageIds, type DraftFile, type WindowDraft } from '../use-window-draft.js';
+import { AttachmentChip, DirectFileChip } from './result-file-chips.js';
 
 /**
  * «Файлы итога» (#380): зона «Перетащите файл или выберите» + «Выбрать из
@@ -30,6 +29,7 @@ export function ResultFilesSection({
   addFiles,
   toggleFile,
   detachCarried,
+  removeDirectFile,
   disabled,
 }: {
   section: Extract<EffectiveSection, { kind: 'result_files' }>;
@@ -42,6 +42,8 @@ export function ResultFilesSection({
     allAttachmentIds: readonly string[],
     keep: DraftFile[],
   ) => void;
+  /** Убрать прямой файл результата задачи (`task_results.file_ids`, #1848, #1916). */
+  removeDirectFile?: (fileId: string) => void;
   disabled: boolean;
 }) {
   const send = useSendChatMessage(conversationId ?? '');
@@ -51,7 +53,11 @@ export function ResultFilesSection({
   const allIds = draftMessageIds(draft);
   const { data } = useMessagesLookup(conversationId, allIds, conversationId !== null);
   const messages = data?.items ?? [];
-  const selected = selectedDraftAttachments(draft, messages);
+  const directFiles = draft.directFiles ?? [];
+  const directFileIds = new Set(directFiles.map((file) => file.fileId));
+  const selected = selectedDraftAttachments(draft, messages).filter(
+    ({ attachment }) => !attachment.fileId || !directFileIds.has(attachment.fileId),
+  );
   const selectedIds = selected.map(({ attachment }) => attachment.id);
   const explicit = new Set(draft.files.map((file) => `${file.messageId}:${file.attachmentId}`));
   const editable = !disabled && conversationId !== null;
@@ -197,8 +203,16 @@ export function ResultFilesSection({
           </PopoverContent>
         </Popover>
       )}
-      {selected.length > 0 ? (
+      {directFiles.length > 0 || selected.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
+          {directFiles.map((file) => (
+            <DirectFileChip
+              key={`direct:${file.fileId}`}
+              file={file}
+              disabled={disabled}
+              onRemove={() => removeDirectFile?.(file.fileId)}
+            />
+          ))}
           {selected.map((entry) => (
             <AttachmentChip
               key={entry.attachment.id}
@@ -209,49 +223,5 @@ export function ResultFilesSection({
         </div>
       ) : null}
     </div>
-  );
-}
-
-/**
- * Выбранный файл итога: имя открывает просмотр, крестик снимает выбор.
- * Крестик намеренно без подсветки при наведении и нажатии (#965).
- */
-function AttachmentChip({
-  attachment,
-  onRemove,
-}: {
-  attachment: MessageAttachment;
-  onRemove: () => void;
-}) {
-  return (
-    <span className="flex max-w-44 min-w-0 items-center rounded-md border border-border text-xs">
-      <button
-        type="button"
-        onClick={() => useViewerStore.getState().open(toViewerTarget(attachment))}
-        className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-1.5 text-left transition-colors hover:bg-accent/40"
-        title={attachment.name}
-      >
-        {attachment.kind === 'image' && (attachment.thumbnailUrl ?? attachment.url) ? (
-          <img
-            src={attachment.thumbnailUrl ?? attachment.url ?? ''}
-            alt={attachment.name}
-            className="size-6 shrink-0 rounded object-cover"
-            loading="lazy"
-          />
-        ) : (
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-        )}
-        <span className="min-w-0 truncate">{attachment.name}</span>
-      </button>
-      <button
-        type="button"
-        aria-label={`${ui.common.remove}: ${attachment.name}`}
-        title={ui.common.remove}
-        onClick={onRemove}
-        className="shrink-0 cursor-pointer p-1 text-muted-foreground focus:outline-none"
-      >
-        <X className="size-4" strokeWidth={1.75} />
-      </button>
-    </span>
   );
 }

@@ -10,6 +10,9 @@ export interface TaskExportRow {
   deadline: Date | null;
   createdAt: Date;
   assigneeId: string;
+  creatorId?: string | null;
+  systemState?: string | null;
+  completedAt?: Date | null;
   typeId: string;
   projectId: string | null;
   nodeId: string | null;
@@ -28,6 +31,10 @@ export function mapTaskExportRow(row: Record<string, unknown>): TaskExportRow {
     deadline: row.deadline instanceof Date ? row.deadline : null,
     createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(String(row.createdAt)),
     assigneeId: String(row.assigneeId),
+    creatorId: row.creatorId === null || row.creatorId === undefined ? null : String(row.creatorId),
+    systemState:
+      row.systemState === null || row.systemState === undefined ? null : String(row.systemState),
+    completedAt: row.completedAt instanceof Date ? row.completedAt : null,
     typeId: String(row.typeId),
     projectId: row.projectId === null ? null : String(row.projectId),
     nodeId: row.nodeId === null ? null : String(row.nodeId),

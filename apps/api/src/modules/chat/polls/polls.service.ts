@@ -17,12 +17,20 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import {
   ConversationsRepository,
   type MemberRow,
 } from '../conversations/conversations.repository.js';
-import { fallbackRef } from '../messages/message-reply-preview.js';
 import type { MessageRow } from '../messages/message-row.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
 import {
@@ -33,6 +41,7 @@ import {
 import { buildPollBlock, buildPollDraft } from './poll-draft.js';
 import { assertPollOpen } from './poll-rules.js';
 import { buildPollView } from './poll-dto.js';
+import { buildPollVotersResult } from './poll-voters.helper.js';
 import { PollExportService } from './poll-export.service.js';
 import { PollsRepository } from './polls.repository.js';
 import type { PollRow } from './poll.types.js';
@@ -62,6 +71,8 @@ export class PollsService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
   ) {}
 
   /** Голос/переголосование: итоговый набор вариантов. */
@@ -211,16 +222,25 @@ export class PollsService {
     });
   }
 
-  /** Список «кто голосовал» — только открытый опрос. */
+  /** Список «кто голосовал» — только открытый опрос; доступен участнику беседы,
+   *  решающему задачи (#433) и читателю «Ленты» проекта (#456, #1916). */
   async voters(
     actorOrUserId: string | TaskChatActor,
     conversationId: string,
     messageId: string,
   ): Promise<PollVotersResult> {
-    const userId = await this.requireTaskAccess(actorOrUserId, conversationId);
-    if (!(await this.conversations.findMembership(conversationId, userId))) {
-      throw DomainException.notFound('Conversation not found');
-    }
+    const actor = normalizeTaskChatActor(actorOrUserId);
+    const userId = actor.id;
+    await resolveConversationReadAccess(
+      {
+        conversations: this.conversations,
+        projectChat: this.projectChat,
+        taskChat: this.taskChat,
+        letterChat: this.letterChat,
+      },
+      actor,
+      conversationId,
+    );
     const message = await this.messages.findByIdInConversation(conversationId, messageId);
     if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
     const snapshot = await this.polls.snapshotForMessage(messageId);
@@ -233,49 +253,7 @@ export class PollsService {
     if (!view.resultsVisible) {
       throw DomainException.forbidden('Vote in the poll to see who voted');
     }
-    // Голоса — из уже прочитанного снимка (без второго запроса к БД).
-    // Сортировка вариантов детерминирована по sortOrder; votedAt — самый свежий
-    // голос участника (срез приходит с orderBy createdAt desc, I7).
-    const optionOrder = new Map(snapshot.options.map((option, index) => [option.id, index]));
-    const grouped = new Map<string, { userId: string; optionIds: string[]; votedAt: Date }>();
-    for (const vote of snapshot.votes) {
-      const existing = grouped.get(vote.userId);
-      if (existing) {
-        existing.optionIds.push(vote.optionId);
-        if (vote.createdAt.getTime() > existing.votedAt.getTime()) {
-          existing.votedAt = vote.createdAt;
-        }
-      } else {
-        grouped.set(vote.userId, {
-          userId: vote.userId,
-          optionIds: [vote.optionId],
-          votedAt: vote.createdAt,
-        });
-      }
-    }
-    const voters = [...grouped.values()];
-    const voterIds = new Set(voters.map((voter) => voter.userId));
-    // «Не голосовали» — только действующие участники беседы (как в Excel, #1359).
-    const activeIds = await this.userProfiles.filterActiveUserIds(
-      members.map((member) => member.userId),
-    );
-    const nonVoterIds = activeIds.filter((id) => !voterIds.has(id));
-    const refs = await this.userProfiles.findRefs([...new Set([...voterIds, ...nonVoterIds])]);
-    const byId = new Map(refs.map((ref) => [ref.id, ref]));
-    const items = voters
-      .map((voter) => ({
-        user: byId.get(voter.userId) ?? fallbackRef(voter.userId),
-        optionIds: [...voter.optionIds].sort(
-          (a, b) => (optionOrder.get(a) ?? 0) - (optionOrder.get(b) ?? 0),
-        ),
-        votedAt: voter.votedAt.toISOString(),
-      }))
-      .sort((a, b) => a.user.displayName.localeCompare(b.user.displayName, 'ru'));
-    const nonVoters = nonVoterIds
-      .map((id) => byId.get(id))
-      .filter((ref): ref is NonNullable<typeof ref> => ref !== undefined)
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
-    return { items, total: items.length, nonVoters };
+    return buildPollVotersResult(snapshot, members, this.userProfiles);
   }
 
   /** Excel-выгрузка: права и сборка — в PollExportService. */

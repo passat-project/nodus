@@ -2,7 +2,12 @@ import type { CustomFieldValue, EffectiveSection, ExecuteTransitionBody } from '
 import { customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
 
 import { timeEntryBody } from '../../tasks/time-entry-fields.js';
-import { draftAttachmentIds, draftMessageIds, type WindowDraft } from './use-window-draft.js';
+import {
+  draftAttachmentIds,
+  draftFileIds,
+  draftMessageIds,
+  type WindowDraft,
+} from './use-window-draft.js';
 import type { LetterWindowFields, TransitionWindowContext } from './window-context.js';
 
 /**
@@ -112,17 +117,26 @@ export function buildExecuteBody({
       : (context.lastResult?.text ?? '');
     const messageIds = draftMessageIds(draft);
     const attachmentIds = draftAttachmentIds(draft);
+    const fileIds = draftFileIds(draft);
     const previous = context.lastResult;
+    const prevFileIds = previous?.fileIds ?? (previous?.files ?? []).map((file) => file.fileId);
     const changed =
       text !== (previous?.text ?? '') ||
       messageIds.length !== (previous?.messageIds.length ?? 0) ||
       messageIds.some((id) => !(previous?.messageIds ?? []).includes(id)) ||
       attachmentIds.length !== (previous?.attachmentIds.length ?? 0) ||
-      attachmentIds.some((id) => !(previous?.attachmentIds ?? []).includes(id));
+      attachmentIds.some((id) => !(previous?.attachmentIds ?? []).includes(id)) ||
+      fileIds.length !== prevFileIds.length ||
+      fileIds.some((id) => !prevFileIds.includes(id));
     // При обязательном разделе `result_messages` передаём `form.result` всегда, когда выбраны
     // сообщения — даже если их id совпали с прежней ревизией (W16-17, иначе сервер вернёт 422).
     if (changed || (hasRequiredResultMessages && messageIds.length > 0)) {
-      form.result = { text, messageIds, attachmentIds };
+      form.result = {
+        text,
+        messageIds,
+        attachmentIds,
+        ...(fileIds.length > 0 || prevFileIds.length > 0 ? { fileIds } : {}),
+      };
     }
   }
 

@@ -10,9 +10,9 @@ import { registerScopeSubmit } from './submit-registry.js';
 import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Последнее своё сообщение для ↑-правки: живое, подтверждённое сервером
- *  (летящий темп seq=0 серверных команд не принимает, #243); пересланная
- *  копия — только своего текста (#1072: чужие слова не правятся, сервер
- *  держит то же правило). */
+ *  (летящий темп seq=0 серверных команд не принимает, #243); стикеры (#1916),
+ *  опросы и системные блоки не правятся; пересланная копия — только своего
+ *  текста (#1072: чужие слова не правятся, сервер держит то же правило). */
 export function findLastMine(
   items: readonly ChatMessage[],
   meId: string | undefined,
@@ -25,6 +25,7 @@ export function findLastMine(
         !m.deletedAt &&
         m.kind !== 'poll' &&
         !isSystemLogKind(m) &&
+        !m.attachments.some((a) => a.kind === 'sticker') &&
         (!m.forwardedFrom || m.forwardedFrom.author.id === m.author.id) &&
         m.seq > 0,
     );

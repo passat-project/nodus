@@ -60,11 +60,16 @@ export async function syncEditAttachments(
   body: EditMessageBody,
   tx: TransactionClient,
 ): Promise<{ changed: boolean; delta: VaultAttachmentDelta; removedFileIds: string[] }> {
-  if (body.attachmentIds === undefined && body.attachmentRenames === undefined)
-    return { changed: false, delta: emptyAttachmentDelta(), removedFileIds: [] };
-  const before = await deps.repo.attachmentsFor([messageId], tx);
+  // Стикер неделим (#143, #1916): запрещаем любую правку стикер-сообщения,
+  // включая текстовую правку без `attachmentIds`/`attachmentRenames`.
+  const before =
+    typeof deps.repo.attachmentsFor === 'function'
+      ? ((await deps.repo.attachmentsFor([messageId], tx)) ?? [])
+      : [];
   if (before.some((a) => a.kind === 'sticker'))
     throw DomainException.forbidden('Sticker messages cannot be edited');
+  if (body.attachmentIds === undefined && body.attachmentRenames === undefined)
+    return { changed: false, delta: emptyAttachmentDelta(), removedFileIds: [] };
   if (body.attachmentIds !== undefined) {
     await deps.attachmentsRepo.syncMessageAttachments(messageId, body.attachmentIds, userId, tx);
   }

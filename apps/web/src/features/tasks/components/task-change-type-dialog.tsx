@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import type { TaskDetail, ProcessType } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { ProcessType, TaskDetail, WorkflowDetail } from '@nodus/contracts';
+import { typeViewerOf, ui } from '@nodus/contracts';
+
+type WorkflowDocStage = WorkflowDetail['document']['stages'][number];
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -17,25 +19,78 @@ import {
   useChangeProcessType,
 } from '../../../shared/api/process-types-api.js';
 import { useWorkflowDetail } from '../../../shared/workflow/workflow-api.js';
-import { typeViewerOf } from '@nodus/contracts';
 import { ProcessTypeGlyph } from '../../../shared/workflow/process-type-icon.js';
 
 /**
- * Смена типа задачи (#378): список доступных типов (значок, название,
- * описание); если текущего статуса нет в новом маршруте — выбор статуса
- * (дефолт: первый живой того же этапа, иначе начальный).
+ * Вычисляет множество стадий маршрута, на которых «результат выдан» —
+ * клиентское зеркало серверного `buildStageFlagIndex` (#557, #1916):
+ * отметка `resultIssued` и все последующие по `sortOrder` (кроме cancelled/rejected),
+ * либо закрытые со статусом `success`, если отметок нет.
+ */
+export function issuedStageIdsOf(stages: readonly WorkflowDocStage[]): Set<string> {
+  const ordered = [...stages].sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+  const issuedIds = new Set<string>();
+  const hasMarked = ordered.some((s) => s.resultIssued);
+  if (!hasMarked) {
+    for (const s of ordered) {
+      if (s.systemState === 'closed' && s.outcome === 'success') {
+        issuedIds.add(s.id);
+      }
+    }
+    return issuedIds;
+  }
+  let issued = false;
+  for (const s of ordered) {
+    if (s.resultIssued) issued = true;
+    if (issued && s.outcome !== 'cancelled' && s.outcome !== 'rejected') {
+      issuedIds.add(s.id);
+    }
+  }
+  return issuedIds;
+}
+
+/**
+ * Допустимые целевые стадии при смене типа задачи (#1916):
+ * только открытые невыданные стадии (зеркало серверного `assertOpenNonIssuedTargetStage`, иначе 422).
+ */
+export function filterSelectableChangeTypeStages(
+  stages: readonly WorkflowDocStage[],
+): WorkflowDocStage[] {
+  const issuedIds = issuedStageIdsOf(stages);
+  return stages.filter(
+    (s) => s.systemState !== 'closed' && !s.resultIssued && !issuedIds.has(s.id),
+  );
+}
+
+/**
+ * Смена типа задачи (#378, #1916): список доступных типов (значок, название,
+ * описание); если текущего статуса нет среди допустимых стадий нового маршрута —
+ * выбор открытой невыданной стадии (дефолт: первая того же этапа, иначе начальная).
  */
 export function TaskChangeTypeDialog({ task, onClose }: { task: TaskDetail; onClose: () => void }) {
   const { data: types } = useAliveProcessTypes();
   const change = useChangeProcessType(task.id);
-  const [typeId, setTypeId] = useState(task.type.id);
-  const selected = useMemo(() => (types ?? []).find((t) => t.id === typeId), [types, typeId]);
+  const [typeId, setTypeId] = useState<string | null>(null);
+  const selected = useMemo(
+    () => (typeId ? (types ?? []).find((t) => t.id === typeId) : undefined),
+    [types, typeId],
+  );
   const workflow = useWorkflowDetail(selected?.workflowId ?? null);
-  const stages = workflow.data?.document.stages ?? [];
-  const stageMissing = selected !== undefined && !stages.some((s) => s.id === task.stage.id);
+  const selectableStages = useMemo(
+    () => filterSelectableChangeTypeStages(workflow.data?.document.stages ?? []),
+    [workflow.data?.document.stages],
+  );
+  const stageMissing =
+    selected !== undefined && !selectableStages.some((s) => s.id === task.stage.id);
   const defaultStage =
-    stages.find((s) => s.systemState === task.stage.systemState) ?? stages.find((s) => s.isInitial);
+    selectableStages.find((s) => s.systemState === task.stage.systemState) ??
+    selectableStages.find((s) => s.isInitial) ??
+    selectableStages[0];
   const [stageId, setStageId] = useState<string | null>(null);
+  const effectiveStageId =
+    stageId && selectableStages.some((s) => s.id === stageId)
+      ? stageId
+      : (defaultStage?.id ?? null);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -75,15 +130,15 @@ export function TaskChangeTypeDialog({ task, onClose }: { task: TaskDetail; onCl
               </button>
             ))}
         </div>
-        {stageMissing && stages.length > 0 ? (
+        {stageMissing && selectableStages.length > 0 ? (
           <label className="flex flex-col gap-1.5">
             <span className="text-label text-muted-foreground">{ui.tasks.changeTypeStage}</span>
-            <Select value={stageId ?? defaultStage?.id ?? ''} onValueChange={setStageId}>
+            <Select value={effectiveStageId ?? ''} onValueChange={setStageId}>
               <SelectTrigger className="w-full min-w-0" aria-label={ui.tasks.changeTypeStage}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                {stages.map((s) => (
+                {selectableStages.map((s) => (
                   <SelectItem key={s.id} value={s.id}>
                     {s.name}
                   </SelectItem>
@@ -97,12 +152,17 @@ export function TaskChangeTypeDialog({ task, onClose }: { task: TaskDetail; onCl
             {ui.common.cancel}
           </Button>
           <Button
-            disabled={change.isPending || !selected || (stageMissing && stages.length === 0)}
+            disabled={
+              change.isPending ||
+              !selected ||
+              workflow.isLoading ||
+              (stageMissing && !effectiveStageId)
+            }
             onClick={() =>
               selected &&
               change.mutate(
-                stageMissing
-                  ? { typeId: selected.id, stageId: stageId ?? defaultStage?.id }
+                stageMissing && effectiveStageId
+                  ? { typeId: selected.id, stageId: effectiveStageId }
                   : { typeId: selected.id },
                 { onSuccess: onClose },
               )

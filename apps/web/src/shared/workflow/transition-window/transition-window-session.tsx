@@ -10,7 +10,7 @@ import {
   FormUnsavedCloseDialog,
 } from '../../forms/form-stepper.js';
 import { buildExecuteBody } from './build-execute-body.js';
-import { selectedDraftAttachments } from './draft-files.js';
+import { countDraftResultFiles } from './draft-files.js';
 import { stepInputsBody, stepInputsComplete, useStepInputsState } from './step-inputs-block.js';
 import {
   extraUnvalidatedBlockers,
@@ -112,7 +112,7 @@ export function TransitionWindowSession({
     resultIds,
     conversationId !== null,
   );
-  const attachmentCount = selectedDraftAttachments(draft, resultMessages?.items ?? []).length;
+  const attachmentCount = countDraftResultFiles(draft, resultMessages?.items ?? []);
 
   const lines = useMemo<WindowConditionLine[]>(
     () =>

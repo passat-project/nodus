@@ -23,6 +23,7 @@ import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
 import { EmployeeCardNavProvider } from './employee-card-nav.js';
 import { MentionTargetProvider } from './chat-message-author.js';
+import { StickerSendContext } from './sticker-pack-window.js';
 import { useConversationBlocks } from './conversation-blocks.js';
 import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -181,6 +182,16 @@ function ConversationBody({
     (conversation?.readOnly && !conversation.canJoin) ||
     (conversation && isDeactivatedDirect(conversation, meId))
   );
+  // Прямая отправка стикера из окна пака недоступна в read-only беседах,
+  // у деактивированных собеседников и в чатах без права `post` (#1916).
+  const canSendSticker =
+    canCompose &&
+    !conversation?.readOnly &&
+    (conversation ? canPostFeed(conversation, meId) : true);
+  const stickerSendContext = useMemo(
+    () => ({ conversationId, threadRootId: null as string | null, canSend: canSendSticker }),
+    [canSendSticker, conversationId],
+  );
 
   return (
     <>
@@ -195,26 +206,28 @@ function ConversationBody({
         <FeedSkeleton />
       ) : (
         <EmployeeCardNavProvider conversationType={conversation?.type}>
-          {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
+          <StickerSendContext.Provider value={stickerSendContext}>
+            {/* Таргет имени = живой композер: readOnly с auto-join даёт полноценный
               композер — таргет жив; readOnly без canJoin или личка с уволенным —
               заглушка, реестр не регистрируется → span (#1560). */}
-          <MentionTargetProvider focusId={canCompose ? `conversation:${conversationId}` : null}>
-            <ConversationOpen
-              conversationId={conversationId}
-              conversation={conversation}
-              feed={(open) => (
-                <ConversationFeed
-                  open={open}
-                  conversationId={conversationId}
-                  conversation={conversation}
-                  showAuthor={showAuthor}
-                  composerPlaceholder={composerPlaceholder}
-                  emptyLabel={emptyLabel}
-                  composerClassName={composerClassName}
-                />
-              )}
-            />
-          </MentionTargetProvider>
+            <MentionTargetProvider focusId={canCompose ? `conversation:${conversationId}` : null}>
+              <ConversationOpen
+                conversationId={conversationId}
+                conversation={conversation}
+                feed={(open) => (
+                  <ConversationFeed
+                    open={open}
+                    conversationId={conversationId}
+                    conversation={conversation}
+                    showAuthor={showAuthor}
+                    composerPlaceholder={composerPlaceholder}
+                    emptyLabel={emptyLabel}
+                    composerClassName={composerClassName}
+                  />
+                )}
+              />
+            </MentionTargetProvider>
+          </StickerSendContext.Provider>
         </EmployeeCardNavProvider>
       )}
     </>
