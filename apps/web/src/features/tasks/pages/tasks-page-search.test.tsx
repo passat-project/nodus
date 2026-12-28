@@ -362,16 +362,20 @@ describe('TasksPage — серверный поиск (#956)', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('читает ?mode=all из URL и синхронизирует смену режима обратно в URL (#1994)', () => {
+  it('читает ?mode=all из URL, синхронизирует смену режима в обе стороны и не дёргает navigate после unmount (#1994)', () => {
     viewState.view = 'list';
-    viewState.mode = 'all';
+    viewState.mode = undefined;
+    widthState.width = 1280;
     toolbar.query = '';
-    const { rerender } = render(<TasksPage />);
+    const { rerender, unmount } = render(<TasksPage />);
 
-    // Режим «Все доступные» восстановлен из URL после F5/перехода.
+    // 1. Внешняя смена URL `undefined → 'all'` обновляет режим без размонтирования.
+    expect(listProps.current?.mode).toBe('all_mine');
+    viewState.mode = 'all';
+    rerender(<TasksPage />);
     expect(listProps.current?.mode).toBe('all');
 
-    // Возврат в «Все мои» (через onShowAllMine) очищает `?mode` в URL.
+    // 2. Переход в «Все мои» (`all → all_mine`) через onShowAllMine очищает `?mode` в URL.
     const onShowAllMine = listProps.current?.onShowAllMine as (() => void) | undefined;
     expect(onShowAllMine).toBeTypeOf('function');
     navigateMock.mockReset();
@@ -380,16 +384,33 @@ describe('TasksPage — серверный поиск (#956)', () => {
     });
     expect(listProps.current?.mode).toBe('all_mine');
     expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
-    const searchFn = (
+    const clearSearchFn = (
       navigateMock.mock.calls[0]?.[0] as {
         search: (prev: Record<string, unknown>) => Record<string, unknown>;
       }
     ).search;
-    expect(searchFn({ view: 'list', mode: 'all' })).toEqual({ view: 'list', mode: undefined });
+    expect(clearSearchFn({ view: 'list', mode: 'all' })).toEqual({ view: 'list', mode: undefined });
 
-    // Внешняя смена URL с `?mode=all` на `undefined` синхронизирует состояние без размонтирования.
-    viewState.mode = undefined;
-    rerender(<TasksPage />);
-    expect(listProps.current?.mode).toBe('all_mine');
+    // 3. Переход в «Все доступные» (`all_mine → all`) через TaskModeSwitch записывает `?mode=all` в URL.
+    navigateMock.mockReset();
+    fireEvent.click(
+      screen.getByRole('button', { name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}` }),
+    );
+    fireEvent.click(screen.getByRole('option', { name: ui.tasks.scopeAll }));
+    expect(listProps.current?.mode).toBe('all');
+    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
+    const setAllSearchFn = (
+      navigateMock.mock.calls[0]?.[0] as {
+        search: (prev: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).search;
+    expect(setAllSearchFn({ view: 'list' })).toEqual({ view: 'list', mode: 'all' });
+
+    // 4. После размонтирования (уход со страницы) cleanup не вызывает `navigate` на чужом маршруте.
+    const staleShowAllMine = listProps.current?.onShowAllMine as (() => void) | undefined;
+    navigateMock.mockReset();
+    unmount();
+    staleShowAllMine?.();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });

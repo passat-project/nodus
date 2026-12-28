@@ -150,9 +150,9 @@ export function LetterRelationDialog({
       <DialogContent
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
-        className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-[14px] p-5 sm:max-w-xl"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-[14px] p-5 sm:max-w-xl"
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>
             {existing[initialKind] && initialKind === kind && fromCurrent
               ? ui.letters.relations.replaceTitle
@@ -183,13 +183,19 @@ export function LetterRelationDialog({
           }}
         />
 
-        <div className="flex min-w-0 flex-col gap-2">
-          <span className="text-xs font-medium text-muted-foreground">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          <span className="shrink-0 text-xs font-medium text-muted-foreground">
             {ui.letters.relations.targetLabel}
           </span>
-          {/* Зона выбора — фиксированной высоты в обоих режимах (поиск /
-              выбранное): окно не прыгает ни при поиске, ни при выборе. */}
-          <div className={cn('flex h-64 min-w-0 flex-col gap-2', picked && 'justify-center')}>
+          {/* Зона выбора гибко ужимается до min-h-36 (и держит потолок max-h-64),
+              чтобы футер «Отмена / Связать» всегда оставался видим на 1440×900
+              при `--ui-scale: 1.25` (#1994), а прокрутка шла внутри списка. */}
+          <div
+            className={cn(
+              'flex min-h-36 max-h-64 min-w-0 flex-1 flex-col gap-2 overflow-hidden',
+              picked && 'justify-center',
+            )}
+          >
             {picked ? (
               <RelationPickedCard
                 picked={picked}
@@ -282,7 +288,7 @@ export function LetterRelationDialog({
           ) : null}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={link.isPending}>
             {ui.common.cancel}
           </Button>

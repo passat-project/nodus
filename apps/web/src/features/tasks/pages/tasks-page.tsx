@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useRouterState, useSearch } from '@tanstack/react-router';
 import type { TaskListMode } from '@nodus/contracts';
 
@@ -30,6 +30,15 @@ export function TasksPage({
   const urlSyncEnabled = isActiveTab && isTasksRoute;
   const urlSyncEnabledRef = useRef(urlSyncEnabled);
   urlSyncEnabledRef.current = urlSyncEnabled;
+  // Защита от лишнего `navigate` в cleanup дочерних хуков (например, `useTaskJournalScope`),
+  // когда `TasksPage` размонтируется при уходе на другой раздел (#1994).
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
   const view = isMobile ? 'list' : search.view === 'list' ? 'list' : 'kanban';
@@ -62,7 +71,7 @@ export function TasksPage({
   const handleChangeMode = useCallback(
     (next: TaskListMode) => {
       setMode(next);
-      if (!urlSyncEnabledRef.current) return;
+      if (!isMountedRef.current || !urlSyncEnabledRef.current) return;
       void navigate({
         to: '.',
         search: (prev) => ({
@@ -79,7 +88,7 @@ export function TasksPage({
   const handleChangeRole = useCallback(
     (next: MyTaskRole | undefined) => {
       setRole(next);
-      if (!urlSyncEnabledRef.current) return;
+      if (!isMountedRef.current || !urlSyncEnabledRef.current) return;
       void navigate({
         to: '.',
         search: (prev) => ({ ...(prev as Record<string, unknown>), role: next }),
