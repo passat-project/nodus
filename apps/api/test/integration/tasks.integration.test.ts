@@ -14,6 +14,11 @@ import {
 import { z } from 'zod';
 
 import { TokenService } from '../../src/modules/auth/token.service.js';
+import {
+  claimDeadlineSoonTaskNotified,
+  claimOverdueTaskNotified,
+  updateOverdueNotified,
+} from '../../src/modules/tasks/tasks/task-deadline-scan.queries.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 
 /**
@@ -387,6 +392,89 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     expect(apiErrorResponseSchema.parse(await denied.json()).code).toBe(
       ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
     );
+  });
+
+  it('сканер сроков ставит overdue/deadline_soon-метки, не трогая updated_at (#1902)', async () => {
+    const created = await fx.api(alice, 'POST', '/tasks', {
+      body: { title: `Сканер сроков ${fx.runId}`, assigneeId: bob.id },
+      key: `it-1902-scan-${fx.runId}`,
+    });
+    expect(created.status).toBe(201);
+    const task = taskListItemSchema.parse(await created.json());
+    taskIds.push(task.id);
+
+    const oldUpdatedAt = new Date('2026-01-15T10:00:00.000Z');
+    const overdueDeadline = new Date('2026-01-01T10:00:00.000Z');
+    const at = new Date('2026-01-02T10:00:00.000Z');
+    await fx.prisma.$executeRaw`
+      UPDATE tasks
+         SET deadline = ${overdueDeadline}, updated_at = ${oldUpdatedAt},
+             overdue_notified_at = NULL, deadline_soon_notified_at = NULL
+       WHERE id = ${task.id}::uuid`;
+
+    await expect(
+      fx.prisma.$transaction((tx) =>
+        claimOverdueTaskNotified(
+          tx,
+          { id: task.id, deadline: overdueDeadline, assigneeId: bob.id },
+          at,
+        ),
+      ),
+    ).resolves.toBe(true);
+    const afterOverdue = await fx.prisma.task.findUniqueOrThrow({
+      where: { id: task.id },
+      select: { updatedAt: true, overdueNotifiedAt: true },
+    });
+    expect(afterOverdue.updatedAt.getTime()).toBe(oldUpdatedAt.getTime());
+    expect(afterOverdue.overdueNotifiedAt?.getTime()).toBe(at.getTime());
+
+    // Повторный захват тем же условием не проходит (метка уже стоит).
+    await expect(
+      fx.prisma.$transaction((tx) =>
+        claimOverdueTaskNotified(
+          tx,
+          { id: task.id, deadline: overdueDeadline, assigneeId: bob.id },
+          at,
+        ),
+      ),
+    ).resolves.toBe(false);
+
+    const oldUpdatedSoon = new Date('2026-01-20T10:00:00.000Z');
+    const soonDeadline = new Date('2026-02-01T10:00:00.000Z');
+    const soonAt = new Date('2026-01-25T10:00:00.000Z');
+    await fx.prisma.$executeRaw`
+      UPDATE tasks
+         SET deadline = ${soonDeadline}, updated_at = ${oldUpdatedSoon},
+             overdue_notified_at = NULL, deadline_soon_notified_at = NULL
+       WHERE id = ${task.id}::uuid`;
+    await expect(
+      fx.prisma.$transaction((tx) =>
+        claimDeadlineSoonTaskNotified(
+          tx,
+          { id: task.id, deadline: soonDeadline, assigneeId: bob.id },
+          soonAt,
+        ),
+      ),
+    ).resolves.toBe(true);
+    const afterSoon = await fx.prisma.task.findUniqueOrThrow({
+      where: { id: task.id },
+      select: { updatedAt: true, deadlineSoonNotifiedAt: true },
+    });
+    expect(afterSoon.updatedAt.getTime()).toBe(oldUpdatedSoon.getTime());
+    expect(afterSoon.deadlineSoonNotifiedAt?.getTime()).toBe(soonAt.getTime());
+
+    // Fallback-метка (когда claim-метода нет) тоже не двигает updated_at.
+    const oldUpdatedMark = new Date('2026-01-27T10:00:00.000Z');
+    await fx.prisma.$executeRaw`
+      UPDATE tasks SET updated_at = ${oldUpdatedMark}, overdue_notified_at = NULL
+       WHERE id = ${task.id}::uuid`;
+    await fx.prisma.$transaction((tx) => updateOverdueNotified(tx, task.id, soonAt));
+    const afterMark = await fx.prisma.task.findUniqueOrThrow({
+      where: { id: task.id },
+      select: { updatedAt: true, overdueNotifiedAt: true },
+    });
+    expect(afterMark.updatedAt.getTime()).toBe(oldUpdatedMark.getTime());
+    expect(afterMark.overdueNotifiedAt?.getTime()).toBe(soonAt.getTime());
   });
 
   /** Стадии маршрута через GET /tasks/stages (замена снятого /tasks/personal-stages, #438). */
