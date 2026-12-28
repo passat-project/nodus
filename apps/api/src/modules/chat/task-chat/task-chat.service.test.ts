@@ -49,6 +49,7 @@ function setup(opts: {
     refs: vi.fn(),
     searchIds: vi.fn().mockResolvedValue([]),
     canView: vi.fn().mockResolvedValue(opts.canView ?? true),
+    confidentialTaskIds: vi.fn().mockResolvedValue(new Set<string>()),
     isDecider: vi.fn().mockResolvedValue(false),
     deciderTaskIds: vi.fn().mockResolvedValue([]),
     canInviteObservers: vi.fn().mockResolvedValue(false),
@@ -170,13 +171,9 @@ describe('TaskChatService.openForUser (#252)', () => {
     expect(repo.find).not.toHaveBeenCalled();
   });
 
-  it('видит задачу, но не участник (руководитель/view_all) — тот же 404 без записи', async () => {
-    const { service, repo } = setup({ roster });
-    await expect(service.openForUser(TASK, { id: 'boss', permissions: [] })).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-      message: 'Task not found',
-    });
-    expect(repo.find).not.toHaveBeenCalled();
+  it('видит задачу, но не участник (руководитель/view_all/отдел) — открывает беседу в тихом режиме (#1961)', async () => {
+    const { service } = setup({ roster, current: ['alice', 'bob', 'carol'] });
+    await expect(service.openForUser(TASK, { id: 'boss', permissions: [] })).resolves.toBe(CONV);
   });
 
   it('участник — беседа задачи', async () => {

@@ -208,6 +208,7 @@ export const chatStrings = {
   tabTaskChats: 'Задачи',
   taskChat: 'Чат задачи',
   readOnlyChat: 'Чат доступен только для чтения — вы решающий по шагу',
+  readOnlyTaskChat: 'Обсуждение доступно только для чтения',
   letterChat: 'Чат письма',
   openTask: 'Открыть задачу',
   openProject: 'Открыть проект',

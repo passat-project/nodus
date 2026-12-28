@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- репозиторий чтения задач: карточка, ветка, списки и видимость (#1961) */
 import { Injectable } from '@nestjs/common';
 import { statesOfPhase, type ListTasksQuery } from '@nodus/contracts';
 
@@ -248,6 +249,8 @@ export class TasksQueryRepository {
         assigneeId: true,
         projectId: true,
         systemState: true,
+        confidential: true,
+        typeId: true,
         participants: true,
       },
     });

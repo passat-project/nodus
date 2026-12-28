@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- реализация read-порта задач для чата (видимость, конфиденциальность, тихое вступление #1711/#1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { TaskRef } from '@nodus/contracts';
 
@@ -14,7 +15,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
@@ -26,7 +27,7 @@ import {
   resolveVisibleTaskIdsForChat,
   TASK_CHAT_CAN_VIEW_SELECT,
 } from './task-chat-can-view.helper.js';
-import { joinTaskAsObserverTx } from './task-chat-join.helper.js';
+import { canJoinTaskAsObserver, joinTaskAsObserverTx } from './task-chat-join.helper.js';
 import type { TaskChatReader, TaskChatRoster, TaskFeedMeta } from './task-chat-reader.port.js';
 
 /** Реализация read-порта задач для чата (таблицы задач — через репозиторий
@@ -178,7 +179,10 @@ export class TaskChatReaderProvider implements TaskChatReader {
     if (!(await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all')))) return false;
     const task = await this.reads.findLiveRoster(taskId);
     if (!task) return false;
-    if (!taskAccess(actorRoles(task, user.id), user.permissions).canManageParticipants) {
+    if (
+      !taskAccess(actorRoles(task, user.id), user.permissions, buildTaskAccessOptions(task, viewer))
+        .canManageParticipants
+    ) {
       return false;
     }
     if (task.projectId && this.projects?.canActorManageTaskParticipants) {
@@ -313,6 +317,36 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return denied;
   }
 
+  async canJoinQuietly(
+    taskId: string,
+    actor: { id: string; permissions: readonly string[] },
+    expectedProjectId?: string,
+  ): Promise<boolean> {
+    if (!this.prisma) return false;
+    if (this.flags && !(await this.flags.isEnabled('tasks'))) return false;
+    if (expectedProjectId !== undefined && !this.catalog?.restrictedTaskTypeIds) return false;
+    const viewer = await this.viewers.resolve(actor);
+    // Временные ветки видимости (`deciderTaskIds`, `pressTaskIds`) не дают права
+    // навсегда записаться в наблюдатели задачи (#1961, защита от эскалации).
+    const permanentViewer = { ...viewer, deciderTaskIds: [], pressTaskIds: [] };
+    if (!(await this.reads.isVisible(taskId, visibleTasksWhere(permanentViewer, 'all')))) {
+      return false;
+    }
+    const restrictedTypeIds =
+      expectedProjectId !== undefined && this.catalog?.restrictedTaskTypeIds
+        ? new Set(await this.catalog.restrictedTaskTypeIds())
+        : new Set(viewer.restrictedTypeIds ?? []);
+    return canJoinTaskAsObserver(
+      this.prisma,
+      taskId,
+      actor,
+      restrictedTypeIds,
+      expectedProjectId,
+      this.projects,
+      this.catalog,
+    );
+  }
+
   async joinAsObserver(
     taskId: string,
     actor: { id: string; permissions: readonly string[] },
@@ -320,10 +354,19 @@ export class TaskChatReaderProvider implements TaskChatReader {
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
-    if (!this.catalog?.restrictedTaskTypeIds) return 'forbidden';
+    if (expectedProjectId !== undefined && !this.catalog?.restrictedTaskTypeIds) return 'forbidden';
     const viewer = await this.viewers.resolve(actor);
-    if (!(await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all')))) return 'forbidden';
-    const restrictedTypeIds = new Set(await this.catalog.restrictedTaskTypeIds());
+    // Временные ветки (`deciderTaskIds`, `pressTaskIds`) не допускаются к `/join` (#1961).
+    const permanentViewer = { ...viewer, deciderTaskIds: [], pressTaskIds: [] };
+    if (!(await this.reads.isVisible(taskId, visibleTasksWhere(permanentViewer, 'all')))) {
+      return 'forbidden';
+    }
+    // В «Ленте» проекта (`expectedProjectId` задан) режем все restricted-типы (#1711).
+    // В тихом чате (#1961) режем все restricted-типы, к которым у актора нет допуска ролью/админом.
+    const restrictedTypeIds =
+      expectedProjectId !== undefined && this.catalog?.restrictedTaskTypeIds
+        ? new Set(await this.catalog.restrictedTaskTypeIds())
+        : new Set(viewer.restrictedTypeIds ?? []);
     // Блокируем проект и строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711, W3-06).
     return this.prisma.$transaction((tx) =>
       joinTaskAsObserverTx(

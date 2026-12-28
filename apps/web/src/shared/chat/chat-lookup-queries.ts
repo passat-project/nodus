@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { PAGINATION_MAX_LIMIT, type ConversationListItem, type Paginated } from '@nodus/contracts';
+import type { ConversationListItem, Paginated } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { useConversations } from './chat-queries.js';
 
-/** Потолок поиска беседы по deep-link (#225): 5 страниц по 100. */
-const CONVERSATION_LOOKUP_PAGES = 5;
-
 /**
- * Поиск беседы по id за пределами загруженных страниц списка (#225): deep-link
- * `/chat/<id>` на старую беседу не должен упираться в «Выберите беседу».
- * Листает scope=all по 100 до нахождения; потолок — 5 страниц (500 бесед).
+ * Прямой O(1)-поиск беседы по id за пределами загруженных страниц списка (#225, #1961):
+ * deep-link `/chat/<id>` на старую беседу, тихий чат видимой задачи или обсуждение
+ * из «Ленты» проекта не должен упираться в «Выберите беседу» и не должен гонять
+ * 5-страничный водопад `GET /chat/conversations?limit=100`.
  * Включается только когда id нет в загруженных списках — иначе лишний запрос.
  */
 export function useConversationLookup(conversationId: string, enabled: boolean) {
@@ -20,35 +18,32 @@ export function useConversationLookup(conversationId: string, enabled: boolean) 
   return useQuery({
     queryKey: chatKeys.conversationLookup(conversationId),
     queryFn: async () => {
-      let cursor: string | null = null;
-      for (let page = 0; page < CONVERSATION_LOOKUP_PAGES; page += 1) {
-        const suffix: string = cursor ? `&cursor=${cursor}` : '';
-        const url: string = `/chat/conversations?limit=${PAGINATION_MAX_LIMIT}${suffix}`;
-        const result = await api<Paginated<ConversationListItem>>(url);
-        const hit = result.items.find((c) => c.id === conversationId);
-        if (hit) {
-          // Найденная строка дописывается в первую страницу списка: остальные
-          // потребители (просмотры, модерация, тред) ищут беседу в кэше списка,
-          // а не в собственном ключе поиска (#225).
+      try {
+        const direct = await api<ConversationListItem>(`/chat/conversations/${conversationId}`);
+        if (!direct || typeof direct.id !== 'string') return null;
+        // Найденная «своя» строка дописывается в первую страницу списка: остальные
+        // потребители (просмотры, модерация, тред) ищут беседу в кэше списка (#225).
+        // `readOnly`-беседу (тихий просмотр чужой задачи / «Ленты», #1961) в список
+        // «моих» бесед не дописываем.
+        if (!direct.readOnly) {
           queryClient.setQueryData<Paginated<ConversationListItem>>(
             chatKeys.conversations(),
             (old) => {
-              if (!old || old.items.some((c) => c.id === hit.id)) return old;
-              return { ...old, items: [...old.items, hit] };
+              if (!old || old.items.some((c) => c.id === direct.id)) return old;
+              return { ...old, items: [...old.items, direct] };
             },
           );
-          return hit;
         }
-        if (!result.nextCursor) return null;
-        cursor = result.nextCursor;
+        return direct;
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 400)) return null;
+        throw err;
       }
-      return null;
     },
     enabled: enabled && conversationId.length > 0,
     retry: false,
     // Терминальность промаха на уровне кэша (#225/#1062): удалённая/недоступная
-    // беседа не заставляет КАЖДЫЙ маунт карточки листать до 5 страниц по 100.
-    // «Не найдена» — тоже ответ; свежая попытка — после окна, не на фокус окна.
+    // беседа не заставляет каждый маунт карточки повторять запрос.
     staleTime: 5 * 60_000,
   });
 }
@@ -114,9 +109,10 @@ export function useActiveConversation(
   }, [lookup.isSuccess, lookup.isError, conversationId]);
   // Дописанная в первую страницу строка живёт до ближайшего рефеча списка —
   // возвращаем её, чтобы просмотры/модерация/тред видели беседу (#225).
+  // `readOnly`-беседы (тихий просмотр задачи, #1961) в список «моих» не дописываем.
   const hit = lookup.data;
   useEffect(() => {
-    if (!hit) return;
+    if (!hit || hit.readOnly) return;
     queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
       if (!old || old.items.some((c) => c.id === hit.id)) return old;
       return { ...old, items: [...old.items, hit] };

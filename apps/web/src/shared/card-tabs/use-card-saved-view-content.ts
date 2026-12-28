@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { ListExportColumn, SavedView, ViewSort } from '@nodus/contracts';
+import { Permission } from '@nodus/contracts';
 
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
@@ -241,7 +242,7 @@ export function useCardSavedViewContent({
     () => filledFieldOptions(entity, definitionList, folderIndicators, nodeKinds),
     [entity, definitionList, folderIndicators, nodeKinds],
   );
-  const exportCsv = useListExportAction();
+  const exportCsv = useListExportAction(entity === 'task' ? Permission.TASK_EXPORT : undefined);
   const { visibleFields } = useViewFields(viewKey, fields as never);
   const visibleColumns = useMemo<ListExportColumn[]>(() => {
     const active = visibleFields.length > 0 ? visibleFields : fields;

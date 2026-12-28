@@ -116,6 +116,13 @@ function makeMobileWorkspace(
 
 /** Тесты мобильного тулбара и одноколоночной шторки фильтров с drill-down (#1283, #1319). */
 describe('MobileListToolbar и MobileFilterSheet', () => {
+  // Прогреваем lazy-чанк `MobileFilterSheet` до старта тестов: под нагрузкой
+  // `test:coverage` первый динамический `import('./mobile-filter-panel.js')`
+  // мог превышать таймаут `findByRole` и флакать.
+  beforeAll(async () => {
+    await import('./mobile-filter-panel.js');
+  });
+
   beforeEach(() => {
     h.isMobile = true;
     localStorage.clear();

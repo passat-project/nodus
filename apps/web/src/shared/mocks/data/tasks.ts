@@ -200,9 +200,14 @@ export function taskDetailOf(task: TaskListItem): TaskDetail {
     // Мок-мир: демо-пользователь — полный доступ (права проверяет бэкенд, #37).
     access: {
       canEdit: true,
+      canEditCustomFields: true,
+      canDelegate: true,
+      delegateAsObserver: false,
       canManageParticipants: true,
       canLogTime: true,
+      canEditChecklist: true,
       canCheck: true,
+      canCreateSubtask: !closed,
       canDelete: true,
       canUploadAttachments: !closed,
       canDeleteAnyAttachment: !closed,

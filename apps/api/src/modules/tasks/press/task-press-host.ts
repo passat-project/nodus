@@ -34,7 +34,12 @@ import {
   type ProjectChatReader,
   type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  canManageTaskPress,
+} from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TimeService } from '../time/time.service.js';
@@ -104,7 +109,13 @@ export class TaskPressHost implements WorkflowPressHost {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, task.projectId, tx)
       : baseRoles;
-    return taskAccess(roles, user.permissions).canEdit;
+    const accessOpts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, task, undefined, tx)
+        : buildTaskAccessOptions(task);
+    // Управлять раундом сбора отметок (возврат/исключение) может полный владелец
+    // либо ответственный активной задачи, но НЕ соисполнитель — даже с `task.assignee_edit` (#1961).
+    return canManageTaskPress(roles, user.permissions, accessOpts);
   }
 
   async sourcePeople(

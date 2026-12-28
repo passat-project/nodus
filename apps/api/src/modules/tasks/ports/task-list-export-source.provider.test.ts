@@ -1,18 +1,36 @@
-/* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов выгрузки CSV задач: маскировка закрытых проектов, creator и поиск с fallback раскладки (#1794, #1916, #1970) */
-import type { AuthUser } from '@nodus/contracts';
+/* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов выгрузки CSV задач: маскировка закрытых проектов, creator и поиск с fallback раскладки (#1794, #1916, #1970, #1961) */
+import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TaskListExportSource } from './task-list-export-source.provider.js';
 
-/** Unit-тесты выгрузки CSV `TaskListExportSource` — маскировка папок закрытых проектов (#1794). */
+/** Unit-тесты выгрузки CSV `TaskListExportSource` — маскировка папок закрытых проектов (#1794) и право `task.export` (#1961). */
 describe('TaskListExportSource (closed project folder masking)', () => {
   const actor: AuthUser = {
     id: 'u-ext',
     email: 'ext@example.com',
     displayName: 'Внешний',
     avatarUrl: null,
-    permissions: [],
+    permissions: [Permission.TASK_EXPORT],
   };
+
+  it('без права task.export отклоняет выгрузку с 403 FORBIDDEN (#1961)', async () => {
+    const source = new TaskListExportSource(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      source.count({ ...actor, permissions: [] }, {
+        scope: { kind: 'all' },
+        sort: [],
+        filter: [],
+      } as never),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
 
   it('не запрашивает и не выгружает имена папок и проектов для скрытых закрытых проектов', async () => {
     const createdAt = new Date('2026-12-20T10:00:00.000Z');

@@ -45,7 +45,11 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
         'integration-test-session',
       ),
     });
-    const base = [Permission.PROJECT_CREATE, Permission.TASK_CREATE];
+    const base = [
+      Permission.PROJECT_CREATE,
+      Permission.TASK_CREATE,
+      Permission.TASK_CREATOR_DELETE,
+    ];
     alice = await mint(fx.users.alice, [
       ...base,
       Permission.CRM_CREATE,

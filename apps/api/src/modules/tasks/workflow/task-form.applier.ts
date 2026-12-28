@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- применение полей, времени, итогов и замков окна перехода в одной транзакции движка (#380, #496, #1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
@@ -36,8 +37,8 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
-import { TaskProjectRights } from '../access/task-project-rights.js';
+import { actorRoles, audienceIds } from '../access/task-access.js';
+import { resolveTaskAccess, TaskProjectRights } from '../access/task-project-rights.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
@@ -98,7 +99,14 @@ export class TaskFormApplier {
           tx,
         )
       : actorRoles(task, actor.id);
-    let access = taskAccess(initialRoles, actor.permissions);
+    let access = await resolveTaskAccess(
+      this.projectRights,
+      actor,
+      initialRoles,
+      task,
+      undefined,
+      tx,
+    );
     const fields: Record<string, { from: unknown; to: unknown }> = {};
     let timeEntryId: string | null = null;
     let result: WorkflowFormApplied['result'] = null;
@@ -106,18 +114,37 @@ export class TaskFormApplier {
 
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
-    // просто не применяем (иначе 403 на пустом месте). Перевод шагом
-    // кнопки/правила (#634) — другое дело: окно пишется от имени системы,
-    // настройку задал автор маршрута, поэтому права нажавшего не спрашиваем.
-    if (input.fields && (access.canEdit || meta?.automation)) {
+    // просто не применяем (иначе 403 на пустом месте). Гранулярно (#1961):
+    // - системные поля, явно выведенные админом в окно разрешённого перехода (`writableKeys`),
+    //   доступны рабочему участнику задачи (`canEditCustomFields`), чтобы маршруты с
+    //   окнами не ломались при выключенном `task.assignee_edit`;
+    // - вне `writableKeys`: шапка → `canEdit`, ответственный → `canDelegate`,
+    //   кастомные атрибуты → `canEditCustomFields`; автоматизация (#634) пишет всё.
+    const canWriteCore = (key: string) =>
+      access.canEdit ||
+      Boolean(meta?.automation) ||
+      (access.canEditCustomFields && Boolean(meta?.writableKeys?.has(key)));
+    const canApplyAssignee =
+      access.canDelegate ||
+      Boolean(meta?.automation) ||
+      (access.canEditCustomFields && Boolean(meta?.writableKeys?.has('assignee')));
+    const canApplyCustom = access.canEditCustomFields || Boolean(meta?.automation);
+    if (
+      input.fields &&
+      (access.canEdit || canApplyAssignee || canApplyCustom || Boolean(meta?.automation))
+    ) {
       const patch: TaskFieldsWrite = {};
       const keys: string[] = [];
-      if (input.fields.description !== undefined && input.fields.description !== task.description) {
+      if (
+        canWriteCore('description') &&
+        input.fields.description !== undefined &&
+        input.fields.description !== task.description
+      ) {
         patch.description = input.fields.description;
         keys.push('description');
         fields.description = { from: task.description, to: input.fields.description };
       }
-      if (input.fields.deadline !== undefined) {
+      if (canWriteCore('deadline') && input.fields.deadline !== undefined) {
         // null — человек очистил срок в окне; пустая строка контрактом не
         // допускается, поэтому `undefined` остаётся «не трогали».
         const to =
@@ -130,6 +157,7 @@ export class TaskFormApplier {
         }
       }
       if (
+        canWriteCore('plannedMinutes') &&
         input.fields.plannedMinutes !== undefined &&
         input.fields.plannedMinutes !== task.plannedMinutes
       ) {
@@ -137,7 +165,11 @@ export class TaskFormApplier {
         keys.push('plannedMinutes');
         fields.plannedMinutes = { from: task.plannedMinutes, to: input.fields.plannedMinutes };
       }
-      if (input.fields.assigneeId !== undefined && input.fields.assigneeId !== task.assigneeId) {
+      if (
+        canApplyAssignee &&
+        input.fields.assigneeId !== undefined &&
+        input.fields.assigneeId !== task.assigneeId
+      ) {
         // Проверяем активность нового ответственного в БД (W3-15).
         if (this.profiles) {
           const active = await this.profiles.filterActiveUserIds([input.fields.assigneeId], tx);
@@ -177,7 +209,7 @@ export class TaskFormApplier {
       // Формульно-заблокированные поля отфильтрованы (решение владельца по
       // #660): always-send слот с префиллом формулы не должен ни убить
       // формулу ячейки, ни получить 422 — переход не блокируется.
-      const customPatch = input.fields.customFields ?? {};
+      const customPatch = canApplyCustom ? (input.fields.customFields ?? {}) : {};
       const locked =
         Object.keys(customPatch).length > 0
           ? await this.formulaCells.lockedFieldIds(tx, 'task', taskId, Object.keys(customPatch))
@@ -191,6 +223,9 @@ export class TaskFormApplier {
         // — 422 `FIELD_LOCKED`; причины окно не спрашивает (её даёт PATCH).
         const written = await this.writer.apply(tx, actor, task, patch, keys, {
           ...(meta ? { writableKeys: meta.writableKeys } : {}),
+          ...(patch.assigneeId !== undefined && meta?.writableKeys?.has('assignee')
+            ? { skipDelegateObserver: true }
+            : {}),
         });
         for (const change of written.customFieldChanges) {
           fields[`cf.${change.fieldId}`] = { from: change.from, to: change.to };
@@ -245,7 +280,14 @@ export class TaskFormApplier {
               tx,
             )
           : actorRoles(fresh, actor.id);
-        access = taskAccess(freshRoles, actor.permissions);
+        access = await resolveTaskAccess(
+          this.projectRights,
+          actor,
+          freshRoles,
+          fresh,
+          undefined,
+          tx,
+        );
       }
     }
 

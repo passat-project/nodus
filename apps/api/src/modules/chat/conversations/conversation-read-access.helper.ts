@@ -54,8 +54,24 @@ export async function resolveConversationReadAccess(
     typeof deps.conversations.findTaskId === 'function'
       ? await deps.conversations.findTaskId(conversationId)
       : null;
-  if (taskId !== null && deps.taskChat && (await deps.taskChat.isDecider(taskId, actor.id))) {
-    return { isMember: false, membership: null };
+  if (taskId != null && deps.taskChat) {
+    // Тихий просмотр чата задачи (#1961): проверяем ДО `isDecider`, чтобы в 99%
+    // случаев (админ, отдел, открытый проект) не делать двойного `ViewerResolver.resolve`.
+    // Fail-closed: без `confidentialTaskIds` тихую ветку не открываем.
+    if (
+      typeof deps.taskChat.confidentialTaskIds === 'function' &&
+      typeof deps.taskChat.canView === 'function'
+    ) {
+      const confidentialSet = await deps.taskChat.confidentialTaskIds([taskId]);
+      if (confidentialSet && !confidentialSet.has(taskId)) {
+        if (await deps.taskChat.canView(taskId, actor)) {
+          return { isMember: false, membership: null };
+        }
+      }
+    }
+    if (await deps.taskChat.isDecider(taskId, actor.id)) {
+      return { isMember: false, membership: null };
+    }
   }
 
   if (typeof deps.conversations.findTypeAndPermissions === 'function') {

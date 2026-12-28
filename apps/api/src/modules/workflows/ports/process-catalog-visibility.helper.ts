@@ -2,9 +2,11 @@ import {
   hasUnrestrictedTaskTypeAccess,
   isTypeVisible,
   normalizeTypeConfig,
+  Permission,
   taskVisibilityOf,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { RoleMembershipReader } from '../../../core/ports/role-membership.port.js';
 import type { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
@@ -21,15 +23,31 @@ export async function computeTaskVisibilityScope(
   types: ProcessTypesRepository,
   membership: RoleMembershipReader,
   userId: string,
+  tx?: TransactionClient,
 ): Promise<TaskTypeVisibilityScope> {
-  const rows = await types.list('include', 'task');
+  const rows = tx ? await types.list('include', 'task', tx) : await types.list('include', 'task');
   const restricted = rows.filter(
     (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
   );
   if (restricted.length === 0) {
     return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
   }
-  const subject = await typeSubjectOf(membership, userId);
+  const [baseSubject, permissions] = await Promise.all([
+    typeSubjectOf(membership, userId, tx),
+    typeof membership.effectivePermissions === 'function'
+      ? tx
+        ? membership.effectivePermissions(userId, tx)
+        : membership.effectivePermissions(userId)
+      : Promise.resolve<string[]>([]),
+  ]);
+  // Пользовательские админ-роли задач с парой `task.view_all + task.manage_any`
+  // получают полный доступ к ограниченным типам задач наравне с системным `admin` (#1961).
+  const isFullTasksAdmin =
+    baseSubject.isAdmin ||
+    (permissions.includes(Permission.TASK_VIEW_ALL) &&
+      permissions.includes(Permission.TASK_MANAGE_ANY));
+  const subject =
+    isFullTasksAdmin === baseSubject.isAdmin ? baseSubject : { ...baseSubject, isAdmin: true };
   const restrictedTypeIds: string[] = [];
   const allowedRestrictedTypeIds: string[] = [];
   for (const row of restricted) {

@@ -6,7 +6,7 @@ import { ui } from '@nodus/contracts';
 const mocks = vi.hoisted(() => ({
   mobile: true,
   projectsEnabled: true,
-  search: {} as { mobileTab?: string },
+  search: {} as { mobileTab?: string; tab?: string },
   navigate: vi.fn(),
 }));
 
@@ -44,6 +44,12 @@ vi.mock('../features/tasks/pages/tasks-page.js', () => ({
       data-active={String(Boolean(isActiveTab ?? true))}
       data-has-overlay={String(Boolean(mobileOverlayHost))}
     />
+  ),
+}));
+
+vi.mock('../shared/access/module-access-matrix.js', () => ({
+  ModuleAccessMatrix: ({ module }: { module: string }) => (
+    <div data-testid="access-matrix" data-module={module} />
   ),
 }));
 
@@ -100,5 +106,16 @@ describe('TasksRoute / ProjectsRoute', () => {
     render(<TasksRoute />);
     expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.getByTestId('tasks-panel')).toBeTruthy();
+  });
+
+  it('при tab=access открывает матрицу прав задач и проектов (#1961)', () => {
+    mocks.mobile = false;
+    mocks.search = { tab: 'access' };
+    render(<TasksRoute />);
+    expect(screen.getByTestId('access-matrix').dataset.module).toBe('tasks');
+
+    cleanup();
+    render(<ProjectsRoute />);
+    expect(screen.getByTestId('access-matrix').dataset.module).toBe('projects');
   });
 });

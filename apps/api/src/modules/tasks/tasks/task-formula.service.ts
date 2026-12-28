@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- формулы ячеек задачи, пересчёт и movePreview в одном сервисе (#632, #1961) */
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   customFieldKey,
@@ -31,7 +32,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { assertMovePreviewProjectAccess } from './task-formula-move.helper.js';
@@ -87,7 +88,7 @@ export class TaskFormulaService {
     ast: FormulaNode,
     lockReason?: string,
   ): Promise<FormulaResponse> {
-    const row = await this.requireEdit(user, taskId);
+    const row = await this.requireEdit(user, taskId, 'customFields');
     return this.txRunner.run(async (tx) => {
       // Порядок замков как у PATCH задачи: строка → ячейки. Иначе
       // параллельные «правка значения» и «поставить формулу» берут строки в
@@ -129,7 +130,7 @@ export class TaskFormulaService {
     fieldId: string,
     lockReason?: string,
   ): Promise<void> {
-    const row = await this.requireEdit(user, taskId);
+    const row = await this.requireEdit(user, taskId, 'customFields');
     await this.txRunner.run(async (tx) => {
       // Снятие формулы тоже меняет закреплённое значение — под тем же
       // замком и в том же порядке захвата, что PATCH (строка → ячейки).
@@ -381,15 +382,28 @@ export class TaskFormulaService {
     if (next !== locks) await this.repo.updateFields(tx, taskId, { fieldLocks: next });
   }
 
-  /** Право правки задачи (как у PATCH полей). */
-  private async requireEdit(user: AuthUser, taskId: string) {
-    const row = await this.query.visibleRow(user, taskId);
+  /** Право правки задачи: `'core'` (перенос/movePreview) требует `canEdit`,
+   *  `'customFields'` (формулы кастомных атрибутов) допускает также `canEditCustomFields` (#1961). */
+  private async requireEdit(
+    user: AuthUser,
+    taskId: string,
+    mode: 'core' | 'customFields' = 'core',
+  ) {
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
     const roles = await this.projectRights.supplement(
       actorRoles(row, user.id),
       user.id,
       row.projectId,
     );
-    if (!taskAccess(roles, user.permissions).canEdit) {
+    const opts =
+      typeof this.projectRights.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, opts);
+    const allowed = mode === 'core' ? access.canEdit : access.canEdit || access.canEditCustomFields;
+    if (!allowed) {
       throw DomainException.forbidden('Task edit not allowed');
     }
     return row;

@@ -240,6 +240,28 @@ describe('TaskEditService.update: смена и отвязка проекта (s
       details: { projectId: 'p-arch' },
     });
   });
+
+  it('разделение прав PATCH (#1961): исполнитель без task.assignee_edit не правит title, но делегирует и правит customFields', async () => {
+    const kit = setup({ row: { creatorId: 'creator-1', assigneeId: 'alice' } });
+    const assigneeNoCoreEdit = { ...USER, permissions: ['task.assign'] };
+
+    await expect(
+      kit.service.update(assigneeNoCoreEdit, 't1', { title: 'Новое имя' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    await expect(
+      kit.service.update(assigneeNoCoreEdit, 't1', { assigneeId: 'bob' }),
+    ).resolves.toBeDefined();
+
+    await expect(
+      kit.service.update(assigneeNoCoreEdit, 't1', { customFields: { 'cf-1': 'ok' } }),
+    ).resolves.toBeDefined();
+
+    const assigneeNoDelegate = { ...USER, permissions: [] };
+    await expect(
+      kit.service.update(assigneeNoDelegate, 't1', { assigneeId: 'bob' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
 });
 
 function service0(kit: ReturnType<typeof setup>) {

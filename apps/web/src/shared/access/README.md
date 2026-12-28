@@ -7,16 +7,17 @@
 
 ## Состав
 
-| Файл                       | Что                                                                                                                                 |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `access-matrix.tsx`        | `AccessMatrix` — презентационная матрица (о ролях и правах не знает, всё пропсами); `AccessMatrixSkeleton` — скелет в форме таблицы |
-| `module-access-matrix.tsx` | `ModuleAccessMatrix` — тело вкладки раздела: запрос ролей, шапка, пилюля «Только просмотр», подпись                                 |
-| `role-column-header.tsx`   | `RoleColumnHeader` — шапка столбца: название, меню роли, аватары и счётчик состава, «+» состава                                     |
-| `role-members-popover.tsx` | `RoleMembersPopover` — состав роли: вкладки «Сотрудники» / «Подразделения», поиск, флажки                                           |
-| `role-dialogs.tsx`         | окна «Новая роль», «Переименовать», «Удалить роль»                                                                                  |
-| `access-model.ts`          | чистые функции: `catalogRows`, `isLockedRole`, `orderColumns`, `roleCell`                                                           |
-| `use-can-manage-roles.ts`  | `useCanManageRoles()` — право `role.manage`                                                                                         |
-| `mocks/roles-handlers.ts`  | MSW-домен `roles`: роли, состав и точечное переключение права                                                                       |
+| Файл                            | Что                                                                                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `access-matrix.tsx`             | `AccessMatrix` — презентационная матрица (о ролях и правах не знает, всё пропсами); `AccessMatrixSkeleton` — скелет в форме таблицы |
+| `module-access-matrix.tsx`      | `ModuleAccessMatrix` — ленивая обёртка (`React.lazy` + `Suspense`), выводящая матрицу прав в отдельный чанк (#1961)                 |
+| `module-access-matrix-view.tsx` | `ModuleAccessMatrixView` — тело вкладки раздела: запрос ролей, шапка, пилюля «Только просмотр», подпись                             |
+| `role-column-header.tsx`        | `RoleColumnHeader` — шапка столбца: название, меню роли, аватары и счётчик состава, «+» состава                                     |
+| `role-members-popover.tsx`      | `RoleMembersPopover` — состав роли: вкладки «Сотрудники» / «Подразделения», поиск, флажки                                           |
+| `role-dialogs.tsx`              | окна «Новая роль», «Переименовать», «Удалить роль»                                                                                  |
+| `access-model.ts`               | чистые функции: `catalogRows`, `isLockedRole`, `orderColumns`, `roleCell`                                                           |
+| `use-can-manage-roles.ts`       | `useCanManageRoles()` — право `role.manage`                                                                                         |
+| `mocks/roles-handlers.ts`       | MSW-домен `roles`: роли, состав и точечное переключение права                                                                       |
 
 Данные и мутации — `shared/api/roles.ts` (`useRoles`,
 `useToggleRolePermission`, `usePendingRolePermissions`, `withPermission`,

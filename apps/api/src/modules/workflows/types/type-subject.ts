@@ -1,5 +1,6 @@
 import { ADMIN_ROLE_CODE, type TypeAccessSubject } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { RoleMembershipReader } from '../../../core/ports/role-membership.port.js';
 
 /**
@@ -11,8 +12,11 @@ import type { RoleMembershipReader } from '../../../core/ports/role-membership.p
 export async function typeSubjectOf(
   membership: RoleMembershipReader,
   userId: string,
+  tx?: TransactionClient,
 ): Promise<TypeAccessSubject> {
-  const roles = await membership.effectiveRoles(userId);
+  const roles = tx
+    ? await membership.effectiveRoles(userId, tx)
+    : await membership.effectiveRoles(userId);
   return {
     roleIds: roles.map((role) => role.id),
     isAdmin: roles.some((role) => role.code === ADMIN_ROLE_CODE),

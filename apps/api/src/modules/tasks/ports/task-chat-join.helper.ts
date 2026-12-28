@@ -152,3 +152,88 @@ export async function joinTaskAsObserverTx(
   }
   return 'joined';
 }
+
+/**
+ * Превентивная проверка права вступить наблюдателем в открытую неконфиденциальную
+ * задачу (`canJoin` для тихого чата и «Ленты», #1961): совпадает с гейтами
+ * `joinTaskAsObserverTx` (закрытость, конфиденциальность, `restricted`-тип,
+ * секретный проект без рабочей роли, замок `fieldLocks.observers`, `readOnlyFields` стадии).
+ */
+export async function canJoinTaskAsObserver(
+  prisma: {
+    task: {
+      findUnique: (args: {
+        where: { id: string };
+        select: {
+          projectId: true;
+          typeId: true;
+          stageId: true;
+          creatorId: true;
+          confidential: true;
+          systemState: true;
+          deletedAt: true;
+          fieldLocks: true;
+        };
+      }) => Promise<{
+        projectId: string | null;
+        typeId: string;
+        stageId: string;
+        creatorId: string;
+        confidential: boolean;
+        systemState: string;
+        deletedAt: Date | null;
+        fieldLocks: unknown;
+      } | null>;
+    };
+  },
+  taskId: string,
+  actor: { id: string; permissions: readonly string[] },
+  restrictedTypeIds: ReadonlySet<string>,
+  expectedProjectId?: string,
+  projects?: ProjectReader,
+  catalog?: Pick<ProcessCatalogReader, 'stagesByIds'>,
+): Promise<boolean> {
+  const row = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: {
+      projectId: true,
+      typeId: true,
+      stageId: true,
+      creatorId: true,
+      confidential: true,
+      systemState: true,
+      deletedAt: true,
+      fieldLocks: true,
+    },
+  });
+  if (
+    !row ||
+    row.deletedAt !== null ||
+    row.confidential ||
+    row.systemState === 'closed' ||
+    restrictedTypeIds.has(row.typeId) ||
+    (expectedProjectId !== undefined && row.projectId !== expectedProjectId)
+  ) {
+    return false;
+  }
+  if (row.projectId !== null) {
+    if (!projects) return false;
+    const visibility = await projects.visibilityOf(row.projectId);
+    if (visibility === null) return false;
+    if (visibility === 'secret') {
+      const roles = await projects.rolesIn(actor.id, [row.projectId]);
+      const memberRoles = roles[row.projectId] ?? [];
+      if (!memberRoles.some((role) => role !== 'observer')) return false;
+    }
+  }
+  const locks = fieldLocksOf(row.fieldLocks);
+  if (locks.observers !== undefined) {
+    const denial = lockDenialOf(locks, ['observers'], lockActorOf(actor, row.creatorId));
+    if (denial) return false;
+  }
+  if (catalog && typeof catalog.stagesByIds === 'function') {
+    const [stage] = await catalog.stagesByIds([row.stageId]);
+    if (stage?.readOnlyFields?.includes('observers')) return false;
+  }
+  return true;
+}

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый набор unit-тестов записи полей задачи, блокировок и делегирования (#1961) */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, type CreationFieldSlot, type ProcessType } from '@nodus/contracts';
 
@@ -52,7 +53,10 @@ function setup(required: CreationFieldSlot['key'][] = []) {
   };
   const facts = { customFieldsOf: vi.fn(async () => ({})) };
   const eventBus = { emit: vi.fn(async () => void 0) };
-  const participantsRepo = { remove: vi.fn(async () => void 0) };
+  const participantsRepo = {
+    remove: vi.fn(async () => void 0),
+    assignRole: vi.fn(async () => void 0),
+  };
   const customFields = {
     prepareUpdate: vi.fn(async () => ({ next: {}, changes: [] })),
   };
@@ -72,7 +76,7 @@ function setup(required: CreationFieldSlot['key'][] = []) {
     catalog as never,
     projects as never,
   );
-  return { writer, repo, projects, customFields, formulaCells, eventBus };
+  return { writer, repo, projects, customFields, formulaCells, eventBus, participantsRepo };
 }
 
 const apply = (
@@ -333,5 +337,48 @@ describe('TaskFieldsWriter: фактическая смена срока (#996)'
       overdueNotifiedAt: null,
       deadlineSoonNotifiedAt: null,
     });
+  });
+
+  it('делегирование ответственным (не постановщиком) добавляет его в наблюдатели и эмитит participants_changed (#1961)', async () => {
+    const kit = setup();
+    kit.repo.findWithParticipants.mockResolvedValue({
+      ...ROW,
+      creatorId: 'alice',
+      assigneeId: 'bob',
+      title: 'Т',
+      deadline: null,
+      participants: [],
+    } as never);
+    await kit.writer.apply(
+      {} as never,
+      { id: 'bob', permissions: [] },
+      { ...ROW, assigneeId: 'bob' },
+      { assigneeId: 'carol' },
+      ['assigneeId'],
+    );
+    expect(kit.participantsRepo.assignRole).toHaveBeenCalledWith({}, ROW.id, 'bob', 'observer');
+    expect(kit.eventBus.emit).toHaveBeenCalledWith(
+      {},
+      'task.participants_changed',
+      expect.objectContaining({
+        title: 'Т',
+        projectId: null,
+        added: [{ userId: 'bob', role: 'observer' }],
+        removed: [],
+        silent: true,
+      }),
+      expect.anything(),
+    );
+
+    // Смена ответственного постановщиком не добавляет наблюдателя.
+    kit.participantsRepo.assignRole.mockClear();
+    await kit.writer.apply(
+      {} as never,
+      { id: 'alice', permissions: [] },
+      { ...ROW, assigneeId: 'bob' },
+      { assigneeId: 'carol' },
+      ['assigneeId'],
+    );
+    expect(kit.participantsRepo.assignRole).not.toHaveBeenCalled();
   });
 });

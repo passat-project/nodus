@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
-import { taskJournalViewKey, ui } from '@nodus/contracts';
+import { Permission, taskJournalViewKey, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -270,7 +270,7 @@ export function TasksSection({
     [ext.params, toolbar.serverFilter],
   );
 
-  const exportCsv = useListExportAction();
+  const exportCsv = useListExportAction(Permission.TASK_EXPORT);
   const groupFields = useMemo(() => groupFieldOptions('task', definitionList), [definitionList]);
   const numericFields = useMemo(
     () => numericFieldOptions('task', definitionList),
@@ -352,7 +352,7 @@ export function TasksSection({
   );
 
   const handleExportCsv =
-    !isMobile && effectiveView === 'list'
+    !isMobile && effectiveView === 'list' && exportCsv
       ? () =>
           void exportCsv(
             buildTaskExportBody({

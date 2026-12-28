@@ -25,7 +25,12 @@ import {
   type WorkflowStepInputsReader,
 } from '../../workflows/ports/workflow-step-inputs.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  taskAccess,
+} from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
@@ -216,15 +221,21 @@ export class TaskTransitionsService {
     transitionId: string,
     body: ExecuteTransitionBody,
   ): Promise<ExecuteTransitionResult> {
-    const row = await this.query.visibleRow(user, taskId);
-    // Новый ответственный из окна — только если актор вправе править поля
-    // (с учётом руководства проекта `projectRights`, W3-14; сначала право, потом проверка пользователя).
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
+    // Новый ответственный из окна — только если актор вправе делегировать
+    // (с учётом руководства проекта `projectRights`, W3-14, #1961; сначала право, потом проверка пользователя).
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
-    const access = taskAccess(roles, user.permissions);
-    const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
+    const accessOpts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, accessOpts);
+    const assigneeId = access.canDelegate ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     let assignedNumbers: { fieldId: string; display: string }[] | undefined;
     const transitions = await this.txRunner.runRetryable(async (tx) => {
@@ -263,14 +274,20 @@ export class TaskTransitionsService {
     actionId: string,
     body: ExecuteActionBody,
   ): Promise<ExecuteTransitionResult> {
-    const row = await this.query.visibleRow(user, taskId);
-    // Проверяем нового ответственного с учётом прав руководства проекта (W3-14, W3-15).
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
+    // Проверяем нового ответственного с учётом прав руководства проекта (W3-14, W3-15, #1961).
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
-    const access = taskAccess(roles, user.permissions);
-    const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
+    const accessOpts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, accessOpts);
+    const assigneeId = access.canDelegate ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     const transitions = await this.txRunner.runRetryable(async (tx) => {
       // Канонический порядок блокировок (W3-09): проект → задача.

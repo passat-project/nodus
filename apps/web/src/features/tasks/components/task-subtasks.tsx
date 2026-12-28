@@ -62,6 +62,7 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
   const parentDeadline = task.deadline ? Date.parse(task.deadline) : null;
   const isClosed = task.stage?.systemState === 'closed';
   const canManage = task.access.canEdit && !isClosed;
+  const canCreate = task.access.canCreateSubtask && !isClosed;
   const showClosedFolderLink = isClosed && Boolean(task.project && task.nodeRef);
 
   // Исключаем саму задачу, её предков (защита от цикла) и уже привязанных прямых детей.
@@ -81,7 +82,7 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
     return set;
   }, [queryClient, task.id, task.parentId, task.subtasks, attachOpen]);
 
-  if (total === 0 && !canManage && !showClosedFolderLink) return null;
+  if (total === 0 && !canManage && !canCreate && !showClosedFolderLink) return null;
 
   const h = taskHierarchyStrings;
 
@@ -208,7 +209,7 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
             </ContextMenu>
           );
         })}
-        {canManage ? (
+        {canCreate ? (
           <InlineAddRow
             label={ui.tasks.subtaskAdd}
             icon={<Plus className="size-[0.8rem]" strokeWidth={1.75} />}

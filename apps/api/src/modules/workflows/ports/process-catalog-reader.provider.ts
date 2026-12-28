@@ -242,9 +242,9 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return this.stageCache.getLiveStageFlags(category);
   }
 
-  /** Срез видимости задач по типам (#437, ADR-0042 п.11). */
-  taskVisibilityScope(userId: string): Promise<TaskTypeVisibilityScope> {
-    return computeTaskVisibilityScope(this.types, this.membership, userId);
+  /** Срез видимости задач по типам (#437, ADR-0042 п.11; поддерживает активную `tx`). */
+  taskVisibilityScope(userId: string, tx?: TransactionClient): Promise<TaskTypeVisibilityScope> {
+    return computeTaskVisibilityScope(this.types, this.membership, userId, tx);
   }
 
   /** Все типы задач (включая архивные) с ограниченной видимостью (#437). */

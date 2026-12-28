@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- тело мессенджера (списки, проекты, рабочая область, deep-link #1961) */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem } from '@nodus/contracts';
@@ -337,6 +338,16 @@ export function MessengerBody({
                     }
                   />
                 </Suspense>
+              ) : active ? (
+                <ChatWorkspace
+                  conversation={active}
+                  threadRootId={threadRootId}
+                  onOpenThread={onOpenThread}
+                  onCloseThread={onCloseThread}
+                  onBackToList={onBackToList}
+                  onConversationRemoved={onConversationRemoved}
+                  showWallpaper={false}
+                />
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6">
                   <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Role } from '@nodus/contracts';
 import { Permission, ui } from '@nodus/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -119,6 +119,12 @@ async function chooseMenuEntry(roleName: string, entry: string) {
 }
 
 describe('ModuleAccessMatrix (#379)', () => {
+  // Прогрев ленивого чанка до первого теста: под параллельным vitest/coverage
+  // холодный dynamic import может превысить дефолтный 1000ms таймаут findByRole (#1961).
+  beforeAll(async () => {
+    await import('./module-access-matrix-view.js');
+  });
+
   afterEach(cleanup);
 
   beforeEach(() => {

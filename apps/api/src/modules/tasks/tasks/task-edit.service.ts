@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- правка задачи, проверка гранулярных прав и reorder в одном сервисе мутаций (#1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode, type AuthUser, type TaskListItem, type TaskUpdateBody } from '@nodus/contracts';
 
@@ -14,7 +15,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -46,17 +47,40 @@ import { TasksQueryService } from './tasks-query.service.js';
 import { TasksRepository } from './tasks.repository.js';
 import { TasksService } from './tasks.service.js';
 
-const FIELD_KEYS = [
+const CORE_FIELD_KEYS = [
   'title',
   'description',
   'priority',
   'deadline',
   'plannedMinutes',
-  'assigneeId',
-  'parentId',
   'projectId',
   'nodeId',
 ] as const;
+
+const FIELD_KEYS = [...CORE_FIELD_KEYS, 'assigneeId', 'parentId'] as const;
+
+/** Проверяет гранулярные права PATCH задачи (#1961): «шапка» → `canEdit`,
+ *  смена ответственного → `canDelegate`, родитель → `canCreateSubtask`,
+ *  кастомные атрибуты → `canEditCustomFields`. */
+function assertTaskEditPermissions(
+  access: ReturnType<typeof taskAccess>,
+  body: TaskEditBody,
+  hasCustomFields: boolean,
+): void {
+  const hasCoreFields = CORE_FIELD_KEYS.some((k) => body[k] !== undefined);
+  if (hasCoreFields && !access.canEdit) {
+    throw DomainException.forbidden('Task edit not allowed');
+  }
+  if (body.assigneeId !== undefined && !access.canDelegate) {
+    throw DomainException.forbidden('Task delegate not allowed');
+  }
+  if (body.parentId !== undefined && !access.canCreateSubtask) {
+    throw DomainException.forbidden('Task parent change not allowed');
+  }
+  if (hasCustomFields && !access.canEditCustomFields) {
+    throw DomainException.forbidden('Task custom fields edit not allowed');
+  }
+}
 
 /** PATCH-тело контракта + перенос в узел структуры (#467): nodeId входит в
  *  `taskUpdateBodySchema`, приходит из дерева проекта (одиночный перенос) и
@@ -102,12 +126,23 @@ export class TaskEditService {
       user.id,
       row.projectId,
     );
-    const access = taskAccess(roles, user.permissions);
-    const fields = FIELD_KEYS.filter((k) => body[k] !== undefined);
+    const accessOpts =
+      typeof this.projectRights.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, accessOpts);
     const hasCustomFields =
       body.customFields !== undefined && Object.keys(body.customFields).length > 0;
-    if ((fields.length > 0 || hasCustomFields) && !access.canEdit)
-      throw DomainException.forbidden('Task edit not allowed');
+    // Закрытую задачу нельзя перепривязать/открепить от родителя независимо от прав (#1965):
+    // проверяем до правки полей, чтобы клиент получил доменный 409 TASK_CLOSED_REPARENT.
+    if (
+      body.parentId !== undefined &&
+      body.parentId !== row.parentId &&
+      row.systemState === 'closed'
+    ) {
+      throw closedTaskReparentError(id);
+    }
+    assertTaskEditPermissions(access, body, hasCustomFields);
     if (body.assigneeId) {
       await this.tasks.assertActiveUsers([body.assigneeId]);
     }
@@ -171,10 +206,12 @@ export class TaskEditService {
         fresh.projectId,
         tx,
       );
-      const freshAccess = taskAccess(freshRoles, user.permissions);
-      if ((effectiveFields.length > 0 || hasCustomFields) && !freshAccess.canEdit) {
-        throw DomainException.forbidden('Task edit not allowed');
-      }
+      const freshOpts =
+        typeof this.projectRights.accessOptions === 'function'
+          ? await this.projectRights.accessOptions(user, fresh, viewer, tx)
+          : buildTaskAccessOptions(fresh, viewer);
+      const freshAccess = taskAccess(freshRoles, user.permissions, freshOpts);
+      assertTaskEditPermissions(freshAccess, effectiveBody, hasCustomFields);
       await verifyReparentInTx({
         tx,
         user,
@@ -247,8 +284,16 @@ export class TaskEditService {
       }
       // Переход по глобальной оси (W3-12): не зовём `press.ensureForStage` напрямую,
       // чтобы не перезапускать завершённый раунд в `completionBlocked` при DnD/переносе.
+      // Перестановка внутри той же колонки канбана доступна и ответственным/соисполнителям (#1961).
       if (body.stageId)
-        await this.moveGlobal(tx, user, fresh, body.stageId, body.index, freshAccess.canEdit);
+        await this.moveGlobal(
+          tx,
+          user,
+          fresh,
+          body.stageId,
+          body.index,
+          freshAccess.canEdit || freshAccess.canEditCustomFields || freshRoles.has('creator'),
+        );
       // #438: синхронный пересчёт держателей «Моих действий» в транзакции правки
       // (смена ответственного, кастомных полей решающего или стадии).
       if (this.holders) await this.holders.recompute(tx, id);

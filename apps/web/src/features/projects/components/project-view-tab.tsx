@@ -1,7 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- вкладка-список проекта #435: применение вида, несохранённые правки, сохранение и права — один поток состояния панели; таблицы сущностей вынесены в project-view-tables.tsx (#1076) */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ListExportColumn, SavedView, ViewSort } from '@nodus/contracts';
-import { listsStrings } from '@nodus/contracts';
+import { listsStrings, Permission } from '@nodus/contracts';
 import { toast } from 'sonner';
 import { Button } from '@nodus/ui/components/button';
 
@@ -314,7 +314,9 @@ export function ProjectViewTab({
     () => filledFieldOptions(view.entity, definitionList, folderIndicators, nodeKinds),
     [view.entity, definitionList, folderIndicators, nodeKinds],
   );
-  const exportCsv = useListExportAction();
+  const exportCsv = useListExportAction(
+    view.entity === 'task' ? Permission.TASK_EXPORT : undefined,
+  );
   // Удаление списка — в его же панели (в меню «+» только видимость вкладок):
   // настройка живёт там, где настраивается.
   const deleteView = useDeleteSavedView();
@@ -405,16 +407,20 @@ export function ProjectViewTab({
                 filledFields={filledFields}
               />
             ),
-            onExportCsv: () =>
-              void exportCsv({
-                entity: view.entity,
-                scope: { kind: 'project', projectId },
-                filter: hasTree ? [] : filterPredicates,
-                ...(hasTree && complexTree ? { viewId: view.id } : {}),
-                ...(hasTree && panelTree ? { filterTree: panelTree } : {}),
-                sort: ext.sort,
-                columns: visibleColumns,
-              }),
+            ...(exportCsv
+              ? {
+                  onExportCsv: () =>
+                    void exportCsv({
+                      entity: view.entity,
+                      scope: { kind: 'project', projectId },
+                      filter: hasTree ? [] : filterPredicates,
+                      ...(hasTree && complexTree ? { viewId: view.id } : {}),
+                      ...(hasTree && panelTree ? { filterTree: panelTree } : {}),
+                      sort: ext.sort,
+                      columns: visibleColumns,
+                    }),
+                }
+              : {}),
             removedFieldIds: [...split.removedFieldIds],
             onReset: () => ext.reset(),
           }}

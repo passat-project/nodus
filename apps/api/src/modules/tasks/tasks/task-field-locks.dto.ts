@@ -32,18 +32,19 @@ export function detailLockUserIds(raw: unknown, keys: readonly string[]): string
   });
 }
 
-/** Замки в форме детали (Р10): `canEdit` — право пути И правило замка без
- *  причины (окно причины решает клиент; без права пути PATCH вернёт 403). */
+/** Замки в форме детали (Р10, #1961): `canEdit` — право пути для конкретного ключа
+ *  (boolean или предикат `(key) => boolean`) И правило замка без причины. */
 export function detailFieldLocks(
   raw: unknown,
   keys: readonly string[],
   actor: AuthUser,
   creatorId: string,
-  canEditPath: boolean,
+  canEditPath: boolean | ((key: string) => boolean),
   ref: (id: string) => UserRef,
 ): TaskFieldLock[] {
   const locks = fieldLocksOf(raw);
   const actorOf = lockActorOf(actor, creatorId);
+  const pathAllowed = typeof canEditPath === 'function' ? canEditPath : () => canEditPath;
   return keys.map((key) => {
     const entry = locks[key]!;
     return {
@@ -62,7 +63,8 @@ export function detailFieldLocks(
           }
         : {}),
       canEdit:
-        canEditPath && lockAllowed(entry.editors, actorOf, null, { ignoreReason: true }).allowed,
+        pathAllowed(key) &&
+        lockAllowed(entry.editors, actorOf, null, { ignoreReason: true }).allowed,
     };
   });
 }

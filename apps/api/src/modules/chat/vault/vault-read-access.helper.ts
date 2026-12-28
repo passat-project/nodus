@@ -1,13 +1,9 @@
-import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import type { ConversationsRepository } from '../conversations/conversations.repository.js';
-import {
-  checkProjectFeedAccess,
-  type ProjectFeedViewerActor,
-} from '../conversations/project-feed-access.helper.js';
-import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
+import type { ProjectFeedViewerActor } from '../conversations/project-feed-access.helper.js';
 
 /** Зависимости проверки read-доступа к витрине и медиа-галерее беседы. */
 export interface VaultReadAccessDeps {
@@ -21,10 +17,11 @@ export interface VaultReadAccessDeps {
 }
 
 /**
- * Проверяет право чтения вложений и медиа беседы (I8, #1465), полностью
- * совпадая с правилами `MessagesService.list`:
- * 1. Участник беседы (`findMembership`) — полный доступ, включая пересылку (`canForward: true`).
- * 2. Решающий задачи (#433) или читатель общей «Ленты» проекта (#456) — чтение без пересылки (`canForward: false`).
+ * Проверяет право чтения вложений и медиа беседы (I8, #1465, #1961), опираясь на
+ * единый контур `resolveConversationReadAccess`:
+ * 1. Участник беседы (`isMember: true`) — полный доступ, включая пересылку (`canForward: true`).
+ * 2. Тихий зритель задачи (админ, руководитель/коллега отдела, открытый проект),
+ *    решающий задачи (#433) или читатель «Ленты» проекта (#456) — чтение без пересылки (`canForward: false`).
  * 3. Все остальные — `404` без раскрытия существования беседы.
  */
 export async function resolveVaultReadAccess(
@@ -32,37 +29,15 @@ export async function resolveVaultReadAccess(
   actorOrUserId: string | ProjectFeedViewerActor,
   conversationId: string,
 ): Promise<{ canForward: boolean }> {
-  const actor =
-    typeof actorOrUserId === 'string'
-      ? { id: actorOrUserId, permissions: [] as readonly string[] }
-      : actorOrUserId;
-  const membership = await deps.conversations.findMembership(conversationId, actor.id);
-  if (membership) {
-    // Синхронная проверка видимости задачи для бесед `type === 'task'` (#1714).
-    if (
-      !(await canViewTaskConversation(deps.conversations, deps.taskChat, conversationId, actor))
-    ) {
-      throw DomainException.notFound('Conversation not found');
-    }
-    return { canForward: true };
-  }
-
-  const taskId = await deps.conversations.findTaskId?.(conversationId);
-  if (taskId != null && deps.taskChat && (await deps.taskChat.isDecider(taskId, actor.id))) {
-    return { canForward: false };
-  }
-
-  const feedAccess = await checkProjectFeedAccess(
+  const { isMember } = await resolveConversationReadAccess(
     {
       conversations: deps.conversations,
-      projects: deps.projectChat,
+      projectChat: deps.projectChat,
       taskChat: deps.taskChat,
       letterChat: deps.letterChat,
     },
+    actorOrUserId,
     conversationId,
-    actor,
   );
-  if (feedAccess.allowed) return { canForward: false };
-
-  throw DomainException.notFound('Conversation not found');
+  return { canForward: isMember };
 }

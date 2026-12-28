@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый писатель полей задачи в tx: валидация, замки, делегирование и события (#380, #1961) */
 import { Inject, Injectable } from '@nestjs/common';
 import {
   effectiveTaskCreationForm,
@@ -119,6 +120,10 @@ export class TaskFieldsWriter {
       /** Причина ручной правки закреплённого (3..500): только PATCH карточки
        *  и участники; окно кнопки причины не спрашивает. */
       lockReason?: string;
+      /** Не добавлять прежнего ответственного наблюдателем при передаче через окно
+       *  кнопки перехода маршрута (#741, #1961): там передача по процессу выводит
+       *  исполнителя из задачи, в отличие от ручного делегирования в карточке. */
+      skipDelegateObserver?: boolean;
     } = {},
   ): Promise<{ customFieldChanges: RegistryFieldChange[] }> {
     const reparent = patch.parentId !== undefined;
@@ -221,6 +226,7 @@ export class TaskFieldsWriter {
         ? patch.assigneeId
         : undefined;
     const reassigned = newAssigneeId !== undefined;
+    let delegatedObserverAdded = false;
     if (newAssigneeId !== undefined) {
       // #1166, #1676: новый ответственный должен сам получить напоминание и просрочку —
       // флаги прежнего адресата снимаем (срок не менялся).
@@ -231,6 +237,18 @@ export class TaskFieldsWriter {
       });
       // Новый ответственный перестаёт быть соисполнителем/наблюдателем.
       await this.participantsRepo.remove(tx, row.id, newAssigneeId);
+      // Делегирование (#1961): когда сам ответственный (не постановщик) передаёт
+      // задачу другому через карточку, он автоматически остаётся в наблюдателях, если ещё не участник.
+      if (
+        !opts.skipDelegateObserver &&
+        actor.id === before.assigneeId &&
+        actor.id !== before.creatorId &&
+        !before.participants.some((p) => p.userId === actor.id) &&
+        typeof this.participantsRepo.assignRole === 'function'
+      ) {
+        await this.participantsRepo.assignRole(tx, row.id, actor.id, 'observer');
+        delegatedObserverAdded = true;
+      }
     }
     if (patch.customFields && Object.keys(patch.customFields).length > 0) {
       const current = await this.facts.customFieldsOf(tx, row.id);
@@ -324,6 +342,7 @@ export class TaskFieldsWriter {
       projectChanged,
       nodeReset,
       reassigned,
+      delegatedObserverAdded,
       foreignWrite: opts.foreignWrite,
       formulaWrite: opts.formulaWrite,
       formulaDepth: opts.formulaDepth,
