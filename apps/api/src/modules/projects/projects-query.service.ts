@@ -46,10 +46,12 @@ import { ProjectTypesRepository } from './project-types.repository.js';
 import { buildProjectListFilter } from './projects-where.helper.js';
 import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
 
+/** Строгий UTC ISO-формат курсора: год ≠ 0000, дробная часть не длиннее микросекунд PostgreSQL (≤ 6 цифр). */
+const CURSOR_ISO_RE = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
 const historyCursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
 const nonZeroYearDatetime = z.iso
   .datetime()
-  .refine((value) => !value.startsWith('0000-'), { message: 'Invalid year in cursor timestamp' });
+  .regex(CURSOR_ISO_RE, { message: 'Invalid cursor timestamp' });
 const activityCursorSchema = z.object({
   at: nonZeroYearDatetime,
   id: z.uuid(),
@@ -154,9 +156,11 @@ export class ProjectsQueryService {
     ) =>
       this.pinsRepo && typeof this.repo.findPageWithPins === 'function'
         ? this.repo.findPageWithPins(filter, pageCursor, limit)
-        : this.repo
-            .findPage(filter, pageCursor, limit)
-            .then((pageRows) => ({ rows: pageRows, pinnedAtMap: new Map<string, string>() }));
+        : this.repo.findPage(filter, pageCursor, limit).then((pageRows) => ({
+            rows: pageRows,
+            pinnedAtMap: new Map<string, string>(),
+            updatedAtIsoMap: new Map<string, string>(),
+          }));
 
     const cursor: ProjectListCursor | null = query.cursor
       ? useKeyset
@@ -164,7 +168,7 @@ export class ProjectsQueryService {
         : { kind: 'offset', ...decodeCursor(query.cursor, offsetCursorSchema) }
       : null;
     const {
-      result: { rows, pinnedAtMap },
+      result: { rows, pinnedAtMap, updatedAtIsoMap },
     } = await runPaginatedWithLayoutFallback(
       query.search,
       Boolean(query.cursor),
@@ -193,8 +197,9 @@ export class ProjectsQueryService {
     if (rows.length > query.limit && last) {
       if (useKeyset) {
         const lastPinnedAt = pinnedAtMap.get(last.id);
+        const lastUpdatedAtIso = updatedAtIsoMap?.get(last.id);
         nextCursor = encodeCursor({
-          at: last.updatedAt.toISOString(),
+          at: lastUpdatedAtIso ?? last.updatedAt.toISOString(),
           id: last.id,
           ...(this.pinsRepo ? { pinnedAt: lastPinnedAt ?? null } : {}),
         });

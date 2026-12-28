@@ -12,11 +12,19 @@ function textOf(sql: Prisma.Sql): string {
 }
 
 describe('findPageWithPins', () => {
-  it('использует двухшаговую индексную выборку и возвращает pinned_at из того же SELECT', async () => {
+  it('использует двухшаговую индексную выборку и возвращает pinned_at и updated_at_iso из того же SELECT', async () => {
     const queryRaw = vi
       .fn()
-      .mockResolvedValueOnce([{ id: P1, pinned_at: '2026-12-23T12:00:00.123456Z' }])
-      .mockResolvedValueOnce([{ id: P2, pinned_at: null }]);
+      .mockResolvedValueOnce([
+        {
+          id: P1,
+          pinned_at: '2026-12-23T12:00:00.123456Z',
+          updated_at_iso: '2026-12-22T16:16:23.667941Z',
+        },
+      ])
+      .mockResolvedValueOnce([
+        { id: P2, pinned_at: null, updated_at_iso: '2026-12-22T16:16:23.667941Z' },
+      ]);
     const findMany = vi.fn().mockResolvedValue([{ id: P2 }, { id: P1 }]);
     const repo = new ProjectsRepository({
       $queryRaw: queryRaw,
@@ -33,10 +41,58 @@ describe('findPageWithPins', () => {
     expect(textOf(queryRaw.mock.calls[0]![0] as Prisma.Sql)).toContain(
       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"',
     );
+    expect(textOf(queryRaw.mock.calls[0]![0] as Prisma.Sql)).toContain('AS updated_at_iso');
     expect(textOf(queryRaw.mock.calls[1]![0] as Prisma.Sql)).toContain('NOT EXISTS');
+    expect(textOf(queryRaw.mock.calls[1]![0] as Prisma.Sql)).toContain('AS updated_at_iso');
     expect(firstPage.rows.map((row) => row.id)).toEqual([P1, P2]);
     expect(firstPage.pinnedAtMap.get(P1)).toBe('2026-12-23T12:00:00.123456Z');
     expect(firstPage.pinnedAtMap.has(P2)).toBe(false);
+    expect(firstPage.updatedAtIsoMap.get(P1)).toBe('2026-12-22T16:16:23.667941Z');
+    expect(firstPage.updatedAtIsoMap.get(P2)).toBe('2026-12-22T16:16:23.667941Z');
+  });
+
+  it('на странице 2+ передаёт cursor.at строкой с микросекундами без обрезки через JS Date (#1951)', async () => {
+    const queryRaw = vi.fn().mockResolvedValueOnce([]);
+    const repo = new ProjectsRepository({
+      $queryRaw: queryRaw,
+      project: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never);
+
+    const microTs = '2026-12-22T16:16:23.667941Z';
+    await repo.findPageWithPins(
+      { participantOf: null, roleSource: null, myProjectIds: [], seeAll: true, pinUserId: U1 },
+      { kind: 'activity', at: microTs, id: P1, pinnedAt: null },
+      100,
+    );
+    const sql = queryRaw.mock.calls[0]![0] as Prisma.Sql;
+    expect(sql.values).toContain(microTs);
+    // Ни один параметр SQL не должен быть объектом Date (иначе теряются микросекунды).
+    expect(sql.values.some((v) => v instanceof Date)).toBe(false);
+  });
+
+  it('в ветке treeWhereSql без pinUserId также передаёт cursor.at строкой с микросекундами (#1951)', async () => {
+    const queryRaw = vi.fn().mockResolvedValueOnce([]);
+    const repo = new ProjectsRepository({
+      $queryRaw: queryRaw,
+      project: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never);
+
+    const microTs = '2026-12-22T16:16:23.667941Z';
+    await repo.findPageWithPins(
+      {
+        participantOf: null,
+        roleSource: null,
+        myProjectIds: [],
+        seeAll: true,
+        treeWhereSql: { strings: ['true'], values: [] } as unknown as Prisma.Sql,
+      },
+      { kind: 'activity', at: microTs, id: P1 },
+      100,
+    );
+    const sql = queryRaw.mock.calls[0]![0] as Prisma.Sql;
+    expect(textOf(sql)).toContain('AS updated_at_iso');
+    expect(sql.values).toContain(microTs);
+    expect(sql.values.some((v) => v instanceof Date)).toBe(false);
   });
 
   it('продолжает keyset-выборку внутри закреплённых строк при cursor.pinnedAt !== null', async () => {
