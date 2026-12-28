@@ -57,8 +57,11 @@ export function UnreadFeedBody({
   onOpen: (item: Notification) => void;
 }) {
   if (isEmpty) {
+    // На вкладках со счётчиком > 0 подходящие записи могут лежать на следующей
+    // странице курсора (#1967) — оставляем кнопку догрузки вместо тупика.
+    const canLoadMore = hasMoreAttention || hasMoreBackground;
     return (
-      <div className="flex h-full items-center justify-center">
+      <div className="flex h-full flex-col items-center justify-center gap-3">
         <Empty>
           <EmptyMedia>
             <CheckCheck className="size-5" strokeWidth={1.75} />
@@ -67,6 +70,12 @@ export function UnreadFeedBody({
             <EmptyTitle>{emptyTitle}</EmptyTitle>
           </EmptyHeader>
         </Empty>
+        {canLoadMore ? (
+          <LoadMoreButton
+            loading={hasMoreAttention ? loadingMoreAttention : loadingMoreBackground}
+            onClick={hasMoreAttention ? onLoadMoreAttention : onLoadMoreBackground}
+          />
+        ) : null}
       </div>
     );
   }

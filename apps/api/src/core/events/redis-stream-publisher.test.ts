@@ -107,7 +107,7 @@ describe('RedisStreamPublisher', () => {
     expect(executeRaw).toHaveBeenCalledTimes(2);
   });
 
-  it('поднимает _originTabId из payload в RealtimeEnvelope.originTabId и очищает payload (#1967)', async () => {
+  it('переносит originTabId из колонки events.origin_tab_id в RealtimeEnvelope без изменения payload (#1967)', async () => {
     const createdAt = new Date('2026-12-28T10:00:00.000Z');
     const actorId = '00000000-0000-4000-8000-0000000000a1';
     queryRaw.mockResolvedValueOnce([
@@ -115,16 +115,29 @@ describe('RedisStreamPublisher', () => {
         id: 'e-tab',
         seq: 15n,
         type: 'task.updated',
-        payload: { taskId: 't-1', fields: ['title'], _originTabId: 'tab-browser-1234' },
+        payload: { taskId: 't-1', fields: ['title'] },
         createdAt,
         actorId,
+        originTabId: 'tab-browser-1234',
+      },
+      {
+        id: 'e-no-tab',
+        seq: 16n,
+        type: 'task.updated',
+        payload: { taskId: 't-2', fields: ['title'] },
+        createdAt,
+        actorId,
+        originTabId: null,
       },
     ]);
     await publisher.publishPending();
 
-    const sent = JSON.parse(redis.xadd.mock.calls[0]![6] as string) as RealtimeEnvelope;
-    expect(sent.originTabId).toBe('tab-browser-1234');
-    expect(sent.payload).toEqual({ taskId: 't-1', fields: ['title'] });
+    const withTab = JSON.parse(redis.xadd.mock.calls[0]![6] as string) as RealtimeEnvelope;
+    expect(withTab.originTabId).toBe('tab-browser-1234');
+    expect(withTab.payload).toEqual({ taskId: 't-1', fields: ['title'] });
+
+    const withoutTab = JSON.parse(redis.xadd.mock.calls[1]![6] as string) as RealtimeEnvelope;
+    expect(withoutTab).not.toHaveProperty('originTabId');
   });
 
   it('ошибка Redis не ставит метку — батч повторится целиком', async () => {

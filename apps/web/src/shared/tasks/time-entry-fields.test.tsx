@@ -96,13 +96,42 @@ describe('time-entry-fields: поля Часы/Минуты и календар�
     expect(screen.getByRole('alert').textContent).toBe(ui.tasks.timeCommentTooLong);
   });
 
-  it('показывает инлайн-подсказку при вставке комментария сверх 500 символов (#1967)', () => {
-    render(<TimeEntryFields value={EMPTY_TIME_ENTRY} onChange={vi.fn()} />);
+  it('показывает инлайн-подсказку при вставке комментария сверх 500 символов и сбрасывает её после программной очистки (#1967)', () => {
+    const { rerender } = render(
+      <TimeEntryFields
+        value={{ ...EMPTY_TIME_ENTRY, comment: 'x'.repeat(TIME_ENTRY_COMMENT_MAX) }}
+        onChange={vi.fn()}
+      />,
+    );
     const commentInput = screen.getByLabelText(ui.tasks.timeComment);
     fireEvent.paste(commentInput, {
-      clipboardData: { getData: () => 'x'.repeat(TIME_ENTRY_COMMENT_MAX + 25) },
+      clipboardData: { getData: () => 'x'.repeat(25) },
     });
     expect(screen.getByRole('status').textContent).toContain(ui.tasks.timeCommentTooLong);
+
+    // Программный сброс черновика после сабмита формы (setDraft(EMPTY_TIME_ENTRY)):
+    // подсказка «0/500 · Комментарий — не более 500 символов» не должна залипать.
+    rerender(<TimeEntryFields value={EMPTY_TIME_ENTRY} onChange={vi.fn()} />);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('в layout="stacked" при ошибке часов и 500-символьном комментарии не дублирует role="alert" (#1967)', () => {
+    render(
+      <TimeEntryFields
+        layout="stacked"
+        value={{
+          hours: '25',
+          minutes: '0',
+          comment: 'б'.repeat(TIME_ENTRY_COMMENT_MAX),
+          date: '',
+        }}
+        onChange={vi.fn()}
+        error={ui.tasks.minutesOverLimit}
+      />,
+    );
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toBe(ui.tasks.minutesOverLimit);
+    expect(screen.getByRole('status').textContent).toContain('500/500');
   });
 
   it('createTimeEntryDraft раскладывает минуты в часы и минуты для редактирования', () => {

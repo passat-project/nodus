@@ -191,7 +191,9 @@ export function NotificationsFeed({
             hasMoreAttention={hasMoreAttention}
             loadingMoreAttention={loadingMoreAttention}
             onLoadMoreAttention={onLoadMoreAttention}
-            hasMoreBackground={hasMoreBackground}
+            hasMoreBackground={
+              activeId === 'urgent' || activeId === 'high' ? false : hasMoreBackground
+            }
             loadingMoreBackground={loadingMoreBackground}
             onLoadMoreBackground={onLoadMoreBackground}
             isEmpty={isUnreadEmpty}

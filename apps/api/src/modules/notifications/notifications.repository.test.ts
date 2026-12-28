@@ -193,3 +193,40 @@ describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
     expect(dtos[0]?.subjectTitle).toBe('Разработать платформу NormaCore');
   });
 });
+
+describe('NotificationsRepository.summary (#1967)', () => {
+  const USER = '00000000-0000-4000-8000-000000000011';
+
+  it('считает urgent/high/medium/low и mentions одним SQL-запросом с FILTER', async () => {
+    const $queryRaw = vi.fn(async () => [
+      { urgent: 5n, high: 33n, medium: 24n, low: 2n, mentions: 10n },
+    ]);
+    const repo = makeRepo({ $queryRaw });
+
+    const result = await repo.summary(USER);
+
+    expect($queryRaw).toHaveBeenCalledTimes(1);
+    const query = ($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
+    const text = sqlText(query);
+    expect(text).toMatch(/FILTER \(WHERE priority = 'urgent'\) AS urgent/);
+    expect(text).toMatch(/FILTER \(WHERE priority = 'high'\) AS high/);
+    expect(text).toMatch(/FILTER \(WHERE priority = 'medium'\) AS medium/);
+    expect(text).toMatch(/FILTER \(WHERE priority = 'low'\) AS low/);
+    expect(text).toMatch(/FILTER \(WHERE kind = 'chat\.mention'\) AS mentions/);
+    expect(text).toMatch(/read_at IS NULL/);
+    expect(result).toEqual({ urgent: 5, high: 33, medium: 24, low: 2, mentions: 10 });
+  });
+
+  it('возвращает нули при пустом результате выборки', async () => {
+    const $queryRaw = vi.fn(async () => []);
+    const repo = makeRepo({ $queryRaw });
+
+    await expect(repo.summary(USER)).resolves.toEqual({
+      urgent: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+      mentions: 0,
+    });
+  });
+});

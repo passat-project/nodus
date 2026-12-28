@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import { AutomationContext } from '../automation/automation-context.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
-import { ClientTabContext, ORIGIN_TAB_PAYLOAD_KEY } from '../http/client-tab-context.js';
+import { ClientTabContext } from '../http/client-tab-context.js';
 
 /** Метаданные события (не часть payload). */
 export interface EmitEventMeta {
@@ -26,9 +26,10 @@ export interface EmitEventMeta {
  * отметку источника `payload.via` из `AutomationContext` — писатели модулей
  * о ней не знают. Явный `via` в payload не перезаписывается.
  *
- * Прямые HTTP-мутации из вкладки браузера (вне автоматизации) получают
- * служебную метку `_originTabId` из `ClientTabContext` (#1967), которую
- * `RedisStreamPublisher` поднимает в `RealtimeEnvelope.originTabId`.
+ * Прямые HTTP-мутации из вкладки браузера (вне автоматизации) сохраняют
+ * идентификатор вкладки в отдельной колонке `events.origin_tab_id` (#1967),
+ * не примешивая служебные ключи в JSONB `payload` (`.strict()`-схемы и история
+ * остаются чистыми).
  */
 @Injectable()
 export class EventBus {
@@ -39,15 +40,13 @@ export class EventBus {
     meta: EmitEventMeta = {},
   ): Promise<void> {
     const via = AutomationContext.current();
-    const originTabId = via ? undefined : ClientTabContext.current();
-    let body = via && !('via' in payload) ? { ...payload, via } : payload;
-    if (originTabId && !(ORIGIN_TAB_PAYLOAD_KEY in body)) {
-      body = { ...body, [ORIGIN_TAB_PAYLOAD_KEY]: originTabId };
-    }
+    const originTabId = via ? null : (ClientTabContext.current() ?? null);
+    const body = via && !('via' in payload) ? { ...payload, via } : payload;
     await tx.event.create({
       data: {
         type,
         actorId: meta.actorId ?? null,
+        originTabId,
         aggregateType: meta.aggregateType ?? null,
         aggregateId: meta.aggregateId ?? null,
         payload: body as Prisma.InputJsonValue,

@@ -69,6 +69,14 @@ export function TimeEntryFields({
   const effectiveDateIso = value.date || todayIso;
   const selectedDate = parseIsoDate(effectiveDateIso) ?? parseIsoDate(todayIso) ?? new Date();
   const [commentLimitHit, setCommentLimitHit] = useState(false);
+  // Сбрасываем индикатор превышения лимита при программной очистке/изменении комментария (напр. после сабмита, #1967).
+  const [prevComment, setPrevComment] = useState(value.comment);
+  if (prevComment !== value.comment) {
+    setPrevComment(value.comment);
+    if (commentLimitHit && value.comment.length < TIME_ENTRY_COMMENT_MAX) {
+      setCommentLimitHit(false);
+    }
+  }
 
   const isDateError = error === ui.tasks.timeFutureDate;
   const isCommentError =
@@ -205,11 +213,7 @@ export function TimeEntryFields({
     />
   );
 
-  const feedbackLine = error ? (
-    <p className="text-xs text-danger" role="alert">
-      {error}
-    </p>
-  ) : showCommentLimitHint ? (
+  const commentHintLine = showCommentLimitHint ? (
     <p className="text-xs text-muted-foreground" role="status">
       <span className="font-mono tabular-nums">
         {value.comment.length}/{TIME_ENTRY_COMMENT_MAX}
@@ -222,6 +226,14 @@ export function TimeEntryFields({
       {value.comment.length}/{TIME_ENTRY_COMMENT_MAX}
     </p>
   ) : null;
+
+  const feedbackLine = error ? (
+    <p className="text-xs text-danger" role="alert">
+      {error}
+    </p>
+  ) : (
+    commentHintLine
+  );
 
   if (layout === 'inline') {
     return (
@@ -258,9 +270,9 @@ export function TimeEntryFields({
           <p className="text-xs text-danger" role="alert">
             {error ?? ui.tasks.timeCommentTooLong}
           </p>
-        ) : showCommentLimitHint || showCommentCounter ? (
-          feedbackLine
-        ) : null}
+        ) : (
+          commentHintLine
+        )}
       </div>
     </div>
   );
