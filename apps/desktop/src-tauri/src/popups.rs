@@ -1206,19 +1206,23 @@ pub fn popup_open(
             }),
         ),
     };
+    let popup_window = window.clone();
     crate::show_main_then(
         &app,
         "popup_open",
         Box::new(move |app_handle| {
             bridge::push_to_portal(app_handle, event_name, &event_payload);
+            // Закрываем попап ПОСЛЕ подъёма/активации `main` и доставки навигации (#1977),
+            // чтобы разрушение окна попапа не обгоняло `SetForegroundWindow` и не лишало
+            // процесс права foreground в момент клика.
+            if let Err(e) = popup_window.close() {
+                log::warn!(
+                    "popup_open: закрытие попапа {} не удалось: {e}",
+                    popup_window.label()
+                );
+            }
         }),
     );
-    if let Err(e) = window.close() {
-        log::warn!(
-            "popup_open: закрытие попапа {} не удалось: {e}",
-            window.label()
-        );
-    }
     Ok(())
 }
 

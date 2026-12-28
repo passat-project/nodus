@@ -37,7 +37,8 @@ apps/desktop/
         ├── download_registry.rs # реестр загрузок с памятью: downloads.json, ≤100 записей, open/reveal/clear (#1038/#1358)
         ├── reanchor.rs     # переякоривание стека: подпись топологии дисплеев + тикер (#763, #588)
         ├── focus.rs        # клавиатурный фокус попапов: гвард с эпохой отмены + SetFocus в портал (#709, #1698)
-        ├── window_activation.rs # атомарный подъём главного окна из трея/минимизации с сохранением maximized и эскалацией foreground (#1698)
+        ├── window_activation.rs # нативное скрытие в трей и атомарный подъём main с сохранением maximized, Z-order каскадом и пост-проверкой +80 мс (#1698, #1977)
+        ├── window_zorder.rs # инспекция Z-полосы main по канону Chromium IsAtTopOfZOrderBand и DWMWA_CLOAKED (#1977)
         ├── fade.rs         # угасание: пауза 1 с после первого ввода → ~3 с (#998)
         ├── activity.rs     # детектор ввода (клик/клавиша/колёсико мыши, БЕЗ движения курсора, #1460)
         ├── system_presence.rs # активность всего ПК (5 мин) и блокировка экрана (Win+L / RDP) для статуса присутствия (#1316)
@@ -441,13 +442,17 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
   «Ответить» временно активирует окно (`set_focusable(true)` + `set_focus`) и
   отменяет фоновые сторожа показа, Esc/закрытие/отправка возвращают фокус
   прежнему владельцу (`activated_from`) и клавиатуру в портал. Клик по карточке
-  (`popup_open`, #1698) сбрасывает `replying`/`activated_from`, отменяет сторожа
-  фокуса (`focus::cancel_guards`) и атомарно поднимает главное окно на главном
-  потоке (`window_activation.rs`: сохранение `MAXIMIZED` через `WINDOWPLACEMENT`,
-  синхронизация флагов `tao`, каскад
-  `Direct → AttachThreadInput → TopmostPulse → tao::set_focus` с проверкой
-  `GetForegroundWindow() == main` и гашением мигания панели задач). Ручной `WS_EX_NOACTIVATE` не использовать: `win.show()` стирает
-  его при пересборке ex-style (gotcha «Десктоп»).
+  (`popup_open`, #1698, #1977) сбрасывает `replying`/`activated_from`, отменяет
+  сторожа фокуса (`focus::cancel_guards`), атомарно поднимает главное окно на
+  главном потоке (`window_activation.rs`: нативное скрытие/показ `ShowWindow`
+  без `tao::apply_diff`, сохранение `MAXIMIZED` через `WINDOWPLACEMENT`, каскад
+  `Direct (SetWindowPos HWND_TOP) → AttachThreadInput (fg / верхнее
+перекрывающее окно) → TopmostPulse → tao::set_focus` с проверкой
+  `GetForegroundWindow() == main && window_zorder::inspect_above_main.is_at_top()`,
+  гашением мигания панели задач и однократной пост-проверкой через 80 мс по
+  `ACTIVATION_EPOCH` + `activity::last_input_ms`) и только ПОСЛЕ доставки
+  навигации закрывает окно попапа. Ручной `WS_EX_NOACTIVATE` не использовать:
+  `win.show()` стирает его при пересборке ex-style (gotcha «Десктоп»).
 - Тема — тема приложения (не Windows), строки — i18n `ui.desktop`.
 
 ## Автообновление и автозапуск (#263, #1475, #1493)
@@ -613,9 +618,10 @@ conversation=… detail=…` — решение веб-гейта (событи�
   `попап N: пауза X мс после ввода — начало угасания` (#998), а также полная
   цепочка клика и возврата окна (`main скрыт в трей`, `popup_open` с `label`,
   `target` и классом `fg_before`, `show_main` с `method`, переходами
-  `visible`/`iconic`/`zoomed`, `wp=(showCmd,flags,max)`, классами
-  `fg_before`/`fg_after`, признаком `hung` и снимком фокуса; `restore_focus`
-  при возврате в чужое окно) — всё в `nodus-desktop.log` (info/warn/error).
+  `visible`/`iconic`/`zoomed`, `wp=(showCmd,flags,max)`, `above=<N>[classes]`,
+  `cloak=<N>`, классами `fg_before`/`fg_after`, признаком `hung` и снимком
+  фокуса, а также `show_main post-check` при отложенном откате DWM;
+  `restore_focus` при возврате в чужое окно) — всё в `nodus-desktop.log` (info/warn/error).
   **Включать ничего не нужно: лог пишется всегда.** Панель `?wsdebug=1` —
   только браузерная (оболочка нормализует адрес до origin и query не принимает).
 

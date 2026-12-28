@@ -30,6 +30,7 @@ mod ui_watchdog;
 mod unc_paths;
 mod updates;
 mod window_activation;
+mod window_zorder;
 
 use std::sync::Mutex;
 
@@ -195,7 +196,10 @@ pub fn run() {
                 api.prevent_close();
                 let was_minimized = window.is_minimized().unwrap_or(false);
                 let was_maximized = window.is_maximized().unwrap_or(false);
-                let _ = window.hide();
+                // Нативное скрытие `ShowWindow(SW_HIDE)` вместо `window.hide()` (#1977):
+                // обходим баг `tao 0.38.0` в `apply_diff` (снятие `WS_VISIBLE` через
+                // `SetWindowLongW` + двойной показ при возврате развёрнутого окна из трея).
+                window_activation::hide_main_to_tray(window);
                 log::info!(
                     "main скрыт в трей (was_minimized={was_minimized} was_maximized={was_maximized})"
                 );
