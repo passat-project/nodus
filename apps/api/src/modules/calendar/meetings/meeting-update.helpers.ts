@@ -177,21 +177,44 @@ export async function assertValidNewAttendees(
   }
 }
 
+/** Делит ресурсы вхождения на бронируемые и ранее пропущенные (их не резервируем повторно). */
+export function splitSkippedResources<T extends { resourceId: string }>(
+  resources: readonly T[],
+  skipped: ReadonlySet<string>,
+): { toReserve: T[]; preservedSkippedIds: string[] } {
+  const toReserve: T[] = [];
+  const preservedSkippedIds: string[] = [];
+  for (const resource of resources) {
+    if (skipped.has(resource.resourceId)) preservedSkippedIds.push(resource.resourceId);
+    else toReserve.push(resource);
+  }
+  return { toReserve, preservedSkippedIds };
+}
+
 /** Фиксирует пропущенные при `conflictPolicy: 'skip'` ресурсы в исключениях встречи. */
 export async function persistSkippedResourcesTx(
   repo: MeetingsRepository,
   tx: TransactionClient,
   eventId: string,
   skippedByOccurrence: ReadonlyMap<string, string[]>,
+  existingExceptions: ReadonlyArray<{
+    occurrenceStart: Date;
+    skippedResourceIds: readonly string[];
+  }> = [],
 ): Promise<void> {
+  const existingByOccurrence = new Map(
+    existingExceptions.map((ex) => [ex.occurrenceStart.toISOString(), ex.skippedResourceIds]),
+  );
   for (const [occIso, resourceIds] of skippedByOccurrence) {
     if (resourceIds.length === 0) continue;
+    // При точечной пересборке сохраняем ранее пропущенные ресурсы этого вхождения.
+    const merged = [...new Set([...(existingByOccurrence.get(occIso) ?? []), ...resourceIds])];
     const occDate = new Date(occIso);
     await repo.upsertException(
       eventId,
       occDate,
-      { id: randomUUID(), eventId, occurrenceStart: occDate, skippedResourceIds: resourceIds },
-      { skippedResourceIds: resourceIds },
+      { id: randomUUID(), eventId, occurrenceStart: occDate, skippedResourceIds: merged },
+      { skippedResourceIds: merged },
       tx,
     );
   }

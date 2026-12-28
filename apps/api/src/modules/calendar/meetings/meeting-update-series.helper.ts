@@ -146,7 +146,7 @@ export async function applyFollowingSplitTx(
     conflictPolicy: input.conflictPolicy,
     lockedMap: input.lockedMap,
   });
-  await persistSkippedResourcesTx(deps.repo, tx, tailEventId, skippedByOccurrence);
+  await persistSkippedResourcesTx(deps.repo, tx, tailEventId, skippedByOccurrence, keptExceptions);
   await deps.reminders.syncForEventTx(tx, event.id);
   await deps.reminders.syncForEventTx(tx, tailEventId);
 
@@ -278,7 +278,13 @@ export async function applyMasterOrSingleUpdateTx(
       conflictPolicy: input.conflictPolicy,
       lockedMap: input.lockedMap,
     });
-    await persistSkippedResourcesTx(deps.repo, tx, event.id, skippedByOccurrence);
+    await persistSkippedResourcesTx(
+      deps.repo,
+      tx,
+      event.id,
+      skippedByOccurrence,
+      timeOrRuleChanged ? [] : event.exceptions,
+    );
   }
   await deps.reminders.syncForEventTx(tx, event.id);
   return focusOcc;
