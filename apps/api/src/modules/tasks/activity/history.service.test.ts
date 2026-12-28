@@ -45,4 +45,61 @@ describe('HistoryService — очистка служебных полей адр
     expect(payload).not.toHaveProperty('nodeId');
     expect(payload).not.toHaveProperty('previousNodeId');
   });
+
+  it('обогащает видимые parentId/relatedTaskId и вырезает невидимые без утечки (#1965)', async () => {
+    const query = {
+      visibleRow: vi.fn(async () => ({ id: 't-1' })),
+      visibleTaskRefs: vi.fn(
+        async () =>
+          new Map([
+            ['t-parent-visible', { id: 't-parent-visible', number: 15, title: 'Родитель' }],
+          ]),
+      ),
+    };
+    const repo = {
+      pageTaskEvents: vi.fn(async () => [
+        {
+          id: 'ev-parent',
+          seq: 12n,
+          type: 'task.updated',
+          actorId: 'u-1',
+          payload: {
+            taskId: 't-1',
+            fields: ['parentId'],
+            parentId: 't-parent-visible',
+            previousParentId: 't-parent-secret',
+          },
+          createdAt: new Date('2026-12-28T10:00:00Z'),
+        },
+        {
+          id: 'ev-rel',
+          seq: 11n,
+          type: 'task.relation_changed',
+          actorId: 'u-1',
+          payload: {
+            taskId: 't-1',
+            action: 'added',
+            kind: 'relates',
+            relatedTaskId: 't-rel-secret',
+            relatedTaskNumber: 99,
+          },
+          createdAt: new Date('2026-12-28T09:50:00Z'),
+        },
+      ]),
+    };
+    const profiles = {
+      findRefs: vi.fn(async () => [{ id: 'u-1', displayName: 'Иван', avatarUrl: null }]),
+    };
+
+    const service = new HistoryService(repo as never, query as never, profiles as never);
+    const result = await service.list(USER, 't-1', undefined, 20);
+    expect(result.items[0]!.payload).toMatchObject({
+      parentId: 't-parent-visible',
+      parentRef: { id: 't-parent-visible', number: 15, title: 'Родитель' },
+    });
+    expect(result.items[0]!.payload).not.toHaveProperty('previousParentId');
+    expect(result.items[0]!.payload).not.toHaveProperty('previousParentRef');
+    expect(result.items[1]!.payload).not.toHaveProperty('relatedTaskId');
+    expect(result.items[1]!.payload).not.toHaveProperty('relatedTaskRef');
+  });
 });

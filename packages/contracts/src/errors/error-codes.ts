@@ -469,8 +469,10 @@ export const ErrorCode = {
   REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
   /** Реестр работает в режиме «только добавление»: удаление строк запрещено (409; #557). */
   REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
-  /** Нельзя добавить подзадачу к закрытой задаче (409; #557). */
+  /** Нельзя добавить подзадачу или открепить её от закрытой родительской задачи (409; #557, #1965). */
   TASK_PARENT_CLOSED: 'TASK_PARENT_CLOSED',
+  /** Нельзя изменить или снять родителя у закрытой задачи (409; #1965). */
+  TASK_CLOSED_REPARENT: 'TASK_CLOSED_REPARENT',
   /** Нельзя сменить тип закрытой задачи (409; #557). */
   TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
   /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */

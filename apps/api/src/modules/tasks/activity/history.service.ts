@@ -40,9 +40,25 @@ export class HistoryService {
     const rows = await this.repo.pageTaskEvents(taskId, PRIVATE_TYPES, before, limit);
     const page = rows.slice(0, limit);
     const actorIds = page.map((r) => r.actorId).filter((id): id is string => id !== null);
-    const refs = new Map(
-      (await this.profiles.findRefs([...new Set(actorIds)])).map((r) => [r.id, r]),
-    );
+    // Собираем ссылки на родительские и связанные задачи для безопасного обогащения «Истории» (#1965):
+    // в итоговый payload попадают только задачи, реально видимые текущему зрителю.
+    const refTaskIds = new Set<string>();
+    for (const r of page) {
+      const p = r.payload as Record<string, unknown>;
+      if (r.type === TASK_EVENTS.UPDATED) {
+        if (typeof p.parentId === 'string') refTaskIds.add(p.parentId);
+        if (typeof p.previousParentId === 'string') refTaskIds.add(p.previousParentId);
+      } else if (r.type === TASK_EVENTS.RELATION_CHANGED && typeof p.relatedTaskId === 'string') {
+        refTaskIds.add(p.relatedTaskId);
+      }
+    }
+    const [profileRefs, visibleTaskRefs] = await Promise.all([
+      this.profiles.findRefs([...new Set(actorIds)]),
+      refTaskIds.size > 0 && typeof this.query.visibleTaskRefs === 'function'
+        ? this.query.visibleTaskRefs(user, [...refTaskIds])
+        : Promise.resolve(new Map<string, { id: string; number: number; title: string }>()),
+    ]);
+    const refs = new Map(profileRefs.map((r) => [r.id, r]));
     const last = page[page.length - 1];
     return {
       items: page.map((r) => {
@@ -58,6 +74,24 @@ export class HistoryService {
         delete payload.participantIds;
         delete payload.nodeId;
         delete payload.previousNodeId;
+        if (r.type === TASK_EVENTS.UPDATED) {
+          if (typeof payload.parentId === 'string') {
+            const ref = visibleTaskRefs.get(payload.parentId);
+            if (ref) payload.parentRef = ref;
+            else delete payload.parentId;
+          }
+          if (typeof payload.previousParentId === 'string') {
+            const ref = visibleTaskRefs.get(payload.previousParentId);
+            if (ref) payload.previousParentRef = ref;
+            else delete payload.previousParentId;
+          }
+        } else if (r.type === TASK_EVENTS.RELATION_CHANGED) {
+          if (typeof payload.relatedTaskId === 'string') {
+            const ref = visibleTaskRefs.get(payload.relatedTaskId);
+            if (ref) payload.relatedTaskRef = ref;
+            else delete payload.relatedTaskId;
+          }
+        }
         return {
           id: r.id,
           type: r.type,

@@ -74,3 +74,60 @@ export async function queryIsDescendant(
     ) SELECT id FROM sub WHERE id = ${candidateId}::uuid LIMIT 1`);
   return rows.length > 0;
 }
+
+/** Массово обновляет `project_id` и `node_id` у набора подзадач (перенос ветки, #1965). */
+export async function updateTasksPlaceBulk(
+  tx: TransactionClient,
+  ids: readonly string[],
+  projectId: string | null,
+  nodeId: string | null,
+): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { projectId, nodeId } });
+}
+
+/** Батч-чтение участников (`userId`) по набору задач для проверки состава закрытого проекта (#1965). */
+export async function queryParticipantsByTaskIds(
+  tx: TransactionClient,
+  ids: readonly string[],
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (ids.length === 0) return map;
+  const rows = await tx.taskParticipant.findMany({
+    where: { taskId: { in: [...ids] } },
+    select: { taskId: true, userId: true },
+  });
+  for (const row of rows) {
+    const list = map.get(row.taskId) ?? [];
+    list.push(row.userId);
+    map.set(row.taskId, list);
+  }
+  return map;
+}
+
+/** Уникальные `projectId` живого поддерева задачи (для предварительной блокировки проектов, #1965). */
+export async function querySubtreeProjectIds(
+  client: Pick<TransactionClient, '$queryRaw'>,
+  rootId: string,
+): Promise<string[]> {
+  const rows = await client.$queryRaw<{ project_id: string }[]>(Prisma.sql`
+    WITH RECURSIVE tree AS (
+      SELECT id, project_id FROM tasks WHERE id = ${rootId}::uuid AND deleted_at IS NULL
+      UNION
+      SELECT t.id, t.project_id FROM tasks t JOIN tree ON t.parent_id = tree.id WHERE t.deleted_at IS NULL
+    ) SELECT DISTINCT project_id FROM tree WHERE project_id IS NOT NULL`);
+  return rows.map((r) => r.project_id);
+}
+
+/** Видимые краткие ссылки `{ id, number, title }` для безопасного обогащения истории (#1965). */
+export function queryVisibleRefsAmong(
+  client: Pick<TransactionClient, 'task'>,
+  ids: string[],
+  visible: Prisma.TaskWhereInput,
+): Promise<{ id: string; number: number; title: string }[]> {
+  if (ids.length === 0) return Promise.resolve([]);
+  return client.task.findMany({
+    where: { AND: [{ id: { in: ids } }, visible] },
+    select: { id: true, number: true, title: true },
+  });
+}

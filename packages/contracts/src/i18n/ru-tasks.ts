@@ -1,6 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- словарь UI-строк раздела «Задачи» (I15) */
 import { pressStrings } from './ru-press.js';
 import { taskFilesStrings } from './ru-task-files.js';
+import { taskHierarchyStrings } from './ru-tasks-hierarchy.js';
 import { taskProcessStrings } from './ru-task-process.js';
 import {
   overrideDialogStrings,
@@ -383,6 +384,8 @@ export const tasksStrings = {
   window: taskWindowStrings,
   /** Файлы карточки задачи, загрузка и вкладка ONLYOFFICE (#495). */
   files: taskFilesStrings,
+  /** Иерархия задач (родитель, привязка подзадач, DnD) и связанные задачи (#1965). */
+  hierarchy: taskHierarchyStrings,
   /** DnD в стадию с обязательным окном: жест не открывает окно (сервер — 422). */
   transitionNeedsWindow: 'Для перехода нужно заполнить окно — откройте карточку',
 } as const;

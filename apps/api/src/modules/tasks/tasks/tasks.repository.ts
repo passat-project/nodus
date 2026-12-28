@@ -24,6 +24,8 @@ import {
   lockTasksMany,
   queryIsDescendant,
   queryLiveAncestorId,
+  queryParticipantsByTaskIds,
+  updateTasksPlaceBulk,
   type LiveTaskDescendantRow,
 } from './tasks-tree.queries.js';
 import { taskListInclude } from './task-row.js';
@@ -347,15 +349,15 @@ export class TasksRepository {
     return lockTasksMany(tx, ids);
   }
 
-  /** Массово обновляет папку `node_id` у набора подзадач (каскад переноса, #557). */
-  async updateNodesBulk(
-    tx: TransactionClient,
-    ids: readonly string[],
-    nodeId: string | null,
-  ): Promise<void> {
-    if (ids.length === 0) return;
-    await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
+  /** Массово обновляет папку `node_id` у набора подзадач (#557). */
+  async updateNodesBulk(tx: TransactionClient, ids: readonly string[], nodeId: string | null) {
+    if (ids.length > 0)
+      await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
   }
+
+  /** Массово обновляет проект/папку у подзадач и читает участников батчем (#1965). */
+  readonly updatePlaceBulk = updateTasksPlaceBulk;
+  readonly findParticipantsByTaskIds = queryParticipantsByTaskIds;
 
   /** Своё время задачи + всех ЖИВЫХ подзадач на любую глубину (#463): один
    *  рекурсивный CTE на пачку корней, суммы — по возвращённым строкам (без

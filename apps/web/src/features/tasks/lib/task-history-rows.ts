@@ -1,4 +1,10 @@
-import { TASK_EVENTS, automationViaSchema, ui, type TaskHistoryItem } from '@nodus/contracts';
+import {
+  TASK_EVENTS,
+  automationViaSchema,
+  ui,
+  type TaskHistoryItem,
+  type TaskRelationKind,
+} from '@nodus/contracts';
 
 /** Строка журнала нажатия действия (#633, аудит Б3): «Действие: X · в статусе Y». */
 export interface ActionHistoryRow {
@@ -6,6 +12,87 @@ export interface ActionHistoryRow {
   text: string;
   at: string;
   actor: string;
+}
+
+/** Краткая видимая ссылка на задачу, обогащённая сервером в `HistoryService` (#1965). */
+interface HistoryTaskRef {
+  id: string;
+  number: number;
+  title: string;
+}
+
+function readTaskRef(raw: unknown): HistoryTaskRef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.id !== 'string' ||
+    typeof obj.number !== 'number' ||
+    typeof obj.title !== 'string'
+  ) {
+    return null;
+  }
+  return { id: obj.id, number: obj.number, title: obj.title };
+}
+
+function formatTaskRef(ref: HistoryTaskRef | null, fallbackNumber?: unknown): string {
+  if (ref) return `№ ${ref.number} · ${ref.title}`;
+  if (typeof fallbackNumber === 'number') return `№ ${fallbackNumber}`;
+  return '';
+}
+
+/** Строка истории для смены или открепления родительской задачи (#1965). */
+function parentHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
+  if (item.type !== TASK_EVENTS.UPDATED) return null;
+  const fields = Array.isArray(item.payload.fields) ? item.payload.fields : [];
+  if (!fields.includes('parentId')) return null;
+  const h = ui.tasks.hierarchy;
+  const nextRef = readTaskRef(item.payload.parentRef);
+  const prevRef = readTaskRef(item.payload.previousParentRef);
+  const nextRaw = item.payload.parentId;
+  const prevRaw = item.payload.previousParentId;
+  const actor = item.actor?.displayName ?? '';
+
+  if (nextRaw === null) {
+    const prevLabel = formatTaskRef(prevRef);
+    return {
+      id: item.id,
+      text: prevLabel ? `${h.historyParentDetached} ${prevLabel}` : h.historyParentDetached,
+      at: item.createdAt,
+      actor,
+    };
+  }
+  const nextLabel = formatTaskRef(nextRef);
+  const hasPrev = prevRaw !== undefined && prevRaw !== null;
+  const prefix = hasPrev ? h.historyParentChanged : h.historyParentSet;
+  return {
+    id: item.id,
+    text: nextLabel ? `${prefix} ${nextLabel}` : prefix,
+    at: item.createdAt,
+    actor,
+  };
+}
+
+/** Строка истории для добавления или удаления связанной задачи (#1965). */
+function relationHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
+  if (item.type !== TASK_EVENTS.RELATION_CHANGED) return null;
+  const action = item.payload.action;
+  if (action !== 'added' && action !== 'removed') return null;
+  const h = ui.tasks.hierarchy;
+  const kind = item.payload.kind as TaskRelationKind | undefined;
+  const kindLabel = kind && kind in h.relationKinds ? h.relationKinds[kind] : null;
+  const refLabel = formatTaskRef(
+    readTaskRef(item.payload.relatedTaskRef),
+    item.payload.relatedTaskNumber,
+  );
+  const head = action === 'added' ? h.historyRelationAdded : h.historyRelationRemoved;
+  const kindPart = kindLabel ? ` (${kindLabel})` : '';
+  const targetPart = refLabel ? `: ${refLabel}` : '';
+  return {
+    id: item.id,
+    text: `${head}${kindPart}${targetPart}`,
+    at: item.createdAt,
+    actor: item.actor?.displayName ?? '',
+  };
 }
 
 /** «Что» события, сделанного шагом кнопки или правилом (#634): по типу
@@ -55,10 +142,8 @@ function viaHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
 }
 
 /**
- * Отбор нажатий действий из журнала задачи. Строка «Истории» — источник
- * правды: она остаётся, даже если чат выключен и нажавший не состоит в беседе
- * задачи (аудит Б3). Кроме нажатий здесь видны изменения, сделанные шагом
- * кнопки или правилом (#634): их `payload.via` говорит, чья это работа.
+ * Отбор нажатий действий, смен родителя и связей из журнала задачи (#633, #1965).
+ * Строка «Истории» остаётся источником правды даже при выключенном чате.
  */
 export function actionHistoryRows(items: readonly TaskHistoryItem[]): ActionHistoryRow[] {
   return items.flatMap((item) => {
@@ -74,6 +159,12 @@ export function actionHistoryRows(items: readonly TaskHistoryItem[]): ActionHist
         },
       ];
     }
+    const via = viaHistoryRow(item);
+    if (via) return [via];
+    const parentRow = parentHistoryRow(item);
+    if (parentRow) return [parentRow];
+    const relRow = relationHistoryRow(item);
+    if (relRow) return [relRow];
     // Правка закреплённого поля с причиной (#1416): причина видна в «Истории»,
     // а не только в поповере замка (где хранится лишь последняя правка).
     const lockReason =
@@ -92,7 +183,6 @@ export function actionHistoryRows(items: readonly TaskHistoryItem[]): ActionHist
         },
       ];
     }
-    const via = viaHistoryRow(item);
-    return via ? [via] : [];
+    return [];
   });
 }

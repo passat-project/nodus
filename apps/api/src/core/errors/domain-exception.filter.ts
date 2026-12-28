@@ -307,6 +307,7 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.REGISTRY_APPEND_ONLY]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_PARENT_CLOSED]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_CLOSED_REPARENT]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: HttpStatus.CONFLICT,
   [ErrorCode.STAGE_FIELD_READ_ONLY]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Отчёты и BI-конструктор (#1466): отсутствие/нет доступа — 404 без оракула;

@@ -29,6 +29,7 @@ function setup(
     assertProjectAttachable: vi.fn(async () => void 0),
     assertMembersAllowed: vi.fn(async () => void 0),
     lockProject: vi.fn(async () => ({ visibility: 'open', status: 'active' })),
+    lockNodeStructure: vi.fn(async () => void 0),
     ...overrides.projects,
   };
   const engine = {
@@ -42,6 +43,7 @@ function setup(
     stageKeyAt: vi.fn(async () => 'k1'),
     setStageOrder: vi.fn(async () => void 0),
     lock: vi.fn(async () => void 0),
+    lockTree: vi.fn(async () => void 0),
     findWithParticipants: vi.fn(async () => activeRow),
   };
   const catalog = {
@@ -237,6 +239,65 @@ describe('TaskEditService.update: смена и отвязка проекта (s
       code: 'VALIDATION_FAILED',
       details: { projectId: 'p-arch' },
     });
+  });
+});
+
+describe('TaskEditService.update: смена родителя, закрытые задачи и перенос ветки (#1965)', () => {
+  it('запрещает менять или откреплять родителя у закрытой задачи (409 TASK_CLOSED_REPARENT)', async () => {
+    const kit = setup({
+      row: { systemState: 'closed', parentId: 'p-old' } as never,
+    });
+    await expect(kit.service.update(USER, 't1', { parentId: null })).rejects.toMatchObject({
+      code: 'TASK_CLOSED_REPARENT',
+    });
+  });
+
+  it('запрещает откреплять подзадачу от закрытого старого родителя (409 TASK_PARENT_CLOSED)', async () => {
+    const kit = setup({
+      row: { systemState: 'active', parentId: 'p-old' } as never,
+    });
+    // Мокируем возврат закрытого старого родителя из assertCanEditParent.
+    const tasksSvc = (
+      kit.service as unknown as { tasks: { assertCanEditParent: ReturnType<typeof vi.fn> } }
+    ).tasks;
+    tasksSvc.assertCanEditParent.mockResolvedValueOnce({
+      projectId: null,
+      nodeId: null,
+      systemState: 'closed',
+    });
+    await expect(kit.service.update(USER, 't1', { parentId: null })).rejects.toMatchObject({
+      code: 'TASK_PARENT_CLOSED',
+    });
+  });
+
+  it('при привязке к новому родителю наследует его projectId и nodeId (Вариант А)', async () => {
+    const kit = setup({
+      row: { systemState: 'active', parentId: null, projectId: null, nodeId: null } as never,
+    });
+    const tasksSvc = (
+      kit.service as unknown as { tasks: { assertCanEditParent: ReturnType<typeof vi.fn> } }
+    ).tasks;
+    tasksSvc.assertCanEditParent.mockResolvedValue({
+      projectId: 'p-new',
+      nodeId: 'n-new',
+      systemState: 'active',
+    });
+    const writer = (kit.service as unknown as { writer: { apply: ReturnType<typeof vi.fn> } })
+      .writer;
+
+    await kit.service.update(USER, 't1', { parentId: 'parent-1' });
+    expect(writer.apply).toHaveBeenCalledWith(
+      TX,
+      USER,
+      expect.anything(),
+      expect.objectContaining({
+        parentId: 'parent-1',
+        projectId: 'p-new',
+        nodeId: 'n-new',
+      }),
+      expect.arrayContaining(['parentId', 'projectId', 'nodeId']),
+      expect.anything(),
+    );
   });
 });
 

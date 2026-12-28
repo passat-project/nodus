@@ -10,6 +10,7 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { buildTaskFeedFilters } from './task-feed-filters.js';
 import { taskListSelect, type TaskListRow } from './task-row.js';
+import { querySubtreeProjectIds, queryVisibleRefsAmong } from './tasks-tree.queries.js';
 
 /** Просрочка — только у фазы open (сданная работа и итог не краснеют,
  *  ADR-0020 дополнение 2). */
@@ -230,6 +231,16 @@ export class TasksQueryRepository {
       select: { id: true },
     });
     return rows.map((r) => r.id);
+  }
+
+  /** Видимые краткие ссылки `{ id, number, title }` для истории (#1965). */
+  visibleRefsAmong(ids: string[], visible: Prisma.TaskWhereInput) {
+    return queryVisibleRefsAmong(this.prisma, ids, visible);
+  }
+
+  /** Уникальные `projectId` живого поддерева для предблокировки проектов (#1965). */
+  subtreeProjectIds(rootId: string): Promise<string[]> {
+    return querySubtreeProjectIds(this.prisma, rootId);
   }
 
   /** Состав живой задачи (беседа задачи в чате, read-порт ADR-0012). */

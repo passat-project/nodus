@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+
+const renderWithQuery = (el: ReactElement) => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const result = render(<QueryClientProvider client={qc}>{el}</QueryClientProvider>);
+  return {
+    ...result,
+    rerender: (next: ReactElement) =>
+      result.rerender(<QueryClientProvider client={qc}>{next}</QueryClientProvider>),
+  };
+};
 
 import { ApiError } from '../../../shared/api-client.js';
 
@@ -51,7 +63,7 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
 
   it('Esc отменяет ввод и не всплывает до карточки', () => {
     const onKeyDown = vi.fn();
-    render(
+    renderWithQuery(
       <div onKeyDown={onKeyDown}>
         <TaskBranchDrawer
           rootId="t1"
@@ -64,9 +76,8 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
       </div>,
     );
 
-    // Одноимённые кнопки: вкладка «Подзадачи» и «+» у строки — плюс последний.
-    const addButtons = screen.getAllByRole('button', { name: ui.tasks.subtasks });
-    fireEvent.click(addButtons.at(-1)!);
+    const addBtn = screen.getByRole('button', { name: ui.tasks.hierarchy.branchMenuAddSubtask });
+    fireEvent.click(addBtn);
     const input = screen.getByPlaceholderText(ui.tasks.subtaskPlaceholder);
     fireEvent.change(input, { target: { value: 'Подзадача' } });
     fireEvent.keyDown(input, { key: 'Escape' });
@@ -90,7 +101,7 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
       },
     ];
     const onNavigate = vi.fn();
-    render(
+    renderWithQuery(
       <TaskBranchDrawer
         rootId="t1"
         currentId="t1"
@@ -110,8 +121,8 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.collapseBranch }));
     expect(screen.queryByRole('button', { name: /Оптимистичная/ })).toBeNull();
 
-    const addButtons = screen.getAllByRole('button', { name: ui.tasks.subtasks });
-    fireEvent.click(addButtons.at(-1)!);
+    const addBtn = screen.getByRole('button', { name: ui.tasks.hierarchy.branchMenuAddSubtask });
+    fireEvent.click(addBtn);
     const input = screen.getByPlaceholderText(ui.tasks.subtaskPlaceholder);
     fireEvent.change(input, { target: { value: 'Ещё одна' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -131,7 +142,7 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
     ];
     const onBack = vi.fn();
     const onClose = vi.fn();
-    const { rerender } = render(
+    const { rerender } = renderWithQuery(
       <TaskBranchDrawer
         rootId="t1"
         currentId="t1"

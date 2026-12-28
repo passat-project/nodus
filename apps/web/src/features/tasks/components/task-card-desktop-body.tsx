@@ -49,6 +49,8 @@ export interface TaskCardDesktopBodyProps {
   onBranchDividerDown: (event: PointerEvent<HTMLDivElement>) => void;
   onBranchDividerReset: () => void;
   onNavigateInCard: (id: string) => void;
+  onOpenRelated: (id: string) => void;
+  onReparented: () => void;
   onToggleBranch: () => void;
   onDataWidthCommit: (width: number) => void;
   onDataWidthReset: () => void;
@@ -105,6 +107,8 @@ export function TaskCardDesktopBody({
   onBranchDividerDown,
   onBranchDividerReset,
   onNavigateInCard,
+  onOpenRelated,
+  onReparented,
   onToggleBranch,
   onDataWidthCommit,
   onDataWidthReset,
@@ -158,6 +162,8 @@ export function TaskCardDesktopBody({
           task={task}
           layout={layout}
           onOpenSubtask={onNavigateInCard}
+          onOpenRelated={onOpenRelated}
+          onReparented={onReparented}
           showBranch={showBranch}
           branchOpen={branchOpen}
           branchRendered={branchRendered}

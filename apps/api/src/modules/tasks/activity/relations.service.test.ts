@@ -110,12 +110,32 @@ describe('RelationsService', () => {
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
-  it('запрещает добавлять связь, если нет canEdit на второй стороне (403, W3-23)', async () => {
+  it('для relates достаточно canEdit на текущей задаче и видимости второй задачи (#1965)', async () => {
+    const { service, repo, eventBus } = setup(null, {
+      t2: roster('t2', 8, 'carol', { creatorId: 'dave' }),
+    });
+    await service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never);
+    expect(repo.ensure).toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      TASK_EVENTS.RELATION_CHANGED,
+      expect.objectContaining({
+        taskId: 't1',
+        action: 'added',
+        kind: 'relates',
+        relatedTaskId: 't2',
+        relatedTaskNumber: 8,
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it('для blocks/precedes по-прежнему требует canEdit на второй стороне (403, W3-23)', async () => {
     const { service, repo } = setup(null, {
       t2: roster('t2', 8, 'carol', { creatorId: 'dave' }),
     });
     await expect(
-      service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never),
+      service.add(USER, 't1', { toTaskId: 't2', kind: 'blocks' } as never),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
     expect(repo.ensure).not.toHaveBeenCalled();
   });

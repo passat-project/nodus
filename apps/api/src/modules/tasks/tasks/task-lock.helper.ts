@@ -68,21 +68,49 @@ export async function lockEditTargets(
   ) => Promise<Map<string, { visibility: 'open' | 'secret'; status: string }>>,
   onClosedParent: (parentId: string) => Error,
   onMissingParent: () => Error,
+  extraProjectIds: readonly (string | null | undefined)[] = [],
 ) {
-  const lockedProjects = await lockProjects(deps.projects, tx, [row.projectId, body.projectId]);
+  const lockedProjects = await lockProjects(deps.projects, tx, [
+    row.projectId,
+    body.projectId,
+    ...extraProjectIds,
+  ]);
   const preNodeProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
   if (body.nodeId !== undefined && body.nodeId !== null && preNodeProjectId) {
     await deps.projects.lockNodeStructure(tx, preNodeProjectId);
   }
+  const reparenting = body.parentId !== undefined && body.parentId !== row.parentId;
   if (body.parentId !== undefined || body.nodeId !== undefined) await deps.repo.lockTree(tx);
-  if (body.parentId && body.parentId !== row.parentId && typeof deps.repo.lockMany === 'function') {
-    await deps.repo.lockMany(tx, [id, body.parentId]);
+  const taskIdsToLock = [
+    id,
+    ...(reparenting && body.parentId ? [body.parentId] : []),
+    ...(reparenting && row.parentId ? [row.parentId] : []),
+  ];
+  if (taskIdsToLock.length > 1 && typeof deps.repo.lockMany === 'function') {
+    await deps.repo.lockMany(tx, taskIdsToLock);
     if (typeof deps.repo.findWithParticipants === 'function') {
-      const freshParent = await deps.repo.findWithParticipants(body.parentId, tx).catch(() => null);
-      if (!freshParent || ('deletedAt' in freshParent && freshParent.deletedAt != null)) {
-        throw onMissingParent();
+      if (reparenting && body.parentId) {
+        const freshParent = await deps.repo
+          .findWithParticipants(body.parentId, tx)
+          .catch(() => null);
+        if (!freshParent || ('deletedAt' in freshParent && freshParent.deletedAt != null)) {
+          throw onMissingParent();
+        }
+        if (freshParent.systemState === 'closed') throw onClosedParent(body.parentId);
       }
-      if (freshParent.systemState === 'closed') throw onClosedParent(body.parentId);
+      // Запрет открепления подзадачи от уже закрытого старого родителя (перепроверка под FOR UPDATE, #1965).
+      if (reparenting && row.parentId) {
+        const freshOldParent = await deps.repo
+          .findWithParticipants(row.parentId, tx)
+          .catch(() => null);
+        if (
+          freshOldParent &&
+          !('deletedAt' in freshOldParent && freshOldParent.deletedAt != null) &&
+          freshOldParent.systemState === 'closed'
+        ) {
+          throw onClosedParent(row.parentId);
+        }
+      }
     }
   } else {
     await deps.repo.lock(tx, id);

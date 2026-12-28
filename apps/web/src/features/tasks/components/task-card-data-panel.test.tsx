@@ -15,6 +15,7 @@ vi.mock('./task-fields.js', () => ({ TaskFields: () => <div>поля</div> }));
 vi.mock('./task-custom-fields.js', () => ({ TaskCustomFields: () => <div>атрибуты</div> }));
 vi.mock('./task-checklist.js', () => ({ TaskChecklist: () => <div>чек-лист</div> }));
 vi.mock('./task-subtasks.js', () => ({ TaskSubtasks: () => <div>подзадачи</div> }));
+vi.mock('./task-relations.js', () => ({ TaskRelations: () => <div>связи</div> }));
 vi.mock('./task-result.js', () => ({ TaskResultSection: () => <div>результат</div> }));
 vi.mock('./task-stage-controls.js', async () => {
   const { useActionBarCompact } =
