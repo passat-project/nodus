@@ -37,12 +37,14 @@ const auth: {
   user?: { id: string } | null;
   tryRefresh: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
   refreshMe: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  forceLogout: ReturnType<typeof vi.fn<() => void>>;
 } = {
   status: 'authenticated',
   accessToken: 't',
   user: { id: 'user-a' },
   tryRefresh: vi.fn<() => Promise<boolean>>(),
   refreshMe: vi.fn<() => Promise<void>>(async () => undefined),
+  forceLogout: vi.fn<() => void>(),
 };
 function emitAuthTokenUpdate(nextToken: string): void {
   const prev = { ...auth };
@@ -167,6 +169,13 @@ describe('socket-client: повтор хендшейка после refresh', ()
     await Promise.resolve();
     expect(auth.refreshMe).not.toHaveBeenCalled();
     expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('auth:revoked: локальный принудительный выход без refresh и переподключения', async () => {
+    handlers.get('auth:revoked')!({ reason: 'user_deactivated' });
+    expect(auth.forceLogout).toHaveBeenCalledTimes(1);
+    expect(auth.tryRefresh).not.toHaveBeenCalled();
+    expect(fakeSocket.connect).not.toHaveBeenCalled();
   });
 
   it('W1-01: resetSessionState разрывает сокет, а смена userId принудительно пересоздаёт соединение', () => {

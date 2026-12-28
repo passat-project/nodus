@@ -34,7 +34,10 @@ login → access в память (`auth-store`, не localStorage) + refresh htt
 мертва — вход заново, #747). При успешном `tryRefresh()` в авторизованной сессии
 `user.permissions` синхронно обновляются из свежего access-JWT, а при WS-сигнале
 `auth:reauth` с причиной `role_access_changed` дополнительно вызывается `refreshMe()`
-(`/auth/me`) с проверкой совпадения `accessToken` (#1639). Logout → 204 + cookie `dead`, стор чистится.
+(`/auth/me`) с проверкой совпадения `accessToken` (#1639). Жёсткий отзыв доступа
+(`auth:revoked`: деактивация, сброс/смена пароля, отзыв сессий) вызывает
+`forceLogout()` — локальный сброс сессии, кэшей, карточек и Web Push без запроса refresh.
+Logout → 204 + cookie `dead`, стор чистится.
 Анонимный старт (`/login`, `/reset/:token`, `/invite/:token`) сброс сессии не запускает —
 при мёртвой cookie `bootstrap` просто ставит `anonymous`; кэш запросов очищается только
 при переходе от реально вошедшего пользователя (выход, смена аккаунта, мёртвая сессия, #1789).

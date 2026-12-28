@@ -110,8 +110,14 @@ describe('routeEnvelope (дополнительные домены: стикер
 
     expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
     expect(disconnectSockets).toHaveBeenCalledWith(true);
-    // Обезличенный сигнал инвалидации уходит в presence (#1589) без утечки userId/actorId.
+    // Жёсткий отзыв: сокеты получают auth:revoked (локальный выход), затем
+    // обезличенный сигнал инвалидации уходит в presence (#1589) без утечки userId/actorId.
     expect(calls).toEqual([
+      {
+        room: `user:${USER_B}`,
+        type: 'auth:revoked',
+        envelope: { reason: 'user_deactivated' } as never,
+      },
       {
         room: 'presence',
         type: USER_DEACTIVATED_EVENT,
@@ -160,6 +166,43 @@ describe('routeEnvelope (дополнительные домены: стикер
     expect(inRoom).toHaveBeenCalledWith(`user:${USER_A}`);
     expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
     expect(disconnectSockets).toHaveBeenCalledTimes(2);
+  });
+
+  it('directory.user.sessions_revoked без allowReauth и revokedSessionIds шлют auth:revoked затронутым сессиям', async () => {
+    const { io, calls } = fakeIo();
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const sid = '00000000-0000-4000-8000-0000000000s1';
+
+    await routeEnvelope(io, store, envelope(USER_SESSIONS_REVOKED_EVENT, { userId: USER_B }));
+    expect(calls).toContainEqual({
+      room: `user:${USER_B}`,
+      type: 'auth:revoked',
+      envelope: { reason: 'sessions_revoked' } as never,
+    });
+
+    calls.length = 0;
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_SESSIONS_REVOKED_EVENT, {
+        userId: USER_A,
+        allowReauth: true,
+        revokedSessionIds: [sid],
+      }),
+    );
+    expect(calls).toContainEqual({
+      room: `session:${sid.toLowerCase()}`,
+      type: 'auth:revoked',
+      envelope: { reason: 'session_revoked' } as never,
+    });
+    expect(calls).toContainEqual({
+      room: `user:${USER_A}`,
+      type: 'auth:reauth',
+      envelope: { reason: 'password_changed' } as never,
+    });
   });
 
   it('registry.* (CTR-05): открытые — широковещательно в presence с суженным payload; закрытые — только audience', async () => {
