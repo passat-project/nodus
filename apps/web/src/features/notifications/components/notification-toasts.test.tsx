@@ -275,7 +275,7 @@ describe('NotificationToasts: колонка под топбаром справ�
     // absolute внутри мягкой рамы: right-4 = px-4 топбара (правый край по
     // группе иконок при любом --ui-scale); top = h-14 топбара + h-14 шапки
     // страницы + зазор 14px — фильтры/кнопки шапки не перекрыты; z-40 ниже
-    // модальных карточек/диалогов (z-50) и контура (z-60).
+    // слайдеров карточек (z-50), диалогов/оверлеев (z-[70]) и контура (z-60).
     expect(column.classList.contains('top-[calc(10rem+14px)]')).toBe(true);
     for (const cls of ['right-4', 'w-[360px]', 'gap-[5px]', 'z-40', 'absolute']) {
       expect(column.classList.contains(cls)).toBe(true);
