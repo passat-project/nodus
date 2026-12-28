@@ -1,4 +1,5 @@
 import {
+  taskHierarchyStrings,
   TASK_EVENTS,
   automationViaSchema,
   ui,
@@ -45,7 +46,7 @@ function parentHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
   if (item.type !== TASK_EVENTS.UPDATED) return null;
   const fields = Array.isArray(item.payload.fields) ? item.payload.fields : [];
   if (!fields.includes('parentId')) return null;
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   const nextRef = readTaskRef(item.payload.parentRef);
   const prevRef = readTaskRef(item.payload.previousParentRef);
   const nextRaw = item.payload.parentId;
@@ -81,7 +82,7 @@ function relationHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
   if (item.type !== TASK_EVENTS.RELATION_CHANGED) return null;
   const action = item.payload.action;
   if (action !== 'added' && action !== 'removed') return null;
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   const kind = item.payload.kind as TaskRelationKind | undefined;
   const kindLabel = kind && kind in h.relationKinds ? h.relationKinds[kind] : null;
   const refLabel = formatTaskRef(

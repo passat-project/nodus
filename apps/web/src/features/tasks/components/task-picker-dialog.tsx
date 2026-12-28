@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderKanban, Search } from 'lucide-react';
-import { ui, type TaskListItem, type TaskRelationKind } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  ui,
+  type TaskListItem,
+  type TaskRelationKind,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
@@ -21,10 +26,10 @@ import { TaskPickerRow } from './task-picker-row.js';
 export const MAX_PICKER_MULTI_SELECT = 50;
 
 const RELATION_KIND_OPTIONS: readonly { value: TaskRelationKind; label: string }[] = [
-  { value: 'relates', label: ui.tasks.hierarchy.relationKinds.relates },
-  { value: 'blocks', label: ui.tasks.hierarchy.relationKinds.blocks },
-  { value: 'precedes', label: ui.tasks.hierarchy.relationKinds.precedes },
-  { value: 'duplicates', label: ui.tasks.hierarchy.relationKinds.duplicates },
+  { value: 'relates', label: taskHierarchyStrings.relationKinds.relates },
+  { value: 'blocks', label: taskHierarchyStrings.relationKinds.blocks },
+  { value: 'precedes', label: taskHierarchyStrings.relationKinds.precedes },
+  { value: 'duplicates', label: taskHierarchyStrings.relationKinds.duplicates },
 ];
 
 export interface TaskPickerDialogProps {
@@ -132,7 +137,7 @@ export function TaskPickerDialog({
     onPickMultiple?.(chosen, relationKind);
   }
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   const selectedCount = selectedMap.size;
 
   return (

@@ -233,15 +233,11 @@ export class TasksQueryRepository {
     return rows.map((r) => r.id);
   }
 
-  /** Видимые краткие ссылки `{ id, number, title }` для истории (#1965). */
-  visibleRefsAmong(ids: string[], visible: Prisma.TaskWhereInput) {
-    return queryVisibleRefsAmong(this.prisma, ids, visible);
-  }
-
-  /** Уникальные `projectId` живого поддерева для предблокировки проектов (#1965). */
-  subtreeProjectIds(rootId: string): Promise<string[]> {
-    return querySubtreeProjectIds(this.prisma, rootId);
-  }
+  /** Видимые краткие ссылки `{ id, number, title }` для истории и уникальные проекты поддерева (#1965). */
+  visibleRefsAmong = (ids: string[], visible: Prisma.TaskWhereInput) =>
+    queryVisibleRefsAmong(this.prisma, ids, visible);
+  subtreeProjectIds = (rootId: string): Promise<string[]> =>
+    querySubtreeProjectIds(this.prisma, rootId);
 
   /** Состав живой задачи (беседа задачи в чате, read-порт ADR-0012). */
   findLiveRoster(taskId: string) {

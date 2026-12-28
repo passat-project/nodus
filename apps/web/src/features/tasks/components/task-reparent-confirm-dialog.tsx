@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { ui, type TaskDetail, type TaskListItem } from '@nodus/contracts';
+import { taskHierarchyStrings, ui, type TaskDetail, type TaskListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -131,7 +131,7 @@ export function TaskReparentConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   const targetProject = pending?.targetParent.project ?? null;
 
   return (

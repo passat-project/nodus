@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  taskHierarchyStrings,
   errorMessages,
   ui,
   type ErrorCode,
@@ -27,12 +28,7 @@ import { fieldLockedText } from '../../../shared/forms/field-lock-ui.js';
 import { secretProjectMembersText } from '../../../shared/tasks/secret-project-members.js';
 import { moveNodeInBranch } from './task-hierarchy-tree.js';
 
-export {
-  canReparentTaskDetail,
-  collectTaskTreeIds,
-  moveNodeInBranch,
-  relationKindLabel,
-} from './task-hierarchy-tree.js';
+export * from './task-hierarchy-tree.js';
 
 /** Формирует человекочитаемое сообщение ошибки при смене родителя или привязке подзадачи. */
 function reparentErrorMessage(error: unknown): string {
@@ -139,7 +135,7 @@ export function useReparentTask(options?: {
     },
     onSuccess: (_server, vars) => {
       toast.success(
-        vars.parentId ? ui.tasks.hierarchy.parentUpdated : ui.tasks.hierarchy.parentDetached,
+        vars.parentId ? taskHierarchyStrings.parentUpdated : taskHierarchyStrings.parentDetached,
       );
       options?.onSuccess?.({ taskId: vars.taskId, nextParentId: vars.parentId });
     },
@@ -211,11 +207,11 @@ export function useAttachSubtasks(defaultParentId: string) {
       if (okCount === total) {
         toast.success(
           okCount === 1
-            ? ui.tasks.hierarchy.subtaskAttachedOne
-            : `${ui.tasks.hierarchy.subtaskAttachedMany} ${okCount}`,
+            ? taskHierarchyStrings.subtaskAttachedOne
+            : `${taskHierarchyStrings.subtaskAttachedMany} ${okCount}`,
         );
       } else if (okCount > 0) {
-        toast.warning(`${ui.tasks.hierarchy.subtaskAttachPartial} ${total - okCount}`, {
+        toast.warning(`${taskHierarchyStrings.subtaskAttachPartial} ${total - okCount}`, {
           description: reparentErrorMessage(firstError),
         });
       } else {
@@ -270,11 +266,11 @@ export function useAddTaskRelations(taskId: string) {
       if (okCount === total) {
         toast.success(
           okCount === 1
-            ? ui.tasks.hierarchy.relationAddedOne
-            : `${ui.tasks.hierarchy.relationAddedMany} ${okCount}`,
+            ? taskHierarchyStrings.relationAddedOne
+            : `${taskHierarchyStrings.relationAddedMany} ${okCount}`,
         );
       } else {
-        toast.warning(`${ui.tasks.hierarchy.subtaskAttachPartial} ${total - okCount}`, {
+        toast.warning(`${taskHierarchyStrings.subtaskAttachPartial} ${total - okCount}`, {
           description: reparentErrorMessage(firstError),
         });
       }
@@ -319,7 +315,7 @@ export function useRemoveTaskRelation(taskId: string) {
     },
     onSuccess: (_data, vars, context) => {
       const sourceTaskId = context?.sourceTaskId ?? taskId;
-      toast.success(ui.tasks.hierarchy.relationRemoved);
+      toast.success(taskHierarchyStrings.relationRemoved);
       void invalidateNow(queryClient, tasksKeys.history(sourceTaskId));
       if (vars.otherTaskId) {
         void invalidateNow(queryClient, tasksKeys.relations(vars.otherTaskId));

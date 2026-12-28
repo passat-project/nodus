@@ -3,7 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TASK_EVENTS, ui, type TaskDetail, type TaskListItem } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  TASK_EVENTS,
+  type TaskDetail,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 const mockApi = vi.hoisted(() => ({
   pickerItems: [] as TaskListItem[],
@@ -132,7 +137,7 @@ describe('TaskParentField (#1965)', () => {
     fireEvent.click(screen.getByRole('button', { name: /№ 5 · Главная задача/ }));
     expect(onOpenTask).toHaveBeenCalledWith('t-parent');
 
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.parentDetach }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.parentDetach }));
     expect(mockApi.reparentMutate).toHaveBeenCalledWith({
       taskId: 't-1',
       parentId: null,
@@ -159,8 +164,8 @@ describe('TaskParentField (#1965)', () => {
       />,
     );
 
-    expect(screen.queryByRole('button', { name: ui.tasks.hierarchy.parentChange })).toBeNull();
-    expect(screen.queryByRole('button', { name: ui.tasks.hierarchy.parentDetach })).toBeNull();
+    expect(screen.queryByRole('button', { name: taskHierarchyStrings.parentChange })).toBeNull();
+    expect(screen.queryByRole('button', { name: taskHierarchyStrings.parentDetach })).toBeNull();
   });
 });
 
@@ -217,11 +222,11 @@ describe('TaskRelations (#1965)', () => {
     const onOpen = vi.fn();
     renderWithQuery(<TaskRelations task={makeTask()} onOpen={onOpen} />);
 
-    expect(screen.getByText(ui.tasks.hierarchy.relationKinds.blocks)).toBeTruthy();
+    expect(screen.getByText(taskHierarchyStrings.relationKinds.blocks)).toBeTruthy();
     fireEvent.click(screen.getByText('Связанная задача'));
     expect(onOpen).toHaveBeenCalledWith('t-2');
 
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.relationRemove }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.relationRemove }));
     expect(mockApi.removeRelationMutate).toHaveBeenCalledWith({
       relationId: 'rel-1',
       otherTaskId: 't-2',
@@ -238,8 +243,8 @@ describe('Хелперы иерархии и история (#1965)', () => {
     const { ancestors, descendants } = collectTaskTreeIds(root, 'a');
     expect([...ancestors]).toEqual(['r']);
     expect([...descendants]).toEqual(['b']);
-    expect(relationKindLabel('blocks', 'in')).toBe(ui.tasks.hierarchy.relationKinds.blockedBy);
-    expect(relationKindLabel('precedes', 'in')).toBe(ui.tasks.hierarchy.relationKinds.follows);
+    expect(relationKindLabel('blocks', 'in')).toBe(taskHierarchyStrings.relationKinds.blockedBy);
+    expect(relationKindLabel('precedes', 'in')).toBe(taskHierarchyStrings.relationKinds.follows);
   });
 
   it('actionHistoryRows форматирует смену/открепление родителя и добавление связи', () => {
@@ -289,10 +294,10 @@ describe('Хелперы иерархии и история (#1965)', () => {
     ]);
 
     expect(rows.map((r) => r.text)).toEqual([
-      `${ui.tasks.hierarchy.historyParentChanged} № 12 · Новая главная`,
-      `${ui.tasks.hierarchy.historyParentDetached} № 12 · Новая главная`,
-      `${ui.tasks.hierarchy.historyRelationAdded} (${ui.tasks.hierarchy.relationKinds.relates}): № 9 · Смежная`,
-      ui.tasks.hierarchy.historyParentChangedHidden,
+      `${taskHierarchyStrings.historyParentChanged} № 12 · Новая главная`,
+      `${taskHierarchyStrings.historyParentDetached} № 12 · Новая главная`,
+      `${taskHierarchyStrings.historyRelationAdded} (${taskHierarchyStrings.relationKinds.relates}): № 9 · Смежная`,
+      taskHierarchyStrings.historyParentChangedHidden,
     ]);
   });
 });

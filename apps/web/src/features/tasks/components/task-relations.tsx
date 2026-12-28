@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link2, Plus, X } from 'lucide-react';
-import { isCompletedState, ui, type TaskDetail } from '@nodus/contracts';
+import { taskHierarchyStrings, isCompletedState, ui, type TaskDetail } from '@nodus/contracts';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -52,7 +52,7 @@ export function TaskRelations({
 
   if (items.length === 0 && !canEdit) return null;
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
 
   return (
     <section className="mt-7">

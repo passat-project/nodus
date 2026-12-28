@@ -3,7 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, errorMessages, ui, type TaskDetail, type TaskListItem } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  ErrorCode,
+  errorMessages,
+  ui,
+  type TaskDetail,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   fetchAllProjectMemberIds: vi.fn(),
@@ -16,12 +23,10 @@ const mocks = vi.hoisted(() => ({
   addRelationsMutate: vi.fn(),
   removeRelationMutate: vi.fn(),
 }));
-
 vi.mock('../../../shared/api/projects-list.js', () => ({
   projectsKeys: { memberIds: (id: string) => ['projects', id, 'members'] },
   fetchAllProjectMemberIds: mocks.fetchAllProjectMemberIds,
 }));
-
 vi.mock('../../../shared/tasks/quick-create.js', () => ({
   useQuickCreate: () => ({ run: vi.fn() }),
 }));
@@ -143,15 +148,11 @@ const makeListItem = (
 
 afterEach(() => {
   cleanup();
-  mocks.fetchAllProjectMemberIds.mockReset();
   mocks.pickerItems = [];
   mocks.pickerError = false;
   mocks.relationsItems = [];
   mocks.relationsError = null;
-  mocks.reparentMutate.mockReset();
-  mocks.attachMutate.mockReset();
-  mocks.addRelationsMutate.mockReset();
-  mocks.removeRelationMutate.mockReset();
+  vi.resetAllMocks();
 });
 
 describe('resolveReparentConfirmation и TaskReparentConfirmDialog (#1965)', () => {
@@ -189,7 +190,7 @@ describe('resolveReparentConfirmation и TaskReparentConfirmDialog (#1965)', () 
     render(<TaskReparentConfirmDialog pending={move} onCancel={onCancel} onConfirm={onConfirm} />);
     expect(screen.getByText(/Секретный/)).toBeTruthy();
     expect(screen.getByText(/Анна Смирнова, Олег Кузнецов/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.reparentMoveConfirm }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.reparentMoveConfirm }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -209,7 +210,7 @@ describe('resolveReparentConfirmation и TaskReparentConfirmDialog (#1965)', () 
         onConfirm={vi.fn()}
       />,
     );
-    expect(screen.getByText(ui.tasks.hierarchy.reparentMoveToNoProject)).toBeTruthy();
+    expect(screen.getByText(taskHierarchyStrings.reparentMoveToNoProject)).toBeTruthy();
   });
 });
 
@@ -226,13 +227,13 @@ describe('TaskParentField, TaskSubtasks, TaskPickerDialog и TaskBranchRelations
     ];
     renderWithQuery(<TaskParentField task={makeTask()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.parentPick }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.parentPick }));
     fireEvent.click(screen.getByText('Чужой родитель'));
 
     await waitFor(() =>
-      expect(screen.getByText(ui.tasks.hierarchy.reparentMoveTitle)).toBeTruthy(),
+      expect(screen.getByText(taskHierarchyStrings.reparentMoveTitle)).toBeTruthy(),
     );
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.reparentMoveConfirm }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.reparentMoveConfirm }));
     expect(mocks.reparentMutate).toHaveBeenCalledWith({
       taskId: 't-1',
       parentId: 't-other',
@@ -256,12 +257,14 @@ describe('TaskParentField, TaskSubtasks, TaskPickerDialog и TaskBranchRelations
     });
     renderWithQuery(<TaskSubtasks task={task} onOpen={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.subtaskAttachExisting }));
+    fireEvent.click(
+      screen.getByRole('button', { name: taskHierarchyStrings.subtaskAttachExisting }),
+    );
     fireEvent.click(screen.getByText('Свободная задача'));
     fireEvent.click(screen.getByRole('button', { name: /Привязать \(1\)/ }));
     expect(mocks.attachMutate).toHaveBeenCalledWith(['t-free']);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.subtaskDetach }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.subtaskDetach }));
     expect(mocks.reparentMutate).toHaveBeenCalledWith({
       taskId: 'sub-1',
       parentId: null,
@@ -274,7 +277,7 @@ describe('TaskParentField, TaskSubtasks, TaskPickerDialog и TaskBranchRelations
     const { rerender } = renderWithQuery(
       <TaskPickerDialog open onOpenChange={vi.fn()} title="Выбор" mode="single" />,
     );
-    expect(screen.getByText(ui.tasks.hierarchy.pickerErrorTitle)).toBeTruthy();
+    expect(screen.getByText(taskHierarchyStrings.pickerErrorTitle)).toBeTruthy();
 
     mocks.pickerError = false;
     rerender(
@@ -282,8 +285,8 @@ describe('TaskParentField, TaskSubtasks, TaskPickerDialog и TaskBranchRelations
         <TaskPickerDialog open onOpenChange={vi.fn()} title="Выбор" mode="single" projectId="p-1" />
       </QueryClientProvider>,
     );
-    expect(screen.getByText(ui.tasks.hierarchy.pickerEmptyTitle)).toBeTruthy();
-    fireEvent.click(screen.getByText(ui.tasks.hierarchy.pickerCurrentProject));
+    expect(screen.getByText(taskHierarchyStrings.pickerEmptyTitle)).toBeTruthy();
+    fireEvent.click(screen.getByText(taskHierarchyStrings.pickerCurrentProject));
     cleanup();
 
     mocks.relationsError = new ApiError('FORBIDDEN', 'Forbidden', 403);
@@ -311,7 +314,7 @@ describe('TaskParentField, TaskSubtasks, TaskPickerDialog и TaskBranchRelations
     );
     fireEvent.click(screen.getByText('Зависимая'));
     expect(onNavigate).toHaveBeenCalledWith('t-9');
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.relationRemove }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.relationRemove }));
     expect(mocks.removeRelationMutate).toHaveBeenCalledWith({
       relationId: 'r-1',
       otherTaskId: 't-9',

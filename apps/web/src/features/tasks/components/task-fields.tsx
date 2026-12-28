@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import type { TaskDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { taskHierarchyStrings, ui } from '@nodus/contracts';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { TaskLockBadge } from '../../../shared/forms/field-lock-ui.js';
@@ -278,7 +278,7 @@ export const TaskFields = memo(function TaskFields({
           {
             key: 'parent',
             icon: <GitBranch className="size-3.5" />,
-            label: ui.tasks.hierarchy.parentField,
+            label: taskHierarchyStrings.parentField,
             render: () => (
               <TaskParentField task={task} onOpenTask={onOpenSubtask} onReparented={onReparented} />
             ),

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, X } from 'lucide-react';
-import { ui, type TaskBranch, type TaskDetail, type TaskListItem } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  ui,
+  type TaskBranch,
+  type TaskDetail,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import {
@@ -115,7 +121,7 @@ export function TaskParentField({
     });
   }
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   const parentLabel =
     task.parentNumber != null && task.parentTitle
       ? `№ ${task.parentNumber} · ${task.parentTitle}`

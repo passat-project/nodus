@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { taskHierarchyStrings, ErrorCode, errorMessages, ui } from '@nodus/contracts';
 
 const renderWithQuery = (el: ReactElement) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -76,7 +76,7 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
       </div>,
     );
 
-    const addBtn = screen.getByRole('button', { name: ui.tasks.hierarchy.branchMenuAddSubtask });
+    const addBtn = screen.getByRole('button', { name: taskHierarchyStrings.branchMenuAddSubtask });
     fireEvent.click(addBtn);
     const input = screen.getByPlaceholderText(ui.tasks.subtaskPlaceholder);
     fireEvent.change(input, { target: { value: 'Подзадача' } });
@@ -121,7 +121,7 @@ describe('TaskBranchDrawer: Esc в быстром создании подзад�
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.collapseBranch }));
     expect(screen.queryByRole('button', { name: /Оптимистичная/ })).toBeNull();
 
-    const addBtn = screen.getByRole('button', { name: ui.tasks.hierarchy.branchMenuAddSubtask });
+    const addBtn = screen.getByRole('button', { name: taskHierarchyStrings.branchMenuAddSubtask });
     fireEvent.click(addBtn);
     const input = screen.getByPlaceholderText(ui.tasks.subtaskPlaceholder);
     fireEvent.change(input, { target: { value: 'Ещё одна' } });

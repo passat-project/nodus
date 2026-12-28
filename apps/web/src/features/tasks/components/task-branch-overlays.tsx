@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type TaskBranchNode, type TaskDetail, type TaskListItem } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  type TaskBranchNode,
+  type TaskDetail,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { TaskPickerDialog } from './task-picker-dialog.js';
@@ -153,7 +158,7 @@ export function TaskBranchOverlays({
     );
   }
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
 
   return (
     <>

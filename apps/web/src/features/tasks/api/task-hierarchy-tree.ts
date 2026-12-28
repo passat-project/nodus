@@ -1,5 +1,5 @@
 import {
-  ui,
+  taskHierarchyStrings,
   type TaskBranch,
   type TaskBranchNode,
   type TaskDetail,
@@ -8,7 +8,7 @@ import {
 
 /** Возвращает человекочитаемую подпись типа связи с учётом направления (`out` / `in`). */
 export function relationKindLabel(kind: TaskRelationKind, direction: 'out' | 'in'): string {
-  const k = ui.tasks.hierarchy.relationKinds;
+  const k = taskHierarchyStrings.relationKinds;
   switch (kind) {
     case 'relates':
       return k.relates;

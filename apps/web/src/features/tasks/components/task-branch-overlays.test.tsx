@@ -3,7 +3,12 @@ import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui, type TaskBranchNode, type TaskDetail, type TaskListItem } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  type TaskBranchNode,
+  type TaskDetail,
+  type TaskListItem,
+} from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   pickerItems: [] as TaskListItem[],
@@ -122,9 +127,9 @@ describe('TaskBranchOverlays (#1965)', () => {
     );
     fireEvent.click(screen.getByText('Другая задача'));
     await waitFor(() =>
-      expect(screen.getByText(ui.tasks.hierarchy.reparentMoveTitle)).toBeTruthy(),
+      expect(screen.getByText(taskHierarchyStrings.reparentMoveTitle)).toBeTruthy(),
     );
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.reparentMoveConfirm }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.reparentMoveConfirm }));
     expect(onReparent).toHaveBeenCalledWith(
       { taskId: 't-branch-sibling', parentId: 't-other', previousParentId: null },
       expect.any(Function),
@@ -143,9 +148,9 @@ describe('TaskBranchOverlays (#1965)', () => {
     fireEvent.click(screen.getByText('Другая задача'));
     fireEvent.click(screen.getByRole('button', { name: /Привязать \(1\)/ }));
     await waitFor(() =>
-      expect(screen.getByText(ui.tasks.hierarchy.reparentMoveTitle)).toBeTruthy(),
+      expect(screen.getByText(taskHierarchyStrings.reparentMoveTitle)).toBeTruthy(),
     );
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.hierarchy.reparentMoveConfirm }));
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.reparentMoveConfirm }));
     // Проверяем, что привязка ушла именно к `t-branch-sibling`, а НЕ к `t-current`.
     expect(onAttach).toHaveBeenCalledWith('t-branch-sibling', ['t-other'], expect.any(Function));
   });

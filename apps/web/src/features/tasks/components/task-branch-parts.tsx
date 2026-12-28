@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Plus, X } from 'lucide-react';
 import type { TaskDetail, TaskRelation } from '@nodus/contracts';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { taskHierarchyStrings, ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -130,7 +130,7 @@ export function TaskBranchRelationsTab({
     return set;
   }, [currentId, items]);
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

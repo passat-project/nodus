@@ -1,6 +1,6 @@
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { ChevronDown, ChevronRight, GitBranch, Link2, Plus, Unlink } from 'lucide-react';
-import { ui, type TaskBranchNode } from '@nodus/contracts';
+import { taskHierarchyStrings, ui, type TaskBranchNode } from '@nodus/contracts';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -88,7 +88,7 @@ export function TaskBranchNodeRow({
     setDropRef(el);
   };
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   const canCreateOrAttach = !node.hidden && !pending && !isClosed;
   const canReparentNode = !node.hidden && !pending && !isClosed && !parentClosed;
   const canMakeStandalone = canReparentNode && parentId !== null;
@@ -259,7 +259,7 @@ export function BranchStandaloneDropZone({ active }: { active: boolean }) {
       )}
     >
       <Unlink className="size-[0.8rem] shrink-0" strokeWidth={1.75} aria-hidden />
-      <span>{ui.tasks.hierarchy.branchDropStandalone}</span>
+      <span>{taskHierarchyStrings.branchDropStandalone}</span>
     </div>
   );
 }

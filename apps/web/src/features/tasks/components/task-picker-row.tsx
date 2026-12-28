@@ -1,5 +1,5 @@
 import { Lock } from 'lucide-react';
-import { ui, type TaskListItem } from '@nodus/contracts';
+import { taskHierarchyStrings, type TaskListItem } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -26,7 +26,7 @@ export function TaskPickerRow({
   onSelect: () => void;
   onToggle: () => void;
 }) {
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
   return (
     <div
       role="button"

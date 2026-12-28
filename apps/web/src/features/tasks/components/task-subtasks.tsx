@@ -2,7 +2,12 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, FolderOpen, Link2, Plus, Unlink } from 'lucide-react';
 import type { TaskBranch, TaskDetail } from '@nodus/contracts';
-import { TASK_TITLE_MAX_LENGTH, isCompletedState, ui } from '@nodus/contracts';
+import {
+  taskHierarchyStrings,
+  TASK_TITLE_MAX_LENGTH,
+  isCompletedState,
+  ui,
+} from '@nodus/contracts';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -78,7 +83,7 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
 
   if (total === 0 && !canManage && !showClosedFolderLink) return null;
 
-  const h = ui.tasks.hierarchy;
+  const h = taskHierarchyStrings;
 
   return (
     <section className="mt-7">

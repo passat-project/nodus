@@ -23,6 +23,7 @@ export * from './search/search.schemas.js';
 export * from './search/keyboard-layout.js';
 export * from './files/file-view.schemas.js';
 export * from './i18n/ru.js';
+export * from './i18n/ru-tasks-hierarchy.js';
 export * from './directory/user-ref.schema.js';
 export * from './directory/presence.schemas.js';
 export * from './home/home-summary.schemas.js';

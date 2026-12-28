@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  taskHierarchyStrings,
   ErrorCode,
   errorMessages,
   ui,
@@ -106,13 +107,13 @@ describe('useReparentTask (#1965)', () => {
       method: 'PATCH',
       body: { parentId: 'p-1' },
     });
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(ui.tasks.hierarchy.parentUpdated);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.parentUpdated);
     expect(onSuccess).toHaveBeenCalledWith({ taskId: 't-1', nextParentId: 'p-1' });
 
     await act(async () => {
       await result.current.mutateAsync({ taskId: 't-1', parentId: null, previousParentId: 'p-1' });
     });
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(ui.tasks.hierarchy.parentDetached);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.parentDetached);
 
     mocks.api.mockRejectedValueOnce(new ApiError(ErrorCode.TASK_CLOSED_REPARENT, 'closed', 409));
     await act(async () => {
@@ -131,13 +132,15 @@ describe('useAttachSubtasks (#1965)', () => {
     await act(async () => {
       await result.current.mutateAsync(['c-1']);
     });
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(ui.tasks.hierarchy.subtaskAttachedOne);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.subtaskAttachedOne);
 
     mocks.api.mockResolvedValueOnce({ id: 'c-2' }).mockResolvedValueOnce({ id: 'c-3' });
     await act(async () => {
       await result.current.mutateAsync(['c-2', 'c-3']);
     });
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(`${ui.tasks.hierarchy.subtaskAttachedMany} 2`);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      `${taskHierarchyStrings.subtaskAttachedMany} 2`,
+    );
 
     mocks.api
       .mockResolvedValueOnce({ id: 'c-4' })
@@ -146,7 +149,7 @@ describe('useAttachSubtasks (#1965)', () => {
       await result.current.mutateAsync(['c-4', 'c-5']);
     });
     expect(mocks.toastWarning).toHaveBeenCalledWith(
-      `${ui.tasks.hierarchy.subtaskAttachPartial} 1`,
+      `${taskHierarchyStrings.subtaskAttachPartial} 1`,
       expect.objectContaining({ description: errorMessages[ErrorCode.TASK_PARENT_CLOSED] }),
     );
 
@@ -179,7 +182,7 @@ describe('useAddTaskRelations и useRemoveTaskRelation (#1965)', () => {
       await addHook.result.current.mutateAsync({ toTaskIds: ['t-2'], kind: 'relates' });
     });
     expect(qc.getQueryData(tasksKeys.relations('t-1'))).toEqual(page);
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(ui.tasks.hierarchy.relationAddedOne);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.relationAddedOne);
 
     mocks.api.mockResolvedValueOnce(page).mockRejectedValueOnce(new Error('boom'));
     await act(async () => {
@@ -211,7 +214,7 @@ describe('useAddTaskRelations и useRemoveTaskRelation (#1965)', () => {
     await act(async () => {
       await removeHook.result.current.mutateAsync({ relationId: 'rel-1', otherTaskId: 't-2' });
     });
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(ui.tasks.hierarchy.relationRemoved);
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.relationRemoved);
   });
 
   it('canReparentTaskDetail и relationKindLabel покрывают все граничные ветки', () => {
@@ -231,14 +234,14 @@ describe('useAddTaskRelations и useRemoveTaskRelation (#1965)', () => {
       false,
     );
 
-    expect(relationKindLabel('relates', 'in')).toBe(ui.tasks.hierarchy.relationKinds.relates);
+    expect(relationKindLabel('relates', 'in')).toBe(taskHierarchyStrings.relationKinds.relates);
     expect(relationKindLabel('duplicates', 'out')).toBe(
-      ui.tasks.hierarchy.relationKinds.duplicates,
+      taskHierarchyStrings.relationKinds.duplicates,
     );
     expect(relationKindLabel('duplicates', 'in')).toBe(
-      ui.tasks.hierarchy.relationKinds.duplicatedBy,
+      taskHierarchyStrings.relationKinds.duplicatedBy,
     );
-    expect(relationKindLabel('precedes', 'out')).toBe(ui.tasks.hierarchy.relationKinds.precedes);
+    expect(relationKindLabel('precedes', 'out')).toBe(taskHierarchyStrings.relationKinds.precedes);
 
     const branch = {
       root: {
