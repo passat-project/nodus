@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import {
   DEFAULT_TASK_TYPE_CODE,
   ErrorCode,
+  TASK_TITLE_MAX_LENGTH,
   defaultCreationForm,
   hasCreationPreset,
   isTitleHidden,
@@ -76,68 +77,84 @@ export function useQuickCreate() {
   /** Маршрут входа без сети: 'create' — можно создавать сразу. */
   const route = (typeId?: string): 'create' | 'window' => planFor({ typeId }).mode;
 
-  const run = (prefill: TaskCreatePrefill = {}): void => {
+  /** Выполняет быстрое создание: возвращает `true`, если задача создана или открыто окно создания, и `false` при ошибке (#1969). */
+  const run = (prefill: TaskCreatePrefill = {}): Promise<boolean> => {
     const plan = planFor(prefill);
     if (plan.mode === 'window') {
       openTaskCreate(plan.prefill);
-      return;
+      return Promise.resolve(true);
     }
     const form = plan.type ? typeCreationFormOf(plan.type) : defaultCreationForm('task');
-    create.mutate(buildCreateBody(emptyDraft(plan.prefill), plan.prefill, form), {
-      onSuccess: (task) => {
-        plan.prefill.onCreated?.(task);
-        toast.success(ui.tasks.created);
-      },
-      onError: (error) => {
-        // Номер (#630): «Вернуться и заполнить» — окно создания с введённым;
-        // отказ выдачи (вне комплекта) — понятная причина тостом.
-        if (isNumberConfirmCancelled(error)) {
-          openTaskCreate(plan.prefill);
-          return;
-        }
-        const numbering = numberingErrorText(error);
-        if (numbering) {
-          toast.error(numbering);
-          return;
-        }
-        // Тип требует обязательных полей, проекта или папки — открываем окно с введённым.
-        if (
-          error instanceof ApiError &&
-          (error.code === ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED ||
-            error.code === ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED ||
-            error.code === ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED)
-        ) {
-          openTaskCreate(plan.prefill);
-          return;
-        }
-        if (
-          error instanceof ApiError &&
-          (error.code === ErrorCode.WORKFLOW_TRANSITION_BLOCKED ||
-            error.code === ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED ||
-            error.code === ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID)
-        ) {
-          // Создание в колонке не обходит условия кнопки (#402): показываем
-          // причину; гейт, который можно закрыть полями, даём добрать в окне
-          // создания, остальные отказы — только тост (форма их не исправит).
-          const failure = createFailureOf(error);
-          if (failure.message) toast.error(failure.message);
-          const reasons = (error.details?.reasons ?? []) as { kind: string }[];
+    const trimmedTitle = (plan.prefill.title ?? '').trim();
+    if (!isTitleHidden(form) && trimmedTitle.length > TASK_TITLE_MAX_LENGTH) {
+      toast.error(ui.taskCreate.titleTooLong);
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>((resolve) => {
+      create.mutate(buildCreateBody(emptyDraft(plan.prefill), plan.prefill, form), {
+        onSuccess: (task) => {
+          plan.prefill.onCreated?.(task);
+          toast.success(ui.tasks.created);
+          resolve(true);
+        },
+        onError: (error) => {
+          // Номер (#630): «Вернуться и заполнить» — окно создания с введённым;
+          // отказ выдачи (вне комплекта) — понятная причина тостом.
+          if (isNumberConfirmCancelled(error)) {
+            openTaskCreate(plan.prefill);
+            resolve(true);
+            return;
+          }
+          const numbering = numberingErrorText(error);
+          if (numbering) {
+            toast.error(numbering);
+            resolve(false);
+            return;
+          }
+          // Тип требует обязательных полей, проекта или папки — открываем окно с введённым.
           if (
-            error.code === ErrorCode.WORKFLOW_TRANSITION_BLOCKED &&
-            reasons.some((r) => r.kind === 'fields_required')
+            error instanceof ApiError &&
+            (error.code === ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED ||
+              error.code === ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED ||
+              error.code === ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED)
           ) {
             openTaskCreate(plan.prefill);
+            resolve(true);
+            return;
           }
-          return;
-        }
-        const failure = createFailureOf(error);
-        toast.error(
-          failure.message ??
-            (error instanceof ApiError && error.code === ErrorCode.PROCESS_TYPE_FORBIDDEN
-              ? ui.taskCreate.forbidden
-              : ui.taskCreate.submitFailed),
-        );
-      },
+          if (
+            error instanceof ApiError &&
+            (error.code === ErrorCode.WORKFLOW_TRANSITION_BLOCKED ||
+              error.code === ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED ||
+              error.code === ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID)
+          ) {
+            // Создание в колонке не обходит условия кнопки (#402): показываем
+            // причину; гейт, который можно закрыть полями, даём добрать в окне
+            // создания, остальные отказы — только тост (форма их не исправит).
+            const failure = createFailureOf(error);
+            if (failure.message) toast.error(failure.message);
+            const reasons = (error.details?.reasons ?? []) as { kind: string }[];
+            if (
+              error.code === ErrorCode.WORKFLOW_TRANSITION_BLOCKED &&
+              reasons.some((r) => r.kind === 'fields_required')
+            ) {
+              openTaskCreate(plan.prefill);
+              resolve(true);
+              return;
+            }
+            resolve(false);
+            return;
+          }
+          const failure = createFailureOf(error);
+          toast.error(
+            failure.message ??
+              (error instanceof ApiError && error.code === ErrorCode.PROCESS_TYPE_FORBIDDEN
+                ? ui.taskCreate.forbidden
+                : ui.taskCreate.submitFailed),
+          );
+          resolve(false);
+        },
+      });
     });
   };
 

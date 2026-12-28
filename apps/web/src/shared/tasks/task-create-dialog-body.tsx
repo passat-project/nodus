@@ -9,9 +9,8 @@ import {
   type TaskCreateDraft,
   type TaskCreatePrefill,
 } from './task-create-draft.js';
-import type { CreateFailure } from './task-create-errors.js';
 import { TaskCreateChips } from './task-create-chips.js';
-import { TaskCreateBodyAlerts, TaskCreateResolveAlert } from './task-create-dialog-parts.js';
+import { TaskCreateResolveAlert, TaskCreateTypesAlert } from './task-create-dialog-parts.js';
 import type { PeoplePickerProjectContext } from '../ui/people-picker.js';
 import { TaskCreateFilesStrip, type PendingCreateFile } from './task-create-files.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
@@ -38,6 +37,8 @@ export function TaskCreateDialogBody({
   preview,
   dirty,
   typesLoading,
+  typesError = false,
+  onRetryTypes,
   formLoading = typesLoading,
   resolveError = false,
   onRetryResolve,
@@ -54,11 +55,6 @@ export function TaskCreateDialogBody({
   shownInvalidKeys,
   companyToday,
   structure,
-  failure,
-  notice,
-  pastDateKeys,
-  missingCount,
-  missingText,
   trackingRef,
   editDraft,
   setInvalidKeys,
@@ -84,6 +80,9 @@ export function TaskCreateDialogBody({
   preview?: TaskCreatePreview;
   dirty: boolean;
   typesLoading: boolean;
+  /** Сбой загрузки списка типов задач — показать ошибку с кнопкой повтора (#1969). */
+  typesError?: boolean;
+  onRetryTypes?: () => void;
   /** Форма создания ещё подбирается (список типов или `resolve-creation`, #1808 Р9). */
   formLoading?: boolean;
   /** Сбой запроса `resolve-creation` — показать ошибку с кнопкой повтора. */
@@ -102,11 +101,6 @@ export function TaskCreateDialogBody({
   shownInvalidKeys: ReadonlySet<string>;
   companyToday: string;
   structure: ReturnType<typeof useTaskCreateStructure>;
-  failure: CreateFailure | null;
-  notice: { names: readonly string[]; canFix: boolean; projectName?: string };
-  pastDateKeys: readonly string[];
-  missingCount: number;
-  missingText: string;
   trackingRef: { current: TaskCreateTrackingRefs };
   editDraft: (next: TaskCreateDraft) => void;
   setInvalidKeys: (keys: ReadonlySet<string>) => void;
@@ -173,6 +167,7 @@ export function TaskCreateDialogBody({
           <TaskCreateTypeField
             types={types}
             value={shownType?.id ?? ''}
+            placeholder={typesError ? ui.taskCreate.typesLoadError : undefined}
             disabled={Boolean(preview) || typesLoading || types.length === 0}
             showSettings={!isMobile && canManage && !preview}
             dirty={dirty}
@@ -189,6 +184,8 @@ export function TaskCreateDialogBody({
 
       {formLoading ? (
         <FormSkeleton />
+      ) : typesError ? (
+        <TaskCreateTypesAlert onRetry={onRetryTypes} />
       ) : resolveError ? (
         <TaskCreateResolveAlert onRetry={onRetryResolve} />
       ) : shownType ? (
@@ -252,14 +249,6 @@ export function TaskCreateDialogBody({
           {ui.mobile.card.allFields}
         </Button>
       ) : null}
-
-      <TaskCreateBodyAlerts
-        failure={failure}
-        notice={notice}
-        pastDateKeys={pastDateKeys}
-        missingCount={missingCount}
-        missingText={missingText}
-      />
     </div>
   );
 }

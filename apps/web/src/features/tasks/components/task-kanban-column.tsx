@@ -1,4 +1,4 @@
-import { ui, type TaskListItem } from '@nodus/contracts';
+import { TASK_TITLE_MAX_LENGTH, ui, type TaskListItem } from '@nodus/contracts';
 
 import type { MergedKanbanColumn } from '../../../shared/lib/board/merged-columns.js';
 import { BoardColumn } from '../../../shared/ui/board/board-column.js';
@@ -49,7 +49,7 @@ export function TaskKanbanColumn({
   busyTaskId: string | null;
   onRunPrimaryAction: (task: TaskListItem) => void;
   onRunSecondaryAction: (task: TaskListItem, item: KanbanSecondaryItem) => void;
-  onQuickCreate?: (stageId: string, title: string) => void;
+  onQuickCreate?: (stageId: string, title: string) => void | boolean | Promise<boolean | void>;
 }) {
   const singleStageId = stage.stageIds.length === 1 ? stage.stageIds[0] : undefined;
   return (
@@ -73,6 +73,7 @@ export function TaskKanbanColumn({
           ? {
               placeholder: ui.tasks.quickTaskPlaceholder,
               addButtonLabel: ui.tasks.create,
+              maxLength: TASK_TITLE_MAX_LENGTH,
               onCreate: (_colId, title) => onQuickCreate(singleStageId, title),
             }
           : undefined

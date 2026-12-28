@@ -1,15 +1,27 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, normalizeTypeConfig, type ProcessType } from '@nodus/contracts';
+import {
+  ErrorCode,
+  TASK_TITLE_MAX_LENGTH,
+  normalizeTypeConfig,
+  ui,
+  type ProcessType,
+} from '@nodus/contracts';
 
 import { ApiError } from '../api-client.js';
 
 const spies = vi.hoisted(() => ({
   mutate: vi.fn(),
   openTaskCreate: vi.fn(),
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
   types: [] as ProcessType[],
   projects: [] as { id: string; typeId: string | null }[],
+}));
+
+vi.mock('sonner', () => ({
+  toast: { error: spies.toastError, success: spies.toastSuccess },
 }));
 
 vi.mock('../api/task-create.js', () => ({
@@ -56,6 +68,8 @@ describe('useQuickCreate — автоподстановка проекта и с
   beforeEach(() => {
     spies.mutate.mockReset();
     spies.openTaskCreate.mockReset();
+    spies.toastError.mockReset();
+    spies.toastSuccess.mockReset();
     spies.types = [];
     spies.projects = [];
   });
@@ -69,7 +83,7 @@ describe('useQuickCreate — автоподстановка проекта и с
       { id: PROJECT_OTHER, typeId: PT_OTHER },
     ];
     const { result } = renderHook(() => useQuickCreate());
-    result.current.run({ title: 'Выход в субботу', typeId: 'type-1' });
+    void result.current.run({ title: 'Выход в субботу', typeId: 'type-1' });
     expect(spies.openTaskCreate).not.toHaveBeenCalled();
     expect(spies.mutate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -89,7 +103,7 @@ describe('useQuickCreate — автоподстановка проекта и с
     ];
     const { result } = renderHook(() => useQuickCreate());
     expect(result.current.route('type-1')).toBe('window');
-    result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    void result.current.run({ title: 'Заявка', typeId: 'type-1' });
     expect(spies.openTaskCreate).toHaveBeenCalledWith({ title: 'Заявка', typeId: 'type-1' });
     expect(spies.mutate).not.toHaveBeenCalled();
   });
@@ -110,12 +124,12 @@ describe('useQuickCreate — автоподстановка проекта и с
     ];
     const { result } = renderHook(() => useQuickCreate());
     expect(result.current.route('type-1')).toBe('create');
-    result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    void result.current.run({ title: 'Заявка', typeId: 'type-1' });
     expect(spies.openTaskCreate).not.toHaveBeenCalled();
     expect(spies.mutate).toHaveBeenCalledOnce();
   });
 
-  it('при серверной ошибке PROCESS_TYPE_PROJECT_REQUIRED открывает окно создания', () => {
+  it('при серверной ошибке PROCESS_TYPE_PROJECT_REQUIRED открывает окно создания', async () => {
     spies.types = [];
     spies.mutate.mockImplementation((_body, opts: { onError?: (err: unknown) => void }) => {
       opts.onError?.(
@@ -123,7 +137,34 @@ describe('useQuickCreate — автоподстановка проекта и с
       );
     });
     const { result } = renderHook(() => useQuickCreate());
-    result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    const outcome = await result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    expect(outcome).toBe(true);
     expect(spies.openTaskCreate).toHaveBeenCalledWith({ title: 'Заявка', typeId: 'type-1' });
+  });
+
+  it('при сетевой/409 ошибке возвращает false (чтобы инпут канбана сохранил текст, #1969)', async () => {
+    spies.types = [];
+    spies.mutate.mockImplementation((_body, opts: { onError?: (err: unknown) => void }) => {
+      opts.onError?.(
+        new ApiError(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Not allowed', 409, {
+          fromStageName: 'Ожидает',
+        }),
+      );
+    });
+    const { result } = renderHook(() => useQuickCreate());
+    const outcome = await result.current.run({ title: 'В приостановленную', stageId: 's-paused' });
+    expect(outcome).toBe(false);
+    expect(spies.toastError).toHaveBeenCalledOnce();
+    expect(spies.openTaskCreate).not.toHaveBeenCalled();
+  });
+
+  it('отклоняет название длиннее 200 символов без запроса и возвращает false (#1969)', async () => {
+    spies.types = [];
+    const { result } = renderHook(() => useQuickCreate());
+    const longTitle = 'А'.repeat(TASK_TITLE_MAX_LENGTH + 5);
+    const outcome = await result.current.run({ title: longTitle });
+    expect(outcome).toBe(false);
+    expect(spies.mutate).not.toHaveBeenCalled();
+    expect(spies.toastError).toHaveBeenCalledWith(ui.taskCreate.titleTooLong);
   });
 });

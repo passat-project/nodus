@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { FilterGroup, TaskListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { TASK_TITLE_MAX_LENGTH, ui } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
@@ -176,6 +176,7 @@ export function ProjectKanban({
                           ? {
                               placeholder: ui.tasks.quickTaskPlaceholder,
                               addButtonLabel: ui.tasks.create,
+                              maxLength: TASK_TITLE_MAX_LENGTH,
                               onCreate: (_colId, title) =>
                                 quick.run({
                                   title,

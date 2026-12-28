@@ -64,7 +64,10 @@ export function BoardColumn({
   quickAdd?: {
     placeholder: string;
     addButtonLabel: string;
-    onCreate: (stageId: string, title: string) => void;
+    /** Ограничение длины заголовка в инлайн-инпуте (#1969). */
+    maxLength?: number;
+    /** Возврат `false` (или отклонённый промис) сохраняет введённый текст в инпуте при ошибке (#1969). */
+    onCreate: (stageId: string, title: string) => void | boolean | Promise<boolean | void>;
   };
   emptyLabel: string;
   dropLabel: string;
@@ -78,8 +81,12 @@ export function BoardColumn({
     !dropDisabled && (isOver || (over !== null && cardIds.includes(String(over.id))));
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
   const [addingCard, setAddingCard] = useState(false);
   const [draft, setDraft] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [draftError, setDraftError] = useState(false);
   const tone = stageTone[stage.color];
 
   useEffect(() => {
@@ -96,11 +103,38 @@ export function BoardColumn({
     return () => observer.disconnect();
   }, [hasNext, loadingMore, onLoadMore, stage.id]);
 
-  function commitDraft() {
+  /** Отправляет черновик быстрого создания; при отказе (`false`/исключение) оставляет текст в инпуте (#1969). */
+  async function commitDraft(source: 'enter' | 'blur') {
+    if (submittingRef.current) return;
     const title = draft.trim();
-    setAddingCard(false);
-    setDraft('');
-    if (title && quickAdd) quickAdd.onCreate(stage.id, title);
+    if (!title || !quickAdd) {
+      setAddingCard(false);
+      setDraft('');
+      setDraftError(false);
+      return;
+    }
+    // После ошибки не шлём повторно тот же падающий запрос на потерю фокуса — сохраняем текст для правки.
+    if (source === 'blur' && draftError) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setDraftError(false);
+    try {
+      const outcome = await quickAdd.onCreate(stage.id, title);
+      if (outcome === false) {
+        setDraftError(true);
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      }
+      setAddingCard(false);
+      setDraft('');
+      setDraftError(false);
+    } catch {
+      setDraftError(true);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -161,23 +195,42 @@ export function BoardColumn({
         >
           {addingCard && quickAdd ? (
             <input
+              ref={inputRef}
               autoFocus
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              maxLength={quickAdd.maxLength}
+              disabled={submitting}
+              aria-invalid={draftError || undefined}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (draftError) setDraftError(false);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') commitDraft();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void commitDraft('enter');
+                }
                 if (e.key === 'Escape') {
                   // Быстрое добавление гасит Esc само: доска под ним не
                   // закрывается (канон инлайн-редакторов).
                   e.preventDefault();
                   e.stopPropagation();
-                  setAddingCard(false);
-                  setDraft('');
+                  if (!submittingRef.current) {
+                    setAddingCard(false);
+                    setDraft('');
+                    setDraftError(false);
+                  }
                 }
               }}
-              onBlur={commitDraft}
+              onBlur={() => {
+                void commitDraft('blur');
+              }}
               placeholder={quickAdd.placeholder}
-              className="h-7 shrink-0 select-text rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
+              className={cn(
+                'h-7 shrink-0 select-text rounded-lg border bg-card px-2 text-xs outline-none',
+                draftError ? 'border-danger focus:border-danger' : 'border-input focus:border-ring',
+                submitting && 'opacity-70',
+              )}
             />
           ) : null}
           {children}

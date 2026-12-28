@@ -105,13 +105,13 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
             label={ui.tasks.subtaskAdd}
             icon={<Plus className="size-3.5" strokeWidth={1.75} />}
             maxLength={200}
-            onAdd={(title) =>
-              quick.run({
+            onAdd={(title) => {
+              void quick.run({
                 title,
                 parentId: task.id,
                 contextLabel: `${ui.taskCreate.contextSubtask} № ${task.number}`,
-              })
-            }
+              });
+            }}
           />
         ) : null}
         {showClosedFolderLink && task.project && task.nodeRef ? (

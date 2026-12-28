@@ -89,7 +89,7 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
       return next;
     });
     // #432 (Р10): строка подзадачи — быстрый вход единого окна создания.
-    quick.run({ title, parentId });
+    void quick.run({ title, parentId });
   }
 
   function renderNode(node: TaskBranchNode, depth: number): React.ReactNode {

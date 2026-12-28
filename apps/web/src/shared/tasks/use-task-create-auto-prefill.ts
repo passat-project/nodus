@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from 'react';
 import {
+  TASK_TITLE_MAX_LENGTH,
   isTitleHidden,
   type CreationForm,
   type CustomFieldDefinition,
@@ -156,8 +157,11 @@ export function makeTaskCreateFileActions(params: {
   };
   const goNextPage = () => {
     if (!params.preview && params.shownType) {
+      const titleTrimmed = params.draft.title.trim();
       const titleBad =
-        params.safePageIndex === 0 && !isTitleHidden(params.form) && !params.draft.title.trim();
+        params.safePageIndex === 0 &&
+        !isTitleHidden(params.form) &&
+        (!titleTrimmed || titleTrimmed.length > TASK_TITLE_MAX_LENGTH);
       const pageMissing = missingFor(params.pageForm, params.draft);
       if (titleBad || pageMissing.length > 0) {
         params.setInvalidKeys(new Set(pageMissing));

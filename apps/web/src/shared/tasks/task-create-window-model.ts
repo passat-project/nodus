@@ -6,6 +6,7 @@ import type {
   ProcessType,
 } from '@nodus/contracts';
 import {
+  TASK_TITLE_MAX_LENGTH,
   creationPresetValue,
   creationSlots,
   hasCreationPreset,
@@ -126,7 +127,9 @@ export function computeTaskCreateState(params: {
     !typeConfigOf(shownType).creation.withoutProject &&
     !draft.values.project &&
     !missing.includes('project');
-  const titleReady = isTitleHidden(form) || draft.title.trim().length > 0;
+  const titleTrimmed = draft.title.trim();
+  const titleTooLong = !isTitleHidden(form) && titleTrimmed.length > TASK_TITLE_MAX_LENGTH;
+  const titleReady = isTitleHidden(form) || (titleTrimmed.length > 0 && !titleTooLong);
   const canSubmit =
     !params.preview &&
     titleReady &&
@@ -148,7 +151,15 @@ export function computeTaskCreateState(params: {
   const normalizedDraft =
     draft.typeId === autoTypeId ? { ...draft, typeId: initial.typeId } : draft;
   const dirty = JSON.stringify(normalizedDraft) !== JSON.stringify(initial);
-  return { pastDateKeys, shownInvalidKeys, canSubmit, missingText, missingCount, dirty };
+  return {
+    titleTooLong,
+    pastDateKeys,
+    shownInvalidKeys,
+    canSubmit,
+    missingText,
+    missingCount,
+    dirty,
+  };
 }
 
 /** Текст основной кнопки отправки окна создания с учётом исправления доступа к секретному проекту. */

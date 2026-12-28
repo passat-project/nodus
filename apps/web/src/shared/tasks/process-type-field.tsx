@@ -33,6 +33,7 @@ import { ProcessTypeGlyph } from '../workflow/process-type-icon.js';
 export function ProcessTypeField({
   types,
   value,
+  placeholder,
   disabled,
   showSettings,
   dirty,
@@ -42,6 +43,8 @@ export function ProcessTypeField({
   types: readonly ProcessType[];
   /** Показанный тип — он же уходит в POST /tasks. */
   value: string;
+  /** Подпись селекта при пустом списке (по умолчанию — «Нет доступных типов задач», #1969). */
+  placeholder?: string;
   disabled: boolean;
   /** ⚙ «Настройки типа» (право `workflow.manage`, не предпросмотр). */
   showSettings: boolean;
@@ -65,7 +68,7 @@ export function ProcessTypeField({
     <div className="flex min-w-0 items-center gap-2">
       <Select value={value} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger className="h-8 min-w-0 flex-1" aria-label={ui.taskCreate.typeLabel}>
-          <SelectValue placeholder={ui.taskCreate.noTypes}>
+          <SelectValue placeholder={placeholder ?? ui.taskCreate.noTypes}>
             {shown ? (
               <span className="flex min-w-0 items-center gap-2">
                 <ProcessTypeGlyph icon={shown.icon} className="size-3.5 shrink-0" />

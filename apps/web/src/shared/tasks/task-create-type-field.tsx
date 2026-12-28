@@ -13,6 +13,7 @@ import { ProcessTypeField } from './process-type-field.js';
 export function TaskCreateTypeField({
   types,
   value,
+  placeholder,
   disabled,
   showSettings,
   dirty,
@@ -21,6 +22,8 @@ export function TaskCreateTypeField({
 }: {
   types: readonly ProcessType[];
   value: string;
+  /** Запасная подпись селекта, когда тип не выбран (например, ошибка загрузки типов, #1969). */
+  placeholder?: string;
   disabled: boolean;
   showSettings: boolean;
   dirty: boolean;
@@ -33,6 +36,7 @@ export function TaskCreateTypeField({
       <ProcessTypeField
         types={types}
         value={value}
+        placeholder={placeholder}
         disabled={disabled}
         showSettings={showSettings}
         dirty={dirty}

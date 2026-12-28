@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { TASK_TITLE_MAX_LENGTH, ui } from '@nodus/contracts';
 
 import type { MergedKanbanColumn } from '../../../shared/lib/board/merged-columns.js';
 import { TaskKanbanColumn } from './task-kanban-column.js';
 
 vi.mock('../../../shared/ui/board/board-column.js', () => ({
-  BoardColumn: ({ quickAdd }: { quickAdd?: { addButtonLabel: string } }) => (
-    <div data-testid="board-column">
+  BoardColumn: ({ quickAdd }: { quickAdd?: { addButtonLabel: string; maxLength?: number } }) => (
+    <div data-testid="board-column" data-quick-max={quickAdd?.maxLength ?? ''}>
       {quickAdd ? <button type="button">{quickAdd.addButtonLabel}</button> : null}
     </div>
   ),
@@ -56,6 +56,9 @@ describe('TaskKanbanColumn — быстрое создание (#1689)', () => {
 
     const { rerender } = render(<TaskKanbanColumn {...baseProps} canQuickCreate />);
     expect(screen.getByRole('button', { name: ui.tasks.create })).toBeTruthy();
+    expect(screen.getByTestId('board-column').getAttribute('data-quick-max')).toBe(
+      String(TASK_TITLE_MAX_LENGTH),
+    );
 
     rerender(<TaskKanbanColumn {...baseProps} canQuickCreate={false} />);
     expect(screen.queryByRole('button', { name: ui.tasks.create })).toBeNull();

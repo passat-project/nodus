@@ -16,6 +16,9 @@ import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
  * Схемы доски, стадий, счётчиков и режимов раздела «Задачи» (#378, #438).
  */
 
+/** Максимальная длина названия задачи и подзадачи (общая граница для API и UI, #1969). */
+export const TASK_TITLE_MAX_LENGTH = 200;
+
 /** Стадия маршрута процесса = колонка канбана (#378, #438; ADR-0024). */
 export const taskStageSchema = z.object({
   id: z.uuid(),

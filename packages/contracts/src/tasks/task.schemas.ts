@@ -31,33 +31,13 @@ import {
   taskSystemStateSchema,
 } from '../workflows/workflow-primitives.schemas.js';
 import {
+  TASK_TITLE_MAX_LENGTH,
   taskListModeSchema,
   taskPrimaryActionSchema,
   taskStageSchema,
 } from './task-board.schemas.js';
 
-export {
-  taskBranchNodeSchema,
-  taskBranchSchema,
-  taskCountersSchema,
-  taskRoleBucketsSchema,
-  taskListModeSchema,
-  taskPrimaryActionSchema,
-  taskPrimaryPressSchema,
-  taskStagesQuerySchema,
-  taskStageSchema,
-  taskStageWithCountSchema,
-  type TaskBranch,
-  type TaskBranchNode,
-  type TaskCounters,
-  type TaskRoleBuckets,
-  type TaskListMode,
-  type TaskPrimaryAction,
-  type TaskPrimaryPress,
-  type TaskStage,
-  type TaskStagesQuery,
-  type TaskStageWithCount,
-} from './task-board.schemas.js';
+export * from './task-board.schemas.js';
 
 /**
  * Контракты модуля задач (tasks.Task). Системное состояние — скрытое (I15),
@@ -267,7 +247,7 @@ export const pressExecuteResultSchema = z.object({
 export type PressExecuteResult = z.infer<typeof pressExecuteResultSchema>;
 
 export const createSubtaskBodySchema = z.object({
-  title: z.string().trim().min(1).max(200),
+  title: z.string().trim().min(1).max(TASK_TITLE_MAX_LENGTH),
   assigneeId: z.uuid().optional(),
   deadline: z.iso.datetime().optional(),
   /** Узел структуры (#467): без явного значения подзадача наследует узел
@@ -286,7 +266,7 @@ export type CreateSubtaskBody = z.infer<typeof createSubtaskBodySchema>;
 export const createTaskBodySchema = z.object({
   /** Название задачи; может быть пустым/опущено, только если у формы создания
    *  типа включено `hideTitle` (#437) — иначе отклоняется политикой создания. */
-  title: z.string().trim().max(200).optional().default(''),
+  title: z.string().trim().max(TASK_TITLE_MAX_LENGTH).optional().default(''),
   personalStageId: z.uuid().optional(),
   stageId: z.uuid().optional(),
   projectId: z.uuid().optional(),
@@ -353,7 +333,7 @@ export const taskUpdateBodySchema = z
     stageId: z.uuid().optional(),
     personalStageId: z.uuid().optional(),
     index: z.number().int().min(0).max(2_147_483_647).optional(),
-    title: z.string().trim().min(1).max(200).optional(),
+    title: z.string().trim().min(1).max(TASK_TITLE_MAX_LENGTH).optional(),
     description: z.string().trim().max(5000).optional(),
     priority: taskPrioritySchema.optional(),
     deadline: z.iso.datetime().nullable().optional(),
