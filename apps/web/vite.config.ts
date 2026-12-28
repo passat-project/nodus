@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { resolveLocalMaxWorkers } from '@nodus/config/test-env';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
@@ -97,6 +98,9 @@ export default defineConfig(({ command, mode }) => {
     // подменённый хост = кросс-origin и ERR_FAILED (репро #138).
     ws: true,
   };
+  // Локальный бюджет воркеров Vitest (#1986): 4 по умолчанию, чтобы параллельные
+  // сессии не забивали все потоки CPU; в CI без лимита.
+  const localMaxWorkers = resolveLocalMaxWorkers();
   return {
     // VITE_*-флаги (VITE_API_MOCK) лежат в корневом .env рядом с docker-переменными.
     envDir: '../../',
@@ -116,6 +120,7 @@ export default defineConfig(({ command, mode }) => {
     // изолированно идёт ~3 с. 15 с — потолок на холодный старт под нагрузкой,
     // а не оправдание медленным ассертам (Vitest: testTimeout default 5000).
     test: {
+      ...(localMaxWorkers !== undefined ? { maxWorkers: localMaxWorkers } : {}),
       testTimeout: 15_000,
       // Покрытие (#593): пороги — храповик на замерах 03.11.2026, ниже — CI красный.
       // Моки MSW — dev-инфраструктура, не продуктовый рантайм: из покрытия исключены.
