@@ -58,6 +58,9 @@ export function ReportScopeSlot({
 
   const isProject = report.scopeKind === 'project';
   const options = isProject ? previewProjects : previewPortfolios;
+  // Для портфелей `previewPortfolios` всегда содержит синтетический пункт `'all'`, поэтому
+  // наличие загруженных с сервера вариантов проверяем без учёта `'all'` (#1939).
+  const hasLoadedOptions = isProject ? options.length > 0 : options.some((opt) => opt.id !== 'all');
   const trimmedQuery = query.trim();
 
   const filteredOptions = useMemo(() => {
@@ -144,7 +147,7 @@ export function ReportScopeSlot({
       <MobileOptionPicker
         label={fieldLabel}
         value={pickerId || undefined}
-        loading={previewLoading && options.length === 0}
+        loading={previewLoading && !hasLoadedOptions}
         allowClear={false}
         placeholder={placeholder}
         choose={(next) => {
@@ -167,8 +170,8 @@ export function ReportScopeSlot({
       onSearchChange={setQuery}
       searchPlaceholder={ui.common.searchPlaceholder}
       searchAriaLabel={`${ui.common.searchPlaceholder}: ${fieldLabel}`}
-      isLoading={previewLoading && options.length === 0}
-      isError={previewError && options.length === 0}
+      isLoading={previewLoading && !hasLoadedOptions}
+      isError={previewError && !hasLoadedOptions}
       onRetry={onRetryPreview}
       isEmpty={filteredOptions.length === 0}
       emptyText={ui.filters.notFound}

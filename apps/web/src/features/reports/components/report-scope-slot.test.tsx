@@ -135,4 +135,22 @@ describe('ReportScopeSlot (#1869)', () => {
     fireEvent.click(screen.getByRole('option', { name: /08-25/ }));
     expect(onProjectChange).toHaveBeenCalledWith('p2');
   });
+
+  it('пикер портфеля показывает состояние ошибки и вызывает onRetryPreview при наличии только «Все портфели»', () => {
+    const onRetry = vi.fn();
+    render(
+      <ReportScopeSlot
+        {...baseProps}
+        needsPortfolioPicker
+        previewError
+        onRetryPreview={onRetry}
+        report={{ ...baseReport, scopeKind: 'portfolio', portfolioId: null }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Все портфели/ }));
+    expect(screen.getByText(ui.common.loadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
 });
