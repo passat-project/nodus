@@ -1,13 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type {
-  ChatAttachmentPreviewReadyPayload,
-  ChatLinkPreviewReadyPayload,
   ChatMessage,
   ChatMessageReadPayload,
   ChatMessageSentPayload,
   ChatReactionPayload,
   MessageReaction,
   Paginated,
+  ThreadStateList,
   UserRef,
 } from '@nodus/contracts';
 
@@ -55,9 +54,20 @@ export function applySentMessage(
   const isDirect = cachedConversation(queryClient, conversationId)?.type === 'direct';
   const raw = normalizeSentVoiceListened(payload.message);
   const message = applyBufferedReadsToMessage(queryClient, conversationId, raw, meId, isDirect);
-  // Корневое сообщение сразу отражаем в списке бесед (#1403, #1431), даже если сама лента не открыта.
+  // Корневое сообщение или ответ в своём/наблюдаемом треде канала сразу отражаем
+  // в списке бесед (#1403, #1431, #1955), даже если сама лента не открыта.
   if (threadRootId === null || threadRootId === undefined) {
     patchConversationLastMessage(queryClient, conversationId, message, meId);
+  } else {
+    const states = queryClient.getQueryData<ThreadStateList>(chatKeys.threadStates(conversationId));
+    const watchedThread = Boolean(
+      states?.items.some((s) => s.threadRootId === threadRootId && s.watched),
+    );
+    if (watchedThread || (meId !== null && message.author.id === meId)) {
+      patchConversationLastMessage(queryClient, conversationId, message, meId, {
+        watchedThread,
+      });
+    }
   }
   const listKey = chatKeys.messages(conversationId);
   if (!queryClient.getQueryData<Paginated<ChatMessage>>(listKey)) return false; // беседа не открыта — кэша нет, рефеч не нужен
@@ -291,8 +301,10 @@ export function applyReadEvent(queryClient: QueryClient, payload: ChatMessageRea
   // обновляется локально, без рефетча (полная инвалидация списка на каждую
   // квитанцию — «шторм квитанций» #123). Патч живёт в обоих формах кэша
   // списка: обычный Paginated и infinite-вкладки scoped.
-  // #1026: квитанция треда не делает прочитанным пост ленты — список не трогаем.
-  if (payload.threadRootId == null) patchConversationReadAt(queryClient, payload, meId);
+  // #1026, #1955: `patchConversationReadAt` сверяет совпадение `threadRootId` с
+  // `lastMessage.threadRootId`, поэтому квитанция треда не помечает прочитанным пост
+  // ленты, но обновляет галку у своего ответа в треде канала, ставшего превью.
+  patchConversationReadAt(queryClient, payload, meId);
   const reader = readerRefFromCache(queryClient, payload.conversationId, payload.userId);
   if (!reader) return false;
   return patchMessagesReadBy(queryClient, payload.conversationId, payload, meId, reader, isDirect);
@@ -317,67 +329,4 @@ function bumpRootReplies(
   );
 }
 
-/** Локальное применение chat.link_preview_ready (#212): превью дозрело —
- *  патч linkPreview конкретного сообщения в ленте/треде/пинах БЕЗ рефеча
- *  (скелетон → карточка на месте, нулевой сдвиг макета). Всегда true:
- *  сообщения может не быть в кэше — тогда и патчить нечего, витрину
- *  инвалидирует вызывающий. */
-export function applyLinkPreviewEvent(
-  queryClient: QueryClient,
-  payload: Pick<ChatLinkPreviewReadyPayload, 'conversationId' | 'messageId' | 'preview'>,
-): void {
-  queryClient.setQueriesData<Paginated<ChatMessage>>(
-    { queryKey: chatKeys.messages(payload.conversationId) },
-    (old) => {
-      if (!old) return old;
-      let hit = false;
-      const items = old.items.map((m) => {
-        if (m.id !== payload.messageId) return m;
-        hit = true;
-        return { ...m, linkPreview: payload.preview };
-      });
-      return hit ? { ...old, items } : old;
-    },
-  );
-}
-
-/** Локальное применение chat.attachment_preview_ready (#221): фоновая
- *  миниатюра догенерилась — патч thumbnailUrl вложения в ленте/треде/пинах
- *  БЕЗ рефеча (плитка-заглушка → превью на месте). Всегда true: сообщения
- *  может не быть в кэше — тогда и патчить нечего, витрину инвалидирует
- *  вызывающий. */
-export function applyAttachmentPreviewEvent(
-  queryClient: QueryClient,
-  payload: Pick<
-    ChatAttachmentPreviewReadyPayload,
-    'conversationId' | 'attachmentId' | 'thumbnailUrl' | 'width' | 'height' | 'durationMs'
-  >,
-): void {
-  queryClient.setQueriesData<Paginated<ChatMessage>>(
-    { queryKey: chatKeys.messages(payload.conversationId) },
-    (old) => {
-      if (!old) return old;
-      let hit = false;
-      const items = old.items.map((m) => {
-        let touched = false;
-        const attachments = m.attachments.map((a) => {
-          if (a.id !== payload.attachmentId) return a;
-          touched = true;
-          // Видео (#250): вместе с постером приезжают авторитетные
-          // габариты/длительность — бейдж и бокс правятся без рефетча.
-          return {
-            ...a,
-            thumbnailUrl: payload.thumbnailUrl,
-            ...(payload.width !== undefined ? { width: payload.width } : {}),
-            ...(payload.height !== undefined ? { height: payload.height } : {}),
-            ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
-          };
-        });
-        if (!touched) return m;
-        hit = true;
-        return { ...m, attachments };
-      });
-      return hit ? { ...old, items } : old;
-    },
-  );
-}
+export { applyAttachmentPreviewEvent, applyLinkPreviewEvent } from './ws-apply-previews.js';

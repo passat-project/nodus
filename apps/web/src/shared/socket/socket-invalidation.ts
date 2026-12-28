@@ -191,6 +191,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // беседы в карточке перечитывает чужое сообщение (моё непрочитанным
           // не считается).
           push(batcher, conversationId, 'states');
+          if (
+            conversationId &&
+            payload.threadRootId !== null &&
+            payload.threadRootId !== undefined
+          ) {
+            batcher.push(chatKeys.channelThreads(conversationId), 'list');
+          }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
           // Витрина #211 (PERF-14): одиночную витрину обновляем точечно; проектную — только при наличии вложений/ссылок.

@@ -1,4 +1,4 @@
-import { Search, UserPlus } from 'lucide-react';
+import { MessagesSquare, Search, UserPlus } from 'lucide-react';
 import { ui, type ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -20,8 +20,8 @@ export function conversationLinkedCard(c: ConversationListItem) {
 
 /**
  * Правая группа действий в шапке беседы: «Открыть карточку», «Добавить участников»
- * (на десктопе), «Поиск по сообщениям» и тоггл панели «О беседе».
- * Вынесена из `conversation-bar.tsx` для соблюдения I5 (≤ 300 строк).
+ * (на десктопе), «Обсуждения» (для каналов, #1955), «Поиск по сообщениям» и
+ * тоггл панели «О беседе». Вынесена из `conversation-bar.tsx` для соблюдения I5 (≤ 300 строк).
  */
 export function ConversationBarActions({
   isMobile,
@@ -29,6 +29,9 @@ export function ConversationBarActions({
   onOpenLinkedCard,
   showAddMembers,
   onAddMembers,
+  showThreads = false,
+  threadsActive = false,
+  onOpenThreads,
   onOpenSearch,
   panelOpen,
   onPanelToggle,
@@ -38,6 +41,10 @@ export function ConversationBarActions({
   onOpenLinkedCard?: () => void;
   showAddMembers: boolean;
   onAddMembers: () => void;
+  /** Кнопка панели «Обсуждения» (список тредов канала по свежести, #1955). */
+  showThreads?: boolean;
+  threadsActive?: boolean;
+  onOpenThreads?: () => void;
   onOpenSearch: () => void;
   panelOpen: boolean;
   onPanelToggle: () => void;
@@ -56,6 +63,22 @@ export function ConversationBarActions({
           className="shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <UserPlus className="size-4" strokeWidth={1.75} />
+        </button>
+      ) : null}
+      {showThreads && onOpenThreads ? (
+        <button
+          type="button"
+          onClick={onOpenThreads}
+          aria-label={ui.chat.threadsPanelTitle}
+          aria-pressed={threadsActive}
+          title={ui.chat.threadsPanelTitle}
+          className={cn(
+            'shrink-0 rounded-lg transition-colors hover:bg-accent hover:text-foreground',
+            threadsActive ? 'bg-accent text-foreground' : 'text-muted-foreground',
+            isMobile ? 'flex size-10 items-center justify-center' : 'p-2',
+          )}
+        >
+          <MessagesSquare className="size-4" strokeWidth={1.75} />
         </button>
       ) : null}
       {!isMobile && (

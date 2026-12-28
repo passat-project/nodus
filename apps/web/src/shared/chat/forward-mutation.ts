@@ -114,9 +114,10 @@ export function applyForwardedMessages(
     qc.setQueryData<Paginated<ChatMessage>>(listKey, listMerged.next);
   }
 
-  // Для корневых сообщений сразу обновляем превью беседы в списках, как в send-message.
+  // Сразу обновляем превью и активность беседы в списках для корней и своих
+  // пересылок в треды каналов (#1403, #1955).
   const newest = sorted[sorted.length - 1];
-  if (threadRootId === null && newest) {
+  if (newest) {
     patchConversationLastMessage(qc, targetId, newest, meId);
   }
 
@@ -157,6 +158,9 @@ export function useForwardMessages() {
       const scope = resolveForwardScrollScope(qc, vars.targetId, threadRootId, vars.scrollScope);
       const status = applyForwardedMessages(qc, vars.targetId, threadRootId, created);
       invalidateChatConversationMutation(qc, vars.targetId);
+      if (threadRootId !== null) {
+        void qc.invalidateQueries({ queryKey: chatKeys.channelThreads(vars.targetId) });
+      }
 
       const refetchTasks: Promise<void>[] = [];
       if (status.needListRefetch) {

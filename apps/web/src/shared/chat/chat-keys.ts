@@ -22,6 +22,11 @@ export const chatKeys = {
    *  на посте, кнопка «Следить»); под префиксом messages(id) НЕ живёт —
    *  инвалидация ленты его не трогает. */
   threadStates: (id: string) => [...chatKeys.all, 'threadStates', id] as const,
+  /** Список обсуждений канала для панели «Обсуждения» (#1955): scope = mine | all. */
+  channelThreads: (id: string, scope?: 'mine' | 'all') =>
+    scope
+      ? ([...chatKeys.all, 'channelThreads', id, scope] as const)
+      : ([...chatKeys.all, 'channelThreads', id] as const),
   /** Личка с пользователем (открыть/создать direct по сотруднику). */
   direct: (userId: string) => [...chatKeys.conversations(), 'direct', userId] as const,
   /** Беседа задачи (#252): find-or-create по задаче для карточки — значок

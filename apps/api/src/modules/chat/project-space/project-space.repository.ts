@@ -45,6 +45,50 @@ export interface ProjectNodeSummaryRow {
 }
 
 /**
+ * LATERAL-выборка последнего видимого `text`/`poll` сообщения беседы проекта (#1955):
+ * для канала проекта (`project_channel`) учитываются только корневые посты и живые ответы
+ * в наблюдаемых пользователем тредах (`thread_participants`) — чужие треды не поднимают
+ * проект вверх и не перебивают превью (единое правило с вкладкой «Чаты»).
+ */
+const PROJECT_VISIBLE_LAST_MESSAGE_LATERAL = (userId: string): Prisma.Sql => Prisma.sql`
+  SELECT cand.id, cand.author_id, cand.text, cand.kind, cand.created_at
+  FROM (
+    (
+      SELECT m.id, m.seq, m.author_id, m.text, m.kind, m.created_at
+      FROM messages m
+      WHERE m.conversation_id = c.id
+        AND (c.type <> 'project_channel' OR m.thread_root_id IS NULL)
+        AND m.kind IN ('text', 'poll')
+        AND m.deleted_at IS NULL
+        AND NOT m.obliterated
+      ORDER BY m.seq DESC
+      LIMIT 1
+    )
+    UNION ALL
+    (
+      SELECT tr.id, tr.seq, tr.author_id, tr.text, tr.kind, tr.created_at
+      FROM thread_participants tp
+      JOIN messages root ON root.id = tp.thread_root_id AND root.conversation_id = c.id
+      JOIN LATERAL (
+        SELECT r.id, r.seq, r.author_id, r.text, r.kind, r.created_at
+        FROM messages r
+        WHERE r.thread_root_id = tp.thread_root_id
+          AND r.kind IN ('text', 'poll')
+          AND r.deleted_at IS NULL
+          AND NOT r.obliterated
+        ORDER BY r.seq DESC
+        LIMIT 1
+      ) tr ON true
+      WHERE c.type = 'project_channel' AND tp.user_id = ${userId}::uuid
+      ORDER BY tr.seq DESC
+      LIMIT 1
+    )
+  ) cand
+  ORDER BY cand.seq DESC
+  LIMIT 1
+`;
+
+/**
  * Репозиторий пространства проекта в мессенджере (#456): агрегаты строки списка
  * вкладки «Проекты», сводка живых чатов папок (`nodes-summary`) и синхронное
  * закрепление/отключение звука проекта (`PATCH /chat/projects/:projectId`).
@@ -86,14 +130,7 @@ export class ProjectSpaceRepository {
       JOIN conversations c ON c.id = cm.conversation_id
       ${UNREAD_BUCKETS_LATERAL(userId)}
       LEFT JOIN LATERAL (
-        SELECT m.created_at
-        FROM messages m
-        WHERE m.conversation_id = c.id
-          AND m.kind IN ('text', 'poll')
-          AND m.deleted_at IS NULL
-          AND NOT m.obliterated
-        ORDER BY m.seq DESC
-        LIMIT 1
+        ${PROJECT_VISIBLE_LAST_MESSAGE_LATERAL(userId)}
       ) lm ON true
       WHERE cm.user_id = ${userId}::uuid
         AND c.project_id = ANY(${[...projectIds]}::uuid[])
@@ -118,7 +155,8 @@ export class ProjectSpaceRepository {
     return result;
   }
 
-  /** Последнее живое `text`/`poll` сообщение в каждом проекте (из бесед участия пользователя). */
+  /** Последнее живое `text`/`poll` сообщение в каждом проекте (из бесед участия пользователя
+   *  с учётом правила наблюдаемых тредов в канале проекта, #1955). */
   async projectLastPreviews(
     userId: string,
     projectIds: readonly string[],
@@ -154,14 +192,7 @@ export class ProjectSpaceRepository {
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id
       JOIN LATERAL (
-        SELECT m.id, m.author_id, m.text, m.kind, m.created_at
-        FROM messages m
-        WHERE m.conversation_id = c.id
-          AND m.kind IN ('text', 'poll')
-          AND m.deleted_at IS NULL
-          AND NOT m.obliterated
-        ORDER BY m.seq DESC
-        LIMIT 1
+        ${PROJECT_VISIBLE_LAST_MESSAGE_LATERAL(userId)}
       ) lm ON true
       WHERE cm.user_id = ${userId}::uuid
         AND NOT cm.hidden

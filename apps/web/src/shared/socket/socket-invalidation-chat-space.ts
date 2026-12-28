@@ -143,6 +143,7 @@ export function pushMessageBodyInvalidation(
   if (!skipFeed && conversationId) {
     batcher.push(chatKeys.messages(conversationId), 'feed');
     batcher.push(chatKeys.conversations(), 'list');
+    batcher.push(chatKeys.channelThreads(conversationId), 'list');
   }
   pushVaultInvalidation(batcher, queryClient, conversationId, true, true);
   batcher.push(favoriteKeys.all, 'feed');
@@ -171,6 +172,7 @@ export function pushPollOrThreadInvalidation(
   batcher.push(chatKeys.messages(conversationId), 'feed');
   if (eventType === 'chat.thread_created') {
     batcher.push(chatKeys.threadStates(conversationId), 'feed');
+    batcher.push(chatKeys.channelThreads(conversationId), 'list');
     for (const key of conversationRowKeys(queryClient, conversationId)) {
       batcher.push(key, 'list');
     }

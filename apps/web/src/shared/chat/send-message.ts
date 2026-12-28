@@ -291,10 +291,12 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         }
         return { ...old, items };
       });
-      // Синхронно обновляем lastMessage в списке бесед (#1403), чтобы
-      // пришедшая сразу после отправки квитанция chat.message_read нашла актуальный seq.
-      if (confirmed.threadRootId === null) {
-        patchConversationLastMessage(queryClient, conversationId, confirmed);
+      // Синхронно обновляем lastMessage в списке бесед (#1403, #1955) для корней и
+      // своих ответов в тредах каналов, чтобы канал сразу поднимался вверх и
+      // пришедшая квитанция chat.message_read нашла актуальный seq.
+      patchConversationLastMessage(queryClient, conversationId, confirmed, user?.id ?? null);
+      if (confirmed.threadRootId !== null) {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.channelThreads(conversationId) });
       }
       // Подсказка приглашения упомянутых не-участников в наблюдатели (#440).
       if (draftScope && server.mentionInvite && server.mentionInvite.users.length > 0) {

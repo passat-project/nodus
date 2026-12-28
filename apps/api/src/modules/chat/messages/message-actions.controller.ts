@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import { readIdempotencyKey } from '../idempotency-key.js';
 import {
   ApiBearerAuth,
@@ -11,7 +11,9 @@ import {
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
+  channelThreadItemSchema,
   forwardMessagesBodySchema,
+  listChannelThreadsQuerySchema,
   messagePinSchema,
   messageReactionToggleBodySchema,
   messageSchema,
@@ -22,10 +24,13 @@ import {
   threadWatchResultSchema,
   voiceListenedResultSchema,
   voiceTranscribeRetryResultSchema,
+  type ChannelThreadItem,
   type ChatMessage,
   type ForwardMessagesBody,
+  type ListChannelThreadsQuery,
   type MessagePin,
   type MessageReactionToggleBody,
+  type Paginated,
   type ReadConversationBody,
   type ReadConversationResult,
   type ThreadStateList,
@@ -40,6 +45,7 @@ import { RequireFeature } from '../../../core/decorators/require-feature.decorat
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { ChannelThreadsService } from './channel-threads.service.js';
 import { MessageActionsService } from './message-actions.service.js';
 import { MessagePinsService } from './message-pins.service.js';
 import { MessageReactionsService } from './message-reactions.service.js';
@@ -66,6 +72,7 @@ export class MessageActionsController {
     private readonly pinning: MessagePinsService,
     private readonly reactions: MessageReactionsService,
     private readonly threads: ThreadWatchService,
+    private readonly channelThreads: ChannelThreadsService,
     private readonly mapper: MessageDtoMapper,
     private readonly messages: MessagesService,
     private readonly voiceListens: VoiceListenService,
@@ -96,7 +103,26 @@ export class MessageActionsController {
     return this.messages.readConversation(user, conversationId, dto.upToSeq, dto.threadRootId);
   }
 
-  // ===== Треды: наблюдение и состояния (раунд 3) =====
+  // ===== Треды: список обсуждений, наблюдение и состояния (раунд 3, #1955) =====
+
+  @Get('threads')
+  @ApiOperation({
+    summary:
+      'Список обсуждений канала по свежести последнего ответа (`scope=mine|all`, курсорная пагинация)',
+  })
+  @ApiOkResponse({ standardSchema: paginatedSchema(channelThreadItemSchema) })
+  @ApiErrors(400, 401, 404)
+  listThreads(
+    @GetUser() user: { id: string; permissions: readonly string[] },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Query({
+      schema: listChannelThreadsQuerySchema,
+      pipes: [new ZodValidationPipe(listChannelThreadsQuerySchema)],
+    })
+    query: ListChannelThreadsQuery,
+  ): Promise<Paginated<ChannelThreadItem>> {
+    return this.channelThreads.list(user, conversationId, query);
+  }
 
   @Get('threads/state')
   @ApiOperation({
