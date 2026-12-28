@@ -145,7 +145,7 @@ describe('TopBarTabs — компактное меню «Ещё» на узко�
     );
     expect(navLinks[0]?.getAttribute('href')).toBe('/reports/my?type=t-1&view=list');
     // Средний клик в оболочке сохраняет разрешённый параметр `type` и отбрасывает `ignored`.
-    fireEvent.auxClick(navLinks[0]!, { button: 1 });
+    fireEvent(navLinks[0]!, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
     expect(h.openInNewTab).toHaveBeenCalledWith('/reports/my?type=t-1&view=list', { focus: false });
 
     const moreLinks = Array.from(screen.getByTestId('more-menu').querySelectorAll('a'));
