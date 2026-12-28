@@ -153,3 +153,88 @@ export function useFeedAppendEndObserver(
     return subscribeFeedAppendEnd(viewport, (completed) => cbRef.current(completed));
   }, [viewportRef]);
 }
+
+/**
+ * Сохранение и восстановление точной позиции скролла ленты при скрытии/возврате
+ * вкладки через React `<Activity>` (Р7 #1992).
+ * Cleanup выполняется ДО `display: none`, а setup при возврате — ДО `ResizeObserver` и `onScroll`.
+ */
+export function useActivityFeedScroll({
+  viewportRef,
+  pinnedAtBottom,
+  settle,
+}: {
+  viewportRef: RefObject<HTMLElement | null>;
+  pinnedAtBottom: RefObject<boolean>;
+  settle: () => void;
+}): void {
+  const savedScrollRef = useRef<{ scrollTop: number; atBottom: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const saved = savedScrollRef.current;
+    if (saved && viewport && viewport.clientHeight > 0) {
+      savedScrollRef.current = null;
+      viewport.scrollTop = saved.atBottom
+        ? Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+        : saved.scrollTop;
+      pinnedAtBottom.current = saved.atBottom;
+      settle();
+    }
+    return () => {
+      if (viewport && viewport.clientHeight > 0) {
+        savedScrollRef.current = {
+          scrollTop: viewport.scrollTop,
+          atBottom: pinnedAtBottom.current,
+        };
+      }
+    };
+  }, [pinnedAtBottom, settle, viewportRef]);
+}
+
+/**
+ * Синхронизация геометрии окна после коммита React, до отрисовки кадра:
+ * пропускает холостые ререндеры хоста (ховер, печать, счётчики), срабатывает
+ * только при смене блоков/окна или ожидании `pendingReveal`.
+ */
+export function useFeedCommitSync<TBlock>({
+  blocks,
+  range,
+  viewportRef,
+  pendingReveal,
+  rowIn,
+  sameRange,
+  sync,
+  settle,
+}: {
+  blocks: readonly TBlock[];
+  range: FeedWindowRange;
+  viewportRef: RefObject<HTMLElement | null>;
+  pendingReveal: RefObject<{
+    messageId: string | null;
+    onReady: (row: HTMLElement | null) => void;
+  } | null>;
+  rowIn: (viewport: HTMLElement, messageId: string) => HTMLElement | null;
+  sameRange: (a: FeedWindowRange, b: FeedWindowRange) => boolean;
+  sync: (skipShift?: boolean) => void;
+  settle: () => void;
+}): void {
+  const syncedRef = useRef<{ blocks: readonly TBlock[]; range: FeedWindowRange } | null>(null);
+  useLayoutEffect(() => {
+    const prev = syncedRef.current;
+    const unchanged = prev !== null && prev.blocks === blocks && sameRange(prev.range, range);
+    if (unchanged && !pendingReveal.current) return;
+    syncedRef.current = { blocks, range };
+    const pending = pendingReveal.current;
+    const viewport = viewportRef.current;
+    const row =
+      pending && viewport && pending.messageId !== null ? rowIn(viewport, pending.messageId) : null;
+    const ready =
+      pending !== null && viewport !== null && (pending.messageId === null || row !== null);
+    sync(ready);
+    if (ready) {
+      pendingReveal.current = null;
+      pending.onReady(row);
+      settle();
+    }
+  });
+}

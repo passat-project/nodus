@@ -9,6 +9,9 @@ import {
 } from '@nodus/contracts';
 
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import { useTabId } from '../../../shared/lib/tab-context.js';
+import { setTabDirty } from '../../../shared/lib/tab-dirty-registry.js';
 import { pickDefaultKbPageId, pickFirstKbPageInFolder } from '../lib/kb-tree-utils.js';
 import type { KbVersionConflictInfo } from './kb-editor.js';
 import type { KbNodeDialogState } from './kb-space-overview.js';
@@ -266,8 +269,17 @@ export function KbUnsavedNavigationGuard({
   dirtyRef: MutableRefObject<boolean>;
   enableRouterBlocker: boolean;
 }) {
+  const tabId = useTabId();
+
+  // Императивная синхронизация признака несохранённой статьи БЗ в реестр вкладки
+  // БЕЗ сброса в cleanup `<Activity>` (Р9, Р11 #1992).
   useEffect(() => {
-    if (!dirty) return;
+    setTabDirty(tabId, 'kb-editor', dirty);
+  }, [tabId, dirty]);
+
+  useEffect(() => {
+    // В десктопе работает единый `beforeunload` в `DesktopWorkspaceShell` (Р9 #1992).
+    if (!dirty || isDesktopShell()) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!dirtyRef.current) return;
       event.preventDefault();

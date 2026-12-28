@@ -285,11 +285,15 @@ export function useIncomingFollow({
               prevClientHeight = height;
               return;
             }
-            // Окно развернулось из свёрнутого состояния 0×0 → дотягиваем
-            // накопившиеся фоновые сообщения до плашки непрочитанных (#1569).
-            if (prevClientHeight <= 0 && height > 0 && pendingBgCatchupRef.current) {
+            // Окно развернулось из свёрнутого состояния 0×0 или вкладка вернулась из `<Activity>`:
+            // дотягиваем фоновые сообщения до плашки либо держим низ, если были у низа (Р7 #1992).
+            if (prevClientHeight <= 0 && height > 0) {
               prevClientHeight = height;
-              applyBackgroundCatchup();
+              if (pendingBgCatchupRef.current) {
+                applyBackgroundCatchup();
+              } else if (atBottomRef.current && !isScrollAnimating(viewport)) {
+                viewport.scrollTop = Math.max(0, viewport.scrollHeight - height);
+              }
               return;
             }
             // Пока идёт плавная анимация скролла/подъёма нового сообщения (#1525),

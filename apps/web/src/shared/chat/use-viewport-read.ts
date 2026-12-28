@@ -22,22 +22,13 @@ import { subscribeFeedAppendEnd } from './feed-enter-motion.js';
 import { applyReadReceipt } from './read-receipt-cache.js';
 import {
   createReadReceiptScheduler,
+  isPermanentReadError,
   type ReadReceiptScheduler,
 } from './viewport-read-scheduler.js';
 
-/** Перманентный 4xx (403/404 после исключения) — не повторяем; 408/429/5xx/сеть повторяем (#1516). */
-function isPermanentReadError(err: unknown): boolean {
-  const status = typeof err === 'object' && err !== null && 'status' in err ? err.status : null;
-  return (
-    typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429
-  );
-}
-
 /**
- * Квитанции просмотров (#102 р.2–3, #1127, #1516): строка просмотрена ⇔ её НИЖНИЙ
- * КРАЙ в видимом ненулевом вьюпорте при активном внимании. ЕДИНЫЙ механизм для трёх
- * лент (IntersectionObserver + scroll rAF-троттл). Ответ сервера задаёт точный остаток
- * непрочитанного; временные отказы возвращаются с джиттером, 4xx прекращаются.
+ * Квитанции просмотров (#102, #1127, #1516): строка просмотрена ⇔ её нижний
+ * край в видимом ненулевом вьюпорте при активном внимании.
  */
 
 type SeqSource = Pick<ChatMessage, 'id' | 'seq'>;
@@ -45,10 +36,7 @@ type SeqSource = Pick<ChatMessage, 'id' | 'seq'>;
 /** Допуск «нижний край виден» (px): субпиксельное округление и тень строк. */
 export const SEEN_TOLERANCE_PX = 4;
 
-/** Чистая геометрия просмотренности: max seq строк, чей низ выше сгиба.
- *  Строки с нулевой геометрией (display:none / width:0 / content-visibility:hidden)
- *  отбрасываются до сравнения, чтобы 0 <= 0 + 4 не давал фантом (#1516).
- *  Unit-тестируется без DOM (мок-кандидаты с координатами). */
+/** Чистая геометрия просмотренности: max seq строк с ненулевыми габаритами выше сгиба (#1516). */
 export function maxSeenSeq(
   rows: readonly { seq: number; bottom: number; width?: number; height?: number }[],
   foldBottom: number,
@@ -56,14 +44,8 @@ export function maxSeenSeq(
 ): number | null {
   let max: number | null = null;
   for (const row of rows) {
-    // Оптимистичные строки (seq <= 0) ещё не сохранены сервером — не шлём холостой POST /read (#1516).
     if (row.seq <= 0) continue;
-    if (
-      (row.width !== undefined && row.width <= 0) ||
-      (row.height !== undefined && row.height <= 0)
-    ) {
-      continue;
-    }
+    if ((row.width ?? 1) <= 0 || (row.height ?? 1) <= 0) continue;
     if (row.bottom <= foldBottom + tolerance && (max === null || row.seq > max)) {
       max = row.seq;
     }
@@ -80,6 +62,9 @@ function useReadReceiptScheduler(
 ): RefObject<ReadReceiptScheduler | null> {
   const queryClient = useQueryClient();
   const schedulerRef = useRef<ReadReceiptScheduler | null>(null);
+  // Сохраняем подтверждённый `ackedSeq` между пересозданиями планировщика в `<Activity>`
+  // (убирает холостой `POST /read` при возврате на уже прочитанную вкладку, Р8 #1992).
+  const ackedSeqRef = useRef<{ scope: string; seq: number }>({ scope: '', seq: 0 });
   const surfaceVisibleRef = useRef(surfaceVisible);
   surfaceVisibleRef.current = surfaceVisible;
   const coveredRef = useRef(covered);
@@ -92,8 +77,18 @@ function useReadReceiptScheduler(
       schedulerRef.current = null;
       return;
     }
+    const scopeKey = `${conversationId}:${threadRootId ?? ''}`;
+    if (ackedSeqRef.current.scope !== scopeKey) {
+      ackedSeqRef.current = { scope: scopeKey, seq: 0 };
+    }
     const pushTarget = { conversationId, threadRootId };
     const scheduler = createReadReceiptScheduler({
+      initialAckedSeq: ackedSeqRef.current.seq,
+      onAcked: (seq) => {
+        if (ackedSeqRef.current.scope === scopeKey && seq > ackedSeqRef.current.seq) {
+          ackedSeqRef.current.seq = seq;
+        }
+      },
       // Право ставить «прочитано» (#770, #1516, #1844): окно на виду + не «Отошёл» +
       // осмысленный ввод за 60 с + поверхность не накрыта и не перекрыта модалкой +
       // не идёт переход по десктоп-попапу в другую беседу/тред.

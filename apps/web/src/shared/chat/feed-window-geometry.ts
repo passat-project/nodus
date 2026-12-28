@@ -112,6 +112,9 @@ export function measureBlocks(
     const el = blockEls.get(key);
     if (!el) continue;
     const height = el.getBoundingClientRect().height;
+    // В скрытой вкладке `<Activity mode="hidden">` (`display: none`) высота равна 0 —
+    // не перезаписываем таблицу измерений нулями (Р7 #1992).
+    if (height <= 0) continue;
     memory.measured.set(key, height);
     memory.estimated.delete(key);
     measured += 1;

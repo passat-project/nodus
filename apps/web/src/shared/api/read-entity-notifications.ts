@@ -63,6 +63,9 @@ export function useReadEntityNotifications(
     return () => {
       unsubAttention();
       unsubLayers();
+      // Сбрасываем ref при скрытии `<Activity>`/размонтировании, чтобы при возврате
+      // на вкладку с открытой карточкой новые уведомления погасились (Р8 #1992).
+      readSourceRef.current = null;
     };
   }, [queryClient, sourceType, sourceId, surfaceVisible]);
 }

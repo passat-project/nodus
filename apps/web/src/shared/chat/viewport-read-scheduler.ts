@@ -28,6 +28,14 @@ export const READ_RECEIPT_RETRY_MAX_MS = 8_000;
 /** Максимум автоматических повторов после сетевых/5xx отказов (#1516). */
 export const READ_RECEIPT_MAX_RETRIES = 5;
 
+/** Перманентный 4xx (403/404 после исключения) — не повторяем; 408/429/5xx/сеть повторяем (#1516). */
+export function isPermanentReadError(err: unknown): boolean {
+  const status = typeof err === 'object' && err !== null && 'status' in err ? err.status : null;
+  return (
+    typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429
+  );
+}
+
 /** Исход отправки квитанции: `true` — подтверждено, `false` — временный отказ
  *  (повторить по паузе), `'abort'` — перманентный отказ (4xx, не повторять). */
 export type ReadReceiptSendOutcome = boolean | 'abort';
@@ -57,13 +65,10 @@ export function createReadReceiptScheduler(options: {
   /** Источник случайности [0, 1) для ±20% джиттера паузы повтора (по умолчанию Math.random). */
   random?: () => number;
   canRead?: () => boolean;
-  /** Непрочитанное беседы по кэшу списка (null — строки нет в кэше). Догон
-   *  правок (#880): правка старого сообщения не двигает seq, но считается
-   *  непрочитанной по edited_at > last_read_at. Квитанция на ТОМ ЖЕ seq
-   *  обновляет last_read_at и гасит правку. Спам гасится подтверждением:
-   *  сервер ответил на этом seq, и его число совпадает с кэшем — посылать
-   *  нечего (в канале остаток — непрочитанные ответы наблюдаемых тредов, их
-   *  гасит чтение треда, а не повтор квитанции ленты). */
+  /** Стартовая подтверждённая планка (переживает пересоздание эффекта при скрытии `<Activity>`, Р8 #1992). */
+  initialAckedSeq?: number;
+  /** Колбэк фиксации новой подтверждённой планки `ackedSeq` во внешнем `useRef`. */
+  onAcked?: (seq: number) => void;
   unread?: () => number | null;
 }): ReadReceiptScheduler {
   const throttleMs = options.throttleMs ?? READ_RECEIPT_THROTTLE_MS;
@@ -85,7 +90,7 @@ export function createReadReceiptScheduler(options: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Квитанция в полёте; ackedSeq — подтверждённая планка «вперёд». */
   let inflight: number | null = null;
-  let ackedSeq = 0;
+  let ackedSeq = options.initialAckedSeq ?? 0;
   /** Непрочитанное беседы в кэше на момент подтверждения ackedSeq. */
   let ackedUnread: number | null = null;
   let failures = 0;
@@ -131,6 +136,7 @@ export function createReadReceiptScheduler(options: {
     inflight = null;
     if (outcome === true) {
       ackedSeq = Math.max(ackedSeq, sent);
+      options.onAcked?.(ackedSeq);
       ackedUnread = unread();
       failures = 0;
       if (retryPending !== null && !worthSending(retryPending)) {

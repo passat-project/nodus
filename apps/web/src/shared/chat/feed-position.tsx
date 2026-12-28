@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { PAGINATION_MAX_LIMIT, type ChatMessage } from '@nodus/contracts';
 
 import { isUserActive } from '../attention/attention-store.js';
+import { useIsTabActive } from '../lib/tab-context.js';
 import { useConversationMessages } from './chat-queries.js';
 
 import type { FeedPosition } from './feed-position-store.js';
@@ -125,21 +126,32 @@ export function useFeedPositionMemory({
    *  поднимет новую плашку непрочитанных наверх экрана. */
   readSeq?: number | null;
 }): void {
+  const isTabActive = useIsTabActive();
   const seqById = useMemo(
     () => new Map(items.map((message) => [message.id, message.seq])),
     [items],
   );
-  const latest = useRef({ enabled, userId, scope, seqById, unreadCount, readSeq });
-  latest.current = { enabled, userId, scope, seqById, unreadCount, readSeq };
+  const latest = useRef({ enabled, userId, scope, seqById, unreadCount, readSeq, isTabActive });
+  latest.current = { enabled, userId, scope, seqById, unreadCount, readSeq, isTabActive };
   // Пользователь сам ушёл вверх читать историю (или лента открылась на сохранённом месте).
-  // Пришедшие в фоне/трее сообщения и автоматический якорь непрочитанных не считаются
-  // «читал историю» — не перебиваем якорь непрочитанных при следующем входе (#1569, #1611).
   const userScrolledAwayRef = useRef(false);
+  // Локальная память точного положения скролла для мгновенного восстановления
+  // при возврате вкладки из React `<Activity mode="hidden">` (Р7 #1992).
+  const activityScrollRef = useRef<{ scrollTop: number; atBottom: boolean } | null>(null);
 
   useLayoutEffect(() => {
     if (!enabled) return;
     const viewport = viewportRef.current;
-    if (!viewport) return;
+    if (!viewport || viewport.clientHeight <= 0) return;
+    const saved = activityScrollRef.current;
+    if (saved) {
+      activityScrollRef.current = null;
+      viewport.scrollTop = saved.atBottom
+        ? Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+        : saved.scrollTop;
+      userScrolledAwayRef.current = !saved.atBottom;
+      return;
+    }
     userScrolledAwayRef.current = ignoreInitialOffset ? false : !isAtBottom(viewport);
   }, [enabled, ignoreInitialOffset, viewportRef]);
 
@@ -151,19 +163,18 @@ export function useFeedPositionMemory({
       seqById: seqs,
       unreadCount: unread,
       readSeq: readEdge,
+      isTabActive: activeTab,
     } = latest.current;
-    if (!on || !user) return;
+    if (!on || !user || !activeTab) return;
     const viewport = viewportRef.current;
-    if (!viewport) return;
+    // При `clientHeight <= 0` (свёрнутое окно или скрытая вкладка `<Activity>`)
+    // геометрия обнулена — не пишем и не вызываем `store.clear` (Р7 #1992).
+    if (!viewport || viewport.clientHeight <= 0) return;
     const store = useFeedPositionStore.getState();
-    // Читатель листал текущие непрочитанные вниз (граница прочтения прямо на экране,
-    // а не глубоко ниже в истории): не фиксируем старый верх экрана, чтобы при
-    // повторном входе новая плашка «Непрочитанные сообщения» встала сверху (#1611).
     const maxVisible =
       unread > 0 && readEdge !== null ? maxVisibleSeqOf(viewport, (id) => seqs.get(id)) : null;
     const readingUnreadEdge =
       unread > 0 && readEdge !== null && maxVisible !== null && maxVisible >= readEdge;
-    // У самого низа, на краю чтения непрочитанных или после фоновой пачки — места нет.
     if (isAtBottom(viewport) || !userScrolledAwayRef.current || readingUnreadEdge) {
       store.clear(user, key);
       return;
@@ -172,11 +183,23 @@ export function useFeedPositionMemory({
     if (position) store.save(user, key, position);
   }, [viewportRef]);
 
-  // Уход с ленты (переключение беседы, ссылка из сообщения): layout-очистка
-  // идёт ДО удаления DOM — геометрия ещё живая.
+  // Уход с ленты или скрытие `<Activity>`: layout-очистка идёт ДО `display: none`,
+  // пока DOM-геометрия ещё живая — фиксируем точный `scrollTop` в локальный `activityScrollRef`.
   const saveRef = useRef(save);
   saveRef.current = save;
-  useLayoutEffect(() => () => saveRef.current(), []);
+  useLayoutEffect(
+    () => () => {
+      const viewport = viewportRef.current;
+      if (viewport && viewport.clientHeight > 0) {
+        activityScrollRef.current = {
+          scrollTop: viewport.scrollTop,
+          atBottom: isAtBottom(viewport),
+        };
+      }
+      saveRef.current();
+    },
+    [viewportRef],
+  );
 
   useEffect(() => {
     const viewport = viewportRef.current;

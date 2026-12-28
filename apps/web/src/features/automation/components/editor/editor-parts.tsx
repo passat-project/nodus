@@ -1,4 +1,5 @@
 import { LayoutGrid, Lock, Redo2, Undo2 } from 'lucide-react';
+import { useEffect } from 'react';
 import { ControlButton } from '@xyflow/react';
 import { useBlocker } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
@@ -6,6 +7,9 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { cn } from '@nodus/ui/lib/utils';
+
+import { useTabId } from '../../../../shared/lib/tab-context.js';
+import { setTabDirty } from '../../../../shared/lib/tab-dirty-registry.js';
 
 /** Составные части редактора маршрута (#378): плавающие баннеры черновика
  *  (поверх холста сверху или поверх формы создания снизу — без сдвига раскладки)
@@ -290,6 +294,12 @@ export function UnsavedDialog({
  *  но осознанный вопрос честнее тихого «продолжится потом»). Карточки стека
  *  поверх редактора — не уход: см. `isCardsOnlyChange`. */
 export function NavigationGuard({ dirty }: { dirty: boolean }) {
+  const tabId = useTabId();
+  // Императивная отметка dirty маршрута в реестре вкладки БЕЗ сброса при скрытии `<Activity>` (Р9 #1992).
+  useEffect(() => {
+    setTabDirty(tabId, 'route-editor', dirty);
+  }, [tabId, dirty]);
+
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => dirty && !isCardsOnlyChange(current, next),
     withResolver: true,
