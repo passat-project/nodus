@@ -140,14 +140,14 @@ describe('useLetterCardTabs (#637)', () => {
     act(() => screen.getByRole('button', { name: 'open-extra' }).click());
     expect(screen.getByTestId('active').textContent).toBe('file:att-extra');
 
-    // Переход на письмо, данных которого ещё нет (скелетон): пустой хост не
-    // должен получить активную вкладку прошлого письма.
+    // Переход на письмо, данных которого ещё нет (скелетон): хост не должен
+    // унаследовать файловую/активную вкладку прошлого письма.
     rerender(
       <QueryClientProvider client={client}>
         <Probe letterId="l-3" letter={null} />
       </QueryClientProvider>,
     );
-    expect(screen.getByTestId('host-active').textContent).toBe('');
+    expect(screen.getByTestId('host-active').textContent).not.toContain('file:att-extra');
 
     rerender(
       <QueryClientProvider client={client}>

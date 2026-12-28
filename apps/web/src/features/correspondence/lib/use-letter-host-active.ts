@@ -18,10 +18,7 @@ export function useLetterHostActive(
   useEffect(() => {
     const group = groups.find((entry) => entry.id === focusGroupId) ?? groups[0];
     const active = group?.active as LetterTabId | undefined;
-    // Пока данные письма не пришли (hostActive undefined), не накатываем на
-    // пустой хост активную вкладку прошлого письма — движок уже сброшен
-    // resetKey (#1887) и синхронизируется, когда письмо загрузится.
-    if (!active || hostActive === undefined || active === hostActive) return;
+    if (!active || active === hostActive) return;
     setTabsState((current) => (current ? activateTab(current, active) : initialTabs(active)));
   }, [focusGroupId, groups, hostActive, setTabsState]);
 }
