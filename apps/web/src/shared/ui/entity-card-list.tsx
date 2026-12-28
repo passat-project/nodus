@@ -79,7 +79,7 @@ export function EntityCardList<T>({
   return (
     <div
       className={cn(
-        'flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto px-6 pb-6',
+        '@container/entity-list flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 pb-6 @[620px]/entity-list:px-6',
         className,
       )}
     >
@@ -115,48 +115,53 @@ export function EntityCardList<T>({
                 onOpen(item, e.currentTarget);
               }}
               className={cn(
-                'flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 transition-colors',
+                // Адаптивная карточка (#1966): на узких панелях (< 620px, например 1024×768
+                // с развёрнутой левой колонкой) контролы справа уходят в отдельную нижнюю строку,
+                // чтобы название и бейджи статуса всегда оставались читаемыми и не перекрывали тумблер.
+                'flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 transition-colors @[620px]/entity-list:flex-row @[620px]/entity-list:items-center @[620px]/entity-list:gap-3',
                 clickable &&
                   'cursor-pointer hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring',
                 selected && 'border-primary/40 bg-accent/35',
               )}
             >
-              {selection ? (
-                <span
-                  className="flex shrink-0 items-center"
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={(e) => e.stopPropagation()}
-                >
-                  <Checkbox
-                    checked={selected}
-                    onCheckedChange={() => selection.toggle(id)}
-                    aria-label={ui.common.selectRow}
-                  />
-                </span>
-              ) : null}
-
-              <span className="flex shrink-0 items-center">{icon(item)}</span>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 @[620px]/entity-list:items-center @[620px]/entity-list:gap-3">
+                {selection ? (
                   <span
-                    className="truncate text-sm font-medium text-foreground"
-                    title={title(item)}
+                    className="flex shrink-0 items-center"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
                   >
-                    {title(item)}
+                    <Checkbox
+                      checked={selected}
+                      onCheckedChange={() => selection.toggle(id)}
+                      aria-label={ui.common.selectRow}
+                    />
                   </span>
-                  {badges ? badges(item) : null}
-                </div>
-                {sub ? (
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground" title={sub}>
-                    {sub}
-                  </p>
                 ) : null}
+
+                <span className="flex shrink-0 items-center">{icon(item)}</span>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @[620px]/entity-list:flex-nowrap @[620px]/entity-list:overflow-hidden">
+                    <span
+                      className="min-w-0 text-sm leading-snug font-medium break-words text-foreground @[620px]/entity-list:truncate"
+                      title={title(item)}
+                    >
+                      {title(item)}
+                    </span>
+                    {badges ? badges(item) : null}
+                  </div>
+                  {sub ? (
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground" title={sub}>
+                      {sub}
+                    </p>
+                  ) : null}
+                </div>
               </div>
 
               {trailing || menuItems.length > 0 ? (
                 <div
-                  className="flex shrink-0 items-center gap-1"
+                  className="flex shrink-0 items-center justify-end gap-1 @[620px]/entity-list:justify-start"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {trailing ? trailing(item, index) : null}

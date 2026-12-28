@@ -6,6 +6,7 @@ import { WorkflowStepMessageService } from './workflow-step-message.service.js';
 const TASK = '00000000-0000-4000-8000-000000000201';
 const PROJECT = '00000000-0000-4000-8000-000000000202';
 const AUTHOR = '00000000-0000-4000-8000-000000000203';
+const OTHER_MEMBER = '00000000-0000-4000-8000-000000000208';
 const CONVERSATION = '00000000-0000-4000-8000-000000000204';
 const BUTTON = '00000000-0000-4000-8000-000000000205';
 const EVENT_TASK = '00000000-0000-4000-8000-000000000206';
@@ -41,6 +42,7 @@ function event(overrides: Record<string, unknown> = {}): DomainEvent<Record<stri
 function setup(
   options: {
     member?: boolean;
+    members?: { userId: string }[];
     projectId?: string | null;
     snapshot?: {
       taskId: string;
@@ -67,7 +69,13 @@ function setup(
   const eventBus = { emit: vi.fn(async () => void 0) };
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
   const conversations = {
-    listMembers: vi.fn(async () => (options.member === false ? [] : [{ userId: AUTHOR }])),
+    listMembers: vi.fn(async () =>
+      options.members !== undefined
+        ? options.members
+        : options.member === false
+          ? []
+          : [{ userId: AUTHOR }],
+    ),
   };
   const taskChat = { sync: vi.fn(async () => CONVERSATION) };
   const letterChat = { sync: vi.fn(async () => CONVERSATION) };
@@ -132,6 +140,7 @@ describe('шаг «Написать в чат» (#634)', () => {
           kind: 'step_message',
           text: payload.text,
           buttonName: 'Выдано в печать',
+          source: 'step',
           sourceKind: 'task',
           sourceId: TASK,
         },
@@ -242,8 +251,8 @@ describe('шаг «Написать в чат» (#634)', () => {
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('автор вне беседы — блок не пишется (#741)', async () => {
-    const { service, writes, logger } = setup({ member: false });
+  it('автор вне беседы у ручной кнопки — блок не пишется (#741)', async () => {
+    const { service, writes, logger } = setup({ members: [{ userId: OTHER_MEMBER }] });
     await service.post(event());
     expect(writes.allocateSeqs).not.toHaveBeenCalled();
     expect(writes.insertMessage).not.toHaveBeenCalled();
