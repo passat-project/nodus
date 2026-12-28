@@ -29,6 +29,7 @@ import {
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { usePauseEscalation } from '../model/use-pause-escalation.js';
 import { formatCount } from '../model/group-notifications.js';
+import { toastColumnTopClass } from './toast-stack-position.js';
 
 /**
  * Тост-контур (#100, вердикты 30.09; геометрия — #1038): личный стак
@@ -55,9 +56,7 @@ export function NotificationToasts() {
 
 function ToastColumn() {
   const isMobile = useIsMobile();
-  const onReports = useRouterState({
-    select: (state) => state.location.pathname.startsWith('/reports'),
-  });
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const personal = useNotificationsToastStore((s) => s.personal);
   const actions = useNotificationsToastStore((s) => s.actions);
   const mutedSync = useMutedSnoozeSync();
@@ -80,7 +79,7 @@ function ToastColumn() {
       data-notification-toasts
       className={cn(
         'pointer-events-none absolute z-40 flex flex-col gap-[5px]',
-        onReports ? 'top-[calc(15rem+14px)]' : 'top-[calc(10rem+14px)]',
+        toastColumnTopClass(pathname),
         isMobile ? 'right-2 left-2 w-auto' : 'right-4 w-[360px]',
       )}
     >

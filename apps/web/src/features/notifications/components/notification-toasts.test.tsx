@@ -15,16 +15,14 @@ import { NotificationToasts } from './notification-toasts.js';
 vi.mock('../../../app/router.js', () => ({
   router: { state: { location: { pathname: '/home' } }, navigate: vi.fn() },
 }));
-const routerState = vi.hoisted(() => ({ pathname: '/home' }));
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>();
+  const state = { location: { pathname: '/home' } };
   return {
     ...actual,
     useNavigate: () => vi.fn(),
-    useRouterState: (opts?: { select?: (s: unknown) => unknown }) => {
-      const state = { location: { pathname: routerState.pathname, searchStr: '' } };
-      return opts?.select ? opts.select(state) : state;
-    },
+    useRouterState: (opts?: { select?: (s: typeof state) => unknown }) =>
+      opts?.select ? opts.select(state) : state,
   };
 });
 const openCard = vi.hoisted(() => vi.fn());
@@ -56,7 +54,6 @@ function mountToasts(): void {
 
 afterEach(() => {
   cleanup();
-  routerState.pathname = '/home';
   settingsData.current = undefined;
   delete window.nodusDesktop;
   window.history.replaceState(null, '', '/');
@@ -279,14 +276,8 @@ describe('NotificationToasts: колонка под топбаром справ�
     // группе иконок при любом --ui-scale); top = h-14 топбара + h-14 шапки
     // страницы + зазор 14px — фильтры/кнопки шапки не перекрыты; z-40 ниже
     // модальных карточек/диалогов (z-50) и контура (z-60).
-    for (const cls of [
-      'right-4',
-      'top-[calc(10rem+14px)]',
-      'w-[360px]',
-      'gap-[5px]',
-      'z-40',
-      'absolute',
-    ]) {
+    expect(column.classList.contains('top-[calc(10rem+14px)]')).toBe(true);
+    for (const cls of ['right-4', 'w-[360px]', 'gap-[5px]', 'z-40', 'absolute']) {
       expect(column.classList.contains(cls)).toBe(true);
     }
     expect(column.classList.contains('z-[70]')).toBe(false);
@@ -304,14 +295,6 @@ describe('NotificationToasts: колонка под топбаром справ�
     mountToasts();
     const column = screen.getByLabelText(ui.notifications.bellLabel);
     expect(column.classList.contains('top-[calc(10rem+14px)]')).toBe(true);
-  });
-
-  it('в Отчётах с двумя рядами шапки стек опускается ниже заголовка и фильтров (#1811)', () => {
-    routerState.pathname = '/reports/my';
-    mountToasts();
-    const column = screen.getByLabelText(ui.notifications.bellLabel);
-    expect(column.classList.contains('top-[calc(15rem+14px)]')).toBe(true);
-    expect(column.classList.contains('top-[calc(10rem+14px)]')).toBe(false);
   });
 
   it('рендерит реальный avatarUrl сотрудника и системную иконку при actorName=null (#1626)', () => {
