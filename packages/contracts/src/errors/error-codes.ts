@@ -92,6 +92,8 @@ export const ErrorCode = {
   TASK_PARENT_CYCLE: 'TASK_PARENT_CYCLE',
   /** Остановка таймера, который не идёт (старт нового сам останавливает старый). */
   TASK_TIMER_NOT_RUNNING: 'TASK_TIMER_NOT_RUNNING',
+  /** Запуск или возобновление живого таймера в задаче вне статуса «В работе» (409; #1974). */
+  TASK_TIMER_STAGE_NOT_ACTIVE: 'TASK_TIMER_STAGE_NOT_ACTIVE',
   /** Дата трудозатрат позже сегодняшнего дня компании (422; #1374). */
   TASK_TIME_DATE_IN_FUTURE: 'TASK_TIME_DATE_IN_FUTURE',
   /** Файл задачи превышает предел 200 МиБ (413; #495). */

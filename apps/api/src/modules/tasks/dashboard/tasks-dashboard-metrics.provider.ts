@@ -14,10 +14,16 @@ import type { ProjectReader } from '../../projects/ports/project-reader.port.js'
 import type { Viewer } from '../access/task-visibility.js';
 import {
   buildClosedTimeWhere,
+  buildOpenTimeWhere,
   buildTaskPlanRlsWhere,
   type TimeEntriesAccessScope,
 } from './tasks-dashboard-filters.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
+import {
+  loadOpenTimerRows,
+  mergeMinutesByUser,
+  sumClosedAndOpenMinutes,
+} from './tasks-dashboard-live-time.provider.js';
 
 /** Разрешает `scopeContext` (`project` / `portfolio`) в ограничение по `projectId[]` строго поверх RLS. */
 export async function resolveScopeProjectIds(
@@ -90,34 +96,22 @@ export async function computeLaborHoursKpi(params: {
     timeFilterOpts,
     generatedAt,
   } = params;
-  const agg = await prisma.timeEntry.aggregate({
-    where: buildClosedTimeWhere(
-      laborTaskWhere,
-      bounds.from,
-      bounds.to,
-      userId,
-      deptUserIds,
-      timeAccess,
-      timeFilterOpts,
-    ),
-    _sum: { minutes: true },
-  });
-  const current = minutesToHours(agg._sum.minutes ?? 0);
+  const sumPeriod = (
+    from: Date | null,
+    to: Date,
+    opts: Parameters<typeof buildClosedTimeWhere>[6] = timeFilterOpts,
+  ) =>
+    sumClosedAndOpenMinutes(
+      prisma,
+      buildClosedTimeWhere(laborTaskWhere, from, to, userId, deptUserIds, timeAccess, opts),
+      buildOpenTimeWhere(laborTaskWhere, from, to, userId, deptUserIds, timeAccess, opts),
+    );
+  const current = minutesToHours(await sumPeriod(bounds.from, bounds.to));
   let previous: number | null = null;
   if (bounds.prevFrom && bounds.prevTo) {
-    const prevAgg = await prisma.timeEntry.aggregate({
-      where: buildClosedTimeWhere(
-        laborTaskWhere,
-        bounds.prevFrom,
-        bounds.prevTo,
-        userId,
-        deptUserIds,
-        timeAccess,
-        { ...timeFilterOpts, exclusiveEnd: true },
-      ),
-      _sum: { minutes: true },
-    });
-    previous = minutesToHours(prevAgg._sum.minutes ?? 0);
+    previous = minutesToHours(
+      await sumPeriod(bounds.prevFrom, bounds.prevTo, { ...timeFilterOpts, exclusiveEnd: true }),
+    );
   }
   return {
     status: 'ok',
@@ -179,11 +173,13 @@ export async function executeTasksExtendedMetric(params: {
   metric: string;
   taskWhere: Prisma.TaskWhereInput;
   timeWhere: Prisma.TimeEntryWhereInput;
+  openTimeWhere?: Prisma.TimeEntryWhereInput;
   timeAccess?: TimeEntriesAccessScope;
   bounds: PeriodBounds;
   generatedAt: string;
 }): Promise<WidgetQueryResult | null> {
-  const { prisma, metric, taskWhere, timeWhere, timeAccess, bounds, generatedAt } = params;
+  const { prisma, metric, taskWhere, timeWhere, openTimeWhere, timeAccess, bounds, generatedAt } =
+    params;
 
   if (metric === 'tasks_plan_hours_total') {
     const agg = await prisma.task.aggregate({
@@ -204,9 +200,9 @@ export async function executeTasksExtendedMetric(params: {
   }
 
   if (metric === 'labor_plan_vs_fact') {
-    // Факт считается строго из `time_entries` поверх 4-уровневой RLS, план — по тому же контуру (#1843, I8).
+    // Факт считается строго из `time_entries` (включая живые таймеры, #1974) поверх 4-уровневой RLS, план — по тому же контуру (#1843, I8).
     const planWhere = buildTaskPlanRlsWhere(taskWhere, timeAccess);
-    const [planGrouped, factGrouped] = await Promise.all([
+    const [planGrouped, factGrouped, liveRows] = await Promise.all([
       prisma.task.groupBy({
         by: ['assigneeId'],
         where: { AND: [planWhere, { plannedMinutes: { gt: 0 } }] },
@@ -217,15 +213,20 @@ export async function executeTasksExtendedMetric(params: {
         where: timeWhere,
         _sum: { minutes: true },
       }),
+      loadOpenTimerRows(prisma, openTimeWhere),
     ]);
+    const factByUser = mergeMinutesByUser(
+      factGrouped.map((g) => ({ userId: g.userId, minutes: g._sum.minutes ?? 0 })),
+      liveRows,
+    );
     const merged = new Map<string, { plan: number; fact: number }>();
     for (const g of planGrouped) {
       merged.set(g.assigneeId, { plan: g._sum.plannedMinutes ?? 0, fact: 0 });
     }
-    for (const g of factGrouped) {
-      const cur = merged.get(g.userId) ?? { plan: 0, fact: 0 };
-      cur.fact += g._sum.minutes ?? 0;
-      merged.set(g.userId, cur);
+    for (const [uid, mins] of factByUser.entries()) {
+      const cur = merged.get(uid) ?? { plan: 0, fact: 0 };
+      cur.fact += mins;
+      merged.set(uid, cur);
     }
     if (merged.size === 0) return { status: 'empty', generatedAt, data: null };
     const sorted = [...merged.entries()]
@@ -258,20 +259,26 @@ export async function executeTasksExtendedMetric(params: {
   }
 
   if (metric === 'department_load_vs_norm') {
-    const entries = await prisma.timeEntry.groupBy({
-      by: ['userId'],
-      where: timeWhere,
-      _sum: { minutes: true },
-    });
-    if (entries.length === 0) return { status: 'empty', generatedAt, data: null };
-    const userIds = entries.map((e) => e.userId);
+    const [entries, liveRows] = await Promise.all([
+      prisma.timeEntry.groupBy({
+        by: ['userId'],
+        where: timeWhere,
+        _sum: { minutes: true },
+      }),
+      loadOpenTimerRows(prisma, openTimeWhere),
+    ]);
+    const minutesByUser = mergeMinutesByUser(
+      entries.map((e) => ({ userId: e.userId, minutes: e._sum.minutes ?? 0 })),
+      liveRows,
+    );
+    if (minutesByUser.size === 0) return { status: 'empty', generatedAt, data: null };
+    const userIds = [...minutesByUser.keys()];
     const users = await prisma.user.findMany({
       where: { id: { in: userIds } },
       select: { id: true, workRate: true, department: { select: { id: true, name: true } } },
     });
     const workDays = Math.max(1, Math.round(((bounds.days ?? 30) * 5) / 7));
     const deptMap = new Map<string, { name: string; fact: number; norm: number }>();
-    const minutesByUser = new Map(entries.map((e) => [e.userId, e._sum.minutes ?? 0]));
     for (const u of users) {
       const deptId = u.department?.id ?? 'no-department';
       const deptName = u.department?.name ?? 'Без подразделения';

@@ -301,6 +301,13 @@
   --tone-pink-soft: #f7e5ee;
   --tone-cyan: #1c6f91;
   --tone-cyan-soft: #ddeef5;
+  /* Токены кругового свечения активного таймера на канбане (#1974): чистый зелёный и жёлто-оранжевый. */
+  --timer-glow-run-a: #16a34a;
+  --timer-glow-run-b: #4ade80;
+  --timer-glow-run-c: #10b981;
+  --timer-glow-pause-a: #f59e0b;
+  --timer-glow-pause-b: #facc15;
+  --timer-glow-pause-c: #fb923c;
   /* Кольцо выделения сообщений (#155): светлую тему владелец одобрил в --info;
      отдельный токен — чтобы тёмная могла быть ярче (контраст на тёмных
      пузырях/ленте). */
@@ -510,6 +517,13 @@
   --tone-pink-soft: #2d1a24;
   --tone-cyan: #78c2dd;
   --tone-cyan-soft: #14262e;
+  /* Токены кругового свечения активного таймера на канбане (dark, #1974). */
+  --timer-glow-run-a: #22c55e;
+  --timer-glow-run-b: #86efac;
+  --timer-glow-run-c: #34d399;
+  --timer-glow-pause-a: #fbbf24;
+  --timer-glow-pause-b: #fde047;
+  --timer-glow-pause-c: #fdba74;
   /* Кольцо выделения в dark: приглушённый --info на тёмных пузырях почти
      неразличим (репро владельца 29.09) — яркий светло-синий tdesktop-hue. */
   --selection-ring: #a6cdf3;
@@ -989,10 +1003,158 @@
 }
 
 /* При активной подсветке связи «Подзадача → Родитель» мягко приглушаем несвязанные карточки
-   чистым CSS без перерендера всей доски (#1901). */
+   и перманентную ауру таймера чистым CSS, чтобы подсветка по требованию доминировала (#1901, #1974). */
 [data-board-parent-highlight='active']
   [data-board-card]:not([data-parent-highlighted='true']):not([data-subtask-source='true']) {
   opacity: 0.4;
+}
+[data-board-parent-highlight='active']
+  [data-board-card]:not([data-parent-highlighted='true'])
+  .card-timer-aura {
+  opacity: 0.2;
+}
+
+/* Мягкая пульсация зелёной REC-точки активного таймера (#1974). */
+@keyframes timer-rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+}
+
+/* Плавное композиторное дыхание ауры активного таймера (#1974): анимируется только `opacity`
+   на GPU-слое (без покадровой перерисовки `conic-gradient` + `blur`), на паузе анимация отключена. */
+@keyframes timer-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Выразительное двухслойное круговое свечение позади активной карточки канбана (#1974):
+   чистый зелёный при работе (плавное GPU-дыхание `opacity`) и спокойный жёлто-оранжевый на паузе. */
+@utility card-timer-aura {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-xl);
+  opacity: 1;
+  will-change: opacity;
+  transition: opacity 280ms ease-out;
+  animation: timer-aura-breathe 3.4s ease-in-out infinite;
+  @starting-style {
+    opacity: 0;
+  }
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    border-radius: inherit;
+    background: conic-gradient(
+      from 35deg,
+      color-mix(in srgb, var(--timer-glow-run-a) 38%, transparent) 0deg,
+      var(--timer-glow-run-a) 75deg,
+      var(--timer-glow-run-b) 155deg,
+      var(--timer-glow-run-c) 235deg,
+      color-mix(in srgb, var(--timer-glow-run-b) 72%, transparent) 300deg,
+      color-mix(in srgb, var(--timer-glow-run-a) 38%, transparent) 360deg
+    );
+  }
+  &::before {
+    inset: -4px;
+    filter: blur(9px);
+    opacity: 0.78;
+  }
+  &::after {
+    inset: -10px;
+    filter: blur(18px);
+    opacity: 0.54;
+  }
+  &[data-timer-state='paused'] {
+    animation: none;
+    &::before,
+    &::after {
+      background: conic-gradient(
+        from 35deg,
+        color-mix(in srgb, var(--timer-glow-pause-a) 40%, transparent) 0deg,
+        var(--timer-glow-pause-a) 75deg,
+        var(--timer-glow-pause-b) 155deg,
+        var(--timer-glow-pause-c) 235deg,
+        color-mix(in srgb, var(--timer-glow-pause-b) 75%, transparent) 300deg,
+        color-mix(in srgb, var(--timer-glow-pause-a) 40%, transparent) 360deg
+      );
+    }
+    &::before {
+      opacity: 0.78;
+    }
+    &::after {
+      opacity: 0.52;
+    }
+  }
+  [data-theme='dark'] & {
+    &::before {
+      inset: -5px;
+      filter: blur(11px);
+      opacity: 0.84;
+    }
+    &::after {
+      inset: -12px;
+      filter: blur(22px);
+      opacity: 0.56;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility timer-rec-dot {
+  animation: timer-rec-pulse 1.8s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+/* Мягкая подсветка активной (тикающей / на паузе) строки задачи в таблицах и подзадачах (#1974):
+   работает в дереве `TaskListRow`, плоской `DataTableRow`, списке подзадач и sticky-колонках. */
+[role='row']:has([data-quick-timer='active'][data-timer-state='running']),
+[data-subtask-row]:has([data-quick-timer='active'][data-timer-state='running']) {
+  background-color: color-mix(in srgb, var(--success-soft) 65%, transparent);
+  box-shadow: inset 3px 0 0 0 var(--success);
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='running']):hover,
+[data-subtask-row]:has([data-quick-timer='active'][data-timer-state='running']):hover {
+  background-color: color-mix(in srgb, var(--success-soft) 90%, transparent);
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='running']) [data-sticky-cell] {
+  background-color: color-mix(in srgb, var(--success-soft) 65%, var(--card));
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='running']):hover [data-sticky-cell] {
+  background-color: color-mix(in srgb, var(--success-soft) 90%, var(--card));
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='paused']),
+[data-subtask-row]:has([data-quick-timer='active'][data-timer-state='paused']) {
+  background-color: color-mix(in srgb, var(--warning-soft) 65%, transparent);
+  box-shadow: inset 3px 0 0 0 var(--warning);
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='paused']):hover,
+[data-subtask-row]:has([data-quick-timer='active'][data-timer-state='paused']):hover {
+  background-color: color-mix(in srgb, var(--warning-soft) 90%, transparent);
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='paused']) [data-sticky-cell] {
+  background-color: color-mix(in srgb, var(--warning-soft) 65%, var(--card));
+}
+[role='row']:has([data-quick-timer='active'][data-timer-state='paused']):hover [data-sticky-cell] {
+  background-color: color-mix(in srgb, var(--warning-soft) 90%, var(--card));
 }
 
 /* Отрисовка ребра при появлении (pathLength=1 → dash в долях длины). */

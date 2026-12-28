@@ -17,6 +17,11 @@ import {
   timeEntryHasInput,
   type TimeEntryDraft,
 } from '../../../../shared/tasks/time-entry-fields.js';
+import {
+  formatClockHms,
+  openEntryElapsedSeconds,
+  useLiveElapsedSeconds,
+} from '../../../../shared/tasks/task-timer-live.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import {
   useAddTimeEntry,
@@ -50,7 +55,10 @@ export function TaskTimeContent({
   const add = useAddTimeEntry(task.id);
   const update = useUpdateTimeEntry(task.id);
   const remove = useDeleteTimeEntry(task.id);
-  const { data: timer } = useRunningTimer();
+  const { data: timer, dataUpdatedAt } = useRunningTimer();
+  const activeHere = timer?.task.id === task.id;
+  const liveElapsedSec = useLiveElapsedSeconds(activeHere ? timer : null, dataUpdatedAt);
+  const liveAddedMinutes = activeHere ? Math.round(liveElapsedSec / 60) : 0;
 
   const [draft, setDraft] = useState<TimeEntryDraft>(EMPTY_TIME_ENTRY);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -60,27 +68,34 @@ export function TaskTimeContent({
     [query.data],
   );
 
-  // Сводка по авторам загруженных записей для стека аватаров в подвале.
+  // Сводка по авторам загруженных записей для стека аватаров в подвале (с учётом живого таймера, #1974).
   const contributors = useMemo(() => {
     const map = new Map<
       string,
       { id: string; displayName: string; avatarUrl: string | null; minutes: number }
     >();
+    const now = Date.now();
     for (const e of entries) {
+      const entryMinutes =
+        e.method === 'timer' && e.endedAt === null
+          ? timer?.entryId === e.id
+            ? liveAddedMinutes
+            : Math.round(openEntryElapsedSeconds(e, now) / 60)
+          : e.minutes;
       const prev = map.get(e.user.id);
       if (prev) {
-        prev.minutes += e.minutes;
+        prev.minutes += entryMinutes;
       } else {
         map.set(e.user.id, {
           id: e.user.id,
           displayName: e.user.displayName,
           avatarUrl: e.user.avatarUrl,
-          minutes: e.minutes,
+          minutes: entryMinutes,
         });
       }
     }
     return [...map.values()];
-  }, [entries]);
+  }, [entries, timer?.entryId, liveAddedMinutes]);
 
   const errKind = timeEntryError(draft);
   const fieldError =
@@ -154,6 +169,7 @@ export function TaskTimeContent({
               key={entry.id}
               entry={entry}
               timer={timer}
+              timerUpdatedAt={dataUpdatedAt}
               canModify={canManageAny || entry.user.id === meId}
               isUpdating={update.isPending}
               isDeleting={remove.isPending}
@@ -184,7 +200,16 @@ export function TaskTimeContent({
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="shrink-0 text-xs text-muted-foreground">{ui.tasks.timeTotalLabel}:</span>
           <span className="font-mono text-label-sm font-semibold whitespace-nowrap tabular-nums">
-            {formatDuration(task.spentMinutes, ui.tasks.hoursShort, ui.tasks.minutesShort)}
+            {formatDuration(
+              task.spentMinutes + liveAddedMinutes,
+              ui.tasks.hoursShort,
+              ui.tasks.minutesShort,
+            )}
+            {activeHere && liveElapsedSec > 0 && liveAddedMinutes === 0 ? (
+              <span className="ml-1 font-normal text-success">
+                (+{formatClockHms(liveElapsedSec)})
+              </span>
+            ) : null}
             {task.plannedMinutes ? (
               <span className="font-normal text-muted-foreground">
                 {' / '}

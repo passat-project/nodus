@@ -213,12 +213,14 @@ export function pushTaskKeys(
   }
   // Сброс/обновление активного таймера в шапке должно срабатывать и без `taskId`
   // (при `hidden: true` gateway вырезает `taskId` и `actorId`, не раскрывая скрытую задачу).
+  // Все события времени и таймера также обновляют открытые BI-отчёты и виджеты (#1974).
   if (type.startsWith('task.time') || type.startsWith('task.timer')) {
     if (payload.hidden === true) {
       batcher.push(tasksKeys.timer(), 'feed', { force: true });
     } else {
       batcher.push(tasksKeys.timer(), 'feed');
     }
+    batcher.push(['dashboard-widget'], 'list');
   }
   if (taskId) {
     queryClient.removeQueries?.({ queryKey: ['tasks', 'card-more-actions', taskId] });

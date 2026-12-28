@@ -44,12 +44,7 @@ import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
 import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js';
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
-import {
-  AppBadgeSync,
-  AssistantPanelHost,
-  NotificationsCenterHost,
-  WhatsNewPanelHost,
-} from './app-shell-aux.js';
+import { AssistantPanelHost, ShellAuxHosts } from './app-shell-aux.js';
 import { CardStackHost } from './card-stack-host.js';
 import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
@@ -364,10 +359,7 @@ export function AppShell() {
         {/* Диагностика попапов (#811): только ?wsdebug=1, журнал решений гейта. */}
         <PopupDebugBadge />
         <SearchCommand mobileLayer={mobileSearch.layer} />
-        <NotificationsCenterHost />
-        <WhatsNewPanelHost />
         <ChatDialogHosts />
-        {/* Единое окно создания задачи (#432): один хост на все входы. */}
         <TaskCreateHost />
         {/* Окно настроек типа (#857): карточки типов живут в стеке `?cards=`
           поверх ЛЮБОГО раздела и переживают смену раздела (ADR-0009) —
@@ -380,7 +372,7 @@ export function AppShell() {
           действия, выдающие номер (кнопка процесса, создание, смена типа). */}
         <NumberConfirmHost />
         <AttachmentViewer stripW={viewerStripW} />
-        <AppBadgeSync />
+        <ShellAuxHosts />
         <AppToaster theme={theme} isMobile={isMobile} />
       </TooltipProvider>
     </MobileChatLayout>

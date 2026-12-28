@@ -45,6 +45,8 @@ export const errorMessages: Record<ErrorCode, string> = {
     'У типа не настроена нумерация — номер присвоить нельзя, обратитесь к администратору',
   [ErrorCode.TASK_PARENT_CYCLE]: 'Задачу нельзя сделать подзадачей её же подзадачи',
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: 'Таймер не запущен',
+  [ErrorCode.TASK_TIMER_STAGE_NOT_ACTIVE]:
+    'Переведите задачу в статус «В работе», чтобы запустить таймер',
   [ErrorCode.TASK_TIME_DATE_IN_FUTURE]: 'Дата трудозатрат не может быть в будущем',
   [ErrorCode.WORKFLOW_VERSION_CONFLICT]: 'Маршрут уже изменили — загрузите свежую версию',
   [ErrorCode.WORKFLOW_INVALID]: 'Схема маршрута содержит проблемы — исправьте их',

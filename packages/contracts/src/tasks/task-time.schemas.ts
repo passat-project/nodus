@@ -121,5 +121,9 @@ export const runningTimerSchema = z.object({
   pausedAt: z.iso.datetime().nullable(),
   /** Полное учтённое время на момент ответа сервера, секунды. */
   elapsedSeconds: z.number().int().min(0),
+  /** Сумма закрытых и ручных списаний сотрудника за сегодня в поясе компании, минуты (#1974). */
+  todayClosedMinutes: z.number().int().min(0).optional(),
+  /** Запущена ли текущая сессия таймера в сегодняшний рабочий день компании (#1974). */
+  startedToday: z.boolean().optional(),
 });
 export type RunningTimer = z.infer<typeof runningTimerSchema>;

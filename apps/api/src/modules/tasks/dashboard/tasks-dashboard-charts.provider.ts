@@ -11,6 +11,7 @@ import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { weekBucketStart, type resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
+import { loadOpenTimerRows, mergeMinutesByProject } from './tasks-dashboard-live-time.provider.js';
 
 /** Потолок сырых строк тренда при `period='all'` для защиты от OOM DoS. */
 const MAX_TREND_ROWS = 10_000;
@@ -167,6 +168,7 @@ export async function executeProjectTopMetric(
   closedTimeWhere: Prisma.TimeEntryWhereInput,
   actor: AuthUser,
   generatedAt: string,
+  openTimeWhere?: Prisma.TimeEntryWhereInput,
 ): Promise<WidgetQueryResult> {
   let pairs: { projectId: string; value: number }[];
   if (metric === 'projects_top_tasks') {
@@ -179,14 +181,22 @@ export async function executeProjectTopMetric(
       .filter((g): g is typeof g & { projectId: string } => g.projectId !== null)
       .map((g) => ({ projectId: g.projectId, value: g._count._all }));
   } else {
-    const grouped = await prisma.timeEntry.groupBy({
-      by: ['projectId'],
-      where: { ...closedTimeWhere, projectId: { not: null } },
-      _sum: { minutes: true },
-    });
-    pairs = grouped
-      .filter((g): g is typeof g & { projectId: string } => g.projectId !== null)
-      .map((g) => ({ projectId: g.projectId, value: minutesToHours(g._sum.minutes ?? 0) }))
+    const [grouped, liveRows] = await Promise.all([
+      prisma.timeEntry.groupBy({
+        by: ['projectId'],
+        where: { ...closedTimeWhere, projectId: { not: null } },
+        _sum: { minutes: true },
+      }),
+      loadOpenTimerRows(prisma, openTimeWhere),
+    ]);
+    const merged = mergeMinutesByProject(
+      grouped
+        .filter((g): g is typeof g & { projectId: string } => g.projectId !== null)
+        .map((g) => ({ projectId: g.projectId, minutes: g._sum.minutes ?? 0 })),
+      liveRows,
+    );
+    pairs = [...merged.entries()]
+      .map(([projectId, mins]) => ({ projectId, value: minutesToHours(mins) }))
       .filter((p) => p.value > 0);
   }
   if (pairs.length === 0) return { status: 'empty', generatedAt, data: null };

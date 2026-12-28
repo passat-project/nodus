@@ -201,7 +201,7 @@ export class TimeController {
   @Audit({ action: 'task.timer_start', entity: 'task' })
   @ApiOperation({ summary: 'Запустить таймер (идущий другой — останавливается)' })
   @ApiOkResponse({ standardSchema: runningTimerSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   start(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<RunningTimer> {
     return this.time.start(user, id);

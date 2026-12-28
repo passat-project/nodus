@@ -71,6 +71,7 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.WORKFLOW_NUMBERING_NOT_CONFIGURED]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_PARENT_CYCLE]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_TIMER_STAGE_NOT_ACTIVE]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIME_DATE_IN_FUTURE]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Вложения задачи (#495): файл >200 МБ — 413; лимит 20 файлов и закрытая задача — 409.
   [ErrorCode.TASK_ATTACHMENT_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,

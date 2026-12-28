@@ -28,6 +28,7 @@ import {
   isNumberConfirmCancelled,
   withEmptyNumberConfirm,
 } from '../../../shared/custom-fields/number-confirm.js';
+import { clearStoppedTimerOnLeaveActive } from '../../../shared/tasks/task-timer-live.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
 import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 
@@ -77,6 +78,7 @@ export function usePressAction(taskId: string) {
       markFreshFromMutation(taskId);
       patchTask(queryClient, taskId, result.task);
       queryClient.setQueryData(tasksKeys.transitions(taskId), result.transitions);
+      clearStoppedTimerOnLeaveActive(queryClient, taskId, result.task.stage?.systemState);
       void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
@@ -118,7 +120,8 @@ function stageOf(t: WorkflowTransition, current: TaskStage): TaskStage {
   };
 }
 
-function patchTask(queryClient: QueryClient, taskId: string, patch: Partial<TaskListItem>) {
+/** Патч задачи в детальном кэше и всех списках/канбанах. */
+export function patchTask(queryClient: QueryClient, taskId: string, patch: Partial<TaskListItem>) {
   queryClient.setQueryData<TaskDetail>(tasksKeys.detail(taskId), (prev) =>
     prev ? { ...prev, ...patch } : prev,
   );
@@ -176,6 +179,7 @@ export function useSubmitTransitionWindow(taskId: string) {
       markFreshFromMutation(taskId);
       patchTask(queryClient, taskId, result.task);
       queryClient.setQueryData(tasksKeys.transitions(taskId), result.transitions);
+      clearStoppedTimerOnLeaveActive(queryClient, taskId, result.task.stage?.systemState);
       // Действия зависят от статуса (аудит Б1): после перехода панель обязана
       // показать кнопки нового статуса, а не старого до истечения staleTime.
       void queryClient.invalidateQueries({ queryKey: tasksKeys.actions(taskId) });
@@ -246,6 +250,7 @@ export function useExecuteTransition(taskId: string) {
       stampRecentInvalidation(tasksKeys.transitions(taskId));
       patchTask(queryClient, taskId, result.task);
       queryClient.setQueryData(tasksKeys.transitions(taskId), result.transitions);
+      clearStoppedTimerOnLeaveActive(queryClient, taskId, result.task.stage?.systemState);
       // Перечитываем деталь и историю сразу (с меткой recently, чтобы WS-эхо не дублировало):
       // `result.task` — TaskListItem, не несёт fieldLocks/press/subtasks/result (#1452).
       void invalidateNow(queryClient, tasksKeys.detail(taskId));

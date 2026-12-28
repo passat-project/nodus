@@ -3,43 +3,36 @@ import type {
   Paginated,
   RunningTimer,
   TaskDetail,
+  TaskRef,
   TimeEntry,
   TimeEntryCreateBody,
   TimeEntryHistoryItem,
   TimeEntryUpdateBody,
 } from '@nodus/contracts';
-import { errorMessages, ui, type ErrorCode } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { api, ApiError } from '../../../shared/api-client.js';
-import { invalidateAfterTaskMutation } from '../../../shared/api/task-invalidate.js';
+import { api } from '../../../shared/api-client.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { isMobileViewport } from '../../../shared/lib/use-mobile.js';
+import {
+  captureTimerSnapshot,
+  restoreTimerSnapshot,
+  settleTaskTimeQueries,
+  timeErrorText,
+  timerElapsedSeconds,
+  TIMER_MUTATION_SCOPE,
+  useRunningTimerQuery,
+} from '../../../shared/tasks/task-timer-live.js';
+
+export { timerElapsedSeconds };
 
 /** Учёт времени (I14): записи задачи, ручной ввод и таймер. Таймер у
  *  сотрудника один — запуск на другой задаче останавливает прежний. */
 
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const known = errorMessages[error.code as ErrorCode];
-    if (known) return known;
-  }
-  return ui.common.saveError;
-}
-
 function useSettleTime() {
   const queryClient = useQueryClient();
-  return (taskId: string | undefined) => {
-    void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
-    // Списание/правка/удаление времени и стоп таймера сразу обновляют открытые виджеты трудозатрат (#1843).
-    void queryClient.invalidateQueries({ queryKey: ['dashboard-widget'] });
-    if (!taskId) return;
-    void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
-    void queryClient.invalidateQueries({ queryKey: tasksKeys.timeHistory(taskId) });
-    // spentMinutes — в детали, гейт time_logged — в переходах, часы — в
-    // агрегатах узлов; доски и журнал догоняет эхо task.time_* (#1051).
-    invalidateAfterTaskMutation(queryClient, taskId, { structure: true });
-  };
+  return (taskId: string | undefined) => settleTaskTimeQueries(queryClient, taskId);
 }
 
 export function useTimeEntries(taskId: string, enabled = true) {
@@ -67,7 +60,7 @@ export function useAddTimeEntry(taskId: string) {
       // На мобильном экране запись сразу видна в списке — всплывашка снизу перекрывает интерфейс (#1283).
       if (!isMobileViewport()) toast.success(ui.tasks.timeLogged);
     },
-    onError: (error) => toast.error(errorText(error)),
+    onError: (error) => toast.error(timeErrorText(error)),
     onSettled: () => settle(taskId),
   });
 }
@@ -93,7 +86,7 @@ export function useUpdateTimeEntry(taskId: string) {
     onSuccess: () => {
       if (!isMobileViewport()) toast.success(ui.tasks.timeUpdated);
     },
-    onError: (error) => toast.error(errorText(error)),
+    onError: (error) => toast.error(timeErrorText(error)),
     onSettled: () => settle(taskId),
   });
 }
@@ -103,78 +96,18 @@ export function useDeleteTimeEntry(taskId: string) {
   return useMutation({
     mutationFn: (entryId: string) =>
       api<void>(`/tasks/time-entries/${entryId}`, { method: 'DELETE' }),
-    onError: (error) => toast.error(errorText(error)),
+    onError: (error) => toast.error(timeErrorText(error)),
     onSettled: () => settle(taskId),
   });
 }
 
 /** Идущий таймер текущего пользователя (null — не идёт). */
 export function useRunningTimer() {
-  return useQuery({
-    queryKey: tasksKeys.timer(),
-    queryFn: () => api<RunningTimer | null>('/tasks/timer'),
-    staleTime: 30_000,
-    // Модуль задач может быть выключен флагом (404) — без повторов в топбаре.
-    retry: false,
-  });
+  return useRunningTimerQuery();
 }
 
-/**
- * Секунды на табло таймера в момент `now` (#1049): серверная база
- * `elapsedSeconds` (посчитана на момент ответа/записи в кэш) + дрейф с
- * момента записи кэша `dataUpdatedAt` — обе точки отсчёта на часах КЛИЕНТА,
- * поэтому расхождение часов клиента и сервера на табло не влияет. На паузе
- * база заморожена сервером — без дрейфа. Фолбэк для переходного бэкенда без
- * полей паузы — прежний расчёт от `startedAt`.
- */
-export function timerElapsedSeconds(
-  timer: RunningTimer,
-  dataUpdatedAt: number,
-  now: number,
-): number {
-  if (typeof timer.elapsedSeconds === 'number') {
-    const drift =
-      timer.state === 'paused' || dataUpdatedAt <= 0
-        ? 0
-        : Math.max(0, Math.floor((now - dataUpdatedAt) / 1000));
-    return Math.max(0, timer.elapsedSeconds + drift);
-  }
-  return Math.max(0, Math.floor((now - Date.parse(timer.startedAt)) / 1000));
-}
-
-/** Общий scope сериализует параллельные мутации таймера из разных виджетов. */
-const TIMER_MUTATION_SCOPE = { id: 'tasks-timer' } as const;
-
-/** Снапшот кэша таймера для отката ошибки без потери клиентского дрейфа `dataUpdatedAt`. */
-interface TimerSnapshot {
-  previous: RunningTimer | null;
-  previousUpdatedAt: number | undefined;
-}
-
-/** Снимает текущее состояние и метку обновления кэша таймера перед оптимистичной правкой. */
-function captureTimerSnapshot(queryClient: ReturnType<typeof useQueryClient>): TimerSnapshot {
-  return {
-    previous: queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null,
-    previousUpdatedAt: queryClient.getQueryState(tasksKeys.timer())?.dataUpdatedAt,
-  };
-}
-
-/** Восстанавливает прежнее состояние таймера с исходным `updatedAt`, чтобы табло не сбрасывалось в 00:00:00. */
-function restoreTimerSnapshot(
-  queryClient: ReturnType<typeof useQueryClient>,
-  context: TimerSnapshot | undefined,
-): void {
-  if (!context) return;
-  queryClient.setQueryData(
-    tasksKeys.timer(),
-    context.previous,
-    context.previousUpdatedAt ? { updatedAt: context.previousUpdatedAt } : undefined,
-  );
-}
-
-export function useStartTimer(taskId: string) {
+export function useStartTimer(taskId: string, fallbackTask?: TaskRef) {
   const queryClient = useQueryClient();
-  const settle = useSettleTime();
   return useMutation({
     scope: TIMER_MUTATION_SCOPE,
     mutationFn: () => api<RunningTimer>(`/tasks/${taskId}/timer/start`, { method: 'POST' }),
@@ -184,18 +117,31 @@ export function useStartTimer(taskId: string) {
       // Оптимистичный старт: кнопка/чип раскрываются с клика, без ожидания
       // ответа; ошибка откатывает к previous с прежним dataUpdatedAt.
       const detail = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(taskId));
-      if (detail) {
-        queryClient.setQueryData(tasksKeys.timer(), {
+      const taskRef: TaskRef | undefined = detail
+        ? { id: detail.id, number: detail.number, title: detail.title }
+        : fallbackTask;
+      if (taskRef) {
+        const now = Date.now();
+        const prev = snapshot.previous;
+        const todayClosedMinutes =
+          prev && typeof prev.todayClosedMinutes === 'number'
+            ? prev.todayClosedMinutes +
+              (prev.startedToday === false
+                ? 0
+                : Math.round(timerElapsedSeconds(prev, snapshot.previousUpdatedAt ?? 0, now) / 60))
+            : undefined;
+        queryClient.setQueryData<RunningTimer>(tasksKeys.timer(), {
           // entryId синтетический до ответа сервера — сейчас его никто не читает.
           entryId: crypto.randomUUID(),
-          task: { id: detail.id, number: detail.number, title: detail.title },
-          startedAt: new Date().toISOString(),
+          task: taskRef,
+          startedAt: new Date(now).toISOString(),
           // Табло с нуля от момента клика: дрейф считается от dataUpdatedAt
           // этой записи, серверный ответ заменит базу точным значением (#1049).
           state: 'running',
           accumulatedSeconds: 0,
           pausedAt: null,
           elapsedSeconds: 0,
+          ...(todayClosedMinutes !== undefined ? { todayClosedMinutes, startedToday: true } : {}),
         });
       }
       return snapshot;
@@ -203,23 +149,26 @@ export function useStartTimer(taskId: string) {
     onSuccess: (timer, _vars, context) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       // Таймер один на сотрудника: прежний остановлен — его минуты записаны.
-      if (context?.previous && context.previous.task.id !== taskId) {
-        if (!isMobileViewport())
-          toast.info(`${ui.tasks.timerSwitched}${context.previous.task.number}`);
-        settle(context.previous.task.id);
+      const prevId =
+        context?.previous && context.previous.task.id !== taskId ? context.previous.task.id : null;
+      if (prevId && !isMobileViewport()) {
+        toast.info(`${ui.tasks.timerSwitched}${context?.previous?.task.number}`);
       }
+      settleTaskTimeQueries(queryClient, taskId, {
+        full: false,
+        previousTaskId: prevId,
+        skipTimerRefetch: true,
+      });
     },
     onError: (error, _vars, context) => {
       restoreTimerSnapshot(queryClient, context);
-      toast.error(errorText(error));
+      toast.error(timeErrorText(error));
     },
-    onSettled: () => settle(taskId),
   });
 }
 
 export function useStopTimer() {
   const queryClient = useQueryClient();
-  const settle = useSettleTime();
   return useMutation({
     scope: TIMER_MUTATION_SCOPE,
     mutationFn: () => api<void>('/tasks/timer/stop', { method: 'POST' }),
@@ -229,24 +178,20 @@ export function useStopTimer() {
       queryClient.setQueryData(tasksKeys.timer(), null);
       return snapshot;
     },
+    onSuccess: (_data, _vars, context) =>
+      settleTaskTimeQueries(queryClient, context?.previous?.task.id, { skipTimerRefetch: true }),
     onError: (error, _vars, context) => {
       restoreTimerSnapshot(queryClient, context);
-      toast.error(errorText(error));
+      toast.error(timeErrorText(error));
     },
-    onSettled: (_data, _error, _vars, context) => settle(context?.previous?.task.id),
   });
 }
 
-/** Пауза/продолжение минут не пишут — догоняем только табло и открытую
- *  запись (её pausedAt виден в поповере «Учёт времени»), не трогая витрины. */
+/** Пауза/продолжение обновляют открытую запись и открытые BI-виджеты без лишнего GET /timer (#1974). */
 function useSettleTimerToggle() {
   const queryClient = useQueryClient();
-  return (taskId: string | undefined) => {
-    void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
-    if (taskId) {
-      void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
-    }
-  };
+  return (taskId: string | undefined) =>
+    settleTaskTimeQueries(queryClient, taskId, { full: false, skipTimerRefetch: true });
 }
 
 /** Пауза таймера (#1049): табло замирает на видимом числе с клика, плашка
@@ -278,16 +223,16 @@ export function usePauseTimer() {
       }
       return snapshot;
     },
-    onSuccess: (timer) => {
+    onSuccess: (timer, _vars, context) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       // На мобильном статус виден на самой капсуле/кнопке — лишние тосты снизу отключены (#1283).
       if (!isMobileViewport()) toast.success(ui.tasks.timerPaused);
+      settle(context?.previous?.task.id);
     },
     onError: (error, _vars, context) => {
       restoreTimerSnapshot(queryClient, context);
-      toast.error(errorText(error));
+      toast.error(timeErrorText(error));
     },
-    onSettled: (_data, _error, _vars, context) => settle(context?.previous?.task.id),
   });
 }
 
@@ -314,14 +259,14 @@ export function useResumeTimer() {
       }
       return snapshot;
     },
-    onSuccess: (timer) => {
+    onSuccess: (timer, _vars, context) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       if (!isMobileViewport()) toast.success(ui.tasks.timerResumed);
+      settle(context?.previous?.task.id);
     },
     onError: (error, _vars, context) => {
       restoreTimerSnapshot(queryClient, context);
-      toast.error(errorText(error));
+      toast.error(timeErrorText(error));
     },
-    onSettled: (_data, _error, _vars, context) => settle(context?.previous?.task.id),
   });
 }

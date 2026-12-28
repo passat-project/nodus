@@ -4,7 +4,7 @@ import type { TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
-import { formatDateTime, formatMinutes } from '../../../shared/lib/format.js';
+import { formatDateTime } from '../../../shared/lib/format.js';
 import { DeadlineChip } from '../../../shared/ui/deadline-chip.js';
 import { monoCell, PersonCell } from '../../../shared/ui/person-cell.js';
 import { TaskTypeIcon } from '../../../shared/ui/task-type-icon.js';
@@ -13,6 +13,10 @@ import { attributeColumnFields } from '../../../shared/views/attribute-fields.js
 import type { FieldDef } from '../../../shared/views/use-view-fields.js';
 import { TaskStatusBadge } from '../../../shared/ui/task-status-badge.js';
 import { CommentsCount } from '../../../shared/tasks/comments-count.js';
+import {
+  TaskLiveSpentCell,
+  TaskQuickTimerChip,
+} from '../../../shared/tasks/task-quick-timer-chip.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 
 /** Контекст ячейки списка: состояние ветки дерева (счётчик свёрнутых). */
@@ -71,6 +75,7 @@ export const taskListFields: ListFieldDef[] = [
             +{ctx.childCount}
           </span>
         ) : null}
+        <TaskQuickTimerChip task={task} variant="row" />
       </>
     ),
     sortValue: (task) => task.title,
@@ -181,11 +186,7 @@ export const taskListFields: ListFieldDef[] = [
     defaultVisible: true,
     defaultWidth: 72,
     minWidth: 56,
-    render: (task) => (
-      <span className={monoCell}>
-        {task.spentMinutes > 0 ? formatMinutes(task.spentMinutes) : null}
-      </span>
-    ),
+    render: (task) => <TaskLiveSpentCell task={task} className={monoCell} />,
     sortValue: (task) => task.spentMinutes,
   },
   {
