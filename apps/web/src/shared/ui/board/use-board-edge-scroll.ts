@@ -70,6 +70,7 @@ export function useBoardEdgeScroll(
     mounted = true,
     insetLeft = 0,
     shiftWheel = true,
+    trackViewportWidth = true,
   }: {
     pan?: boolean;
     /** Контейнер смонтирован (таблица без скелета/пустого состояния):
@@ -80,6 +81,9 @@ export function useBoardEdgeScroll(
     insetLeft?: number | RefObject<number>;
     /** Переводить `Shift + колесо мыши` (`deltaY`) в горизонтальную прокрутку. */
     shiftWheel?: boolean;
+    /** Держать `viewportWidth` в state (нужен таблицам); доска ширину не читает —
+     *  на каждом кадре анимации реек не перерисовываем обёртку вхолостую (#1957). */
+    trackViewportWidth?: boolean;
   } = {},
 ) {
   const [room, setRoom] = useState<ScrollRoom>({ left: false, right: false });
@@ -103,7 +107,9 @@ export function useBoardEdgeScroll(
     const update = () => {
       const next = scrollRoom(el.scrollLeft, el.clientWidth, el.scrollWidth);
       setRoom((prev) => (sameRoom(prev, next) ? prev : next));
-      setViewportWidth((prev) => (prev === el.clientWidth ? prev : el.clientWidth));
+      if (trackViewportWidth) {
+        setViewportWidth((prev) => (prev === el.clientWidth ? prev : el.clientWidth));
+      }
     };
     const resize = new ResizeObserver(update);
     const syncChildObserver = () => {
@@ -128,7 +134,7 @@ export function useBoardEdgeScroll(
       resize.disconnect();
       columns.disconnect();
     };
-  }, [ref, mounted]);
+  }, [ref, mounted, trackViewportWidth]);
 
   // `Shift + колесо мыши` — горизонтальный скролл (непассивный слушатель:
   // React `onWheel` пассивен и игнорирует `preventDefault`, #1836).

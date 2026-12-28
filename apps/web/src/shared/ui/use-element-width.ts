@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /**
  * Ширина элемента через ResizeObserver (для solver'а карточки).
@@ -63,16 +63,56 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 /**
  * Реактивно сообщает, уже ли ширина DOM-контейнера порога `maxWidthPx` (#1869, #1870).
  *
- * Построен поверх `useElementWidth` (`useLayoutEffect` + отслеживание узла,
- * появившегося позже маунта): на узких экранах переключение происходит до
- * первого кадра без мигания десктопной раскладки. В jsdom/SSR (ширина 0) и
- * без `ResizeObserver` остаётся `false` — десктопная раскладка по умолчанию
- * не ломается.
+ * Построен по тому же жизненному циклу, что `useElementWidth` (`useLayoutEffect`
+ * + отслеживание узла, появившегося позже маунта): на узких экранах переключение
+ * происходит до первого кадра без мигания десктопной раскладки. В jsdom/SSR
+ * (ширина 0) и без `ResizeObserver` остаётся `false` — десктопная раскладка
+ * по умолчанию не ломается.
+ *
+ * В state живёт ТОЛЬКО булев результат сравнения: пока ширина меняется в одной
+ * стороне порога (анимация ширины реек шелла, ресайз окна), компонент-потребитель
+ * не перерисовывается. Живая числовая ширина в state перерисовывала тяжёлое
+ * поддерево каждый кадр анимации рейки — канбан «Задач» дёргался (#1957).
  */
 export function useElementWidthBelow<T extends HTMLElement>(
   maxWidthPx: number,
 ): { ref: RefObject<T | null>; below: boolean } {
   const ref = useRef<T | null>(null);
-  const width = useElementWidth(ref);
-  return { ref, below: width > 0 && width < maxWidthPx };
+  const [below, setBelow] = useState(false);
+  const [element, setElement] = useState<T | null>(null);
+  const belowRef = useRef(false);
+
+  const applyWidth = useCallback(
+    (width: number) => {
+      const next = width > 0 && width < maxWidthPx;
+      if (next === belowRef.current) return;
+      belowRef.current = next;
+      setBelow(next);
+    },
+    [maxWidthPx],
+  );
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- узел появляется позже маунта (скелетон): детектор обязан бежать на каждом коммите
+  useLayoutEffect(() => {
+    const next = ref.current;
+    if (next === element) return;
+    setElement(next);
+    // Измеряем синхронно в том же layout-эффекте, чтобы не плодить
+    // промежуточный коммит с ложным порогом до paint браузера.
+    if (next) applyWidth(Math.round(next.offsetWidth));
+  });
+
+  useLayoutEffect(() => {
+    if (!element) return;
+    applyWidth(Math.round(element.offsetWidth));
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[0]?.borderBoxSize?.[0];
+      applyWidth(Math.round(box?.inlineSize ?? element.offsetWidth));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element, applyWidth]);
+
+  return { ref, below };
 }
