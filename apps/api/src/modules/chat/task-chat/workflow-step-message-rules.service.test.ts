@@ -42,6 +42,7 @@ function ruleEvent(overrides: Record<string, unknown> = {}): DomainEvent<Record<
 function setup(members: { userId: string }[]) {
   const writes = {
     allocateSeqs: vi.fn(async () => 4n),
+    findExisting: vi.fn(async () => null as unknown),
     insertMessage: vi.fn(async () => ({
       id: 'msg-rule-1',
       conversationId: CONVERSATION,
@@ -179,5 +180,33 @@ describe('шаг «Написать в чат» от правила автома
     expect(writes.allocateSeqs).not.toHaveBeenCalled();
     expect(writes.insertMessage).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('redelivery при смене членства (владелец вошёл/вышел из беседы) не дублирует сообщение (#1966)', async () => {
+    // Кейс 1: раньше правило писало системно, к моменту redelivery владелец вошёл в беседу.
+    const joined = setup([{ userId: OWNER }, { userId: TASK_MEMBER }]);
+    joined.writes.findExisting.mockResolvedValueOnce({ id: 'existing-system-msg' });
+    await joined.service.post(ruleEvent());
+
+    expect(joined.writes.findExisting).toHaveBeenCalledWith(
+      CHAT_SYSTEM_AUTHOR_ID,
+      'workflow-step:00000000-0000-4000-8000-000000000309',
+      expect.anything(),
+    );
+    expect(joined.writes.insertMessage).not.toHaveBeenCalled();
+    expect(joined.eventBus.emit).not.toHaveBeenCalled();
+
+    // Кейс 2: раньше правило писало от владельца, к моменту redelivery владелец вышел из беседы.
+    const left = setup([{ userId: TASK_MEMBER }]);
+    left.writes.findExisting.mockResolvedValueOnce({ id: 'existing-owner-msg' });
+    await left.service.post(ruleEvent());
+
+    expect(left.writes.findExisting).toHaveBeenCalledWith(
+      OWNER,
+      'workflow-step:00000000-0000-4000-8000-000000000309',
+      expect.anything(),
+    );
+    expect(left.writes.insertMessage).not.toHaveBeenCalled();
+    expect(left.eventBus.emit).not.toHaveBeenCalled();
   });
 });

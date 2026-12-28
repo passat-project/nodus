@@ -185,13 +185,23 @@ export class WorkflowStepMessageService {
     const members = roster.members;
     const eventResult = await this.eventResultOf(payload, tx, targetProjectId);
     const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
+    const clientMessageId = `workflow-step:${event.id}`;
+    // Идемпотентность правила при смене состава беседы (#1966): при redelivery
+    // владелец мог войти в беседу или выйти из неё, сменив эффективного автора
+    // между `payload.authorId` и `CHAT_SYSTEM_AUTHOR_ID`. Под блокировкой строки
+    // беседы (`allocateSeqs`) проверяем альтернативного автора до вставки.
+    if (payload.via.kind === 'rule' && payload.authorId !== CHAT_SYSTEM_AUTHOR_ID) {
+      const otherAuthorId =
+        authorId === CHAT_SYSTEM_AUTHOR_ID ? payload.authorId : CHAT_SYSTEM_AUTHOR_ID;
+      if (await this.writes.findExisting(otherAuthorId, clientMessageId, tx)) return;
+    }
     const inserted = await this.writes.insertMessage(
       {
         id: randomUUID(),
         conversationId,
         seq,
         authorId,
-        clientMessageId: `workflow-step:${event.id}`,
+        clientMessageId,
         text: payload.text,
         kind: 'step_message',
         payload: {

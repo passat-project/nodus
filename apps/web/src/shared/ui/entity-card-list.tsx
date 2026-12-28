@@ -161,7 +161,7 @@ export function EntityCardList<T>({
 
               {trailing || menuItems.length > 0 ? (
                 <div
-                  className="flex shrink-0 items-center justify-end gap-1 @[620px]/entity-list:justify-start"
+                  className="flex shrink-0 items-center justify-end gap-1 self-end @[620px]/entity-list:self-auto @[620px]/entity-list:justify-start"
                   onClick={(e) => e.stopPropagation()}
                 >
                   {trailing ? trailing(item, index) : null}
