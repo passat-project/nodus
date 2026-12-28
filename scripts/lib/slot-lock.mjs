@@ -71,7 +71,7 @@ export async function acquireSlotLock(
           staleMs,
           label: `${label} (слот ${slot + 1}/${safeSlots})`,
         });
-        return { slot, waitedMs: Date.now() - startedAt, release };
+        return { slot, maxSlots: safeSlots, waitedMs: Date.now() - startedAt, release };
       } catch (error) {
         // EEXIST оборачивается `acquireFileLock` в сообщение «уже выполняется»;
         // настоящие ошибки ФС (EACCES/ENOSPC) пробрасываем сразу, не ждём таймаут.
@@ -118,14 +118,19 @@ export async function withSlotLock(slotsDir, label, fn, { maxSlots = resolveGate
       );
     },
   });
-  const onSignal = () => {
+  const onSignal = (signal) => {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
     slotLease.release();
+    // Завершаем процесс с каноническим кодом сигнала: иначе listener подавил бы выход
+    // и дальнейшая работа пошла бы уже без удерживаемого слота (#1986).
+    process.exit(signal === 'SIGINT' ? 130 : 143);
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
   if (slotLease.waitedMs >= 1000) {
     console.log(
-      `✓ [${label}] получен слот ${slotLease.slot + 1}/${maxSlots} (ожидание ${Math.round(slotLease.waitedMs / 1000)} с)`,
+      `✓ [${label}] получен слот ${slotLease.slot + 1}/${slotLease.maxSlots} (ожидание ${Math.round(slotLease.waitedMs / 1000)} с)`,
     );
   }
   try {

@@ -1,16 +1,23 @@
 // Юнит-тесты очереди слотов `scripts/lib/slot-lock.mjs` и `resolveLocalMaxWorkers` (#1986).
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import {
   DEFAULT_LOCAL_VITEST_MAX_WORKERS,
   resolveLocalMaxWorkers,
 } from '../../packages/config/test-env.mjs';
-import { acquireSlotLock, DEFAULT_GATE_MAX_SLOTS, resolveGateMaxSlots } from './slot-lock.mjs';
+import {
+  acquireSlotLock,
+  DEFAULT_GATE_MAX_SLOTS,
+  resolveGateMaxSlots,
+  withSlotLock,
+} from './slot-lock.mjs';
 
 describe('scripts/lib/slot-lock.mjs (#1986)', () => {
   it('resolveGateMaxSlots возвращает дефолт 2 и валидирует границы 1..8', () => {
@@ -43,12 +50,56 @@ describe('scripts/lib/slot-lock.mjs (#1986)', () => {
       clearTimeout(timer);
 
       assert.equal(third.slot, 0);
+      assert.equal(third.maxSlots, 2);
       assert.ok(waitCalls >= 1, 'ожидался хотя бы один вызов onWait при занятых слотах');
       third.release();
       second.release();
 
       assert.equal(existsSync(join(dir, 'slot-0.lock')), false);
       assert.equal(existsSync(join(dir, 'slot-1.lock')), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('acquireSlotLock нормализует maxSlots в возвращаемом объекте (верхняя граница 8)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodus-slots-cap-'));
+    try {
+      const lease = await acquireSlotLock(dir, { maxSlots: 99, pollMs: 15, label: 'cov' });
+      assert.equal(lease.maxSlots, 8);
+      lease.release();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('withSlotLock освобождает слот при исключении и завершает процесс при SIGINT/SIGTERM', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nodus-slots-with-'));
+    try {
+      await assert.rejects(
+        () =>
+          withSlotLock(dir, 'cov', async () => {
+            assert.equal(existsSync(join(dir, 'slot-0.lock')), true);
+            throw new Error('boom');
+          }),
+        /boom/,
+      );
+      assert.equal(existsSync(join(dir, 'slot-0.lock')), false);
+
+      const moduleUrl = pathToFileURL(join(import.meta.dirname, 'slot-lock.mjs')).href;
+      const script = [
+        `import { withSlotLock } from ${JSON.stringify(moduleUrl)};`,
+        `await withSlotLock(${JSON.stringify(dir)}, 'cov', async () => {`,
+        `  process.emit('SIGTERM', 'SIGTERM');`,
+        `  console.log('SHOULD_NOT_CONTINUE');`,
+        `});`,
+      ].join('\n');
+      const res = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+        encoding: 'utf8',
+      });
+      assert.equal(res.status, 143);
+      assert.equal(res.stdout.includes('SHOULD_NOT_CONTINUE'), false);
+      assert.equal(existsSync(join(dir, 'slot-0.lock')), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
