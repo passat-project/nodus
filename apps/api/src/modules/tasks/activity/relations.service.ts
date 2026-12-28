@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сервис связей задач: список, add/remove под графовым локом и права (#1965, #1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   TASK_EVENTS,

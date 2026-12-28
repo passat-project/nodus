@@ -1,4 +1,3 @@
-/* eslint-disable nodus-internal/max-lines-warn -- единый модуль Zod-схем задачи, прав доступа и тела создания/обновления (#1961) */
 import { z } from 'zod';
 
 import {

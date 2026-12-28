@@ -63,6 +63,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Волна 9B — задачи и ч
 
   afterAll(async () => {
     if (!fx) return;
+    // Гасим фоновый outbox (TaskRelationFormulaHandler) до удаления задач, чтобы избежать deadlock.
+    await fx.quiesce();
     if (taskIds.length > 0) {
       await fx.prisma.pressRound.deleteMany({ where: { entityId: { in: taskIds } } });
       await fx.prisma.timeEntry.deleteMany({ where: { taskId: { in: taskIds } } });

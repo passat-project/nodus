@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый писатель полей задачи в tx: валидация, замки, делегирование и события (#380, #1961) */
 import { Inject, Injectable } from '@nestjs/common';
 import {
   effectiveTaskCreationForm,

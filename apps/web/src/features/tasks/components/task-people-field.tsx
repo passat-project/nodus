@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- пикеры ответственного и участников задачи с подтверждением внешних и делегированием (#1794, #1961) */
 import { Plus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type {

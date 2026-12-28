@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- интеграционный набор видов и фонового экспорта CSV (#435, #1961) */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Permission, type SavedView } from '@nodus/contracts';
 
@@ -27,6 +28,15 @@ describe.skipIf(!process.env.DATABASE_URL)('виды и выгрузка (#435)'
     await w.addField('hours', 'number', { precision: 0 });
     hoursId = w.field.get('hours')!;
     const tokens = w.fx.app.get(TokenService);
+    // Фоновый воркер BullMQ (`ListExportService.run`) перепроверяет `task.export` в БД
+    // через `effectivePermissions(..., { fresh: true })`: привязываем `alice` к роли `employee`.
+    const employeeRole = await prisma.role.findFirst({ where: { code: 'employee' } });
+    if (employeeRole) {
+      await prisma.userRole.createMany({
+        data: [{ userId: w.alice.id, roleId: employeeRole.id }],
+        skipDuplicates: true,
+      });
+    }
     aliceManager = {
       ...w.alice,
       token: await tokens.signAccessToken(
