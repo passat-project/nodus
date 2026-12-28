@@ -58,7 +58,9 @@ export async function acquireSlotLock(
     onWait = null,
   } = {},
 ) {
-  const safeSlots = Math.max(1, Math.min(MAX_OVERRIDE_GATE_SLOTS, Math.trunc(maxSlots)));
+  const safeSlots = Number.isFinite(maxSlots)
+    ? Math.max(1, Math.min(MAX_OVERRIDE_GATE_SLOTS, Math.trunc(maxSlots)))
+    : DEFAULT_GATE_MAX_SLOTS;
   const startedAt = Date.now();
   let lastLogAt = 0;
 

@@ -22,9 +22,9 @@ const FULL_LINT_PATTERNS = [/^eslint\.config\./, /^packages\/config\//, /^pnpm-l
  * Файлы, правка которых требует полного `turbo test:coverage` по затронутым пакетам
  * (глобальные конфиги, зависимости, общие workspace-библиотеки с потребителями и
  * пакетные конфиги Vitest/Vite/package.json), а не быстрого `scoped-coverage.mjs` (#1884).
- * Исключение (#1986): чистые словари переводов `packages/contracts/src/i18n/ru*.ts`
- * проверяются локальными тестами словарей и `typecheck`/`build` потребителей —
- * полный прогон всех 15 000+ тестов ради строки перевода делает GitHub CI.
+ * Исключение (#1986): модули русских переводов `packages/contracts/src/i18n/ru*.ts`
+ * (и их тесты `ru*.test.ts`) проверяются локальными тестами словарей и `typecheck`/`build`
+ * потребителей — полный прогон всех 15 000+ тестов ради текста делает GitHub CI.
  */
 const FULL_COVERAGE_PATTERNS = [
   /^pnpm-lock\.yaml$/,
@@ -39,8 +39,9 @@ const FULL_COVERAGE_PATTERNS = [
   /^(?:apps|packages)\/[^/]+\/package\.json$/,
 ];
 
-/** Чистые русские словари i18n в контрактах — не эскалируют в полный `turbo test:coverage` (#1986). */
-const CONTRACTS_I18N_DICT_RE = /^packages\/contracts\/src\/i18n\/ru(?:-[a-z0-9-]+)?\.ts$/;
+/** Модули русских переводов i18n и их тесты — не эскалируют в полный `turbo test:coverage` (#1986). */
+const CONTRACTS_I18N_DICT_RE =
+  /^packages\/contracts\/src\/i18n\/ru(?:-[a-z0-9-]+)?(?:\.test)?\.ts$/;
 
 /** Определяет, требует ли изменение конкретного файла полного `turbo test:coverage`. */
 export function requiresFullCoverage(file) {

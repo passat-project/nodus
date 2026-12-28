@@ -83,10 +83,12 @@ test('правки глобальных конфигов, пакетных ко�
   assert.ok(diffCov.args.includes('--unit-only'));
 });
 
-test('чистые словари i18n в packages/contracts не эскалируют в полный turbo test:coverage (#1986)', () => {
+test('модули переводов i18n и их тесты в packages/contracts не эскалируют в полный turbo test:coverage (#1986)', () => {
   const dictFiles = [
     'packages/contracts/src/i18n/ru.ts',
+    'packages/contracts/src/i18n/ru.test.ts',
     'packages/contracts/src/i18n/ru-tasks.ts',
+    'packages/contracts/src/i18n/ru-absences.test.ts',
     'packages/contracts/src/i18n/ru-new-module-2.ts',
   ];
   for (const file of dictFiles) {

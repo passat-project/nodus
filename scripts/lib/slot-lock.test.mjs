@@ -62,12 +62,20 @@ describe('scripts/lib/slot-lock.mjs (#1986)', () => {
     }
   });
 
-  it('acquireSlotLock нормализует maxSlots в возвращаемом объекте (верхняя граница 8)', async () => {
+  it('acquireSlotLock нормализует maxSlots (верхняя граница 8 и NaN → дефолт 2)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'nodus-slots-cap-'));
     try {
       const lease = await acquireSlotLock(dir, { maxSlots: 99, pollMs: 15, label: 'cov' });
       assert.equal(lease.maxSlots, 8);
       lease.release();
+
+      const nanLease = await acquireSlotLock(dir, {
+        maxSlots: Number.NaN,
+        pollMs: 15,
+        label: 'cov',
+      });
+      assert.equal(nanLease.maxSlots, DEFAULT_GATE_MAX_SLOTS);
+      nanLease.release();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
