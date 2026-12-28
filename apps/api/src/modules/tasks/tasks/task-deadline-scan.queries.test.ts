@@ -31,6 +31,11 @@ function sqlText(call: readonly unknown[] | undefined): string {
   return (call?.[0] as { sql?: string } | undefined)?.sql ?? '';
 }
 
+/** Достаёт связанные параметры из аргумента tagged template `Prisma.sql`. */
+function sqlValues(call: readonly unknown[] | undefined): unknown[] {
+  return (call?.[0] as { values?: unknown[] } | undefined)?.values ?? [];
+}
+
 describe('task-deadline-scan.queries (#1676)', () => {
   const now = new Date('2026-12-19T12:00:00.000Z');
   const soonEnd = new Date('2026-12-22T12:00:00.000Z');
@@ -75,8 +80,10 @@ describe('task-deadline-scan.queries (#1676)', () => {
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     const updateSql = sqlText(tx.$executeRaw.mock.calls[0]);
     expect(updateSql).toContain('UPDATE tasks');
-    expect(updateSql).toContain('overdue_notified_at');
+    expect(updateSql).toContain('SET overdue_notified_at');
+    expect(updateSql).toContain('WHERE id =');
     expect(updateSql).not.toContain('updated_at');
+    expect(sqlValues(tx.$executeRaw.mock.calls[0])).toEqual(expect.arrayContaining(['t1', now]));
   });
 
   it('claimOverdueTaskNotified и claimDeadlineSoonTaskNotified возвращают false без срока и атомарно захватывают при count=1', async () => {
@@ -112,14 +119,25 @@ describe('task-deadline-scan.queries (#1676)', () => {
     // Оба захвата — атомарный UPDATE без `updated_at` и без ORM-обновления (#1902).
     expect(tx.task.updateMany).not.toHaveBeenCalled();
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
-    const [overdueSql, soonSql] = tx.$executeRaw.mock.calls.map((call) => sqlText(call));
+    const [overdueCall, soonCall] = tx.$executeRaw.mock.calls;
+    const [overdueSql, soonSql] = [sqlText(overdueCall), sqlText(soonCall)];
+    for (const sql of [overdueSql, soonSql]) {
+      expect(sql).toContain('deleted_at IS NULL');
+      expect(sql).toContain('overdue_notified_at IS NULL');
+      expect(sql).toContain('deadline =');
+      expect(sql).toContain('assignee_id =');
+      expect(sql).toContain('system_state IN (');
+      expect(sql).not.toContain('updated_at');
+    }
     expect(overdueSql).toContain('SET overdue_notified_at');
-    expect(overdueSql).toContain('overdue_notified_at IS NULL');
-    expect(overdueSql).not.toContain('updated_at');
+    expect(overdueSql).not.toContain('deadline_soon_notified_at');
     expect(soonSql).toContain('SET deadline_soon_notified_at');
     expect(soonSql).toContain('deadline_soon_notified_at IS NULL');
-    expect(soonSql).toContain('overdue_notified_at IS NULL');
-    expect(soonSql).not.toContain('updated_at');
+    for (const call of [overdueCall, soonCall]) {
+      const values = sqlValues(call);
+      expect(values).toEqual(expect.arrayContaining(['t1', deadline, 'u1']));
+      expect(values).toEqual(expect.arrayContaining(['backlog', 'active', 'paused']));
+    }
 
     tx.$executeRaw.mockResolvedValueOnce(0);
     expect(

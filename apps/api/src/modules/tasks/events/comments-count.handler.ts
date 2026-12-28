@@ -17,6 +17,10 @@ import { TasksRepository } from '../tasks/tasks.repository.js';
  * повторная доставка outbox даёт тот же результат. Точное значение уходит
  * участникам событием `task.comments_counted` — карточки досок обновляют
  * счётчик без рефеча (мгновенный +1 клиент делает сам по chat.message_sent).
+ * Если пересчитанное число не изменилось (например, системная строка чата
+ * задачи от напоминания сканера сроков), запись и событие не выполняются:
+ * иначе ORM-`update` с `@updatedAt` двигал бы `updated_at` задачи без
+ * пользовательской активности (#1902).
  */
 @Injectable()
 export class TaskCommentsCounter {
@@ -38,6 +42,7 @@ export class TaskCommentsCounter {
     await this.txRunner.run(async (tx) => {
       const task = await this.tasks.findLiveRoster(discussion.taskId, tx);
       if (!task) return;
+      if (task.commentsCount === discussion.count) return;
       await this.tasks.setCommentsCount(tx, task.id, discussion.count);
       const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
       await this.eventBus.emit(

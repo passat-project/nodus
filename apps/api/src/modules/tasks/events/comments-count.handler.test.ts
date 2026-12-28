@@ -9,12 +9,17 @@ const repo = {
   setCommentsCount: vi.fn(),
 };
 
-function setup(discussion: { taskId: string; count: number } | null, enabled = true) {
+function setup(
+  discussion: { taskId: string; count: number } | null,
+  enabled = true,
+  commentsCount = 0,
+) {
   repo.findLiveRoster.mockReset().mockResolvedValue({
     id: 't1',
     number: 7,
     creatorId: 'alice',
     assigneeId: 'bob',
+    commentsCount,
     participants: [{ userId: 'carol', role: 'observer' }],
   });
   repo.setCommentsCount.mockReset();
@@ -42,12 +47,11 @@ const event = (payload: Record<string, unknown>) =>
   ({ payload, actorId: 'alice' }) as unknown as DomainEvent<{ conversationId?: string }>;
 
 describe('TaskCommentsCounter (#252)', () => {
-  it('беседа задачи — пересчитанное число (не инкремент) и task.comments_counted участникам', async () => {
-    const { counter, eventBus } = setup({ taskId: 't1', count: 4 });
-    await counter.recount(event({ conversationId: 'c1' }));
+  it('при изменении счётчика пишет пересчитанное число (не инкремент) и task.comments_counted участникам', async () => {
+    const { counter, eventBus } = setup({ taskId: 't1', count: 4 }, true, 3);
     await counter.recount(event({ conversationId: 'c1' }));
     expect(repo.findLiveRoster).toHaveBeenLastCalledWith('t1', TX);
-    expect(repo.setCommentsCount).toHaveBeenCalledTimes(2);
+    expect(repo.setCommentsCount).toHaveBeenCalledTimes(1);
     expect(repo.setCommentsCount).toHaveBeenLastCalledWith(TX, 't1', 4);
     expect(eventBus.emit).toHaveBeenLastCalledWith(
       TX,
@@ -55,6 +59,13 @@ describe('TaskCommentsCounter (#252)', () => {
       { taskId: 't1', number: 7, audience: ['alice', 'bob', 'carol'], commentsCount: 4 },
       expect.objectContaining({ aggregateType: 'task', aggregateId: 't1' }),
     );
+  });
+
+  it('неизменный счётчик (системная строка чата, напоминание сканера #1902) не пишет задачу и не шлёт событие', async () => {
+    const { counter, eventBus } = setup({ taskId: 't1', count: 4 }, true, 4);
+    await counter.recount(event({ conversationId: 'c1' }));
+    expect(repo.setCommentsCount).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
   it('обычная беседа, флаг выключен или нет conversationId — без записи', async () => {
