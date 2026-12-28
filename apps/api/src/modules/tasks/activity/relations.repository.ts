@@ -5,7 +5,17 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
-const ref = { select: { id: true, number: true, title: true } } as const;
+const ref = {
+  select: {
+    id: true,
+    number: true,
+    title: true,
+    typeId: true,
+    stageId: true,
+    assigneeId: true,
+    deadline: true,
+  },
+} as const;
 /** Потолок выборки связей в карточке задачи (защита от неограниченного списка). */
 const RELATIONS_LIST_LIMIT = 200;
 
@@ -19,7 +29,7 @@ export class RelationsRepository {
     return this.prisma.taskRelation.findMany({
       where: { fromTaskId: taskId, toTask: visible },
       include: { toTask: ref },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: RELATIONS_LIST_LIMIT,
     });
   }
@@ -29,7 +39,7 @@ export class RelationsRepository {
     return this.prisma.taskRelation.findMany({
       where: { toTaskId: taskId, fromTask: visible },
       include: { fromTask: ref },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: RELATIONS_LIST_LIMIT,
     });
   }
@@ -39,10 +49,10 @@ export class RelationsRepository {
     tx: TransactionClient,
     relationId: string,
     taskId: string,
-  ): Promise<{ fromTaskId: string; toTaskId: string } | null> {
+  ): Promise<{ fromTaskId: string; toTaskId: string; kind: string } | null> {
     return tx.taskRelation.findFirst({
       where: { id: relationId, OR: [{ fromTaskId: taskId }, { toTaskId: taskId }] },
-      select: { fromTaskId: true, toTaskId: true },
+      select: { fromTaskId: true, toTaskId: true, kind: true },
     });
   }
 
@@ -114,11 +124,11 @@ export class RelationsRepository {
     tx: TransactionClient,
     relationId: string,
     taskId: string,
-  ): Promise<{ fromTaskId: string; toTaskId: string } | null> {
+  ): Promise<{ fromTaskId: string; toTaskId: string; kind: string } | null> {
     const where = { id: relationId, OR: [{ fromTaskId: taskId }, { toTaskId: taskId }] };
     const found = await tx.taskRelation.findFirst({
       where,
-      select: { fromTaskId: true, toTaskId: true },
+      select: { fromTaskId: true, toTaskId: true, kind: true },
     });
     if (!found) return null;
     const { count } = await tx.taskRelation.deleteMany({ where });

@@ -29,6 +29,7 @@ function setup(
     assertProjectAttachable: vi.fn(async () => void 0),
     assertMembersAllowed: vi.fn(async () => void 0),
     lockProject: vi.fn(async () => ({ visibility: 'open', status: 'active' })),
+    lockNodeStructure: vi.fn(async () => void 0),
     ...overrides.projects,
   };
   const engine = {
@@ -42,6 +43,7 @@ function setup(
     stageKeyAt: vi.fn(async () => 'k1'),
     setStageOrder: vi.fn(async () => void 0),
     lock: vi.fn(async () => void 0),
+    lockTree: vi.fn(async () => void 0),
     findWithParticipants: vi.fn(async () => activeRow),
   };
   const catalog = {

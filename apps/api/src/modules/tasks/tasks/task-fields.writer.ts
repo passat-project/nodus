@@ -22,6 +22,10 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
+import {
+  emitCascadeTaskPlaceMoveBatchFromArgs,
+  type CascadePlaceBatchArgs,
+} from './task-reparent.helper.js';
 import { assertTaskRequiredFieldsKept } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
@@ -175,16 +179,15 @@ export class TaskFieldsWriter {
         explicitParentId: patch.parentId,
       });
     }
-    // Узел структуры (#467): валидна привязка только к ЭФФЕКТИВНОМУ проекту
-    // патча. Совмещённый PATCH projectId+nodeId не должен валидировать узел
-    // против старого проекта: иначе задача уезжает в проект B с узлом проекта
-    // A (утечка агрегатов A и вечный 409 на удаление узла). Смена проекта
-    // всегда обнуляет узел — перенос в узел отдельным действием после него.
+    // Узел структуры (#467, #1965): валидна привязка только к ЭФФЕКТИВНОМУ проекту
+    // патча. Смена проекта без явного `nodeId` всегда обнуляет старый узел;
+    // если `nodeId` передан явно (перенос ветки к новому родителю в папке), он уже
+    // проверен через `assertNodeAllowed(effectiveProjectId, patch.nodeId, tx)`.
     let nodeReset = false;
     if (patch.nodeId !== undefined && patch.nodeId !== null && effectiveProjectId) {
       await this.projects.assertNodeAllowed(effectiveProjectId, patch.nodeId, tx);
     }
-    if (projectChanged) nodeReset = true;
+    if (projectChanged && patch.nodeId === undefined) nodeReset = true;
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
     // не должны блокировать сохранение формулы проверкой обязательных полей
     // (Р13: ошибка живёт в ячейке, а не отменяет действие). Учитываем форму ветки старта (#1808 Р6).
@@ -324,13 +327,13 @@ export class TaskFieldsWriter {
     return { customFieldChanges: fieldChanges };
   }
 
-  /** Публикует `task.updated` после перестановки карточки внутри той же стадии канбана (#1452). */
+  /** Публикует `task.updated` после перестановки в стадии (#1452) или каскадного переноса (#557, #1965). */
   emitStageReorder(
     tx: TransactionClient,
     actor: Pick<AuthUser, 'id'>,
     taskId: string,
     stageId: string,
-  ): Promise<void> {
+  ) {
     return emitTaskStageReorder(
       this.repo,
       this.projects,
@@ -342,23 +345,26 @@ export class TaskFieldsWriter {
     );
   }
 
-  /** Публикует `task.updated` для подзадачи после каскадного переноса папки (#557). */
   emitCascadeNodeMove(
     tx: TransactionClient,
     actor: Pick<AuthUser, 'id'>,
     taskId: string,
-    previousNodeId: string | null,
+    prevNodeId: string | null,
     nextNodeId: string | null,
-  ): Promise<void> {
+  ) {
     return emitCascadeTaskNodeMove(
       this.repo,
       this.eventBus,
       tx,
       actor,
       taskId,
-      previousNodeId,
+      prevNodeId,
       nextNodeId,
       this.projects,
     );
+  }
+
+  emitCascadePlaceMoveBatch(a: CascadePlaceBatchArgs) {
+    return emitCascadeTaskPlaceMoveBatchFromArgs(this.repo, this.eventBus, a, this.projects);
   }
 }

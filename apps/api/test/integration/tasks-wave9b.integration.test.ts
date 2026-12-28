@@ -300,12 +300,19 @@ describe.skipIf(!process.env.DATABASE_URL)('Волна 9B — задачи и ч
       'rel-foreign',
     );
 
-    // Наблюдатель чужой задачи не может привязывать её без canEdit (403).
-    const forbiddenRel = await fx.api(member, 'POST', `/tasks/${taskA.id}/relations`, {
-      body: { toTaskId: foreignTask.id, kind: 'relates' },
+    // Наблюдатель чужой задачи не может ставить направленную зависимость blocks без canEdit (403, W3-23),
+    // но может добавить обычную перекрёстную связь relates к видимой задаче (201, #1965).
+    const forbiddenOrder = await fx.api(member, 'POST', `/tasks/${taskA.id}/relations`, {
+      body: { toTaskId: foreignTask.id, kind: 'blocks' },
       key: `w9b-rel-forb-${fx.runId}`,
     });
-    expect(forbiddenRel.status).toBe(403);
+    expect(forbiddenOrder.status).toBe(403);
+
+    const allowedRelates = await fx.api(member, 'POST', `/tasks/${taskA.id}/relations`, {
+      body: { toTaskId: foreignTask.id, kind: 'relates' },
+      key: `w9b-rel-ok-${fx.runId}`,
+    });
+    expect(allowedRelates.status).toBe(201);
 
     // Цикл A blocks B → B blocks A отклоняется 409.
     const block1 = await fx.api(member, 'POST', `/tasks/${taskA.id}/relations`, {

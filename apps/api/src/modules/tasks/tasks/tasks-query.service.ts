@@ -171,6 +171,25 @@ export class TasksQueryService {
     return this.reads.visibleIdsAmong([...ids], visibleTasksWhere(viewer, 'all'), tx);
   }
 
+  /** Видимые ссылки `{ id, number, title }` для безопасного обогащения «Истории» задачи (#1965). */
+  async visibleTaskRefs(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    ids: readonly string[],
+  ): Promise<Map<string, { id: string; number: number; title: string }>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0 || typeof this.reads.visibleRefsAmong !== 'function') return new Map();
+    const viewer = await this.viewer(user);
+    const rows = await this.reads.visibleRefsAmong(unique, visibleTasksWhere(viewer, 'all'));
+    return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /** Уникальные `projectId` живого поддерева (для предблокировки проектов до `lockTree`, #1965). */
+  subtreeProjectIds(rootId: string): Promise<string[]> {
+    return typeof this.reads.subtreeProjectIds === 'function'
+      ? this.reads.subtreeProjectIds(rootId)
+      : Promise.resolve([]);
+  }
+
   async list(user: AuthUser, q: ListTasksQuery): Promise<Paginated<TaskListItem>> {
     const viewer = await this.viewer(user);
     const me = user.id;

@@ -22,7 +22,14 @@ import {
   type FormulaTitleEvaluator,
 } from '../../custom-fields/ports/formula-title.port.js';
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
-import { cascadeSubtasksNodeMove } from './task-branch.js';
+import {
+  applyTaskEditFields,
+  closedTaskReparentError,
+  prepareReparentBeforeTx,
+  resolveTargetPlace,
+  runSubtasksPlaceCascade,
+  verifyReparentInTx,
+} from './task-edit-reparent.helper.js';
 import {
   assertCanLeaveProject,
   assertTaskProjectEditGuards,
@@ -104,47 +111,60 @@ export class TaskEditService {
     if (body.assigneeId) {
       await this.tasks.assertActiveUsers([body.assigneeId]);
     }
-    if (body.projectId !== undefined && body.projectId !== row.projectId && row.projectId) {
+    const { reparenting, nextParentSnap, effectiveBody } = await prepareReparentBeforeTx({
+      user,
+      id,
+      row,
+      body,
+      projects: this.projects,
+      viewer,
+      assertCanEditParent: (u, pid, innerTx, v) =>
+        this.tasks.assertCanEditParent(u, pid, innerTx, v),
+    });
+    const effectiveFields = FIELD_KEYS.filter((k) => effectiveBody[k] !== undefined);
+    if (
+      effectiveBody.projectId !== undefined &&
+      effectiveBody.projectId !== row.projectId &&
+      row.projectId
+    ) {
       await assertCanLeaveProject(this.projects, user, row.projectId);
     }
-    await assertTaskProjectEditGuards(this.projects, user, row, body, (u, pid, uids, innerTx) =>
-      this.assertProjectMembers(u, pid, uids, innerTx),
+    await assertTaskProjectEditGuards(
+      this.projects,
+      user,
+      row,
+      effectiveBody,
+      (u, pid, uids, innerTx) => this.assertProjectMembers(u, pid, uids, innerTx),
     );
-    if (body.parentId === id) {
-      throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
-    }
-    const parentClosed = (parentId: string) =>
-      new DomainException(ErrorCode.TASK_PARENT_CLOSED, 'Parent task is closed', { parentId }, 409);
-    if (body.parentId !== undefined && body.parentId !== row.parentId) {
-      if (body.parentId) {
-        const nextParent = await this.tasks.assertCanEditParent(
-          user,
-          body.parentId,
-          undefined,
-          viewer,
-        );
-        if (nextParent.systemState === 'closed') throw parentClosed(body.parentId);
-      }
-      if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId, undefined, viewer);
-    }
+    const descendantProjectIds =
+      reparenting && nextParentSnap && typeof this.query.subtreeProjectIds === 'function'
+        ? await this.query.subtreeProjectIds(id)
+        : [];
 
-    // Повтор на deadlock (#1109): внутри только БД и outbox, а DnD-перенос зовёт `engine.execute`.
     await this.txRunner.runRetryable(async (tx) => {
       const lockedProjects = await lockEditTargets(
         tx,
         { projects: this.projects, repo: this.repo },
         id,
         row,
-        body,
+        effectiveBody,
         lockAffectedProjects,
-        parentClosed,
-        () => DomainException.notFound('Parent task not found'),
+        descendantProjectIds,
       );
       const fresh = await this.query.visibleRow(user, id, tx, viewer);
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
       }
-      // Перепроверка прав под FOR UPDATE внутри tx (W3-11).
+      // Сверяем `parentId` при ЛЮБОМ явно переданном `body.parentId !== undefined` (даже если
+      // до tx оно совпадало с `row.parentId`), чтобы параллельный перенос/открепление до `FOR UPDATE`
+      // не обходил запрет закрытой задачи и каскад поддерева (#1965).
+      if (
+        (body.parentId !== undefined && fresh.parentId !== row.parentId) ||
+        (reparenting && fresh.nodeId !== row.nodeId)
+      ) {
+        throw DomainException.conflict('Task parent changed concurrently');
+      }
+      if (reparenting && fresh.systemState === 'closed') throw closedTaskReparentError(id);
       const freshRoles = await this.projectRights.supplement(
         actorRoles(fresh, user.id),
         user.id,
@@ -152,23 +172,28 @@ export class TaskEditService {
         tx,
       );
       const freshAccess = taskAccess(freshRoles, user.permissions);
-      if ((fields.length > 0 || hasCustomFields) && !freshAccess.canEdit) {
+      if ((effectiveFields.length > 0 || hasCustomFields) && !freshAccess.canEdit) {
         throw DomainException.forbidden('Task edit not allowed');
       }
-      if (body.parentId !== undefined && body.parentId !== fresh.parentId) {
-        if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId, tx, viewer);
-        if (fresh.parentId) await this.tasks.assertCanEditParent(user, fresh.parentId, tx, viewer);
-      }
-      // «Где создаётся» (#665): перенос в проект/папку проверяется по
-      // итоговому месту — до записи; смена проекта узел обнуляет.
+      await verifyReparentInTx({
+        tx,
+        user,
+        fresh,
+        effectiveBody,
+        nextParentSnap,
+        viewer,
+        assertCanEditParent: (u, pid, innerTx, v) =>
+          this.tasks.assertCanEditParent(u, pid, innerTx, v),
+      });
       await this.scope.assertChange(
         { typeId: fresh.typeId, projectId: fresh.projectId, nodeId: fresh.nodeId },
-        { projectId: body.projectId, nodeId: body.nodeId },
+        { projectId: effectiveBody.projectId, nodeId: effectiveBody.nodeId },
         tx,
       );
-      const targetProjectId = body.projectId === undefined ? fresh.projectId : body.projectId;
-      const changingProject = body.projectId !== undefined && body.projectId !== fresh.projectId;
-      // Покидаемый проект перепроверяем ПОД ЛОКОМ внутри tx (защита от TOCTOU и архива).
+      const { targetProjectId, targetNodeId, changingProject } = resolveTargetPlace(
+        fresh,
+        effectiveBody,
+      );
       if (changingProject && fresh.projectId) {
         await assertCanLeaveProject(
           this.projects,
@@ -182,41 +207,37 @@ export class TaskEditService {
         this.projects,
         user,
         fresh,
-        body,
+        effectiveBody,
         (u, pid, uids, innerTx) => this.assertProjectMembers(u, pid, uids, innerTx),
         tx,
       );
-      if (fields.length > 0 || hasCustomFields) {
-        await this.applyFields(tx, user, fresh, body, fields);
-        // Каскадный перенос живых подзадач в целевую папку с проверкой прав, замков, scope и аудитом (#557).
-        if (body.nodeId !== undefined && body.nodeId !== fresh.nodeId && !changingProject) {
-          const isProjectManagement = targetProjectId
-            ? (await this.projectRights.supplement(new Set(), user.id, targetProjectId, tx)).has(
-                'creator',
-              )
-            : false;
-          await cascadeSubtasksNodeMove(
-            tx,
-            this.repo,
-            this.scope,
-            id,
-            targetProjectId,
-            body.nodeId,
-            {
-              actor: user,
-              isProjectManagement,
-              catalog: this.catalog,
-              ...(typeof this.query.visibleIdsAmong === 'function'
-                ? {
-                    visibleIds: (childIds) =>
-                      this.query.visibleIdsAmong(user, childIds, tx, viewer),
-                  }
-                : {}),
-              emitMoved: (innerTx, childId, prevNodeId, nextId) =>
-                this.writer.emitCascadeNodeMove(innerTx, user, childId, prevNodeId, nextId),
-            },
-          );
-        }
+      if (effectiveFields.length > 0 || hasCustomFields) {
+        await this.applyFields(tx, user, fresh, effectiveBody, effectiveFields);
+        await runSubtasksPlaceCascade({
+          tx,
+          user,
+          id,
+          fresh,
+          effectiveBody,
+          reparenting,
+          hasNextParent: Boolean(nextParentSnap),
+          changingProject,
+          targetProjectId,
+          targetNodeId,
+          lockedProjects,
+          viewer,
+          deps: {
+            repo: this.repo,
+            scope: this.scope,
+            projects: this.projects,
+            catalog: this.catalog,
+            projectRights: this.projectRights,
+            query: this.query,
+            writer: this.writer,
+            assertMembers: (u, pid, uids, innerTx) =>
+              this.assertProjectMembers(u, pid, uids, innerTx),
+          },
+        });
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
         // Сначала добавляем нового ответственного, затем снимаем прежнего и нового
@@ -247,56 +268,31 @@ export class TaskEditService {
       : this.projects.assertMembersAllowed(projectId, userIds, tx);
   }
 
-  private async applyFields(
+  private applyFields(
     tx: TransactionClient,
     user: AuthUser,
     row: TaskDetailRow,
     body: TaskEditBody,
     fields: readonly string[],
   ): Promise<void> {
-    // Доменная логика правки полей — общий писатель (#380): окно перехода
-    // правит поля тем же кодом (локи, перепривязка, события).
-    const { customFieldChanges } = await this.writer.apply(
+    return applyTaskEditFields({
       tx,
       user,
       row,
-      {
-        title: body.title,
-        description: body.description,
-        priority: body.priority,
-        plannedMinutes: body.plannedMinutes,
-        parentId: body.parentId,
-        projectId: body.projectId,
-        nodeId: body.nodeId,
-        deadline: body.deadline,
-        assigneeId: body.assigneeId,
-        customFields: body.customFields,
-      },
+      body,
       fields,
-      // Причина правки закреплённого (#496, Р4): постановщик и право
-      // `task.edit_locked` без неё получат 422 `FIELD_LOCKED`.
-      { ...(body.lockReason !== undefined ? { lockReason: body.lockReason } : {}) },
-    );
-    // Синхронный пересчёт формул в той же tx (#632): ответ PATCH и любой
-    // следующий GET обязаны нести свежие значения — асинхронный обработчик
-    // опаздывает на цикл диспетчера, и карточка «отстаёт на шаг».
-    if (customFieldChanges.length > 0) {
-      await this.formulas.recalcOwnAfterValuesChange(
-        tx,
-        user.id,
-        row.id,
-        customFieldChanges.map((change) => change.fieldId),
-      );
-    }
-    // BIZ-16: пересчитываем скрытое автоназвание (`hideTitle` + `titleFormula`) при правке полей.
-    await recomputeHiddenTaskTitle({
-      tx,
-      repo: this.repo,
-      catalog: this.catalog,
-      titleEvaluator: this.titleEvaluator,
-      taskId: row.id,
-      typeId: row.typeId,
-      actor: user,
+      writer: this.writer,
+      formulas: this.formulas,
+      recomputeTitle: () =>
+        recomputeHiddenTaskTitle({
+          tx,
+          repo: this.repo,
+          catalog: this.catalog,
+          titleEvaluator: this.titleEvaluator,
+          taskId: row.id,
+          typeId: row.typeId,
+          actor: user,
+        }),
     });
   }
 

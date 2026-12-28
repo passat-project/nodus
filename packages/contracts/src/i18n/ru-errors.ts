@@ -240,7 +240,10 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
   [ErrorCode.REGISTRY_APPEND_ONLY]:
     'Удаление строк запрещено настройками реестра — меняйте статус через атрибуты',
-  [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
+  [ErrorCode.TASK_PARENT_CLOSED]:
+    'Нельзя прикреплять или откреплять подзадачи у закрытой родительской задачи',
+  [ErrorCode.TASK_CLOSED_REPARENT]:
+    'Нельзя изменить родителя у закрытой задачи — сначала верните её в работу',
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
   [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',
   [ErrorCode.REPORT_NOT_FOUND]: 'Отчёт не найден или недоступен',

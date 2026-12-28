@@ -21,6 +21,7 @@ import { TaskCustomFields } from './task-custom-fields.js';
 import { TaskDescription } from './task-description.js';
 import { TaskFields } from './task-fields.js';
 import { TaskFilesBlock, useTaskFileUploader } from './task-files-block.js';
+import { TaskRelations } from './task-relations.js';
 import { TaskResultSection } from './task-result.js';
 import { TaskSubtasks } from './task-subtasks.js';
 import { TaskTimeFloatingCard } from './time-panel/task-time-floating-card.js';
@@ -40,6 +41,10 @@ type TaskCardDataPanelProps = {
   task: TaskDetail;
   layout: TaskCardLayoutView;
   onOpenSubtask: (id: string) => void;
+  /** Переход в связанную задачу заменой в карточке (с открытием вкладки «Связи» и «Назад», #1965). */
+  onOpenRelated?: (id: string) => void;
+  /** Обновление корня левой панели после смены/открепления родителя (#1965). */
+  onReparented?: () => void;
   /** Скрыты и подзадачи, и связи — переключателя навигатора нет (#432, Р7). */
   showBranch: boolean;
   branchOpen: boolean;
@@ -97,6 +102,8 @@ function TaskCardDataPanelBody({
   task,
   layout,
   onOpenSubtask,
+  onOpenRelated,
+  onReparented,
   showBranch,
   branchOpen,
   branchRendered = branchOpen,
@@ -169,18 +176,26 @@ function TaskCardDataPanelBody({
           ) : null}
 
           {/* 2. Ключевые поля задачи */}
-          <TaskFields task={task} layout={layout} onOpenSubtask={onOpenSubtask} />
+          <TaskFields
+            task={task}
+            layout={layout}
+            onOpenSubtask={onOpenSubtask}
+            onReparented={onReparented}
+          />
 
           {/* 3. Итог задачи — сразу под базовым блоком ключевых полей (#1848) */}
           {layout.blockVisible('result') ? (
             <TaskResultSection task={task} onOpenChat={onOpenChat} />
           ) : null}
 
-          {/* 4. Детализация работы: атрибуты типа, чек-лист и подзадачи */}
+          {/* 4. Детализация работы: атрибуты типа, чек-лист, подзадачи и связанные задачи */}
           <TaskCustomFields task={task} />
           {layout.blockVisible('checklist') ? <TaskChecklist task={task} /> : null}
           {layout.blockVisible('subtasks') ? (
             <TaskSubtasks task={task} onOpen={onOpenSubtask} />
+          ) : null}
+          {layout.blockVisible('relations') ? (
+            <TaskRelations task={task} onOpen={onOpenRelated ?? onOpenSubtask} />
           ) : null}
         </CardDataColumn>
 

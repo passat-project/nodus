@@ -53,6 +53,8 @@ export interface MobileTaskCardProps {
   onNavigateInCard: (nextId: string) => void;
   /** Шаг назад по истории ветки. */
   onNavigateBack: () => void;
+  /** Обновление корня дерева ветки после смены/открепления родителя (#1965). */
+  onResetRoot?: (id: string) => void;
   /** Хост-контекст вкладок карточки. */
   tabHost: CardTabHostContext;
   /** Динамические вкладки-источники задачи. */
@@ -99,6 +101,7 @@ export function MobileTaskCard({
   showBranch,
   canBack,
   onNavigateBack,
+  onResetRoot,
   tabHost,
   sourceTabs,
   relatedTasks,
@@ -203,6 +206,8 @@ export function MobileTaskCard({
           task={task}
           layout={layout}
           onOpenSubtask={openRelatedTask}
+          onOpenRelated={openRelatedTask}
+          onReparented={() => onResetRoot?.(taskId)}
           showBranch={false}
           branchOpen={false}
           onToggleBranch={() => setMobileTab(firstSubtasksTabId)}
@@ -222,9 +227,11 @@ export function MobileTaskCard({
           fixedTab={section === 'relations' ? 'relations' : 'subtasks'}
           rootId={rootId}
           currentId={taskId}
+          currentTask={task}
           canBack={canBack}
           onBack={onNavigateBack}
           onNavigate={openRelatedTask}
+          onResetRoot={onResetRoot}
           onClose={() => setMobileTab('details')}
         />
       );

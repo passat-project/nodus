@@ -178,6 +178,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
         canBack={branchNav.history.length > 0}
         onNavigateInCard={branchNav.navigateInCard}
         onNavigateBack={branchNav.navigateBack}
+        onResetRoot={branchNav.resetRoot}
         tabHost={tabHost}
         sourceTabs={sourceTabs}
         relatedTasks={relatedTasks ?? []}
@@ -217,9 +218,13 @@ export function TaskCard({ taskId }: { taskId: string }) {
             <TaskBranchDrawer
               rootId={branchNav.rootId}
               currentId={taskId}
+              currentTask={task && task.id === taskId && !isNotFound ? task : undefined}
               canBack={branchNav.history.length > 0}
+              activeTab={branchNav.activeTab}
+              onTabChange={branchNav.setActiveTab}
               onBack={branchNav.navigateBack}
               onNavigate={branchNav.navigateInCard}
+              onResetRoot={branchNav.resetRoot}
               onClose={branchNav.closeBranch}
             />
           </CardBranchSlot>
@@ -251,7 +256,9 @@ export function TaskCard({ taskId }: { taskId: string }) {
                 branch.onDividerDown(event, { floor: 280, widthFor: (w) => w })
               }
               onBranchDividerReset={branch.onDividerReset}
-              onNavigateInCard={branchNav.navigateInCard}
+              onNavigateInCard={(id) => branchNav.navigateInCard(id, { tab: 'subtasks' })}
+              onOpenRelated={(id) => branchNav.navigateInCard(id, { tab: 'relations' })}
+              onReparented={() => branchNav.resetRoot(taskId)}
               onToggleBranch={branchNav.toggleBranch}
               onDataWidthCommit={cardTabs.setDataWidth}
               onDataWidthReset={() => cardTabs.setDataWidth(undefined)}

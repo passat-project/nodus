@@ -60,14 +60,12 @@ export const taskRefSchema = z.object({
   id: z.uuid(),
   number: z.number().int().min(1),
   title: z.string().min(1),
-  /** Тип задачи (иконка и цвет) для отображения в списке чатов (#1407). */
+  /** Тип, ответственный, срок и стадия задачи для списков чатов и связей (#1407, #1510, #1965). */
   type: processTypeRefSchema.optional(),
-  /** Ответственный исполнитель задачи (для списка задач в мессенджере проекта, #1510). */
   assignee: userRefSchema.nullable().optional(),
-  /** Срок задачи ISO (для списка задач в мессенджере проекта, #1510). */
   dueDate: z.string().nullable().optional(),
-  /** Название текущей стадии задачи (для списка задач в мессенджере проекта, #1510). */
   stageName: z.string().nullable().optional(),
+  stage: taskStageSchema.optional(),
 });
 
 export type TaskRef = z.infer<typeof taskRefSchema>;
@@ -408,6 +406,12 @@ export const taskRelationCreateBodySchema = z.object({
 });
 export type TaskRelationCreateBody = z.infer<typeof taskRelationCreateBodySchema>;
 
+/** Строковый булев query-параметр (`'true' | 'false'`). */
+const boolQueryParam = z
+  .enum(['true', 'false'])
+  .transform((v) => v === 'true')
+  .optional();
+
 /** Парсер списка UUID из query-параметра (`id1,id2` или массив `string[]`). */
 const uuidListQueryParam = z.preprocess((raw) => {
   if (raw === undefined || raw === null || raw === '') return undefined;
@@ -427,10 +431,7 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
    *  `decider` — задачи, где я держатель шага (#433), серверный фильтр. */
   role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
   /** Только просроченные (deadline < now, состояние ∉ done/closed). */
-  overdue: z
-    .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .optional(),
+  overdue: boolQueryParam,
   /** Подзадачи родителя. */
   parentId: z.uuid().optional(),
   typeId: z.uuid().optional(),
@@ -446,10 +447,7 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** Срез этапа «Итог» по дате завершения (дней назад, #438). */
   recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
   /** Вычислить главную кнопку-действие на карточках канбана батчем (#438). */
-  includePrimaryAction: z
-    .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .optional(),
+  includePrimaryAction: boolQueryParam,
   /** Задачи проекта (список/канбан в карточке проекта). */
   projectId: z.uuid().optional(),
   /** Задачи конкретной папки структуры проекта (рамка «Эта папка» вкладки #637). */

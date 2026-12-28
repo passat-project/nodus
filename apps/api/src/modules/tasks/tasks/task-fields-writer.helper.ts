@@ -50,17 +50,30 @@ export async function assertValidParentLinkInTx(params: {
         );
       }
       if (
-        parentRow.projectId &&
         effectiveProjectId !== parentRow.projectId &&
         typeof projects.visibilityOf === 'function'
       ) {
-        const parentVisibility = await projects.visibilityOf(parentRow.projectId, tx);
-        if (parentVisibility !== 'open') {
-          throw new DomainException(
-            ErrorCode.VALIDATION_FAILED,
-            'Subtask of a secret project task must remain in the same project',
-            { parentId: effectiveParentId, projectId: effectiveProjectId ?? null },
-          );
+        if (parentRow.projectId) {
+          const parentVisibility = await projects.visibilityOf(parentRow.projectId, tx);
+          if (parentVisibility !== 'open') {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Subtask of a secret project task must remain in the same project',
+              { parentId: effectiveParentId, projectId: effectiveProjectId ?? null },
+            );
+          }
+        }
+        // Симметричная защита (#1965): задача из закрытого проекта не может получить родителя
+        // из другого проекта или без проекта — иначе её ветка/номер утекут в чужой проект.
+        if (effectiveProjectId) {
+          const childVisibility = await projects.visibilityOf(effectiveProjectId, tx);
+          if (childVisibility !== 'open') {
+            throw new DomainException(
+              ErrorCode.VALIDATION_FAILED,
+              'Secret project task must remain under a parent in the same project',
+              { parentId: effectiveParentId, projectId: effectiveProjectId },
+            );
+          }
         }
       }
     }
