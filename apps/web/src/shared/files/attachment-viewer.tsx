@@ -16,6 +16,7 @@ import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useCloseOnSectionChange } from '../lib/close-on-section-change.js';
 import { useTabId } from '../lib/tab-context.js';
 import { setTabDirty } from '../lib/tab-dirty-registry.js';
+import { isTabHiddenInActivity } from '../lib/tab-scoped-store.js';
 import { useViewerStore } from './viewer-store.js';
 import { VideoPlayerView } from './video-player-view.js';
 import { shellPanelHeight } from '../desktop/desktop-bridge.js';
@@ -84,9 +85,14 @@ export function AttachmentViewer({
   const isOfficeEditing = target !== null && route?.kind === 'office' && mode === 'edit';
 
   // Редактирование ONLYOFFICE защищает вкладку от усыпления Sleeping Tabs и
-  // запрашивает подтверждение при `✕`/`⟳` (Р9, Р11 #1992).
+  // запрашивает подтверждение при `✕`/`⟳`; снимается при закрытии/unmount в активной вкладке (Р9, Р11 #1992).
   useEffect(() => {
     setTabDirty(tabId, 'office-edit', isOfficeEditing);
+    return () => {
+      if (!isTabHiddenInActivity(tabId)) {
+        setTabDirty(tabId, 'office-edit', false);
+      }
+    };
   }, [tabId, isOfficeEditing]);
   const sessionTheme = useOfficeSessionTheme(mode);
   // Та же сессия, что у тела (кэш TanStack Query): версия, тема и право правки.

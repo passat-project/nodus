@@ -72,10 +72,12 @@ export function VoiceMiniPlayer({
     if (!active) return;
     if (host) {
       host.openConversation(active.conversationId, active.threadRootId);
+      useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
     } else if (onJumpOutside) {
       onJumpOutside(active.conversationId, active.messageId, active.threadRootId);
+    } else {
+      useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
     }
-    useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
   }
 
   function handleSeekBarClick(event: React.MouseEvent<HTMLDivElement>): void {

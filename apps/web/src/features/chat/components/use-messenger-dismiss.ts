@@ -6,6 +6,7 @@ import {
   consumeEscape,
   hasOpenPopperLayer,
   isEscapePassthrough,
+  queryVisibleDialogs,
 } from '../../../shared/lib/overlay-layers.js';
 
 /**
@@ -60,7 +61,7 @@ export function useMessengerDismiss({
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('input, textarea, select')) return;
       // Если поверх мессенджера открыта карточка слайдера/модалка — Escape принадлежит ей.
-      if (document.querySelectorAll('[role="dialog"]').length > 0) return;
+      if (queryVisibleDialogs().length > 0) return;
       // Открытая боковая панель «О чате»/«Участники»/«Поиск» или окно «Избранного»
       // снимаются своим первым Escape раньше закрытия самой беседы.
       if (

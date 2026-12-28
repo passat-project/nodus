@@ -47,7 +47,11 @@ export const portalTabsEnvelopeSchema = z
       .array(
         z.object({
           id: z.string().min(1),
-          url: z.string().min(1),
+          url: z
+            .string()
+            .min(1)
+            .max(2048)
+            .regex(/^\/(?!\/)[^\s\\]*$/),
           pinned: z.boolean().catch(false),
         }),
       )

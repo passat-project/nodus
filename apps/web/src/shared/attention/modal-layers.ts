@@ -131,10 +131,11 @@ export function startModalLayerTracking(): () => void {
   }
   observer = new MutationObserver((mutations) => {
     let removed = false;
+    const rescanTargets = new Set<Element>();
     for (const mutation of mutations) {
       if (mutation.type === 'attributes' && mutation.target instanceof Element) {
         if (mutation.attributeName === 'data-tab-hidden' || mutation.attributeName === 'inert') {
-          rescanSubtree(mutation.target);
+          rescanTargets.add(mutation.target);
         } else if (isLayerNode(mutation.target)) {
           registerModalLayer(mutation.target);
         } else if (layers.delete(mutation.target)) {
@@ -145,6 +146,7 @@ export function startModalLayerTracking(): () => void {
       for (const node of mutation.addedNodes) scanAdded(node);
       if (mutation.removedNodes.length > 0) removed = true;
     }
+    for (const target of rescanTargets) rescanSubtree(target);
     if (removed) pruneDetached();
   });
   // Отслеживаем смену атрибутов модалок (`aria-modal`/`data-slot`, #1516) и скрытие вкладок (`data-tab-hidden`/`inert`, #1992).

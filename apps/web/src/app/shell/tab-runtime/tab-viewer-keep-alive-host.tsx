@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SHELL_PANEL_HEIGHT } from '@nodus/contracts';
+import { OverlayScope } from '@nodus/ui/lib/overlay-scope';
 import { PortalContainerProvider } from '@nodus/ui/lib/portal-container';
 
 import type { PortalTab } from '../../../features/portal-tabs/model/tabs-store.js';
@@ -8,7 +9,7 @@ import { AttachmentViewer } from '../../../shared/files/attachment-viewer.js';
 import { closeAllTabViewers, useViewerStore } from '../../../shared/files/viewer-store.js';
 import { sectionFromPathname } from '../../../shared/lib/close-on-section-change.js';
 import { TabContextProvider } from '../../../shared/lib/tab-context.js';
-import { isTabDirty } from '../../../shared/lib/tab-dirty-registry.js';
+import { isTabDirtySource } from '../../../shared/lib/tab-dirty-registry.js';
 import { EDGE_W_COLLAPSED } from '../right-rail.js';
 import { getExistingTabRouter } from './desktop-tabs-runtime.js';
 
@@ -31,17 +32,21 @@ export function TabViewerKeepAliveHost({
   activeId: string | null;
   reloadNonce: Readonly<Record<string, number>>;
 }) {
-  const permissionsKey = useAuthStore((s) => s.user?.permissions.join(',') ?? '');
-  const prevPermissionsRef = useRef(permissionsKey);
+  const accessKey = useAuthStore((s) => {
+    const u = s.user;
+    if (!u) return '';
+    return `${u.id}|${u.permissions.join(',')}|${(u.modules ?? []).join(',')}`;
+  });
+  const prevAccessRef = useRef(accessKey);
 
-  // Смена набора прав (например, отзыв доступа к проекту/файлу) немедленно
+  // Смена пользователя, набора прав или доступных модулей немедленно
   // закрывает просмотрщики во всех вкладках, включая фоновые (И1 / Р5).
   useEffect(() => {
-    if (prevPermissionsRef.current !== permissionsKey) {
-      prevPermissionsRef.current = permissionsKey;
+    if (prevAccessRef.current !== accessKey) {
+      prevAccessRef.current = accessKey;
       closeAllTabViewers();
     }
-  }, [permissionsKey]);
+  }, [accessKey]);
 
   return (
     <>
@@ -77,7 +82,7 @@ function TabViewerSlot({ tab, isActive }: { tab: PortalTab; isActive: boolean })
       const nextSection = sectionFromPathname(toLocation.pathname);
       if (nextSection === prevSectionRef.current) return;
       prevSectionRef.current = nextSection;
-      if (isTabDirty(tab.id)) return;
+      if (isTabDirtySource(tab.id, 'office-edit')) return;
       const store = useViewerStore.forTab(tab.id);
       if (store.getState().target !== null) {
         store.getState().close();
@@ -100,10 +105,28 @@ function TabViewerSlot({ tab, isActive }: { tab: PortalTab; isActive: boolean })
         className="pointer-events-none fixed inset-x-0 bottom-0 isolate"
       />
       <TabContextProvider tabId={tab.id} isActive={isActive}>
-        <PortalContainerProvider container={hostNode}>
-          <AttachmentViewer manageSectionClose={false} stripW={tabStripW} isTabActive={isActive} />
-        </PortalContainerProvider>
+        <OverlayScope active={isActive}>
+          <PortalContainerProvider container={hostNode}>
+            <ConditionalTabAttachmentViewer stripW={tabStripW} isTabActive={isActive} />
+          </PortalContainerProvider>
+        </OverlayScope>
       </TabContextProvider>
     </>
   );
+}
+
+/**
+ * Монтирует `AttachmentViewer` только когда во вкладке реально открыт файл:
+ * пустые фоновые вкладки не держат лишние `MutationObserver` темы и `QueryObserver` (#1992).
+ */
+function ConditionalTabAttachmentViewer({
+  stripW,
+  isTabActive,
+}: {
+  stripW: number;
+  isTabActive: boolean;
+}) {
+  const hasTarget = useViewerStore((s) => s.target !== null);
+  if (!hasTarget) return null;
+  return <AttachmentViewer manageSectionClose={false} stripW={stripW} isTabActive={isTabActive} />;
 }

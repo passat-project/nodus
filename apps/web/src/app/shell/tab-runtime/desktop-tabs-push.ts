@@ -75,12 +75,18 @@ export function openConversationFromPush(payload: PushConversationPayload): void
   openActiveTabMessengerCard(payload.conversationId, payload.threadRootId ?? null);
 }
 
+/** Разрешённый формат внутреннего относительного URL портала (аналог `openUrlEventSchema`). */
+const SAFE_PORTAL_URL_RE = /^\/(?!(\/|api\/))[^\s\\]*$/;
+const MAX_PORTAL_URL_LENGTH = 2048;
+
 /**
  * Обработка внешней ссылки на портал `nodus://open?url=…` (В3 #1992):
+ * проверяет относительный путь на границе порта (defense-in-depth против open redirect/XSS);
  * если это чистый стек карточек `/?cards=…` — открываем поверх текущей вкладки;
  * иначе (включая `/tasks?cards=letter:<id>`) — навигируем текущую активную вкладку.
  */
 export function openExternalPortalUrl(url: string): void {
+  if (!url || url.length > MAX_PORTAL_URL_LENGTH || !SAFE_PORTAL_URL_RE.test(url)) return;
   const [rawPath = '/', rawQuery = ''] = url.split('?');
   const pathname = rawPath.split('#')[0] || '/';
   if (pathname === '/' && rawQuery) {

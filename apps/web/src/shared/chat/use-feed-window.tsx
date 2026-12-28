@@ -390,11 +390,12 @@ export function useFeedWindow({
 
   const blockRef = useFeedBlockRefs(blockEls, keyIndex);
 
+  // Восстановление скролла `<Activity>` — СТРОГО ДО `useFeedCommitSync`, чтобы
+  // при изменении блоков выше якоря во время скрытия `sync()` скомпенсировал сдвиг (Р7 #1992).
+  useActivityFeedScroll({ viewportRef, pinnedAtBottom, settle });
+
   // После коммита, до отрисовки: считаем геометрию при смене блоков/окна или `pendingReveal`.
   useFeedCommitSync({ blocks, range, viewportRef, pendingReveal, rowIn, sameRange, sync, settle });
-
-  // Сохранение/восстановление скролла при переключении `<Activity>` (Р7 #1992).
-  useActivityFeedScroll({ viewportRef, pinnedAtBottom, settle });
 
   // Рост строк — после раскладки, до отрисовки кадра; во время `isScrollAnimating` только обновляем высоты.
   const onResize = useCallback((): void => {

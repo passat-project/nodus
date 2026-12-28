@@ -3,8 +3,8 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { usePortalTabsStore } from '../../../features/portal-tabs/model/tabs-store.js';
-import { queryClient } from '../../../shared/lib/query-client.js';
 import { useTabId } from '../../../shared/lib/tab-context.js';
+import { invalidateActiveTabQueries } from './desktop-tabs-runtime.js';
 
 /**
  * Экран ошибки отдельной вкладки десктопа (#1992): рендерится внутри мягкой рамы
@@ -17,7 +17,7 @@ export function TabErrorScreen({ error }: { error: unknown }) {
 
   const handleReload = () => {
     usePortalTabsStore.getState().bumpReloadNonce(tabId);
-    void queryClient.invalidateQueries();
+    invalidateActiveTabQueries();
   };
 
   const handleGoHome = () => {

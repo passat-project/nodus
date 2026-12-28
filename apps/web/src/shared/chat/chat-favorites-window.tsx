@@ -7,7 +7,12 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useViewerStore } from '../files/viewer-store.js';
 import { openCardViaBridge, replaceTopMessengerCard } from '../lib/card-bridge.js';
-import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
+import {
+  consumeEscape,
+  hasOpenPopperLayer,
+  isEscapePassthrough,
+  queryVisibleDialogs,
+} from '../lib/overlay-layers.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
@@ -87,7 +92,7 @@ export function ChatFavoritesWindow({
       }
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('input, textarea, select')) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;

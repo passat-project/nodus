@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useRouter } from '@tanstack/react-router';
 
 import { startNotificationsSession } from '../../features/notifications/model/notifications-session.js';
@@ -23,6 +23,9 @@ import { startLayoutJitterLogger } from './layout-jitter-logger.js';
 import { startModuleWarmup } from './module-warmup.js';
 import type { SourceRect } from './slider-panel.js';
 
+/** Стабильный пустой объект search для `useSyncExternalStore` (#1992). */
+const EMPTY_SEARCH: Record<string, unknown> = Object.freeze({});
+
 /**
  * Регистрирует корневой браузерный `router` в `active-tab-router` (#1992),
  * чтобы общие компоненты (`NodeRail`, `RightRail`, поиск, уведомления, ассистент,
@@ -36,6 +39,8 @@ export function useRegisterBrowserActiveTabAdapter(params: {
 }): void {
   const router = useRouter();
   const { cardStack, openCard, openCards, replaceTopCard } = params;
+  const cardStackRef = useRef(cardStack);
+  cardStackRef.current = cardStack;
 
   useLayoutEffect(
     () =>
@@ -43,10 +48,11 @@ export function useRegisterBrowserActiveTabAdapter(params: {
         getRouter: () => router as unknown as ActiveTabRouterHandle,
         getLocation: () => {
           const loc = router.state.location;
+          const search = loc.search as Record<string, unknown> | undefined;
           return {
             pathname: loc.pathname,
             searchStr: loc.searchStr,
-            search: (loc.search as Record<string, unknown>) ?? {},
+            search: search && Object.keys(search).length > 0 ? search : EMPTY_SEARCH,
             hash: loc.hash ?? '',
           };
         },
@@ -56,7 +62,8 @@ export function useRegisterBrowserActiveTabAdapter(params: {
         openCards: (refs) => openCards(refs as readonly CardRef[]),
         replaceTopCard: (ref) => replaceTopCard(ref as CardRef),
         openMessengerCard: (conversationId, threadRootId) => {
-          const top = cardStack[cardStack.length - 1];
+          const stack = cardStackRef.current;
+          const top = stack[stack.length - 1];
           if (top?.kind === 'messenger') {
             stageMessengerThread(conversationId, threadRootId ?? null);
             stageMessengerNavigation(conversationId, threadRootId ?? null);
@@ -70,7 +77,7 @@ export function useRegisterBrowserActiveTabAdapter(params: {
         back: () => router.history.back(),
         forward: () => router.history.forward(),
       }),
-    [router, openCard, openCards, replaceTopCard, cardStack],
+    [router, openCard, openCards, replaceTopCard],
   );
 }
 

@@ -26,7 +26,7 @@ import {
   useConversationById,
   useProjectSpaceConversations,
 } from '../../../../shared/chat/project-space-queries.js';
-import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { hasOpenPopperLayer, queryVisibleDialogs } from '../../../../shared/lib/overlay-layers.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
@@ -142,7 +142,7 @@ export function ProjectEntityConversationsTab({
     if (!activeConversation) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;

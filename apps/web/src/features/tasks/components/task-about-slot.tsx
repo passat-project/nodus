@@ -7,6 +7,7 @@ import {
   consumeEscape,
   hasOpenPopperLayer,
   isEscapePassthrough,
+  queryVisibleDialogs,
 } from '../../../shared/lib/overlay-layers.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { TaskAboutDrawer } from './task-about-drawer.js';
@@ -61,7 +62,7 @@ export function TaskAboutSlot({
       if (hasOpenPopperLayer()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('input, textarea, select')) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = slotRef.current?.closest('[role="dialog"]') ?? null;

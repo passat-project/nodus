@@ -130,6 +130,7 @@ export function createTabRouter(
     dispose: () => {
       unsubHistory();
       unsubResolved();
+      (router as unknown as { clearCache?: () => void }).clearCache?.();
     },
   };
 }

@@ -8,6 +8,7 @@ import {
   startBranchIdOfEdge,
   transitionOfAnyNode,
 } from '../../../../shared/flow/route-graph.js';
+import { queryVisibleDialogs } from '../../../../shared/lib/overlay-layers.js';
 import { handleIdOf } from '../../model/route-doc-ops.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import type { RouteCanvasOverlay } from './route-editor-overlay.types.js';
@@ -22,7 +23,7 @@ export function useRouteCanvasHotkeys(editable: boolean): void {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (queryVisibleDialogs().length > 0) return;
       if (event.ctrlKey || event.metaKey) {
         const key = event.key.toLowerCase();
         if (key === 'z' && !event.shiftKey) {

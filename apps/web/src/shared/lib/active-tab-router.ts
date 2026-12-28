@@ -141,19 +141,26 @@ export function getActiveTabSearchStr(): string {
   return typeof window !== 'undefined' ? window.location.search : '';
 }
 
+const subscribeActiveTabLocation = (onStoreChange: () => void): (() => void) => {
+  adapterListeners.add(onStoreChange);
+  return () => {
+    adapterListeners.delete(onStoreChange);
+  };
+};
+
+const noopLocationSubscribe = (): (() => void) => () => undefined;
+const getDefaultLocation = (): ActiveTabLocation => DEFAULT_LOCATION;
+
 /**
  * Реактивный хук адреса активной вкладки для глобальных компонентов
  * `DesktopWorkspaceShell` (`NodeRail`, `RightRail`, `CircuitFrame`, `EdgeScrollbar`,
- * `AssistantPanel`, `NotificationsCenter`).
+ * `AssistantPanel`, `NotificationsCenter`). При `enabled=false` не подписывается.
  */
-export function useActiveTabLocation(): ActiveTabLocation {
+export function useActiveTabLocation(enabled = true): ActiveTabLocation {
   return useSyncExternalStore(
-    (onStoreChange) => {
-      adapterListeners.add(onStoreChange);
-      return () => adapterListeners.delete(onStoreChange);
-    },
-    readCurrentLocation,
-    () => DEFAULT_LOCATION,
+    enabled ? subscribeActiveTabLocation : noopLocationSubscribe,
+    enabled ? readCurrentLocation : getDefaultLocation,
+    getDefaultLocation,
   );
 }
 

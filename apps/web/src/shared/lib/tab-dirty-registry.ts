@@ -42,6 +42,11 @@ export function isTabDirty(tabId: string): boolean {
   return (dirtyByTab.get(tabId)?.size ?? 0) > 0;
 }
 
+/** Проверяет, активен ли конкретный dirty-источник (`office-edit`, `kb-editor` и др.) на вкладке. */
+export function isTabDirtySource(tabId: string, sourceId: string): boolean {
+  return dirtyByTab.get(tabId)?.has(sourceId) ?? false;
+}
+
 /** Проверяет, есть ли несохранённые правки хотя бы на одной вкладке окна (для `beforeunload`). */
 export function hasAnyDirtyTab(): boolean {
   for (const set of dirtyByTab.values()) {

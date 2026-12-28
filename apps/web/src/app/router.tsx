@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import {
   createRootRoute,
   createRoute,
@@ -16,7 +16,21 @@ import { pageLoader, type PreloadablePage } from './page-loader.js';
 import { buildShellChildRoutes } from './router-routes.js';
 import { AppShell } from './shell/app-shell.js';
 import { RootNotFoundScreen, RootRouterErrorScreen } from './shell/system-screens.js';
-import { DesktopWorkspaceShell } from './shell/tab-runtime/desktop-workspace-shell.js';
+
+/** Десктоп-рантайм вкладок загружается лениво только при `isDesktopShell()`, не раздувая браузерный бандл (#1992). */
+const LazyDesktopWorkspaceShell = lazy(() =>
+  import('./shell/tab-runtime/desktop-workspace-shell.js').then((m) => ({
+    default: m.DesktopWorkspaceShell,
+  })),
+);
+
+function DesktopWorkspaceShellRoute() {
+  return (
+    <Suspense fallback={null}>
+      <LazyDesktopWorkspaceShell />
+    </Suspense>
+  );
+}
 
 /**
  * Реэкспорт `pageLoader` для прежних импортов (определение живёт в листовом
@@ -123,7 +137,7 @@ const desktopMode = isDesktopShell();
 const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'shell',
-  component: desktopMode ? DesktopWorkspaceShell : AppShell,
+  component: desktopMode ? DesktopWorkspaceShellRoute : AppShell,
   beforeLoad: requireAuth,
 });
 

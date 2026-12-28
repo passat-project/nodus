@@ -20,7 +20,7 @@ import {
   useProjectNodeConversation,
   useProjectNodesSummary,
 } from '../../../../shared/chat/project-space-queries.js';
-import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { hasOpenPopperLayer, queryVisibleDialogs } from '../../../../shared/lib/overlay-layers.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import {
@@ -144,7 +144,7 @@ export function ProjectFoldersTab({
     if (!activeNode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;

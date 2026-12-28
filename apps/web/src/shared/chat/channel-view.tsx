@@ -9,7 +9,7 @@ import {
   DRAWER_WIDTH_TRANSITION,
   usePresenceValue,
 } from '../ui/panel/drawer-motion.js';
-import { hasOpenPopperLayer } from '../lib/overlay-layers.js';
+import { hasOpenPopperLayer, queryVisibleDialogs } from '../lib/overlay-layers.js';
 import { subscribeShellHide } from '../attention/attention-store.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
 import {
@@ -198,7 +198,7 @@ export function ChannelView({
       // Слойность (канон «один Escape = один слой», ADR-0009): если поверх
       // страницы с тредом открыта карточка слайдера — клавиша её, фоновый
       // тред молчит; тред ВНУТРИ верхней карточки закрывается как обычно.
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;

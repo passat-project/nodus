@@ -120,13 +120,14 @@ export function OfficeViewer({
 
     let cancelled = false;
     setReady(false);
-    // При повторной активации после скрытия `<Activity>` ревалидируем сессию, чтобы не
-    // стартовать с протухшим JWT/ключом документа; при отказе — фоллбэк на `mountedSession`.
+    // При повторной активации после скрытия `<Activity>` обязательно ревалидируем сессию
+    // fail-closed (#1992): при отказе сервера (401/403/404 после отзыва доступа) НЕ откатываемся
+    // на устаревший JWT `mountedSession.current`, а переводим просмотрщик в состояние ошибки.
     const sessionPromise = isReattach
-      ? handlers.current
-          .onRequestRefresh()
-          .then((fresh) => fresh ?? mountedSession.current)
-          .catch(() => mountedSession.current)
+      ? handlers.current.onRequestRefresh().then((fresh) => {
+          if (!fresh) throw new Error('Office session refresh denied');
+          return fresh;
+        })
       : Promise.resolve(mountedSession.current);
 
     Promise.all([loadDocsApi(), sessionPromise])

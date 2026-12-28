@@ -10,7 +10,7 @@ import {
   threadMaxW,
   threadWidth,
 } from '../../../../shared/chat/channel-layout.js';
-import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { hasOpenPopperLayer, queryVisibleDialogs } from '../../../../shared/lib/overlay-layers.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import {
   DRAWER_WIDTH_TRANSITION,
@@ -83,7 +83,7 @@ export function ProjectDiscussionSplit({
     if (!activeCard) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;

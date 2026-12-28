@@ -10,6 +10,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useTabId } from '../../../../shared/lib/tab-context.js';
 import { setTabDirty } from '../../../../shared/lib/tab-dirty-registry.js';
+import { isTabHiddenInActivity } from '../../../../shared/lib/tab-scoped-store.js';
 
 /** Составные части редактора маршрута (#378): плавающие баннеры черновика
  *  (поверх холста сверху или поверх формы создания снизу — без сдвига раскладки)
@@ -295,9 +296,15 @@ export function UnsavedDialog({
  *  поверх редактора — не уход: см. `isCardsOnlyChange`. */
 export function NavigationGuard({ dirty }: { dirty: boolean }) {
   const tabId = useTabId();
-  // Императивная отметка dirty маршрута в реестре вкладки БЕЗ сброса при скрытии `<Activity>` (Р9 #1992).
+  // Отметка dirty маршрута в реестре вкладки (#1992): переживает скрытие `<Activity>`,
+  // но снимается при реальном unmount внутри активной вкладки.
   useEffect(() => {
     setTabDirty(tabId, 'route-editor', dirty);
+    return () => {
+      if (!isTabHiddenInActivity(tabId)) {
+        setTabDirty(tabId, 'route-editor', false);
+      }
+    };
   }, [tabId, dirty]);
 
   const blocker = useBlocker({
@@ -311,6 +318,7 @@ export function NavigationGuard({ dirty }: { dirty: boolean }) {
         blocker.reset?.();
       }}
       onDiscard={() => {
+        setTabDirty(tabId, 'route-editor', false);
         blocker.proceed?.();
       }}
     />

@@ -3,7 +3,7 @@ import { useStore, type StoreApi } from 'zustand';
 
 import { isDesktopShell } from '../desktop/desktop-bridge.js';
 import { registerSessionReset } from '../session-reset.js';
-import { BROWSER_TAB_ID, useTabId } from './tab-context.js';
+import { BROWSER_TAB_ID, isTabMounted, useTabId } from './tab-context.js';
 import { onTabDispose } from './tab-dirty-registry.js';
 
 /**
@@ -43,15 +43,33 @@ export function getActiveTabIdForStores(): string | null {
   return activeTabSource.getActiveTabId();
 }
 
+const subscribeActiveTabId = (onStoreChange: () => void): (() => void) => {
+  sourceListeners.add(onStoreChange);
+  return () => {
+    sourceListeners.delete(onStoreChange);
+  };
+};
+
+const noopTabIdSubscribe = (): (() => void) => () => undefined;
+const getNullTabId = (): string | null => null;
+
+/**
+ * Проверяет, скрыта ли вкладка в `<Activity mode="hidden">` (смонтирована в пуле
+ * `mountedIds`, но не является текущей активной вкладкой). Используется в cleanup
+ * эффектов, чтобы отличать простое переключение вкладки от реального unmount внутри
+ * активной вкладки (#1992).
+ */
+export function isTabHiddenInActivity(tabId: string): boolean {
+  if (!tabId || tabId === BROWSER_TAB_ID) return false;
+  return isTabMounted(tabId) && getActiveTabIdForStores() !== tabId;
+}
+
 /** Реактивный хук текущего активного `tabId` (для глобальных компонентов вне `TabShellPane`). */
-export function useActiveTabIdForStores(): string | null {
+export function useActiveTabIdForStores(enabled = true): string | null {
   return useSyncExternalStore(
-    (onStoreChange) => {
-      sourceListeners.add(onStoreChange);
-      return () => sourceListeners.delete(onStoreChange);
-    },
-    getActiveTabIdForStores,
-    () => null,
+    enabled ? subscribeActiveTabId : noopTabIdSubscribe,
+    enabled ? getActiveTabIdForStores : getNullTabId,
+    getNullTabId,
   );
 }
 
@@ -126,9 +144,9 @@ export function createTabScopedStore<TState>(
   function useTabScopedStore<TSelected>(selector: (state: TState) => TSelected): TSelected;
   function useTabScopedStore<TSelected>(selector?: (state: TState) => TSelected) {
     const contextTabId = useTabId();
-    const activeTabId = useActiveTabIdForStores();
-    const effectiveTabId =
-      contextTabId !== BROWSER_TAB_ID ? contextTabId : (activeTabId ?? BROWSER_TAB_ID);
+    const needsGlobalActiveTab = contextTabId === BROWSER_TAB_ID;
+    const activeTabId = useActiveTabIdForStores(needsGlobalActiveTab);
+    const effectiveTabId = needsGlobalActiveTab ? (activeTabId ?? BROWSER_TAB_ID) : contextTabId;
     const targetStore = getStoreForTab(effectiveTabId);
     return useStore(targetStore, selector as (state: TState) => TSelected);
   }

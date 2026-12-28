@@ -205,6 +205,13 @@ describe('DesktopTabsRuntime: изоляция роутеров, история 
       expect(getActiveTabHref()).toContain('/letters');
       expect(decodeURIComponent(getActiveTabHref())).toContain(`letter:${letterId}`);
     });
+
+    // Небезопасные внешние/протокольные URL на границе порта отбрасываются (AppSec defense-in-depth).
+    openExternalPortalUrl('https://evil.example/phish');
+    openExternalPortalUrl('//evil.example/phish');
+    openExternalPortalUrl('javascript:alert(1)');
+    openExternalPortalUrl('/api/v1/users');
+    expect(getActiveTabHref()).toContain('/letters');
   });
 
   it('requestCloseTab и requestReloadActiveTab на dirty-вкладке запрашивают подтверждение и фокусируют вкладку', () => {

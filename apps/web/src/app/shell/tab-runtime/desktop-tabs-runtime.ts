@@ -89,10 +89,27 @@ export function clearAllTabRouters(): void {
   notifyActiveTabRuntime();
 }
 
+/** Стабильный пустой объект search, чтобы `useSyncExternalStore` не зацикливался на `{}` (#1992). */
+const EMPTY_SEARCH: Record<string, unknown> = Object.freeze({});
+
+/**
+ * Инвалидирует активные запросы текущей вкладки, не тревожа фоновые офисные сессии
+ * (`office-session`) других вкладок в `TabViewerKeepAliveHost` (#1992).
+ */
+export function invalidateActiveTabQueries(): void {
+  void queryClient.invalidateQueries({
+    refetchType: 'active',
+    predicate: (query) => {
+      const key = query.queryKey;
+      return !(Array.isArray(key) && key[0] === 'files' && key[1] === 'office-session');
+    },
+  });
+}
+
 /** Выполняет перезагрузку вкладки `tabId`: освобождает ресурсы, растит `reloadNonce` и обновляет кэш. */
 export function reloadTabById(tabId: string): void {
   usePortalTabsStore.getState().bumpReloadNonce(tabId);
-  void queryClient.invalidateQueries();
+  invalidateActiveTabQueries();
   notifyActiveTabRuntime();
 }
 
@@ -123,10 +140,11 @@ export function requestReloadActiveTab(): void {
 /** Извлекает срез `ActiveTabLocation` из роутера TanStack. */
 function locationFromRouter(router: AnyRouter): ActiveTabLocation {
   const loc = router.state.location;
+  const search = loc.search as Record<string, unknown> | undefined;
   return {
     pathname: loc.pathname,
     searchStr: loc.searchStr,
-    search: (loc.search as Record<string, unknown>) ?? {},
+    search: search && Object.keys(search).length > 0 ? search : EMPTY_SEARCH,
     hash: loc.hash ?? '',
   };
 }
@@ -214,7 +232,7 @@ export function createDesktopActiveTabAdapter(
       return {
         pathname,
         searchStr: rawSearch ? `?${rawSearch}` : '',
-        search: {},
+        search: EMPTY_SEARCH,
         hash: '',
       };
     },

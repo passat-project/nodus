@@ -27,7 +27,7 @@ function useIsDesktopGlobalScope(): boolean {
  *  компонентах `DesktopWorkspaceShell` (`RightRail`, `AssistantPanel`) — `active-tab-router`. */
 export function useCardStack(): CardRef[] {
   const useGlobalActiveTab = useIsDesktopGlobalScope();
-  const activeTabLoc = useActiveTabLocation();
+  const activeTabLoc = useActiveTabLocation(useGlobalActiveTab);
   const cards = useSearch({ strict: false, select: (s) => s.cards });
   const occ = useSearch({ strict: false, select: (s) => s.occ });
   const effCards = useGlobalActiveTab ? activeTabLoc.search.cards : cards;

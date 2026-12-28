@@ -1,4 +1,5 @@
 import { isModalLayerOpen } from '../../shared/attention/modal-layers.js';
+import { isInHiddenTab } from '../../shared/lib/overlay-layers.js';
 
 /** Селектор потенциально фокусируемых элементов внутри слайдера (исключает disabled и hidden-инпуты, W16-04). */
 export const FOCUSABLE_SELECTOR =
@@ -19,6 +20,7 @@ export function hasOpenModalOverlay(): boolean {
     '[data-slot="dialog-content"][data-state="open"], [data-slot="sheet-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]',
   );
   for (const node of nodes) {
+    if (isInHiddenTab(node)) continue;
     if (node.closest('[data-card-surface]') === null) return true;
   }
   return false;

@@ -18,7 +18,12 @@ import { useConversationFavoritesCount } from './vault-api.js';
 import { VaultWindow } from './vault-window.js';
 
 import { registerModalLayer } from '../attention/modal-layers.js';
-import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
+import {
+  consumeEscape,
+  hasOpenPopperLayer,
+  isEscapePassthrough,
+  queryVisibleDialogs,
+} from '../lib/overlay-layers.js';
 import { useAuthStore } from '../auth-store.js';
 import { usePanelExpanded } from '../lib/panel-expanded.js';
 import { useIsMobile } from '../lib/use-mobile.js';
@@ -190,7 +195,7 @@ export function ChatSidePanel({
       if (hasOpenPopperLayer()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('input, textarea, select')) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = panelRef.current?.closest('[role="dialog"]') ?? null;
