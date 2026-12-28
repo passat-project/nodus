@@ -24,6 +24,10 @@ export interface CatalogStage {
   resultIssued?: boolean;
   /** Поля «только чтение» на этом статусе (#557). */
   readOnlyFields?: string[];
+  /** Стадии того же маршрута с переходом без обязательного окна (для массовой смены статуса, #1970). */
+  bulkDirectFromStageIds?: string[];
+  /** Стадии того же маршрута, откуда ведут только переходы с обязательным окном (#1970). */
+  bulkFormOnlyFromStageIds?: string[];
   isInitial: boolean;
   archivedAt: Date | null;
 }

@@ -1,6 +1,6 @@
 import { CalendarClock, ChevronDown, Flag, Milestone, User } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { TaskBulkAction, TaskListItem } from '@nodus/contracts';
+import type { TaskBulkAction, TaskListItem, TaskStageWithCount } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -20,6 +20,41 @@ import { useBulkTasks } from '../api/task-edit-api.js';
 import { TaskPriorityMenuItems } from './task-priority-menu-items.js';
 
 const BULK_LIMIT = 100;
+
+/**
+ * Оценивает доступность целевого статуса в массовом меню «Статус» для выбранных задач (#1970):
+ * - если среди выбранных есть хотя бы одна задача с прямым переходом без обязательной формы — пункт активен;
+ * - если из выбранных ведут только переходы с обязательной формой — пункт неактивен с пометкой «в карточке»;
+ * - если все задачи уже в этом статусе или прямого перехода нет — пункт неактивен с пояснением.
+ */
+export function evaluateBulkStageOption(
+  stage: Pick<TaskStageWithCount, 'id' | 'bulkDirectFromStageIds' | 'bulkFormOnlyFromStageIds'>,
+  selectedTasks: readonly TaskListItem[],
+): { disabled: boolean; needsForm: boolean; hint?: string } {
+  // Обратная совместимость: если сервер/мок не передал карту переходов, оставляем пункт доступным.
+  if (stage.bulkDirectFromStageIds === undefined) {
+    return { disabled: false, needsForm: false };
+  }
+  const stageIds = selectedTasks
+    .map((task) => task.stage?.id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  if (stageIds.length === 0) {
+    return { disabled: false, needsForm: false };
+  }
+  if (stageIds.every((id) => id === stage.id)) {
+    return { disabled: true, needsForm: false, hint: ui.tasks.bulkStageAlreadyHereHint };
+  }
+  const uniqueFromIds = [...new Set(stageIds)].filter((id) => id !== stage.id);
+  const hasDirect = uniqueFromIds.some((fromId) => stage.bulkDirectFromStageIds!.includes(fromId));
+  if (hasDirect) return { disabled: false, needsForm: false };
+  const hasFormOnly = uniqueFromIds.some((fromId) =>
+    (stage.bulkFormOnlyFromStageIds ?? []).includes(fromId),
+  );
+  if (hasFormOnly) {
+    return { disabled: true, needsForm: true, hint: ui.tasks.bulkStageNeedsFormHint };
+  }
+  return { disabled: true, needsForm: false, hint: ui.tasks.bulkStageUnavailableHint };
+}
 
 function ActionLabel({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
@@ -89,19 +124,37 @@ export function TaskBulkIsland({
               {ui.tasks.bulkStage}
             </ActionLabel>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" side="top" className="w-56">
-            {stages?.map((s) => (
-              <DropdownMenuItem
-                key={s.id}
-                onSelect={() => run({ kind: 'move_to_stage', stageId: s.id })}
-              >
-                <span
-                  aria-hidden
-                  className={cn('size-2 shrink-0 rounded-full', stageTone[s.color].dot)}
-                />
-                {s.name}
-              </DropdownMenuItem>
-            ))}
+          <DropdownMenuContent align="center" side="top" className="w-auto min-w-56">
+            {stages?.map((s) => {
+              const option = evaluateBulkStageOption(s, selectedTasks);
+              const item = (
+                <DropdownMenuItem
+                  key={s.id}
+                  disabled={option.disabled}
+                  onSelect={() => {
+                    if (!option.disabled) run({ kind: 'move_to_stage', stageId: s.id });
+                  }}
+                >
+                  <span
+                    aria-hidden
+                    className={cn('size-2 shrink-0 rounded-full', stageTone[s.color].dot)}
+                  />
+                  <span className="flex-1 whitespace-nowrap">{s.name}</span>
+                  {option.needsForm ? (
+                    <span className="ml-2 shrink-0 text-xs whitespace-nowrap text-muted-foreground">
+                      {ui.tasks.bulkStageNeedsFormShort}
+                    </span>
+                  ) : null}
+                </DropdownMenuItem>
+              );
+              return option.disabled && option.hint ? (
+                <div key={s.id} title={option.hint}>
+                  {item}
+                </div>
+              ) : (
+                item
+              );
+            })}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
@@ -122,6 +175,7 @@ export function TaskBulkIsland({
         onChange={(d) => run({ kind: 'set_deadline', deadline: d?.toISOString() ?? null })}
         ariaLabel={ui.tasks.bulkDeadline}
         clearLabel={ui.tasks.removeDeadline}
+        alwaysShowClear
       >
         <button type="button" className={action} tabIndex={visible ? 0 : -1}>
           <ActionLabel icon={<CalendarClock className="size-4" strokeWidth={1.75} />}>

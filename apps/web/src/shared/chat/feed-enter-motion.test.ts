@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- юнит-тесты анимации входа сообщений ленты чата (#1525) */
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -167,8 +168,11 @@ describe('computeFeedAppendPlan (#1525)', () => {
 describe('animateFeedAppend (#1525)', () => {
   let rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
   let nextRafId = 1;
+  /** Синтетические часы для `performance.now`, чтобы `suppressFeedPinBottom` не истекал под нагрузкой CI/CPU. */
+  let fakeNow = 100;
 
   const flushFrame = (timestamp: number): void => {
+    fakeNow = timestamp;
     const current = rafQueue;
     rafQueue = [];
     for (const item of current) item.cb(timestamp);
@@ -205,6 +209,8 @@ describe('animateFeedAppend (#1525)', () => {
   beforeEach(() => {
     rafQueue = [];
     nextRafId = 1;
+    fakeNow = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => fakeNow);
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       const id = nextRafId++;
       rafQueue.push({ id, cb });

@@ -204,10 +204,9 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         category: opts.category,
         ...(opts.viewerId ? { actorId: opts.viewerId } : {}),
       });
-      const stages = await this.workflows.findStages(type.workflowId);
+      const stages = await this.stageCache.getWorkflowStagesWithBulkMeta(type.workflowId);
       return stages.map((s) => ({
         ...s,
-        readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
         typeId: type.id,
         typeName: type.name,
       }));

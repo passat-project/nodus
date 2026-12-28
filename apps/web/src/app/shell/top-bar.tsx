@@ -42,11 +42,33 @@ import {
  */
 const NO_PERMISSIONS: readonly string[] = [];
 
+/** Объединяет текущие search-параметры маршрута с параметрами вкладки, сохраняя разрешённые ключи (#1970). */
+function mergeTabSearch(prev: Record<string, unknown>, tab: NavTabDef): Record<string, unknown> {
+  if (!tab.preserveSearchKeys?.length) return { ...tab.search };
+  const next: Record<string, unknown> = {};
+  for (const key of tab.preserveSearchKeys) {
+    if (prev[key] !== undefined && prev[key] !== '') {
+      next[key] = prev[key];
+    }
+  }
+  return { ...next, ...tab.search };
+}
+
 /** Адрес моно-вкладки для новой вкладки (pathname+search, как Link строит). */
-function tabUrl(module: NavModuleDef, tab: NavTabDef): string {
+function tabUrl(module: NavModuleDef, tab: NavTabDef, currentSearch?: URLSearchParams): string {
   const base = tab.to ?? module.to;
-  const params = new URLSearchParams(tab.search).toString();
-  return params ? `${base}?${params}` : base;
+  const params = new URLSearchParams();
+  if (currentSearch && tab.preserveSearchKeys?.length) {
+    for (const key of tab.preserveSearchKeys) {
+      const value = currentSearch.get(key);
+      if (value !== null && value !== '') params.set(key, value);
+    }
+  }
+  for (const [key, value] of Object.entries(tab.search)) {
+    params.set(key, value);
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
 }
 
 export function TopBar() {
@@ -149,7 +171,9 @@ export function TopBar() {
               <Link
                 key={tab.id}
                 to={tab.to ?? module.to}
-                search={tab.search}
+                search={
+                  tab.preserveSearchKeys?.length ? (prev) => mergeTabSearch(prev, tab) : tab.search
+                }
                 data-tab-port
                 data-active={active ? 'true' : undefined}
                 className={cn(
@@ -165,7 +189,7 @@ export function TopBar() {
                 onAuxClick={(event) => {
                   if (event.defaultPrevented || !inShell || event.button !== 1) return;
                   event.preventDefault();
-                  openInNewTab(tabUrl(module, tab), { focus: false });
+                  openInNewTab(tabUrl(module, tab, search), { focus: false });
                 }}
               >
                 <span data-tab-label className="whitespace-nowrap">
@@ -181,7 +205,7 @@ export function TopBar() {
                 <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
                 <ContextMenuContent className="w-56">
                   <ContextMenuItem
-                    onClick={() => openInNewTab(tabUrl(module, tab), { focus: false })}
+                    onClick={() => openInNewTab(tabUrl(module, tab, search), { focus: false })}
                   >
                     <Plus className="size-4" strokeWidth={1.75} />
                     {ui.desktop.tabOpenInNew}

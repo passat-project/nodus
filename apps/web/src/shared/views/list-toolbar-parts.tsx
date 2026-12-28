@@ -53,6 +53,8 @@ export interface ListToolbarMobileBranchProps<T> {
   mobileSecondary?: ReactNode;
   searchAssist?: ListSearchAssist;
   searchPlaceholder: string;
+  /** Максимальная длина поискового запроса (#1970). */
+  searchMaxLength?: number;
   left?: ReactNode;
   right?: ReactNode;
   className?: string;
@@ -117,6 +119,7 @@ export function ListToolbarMobileBranch<T>(p: ListToolbarMobileBranchProps<T>) {
         <LazyMobileListToolbar
           searchAssist={p.searchAssist}
           searchPlaceholder={p.searchPlaceholder}
+          searchMaxLength={p.searchMaxLength}
           toolbar={p.toolbar}
           defs={p.defs}
           activeDefs={p.activeDefs}
@@ -154,6 +157,7 @@ export function ListToolbarSearchField<T>({
   builtinPresets = [],
   searchAssist,
   searchPlaceholder,
+  searchMaxLength,
   toolbar,
   activeDefs,
   openAdvanced,
@@ -167,6 +171,7 @@ export function ListToolbarSearchField<T>({
   builtinPresets?: readonly FilterPreset[];
   searchAssist?: ListSearchAssist;
   searchPlaceholder: string;
+  searchMaxLength?: number;
   toolbar: ListToolbarState;
   activeDefs: FilterFieldDef<T>[];
   openAdvanced: (editViewId?: string | null) => void;
@@ -218,7 +223,8 @@ export function ListToolbarSearchField<T>({
         }}
         placeholder={searchPlaceholder}
         aria-label={searchAssist ? searchPlaceholder : ui.common.search}
-        className="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+        maxLength={searchMaxLength}
+        className="min-w-16 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
       />
       {toolbar.query ? (
         <button

@@ -1,5 +1,13 @@
 import { useCallback, useMemo } from 'react';
-import type { ListSort, TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
+import { RotateCcw } from 'lucide-react';
+import {
+  ui,
+  type ListSort,
+  type TaskListItem,
+  type TaskListMode,
+  type ViewSort,
+} from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
@@ -35,6 +43,8 @@ export function TasksExtTable({
   ext,
   filter,
   lookupDefs,
+  hasActiveFilters = false,
+  onResetFilters,
 }: {
   /** Ключ поверхности хранения колонок/ширин (`tasks.list` или `tasks.list.type.<uuid>`, #1925). */
   viewKey?: string;
@@ -50,16 +60,15 @@ export function TasksExtTable({
   /** Полные определения фильтров для подписей групп атрибутных полей (`cf.*`)
    *  (в `filter.defs` лежат только клиентские ключи без серверных полей). */
   lookupDefs?: readonly { id: string; options?: { value: string; label: string }[] }[];
+  /** Сужена ли выборка поиском/фильтром/ролью/типом (#1970). */
+  hasActiveFilters?: boolean;
+  /** Сброс поиска, фильтров, роли и типа (#1970). */
+  onResetFilters?: () => void;
 }) {
   const deciderOnly = filter?.state.role === 'decider';
   const effectiveRole = deciderOnly ? 'decider' : mode === 'all_mine' ? role : undefined;
-  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useTasksPages(
-    mode ?? scope ?? 'mine',
-    effectiveRole,
-    search,
-    extParams,
-    typeId,
-  );
+  const { data, isLoading, isError, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
+    useTasksPages(mode ?? scope ?? 'mine', effectiveRole, search, extParams, typeId);
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: projectsAvailable(), typeId });
   const { data: definitions } = useCustomFieldDefinitions('task');
@@ -91,6 +100,18 @@ export function TasksExtTable({
       rows={rows}
       rowKey={taskRowKey}
       isLoading={isLoading}
+      isError={isError}
+      onRetry={() => void refetch()}
+      emptyTitle={hasActiveFilters ? ui.filters.notFound : ui.common.empty}
+      emptyDescription={hasActiveFilters ? ui.tasks.filteredEmptyText : undefined}
+      emptyAction={
+        hasActiveFilters && onResetFilters ? (
+          <Button onClick={onResetFilters}>
+            <RotateCcw data-icon="inline-start" />
+            {ui.tasks.resetFilters}
+          </Button>
+        ) : undefined
+      }
       hasNextPage={hasNextPage}
       isFetchingNextPage={isFetchingNextPage}
       onLoadMore={() => void fetchNextPage()}

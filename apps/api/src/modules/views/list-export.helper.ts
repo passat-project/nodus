@@ -75,16 +75,18 @@ export function buildQueuedExportQuery(
   resolvedActors: ResolvedActorResult | undefined,
 ): ListExportQuery {
   const rawScope = (row.scopeJson ?? {}) as Record<string, unknown>;
-  const { __letterJournal, ...cleanScope } = rawScope;
+  const { __letterJournal, __search, ...cleanScope } = rawScope;
   const savedTrees = Array.isArray(row.filterTreeJson)
     ? (row.filterTreeJson as unknown as FilterGroup[])
     : [];
+  const search = typeof __search === 'string' && __search.trim().length > 0 ? __search.trim() : '';
   return {
     entity,
     scope: cleanScope as CreateListExportBody['scope'],
     filter: row.filterJson as CreateListExportBody['filter'],
     ...(savedTrees.length > 0 ? { filterTrees: savedTrees } : {}),
     ...(resolvedActors ? { resolvedActors } : {}),
+    ...(search ? { search } : {}),
     sort: row.sortJson as CreateListExportBody['sort'],
     ...(__letterJournal
       ? { letterJournal: __letterJournal as CreateListExportBody['letterJournal'] }

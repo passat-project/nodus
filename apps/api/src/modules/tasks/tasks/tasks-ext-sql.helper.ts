@@ -133,14 +133,20 @@ export function buildTaskFeedFiltersSql(
     and.push(Prisma.sql`(t.deadline < ${now}::timestamptz AND t.system_state IN (${open}))`);
   }
   if (q.search) {
-    const n = parseTaskNumberQuery(q.search);
-    and.push(
-      buildSmartSearchSql(q.search, [{ expr: Prisma.sql`t.title`, compact: true }], {
-        extraWholeQueryPredicate: n !== null ? Prisma.sql`t.number = ${n}::int` : null,
-      }),
-    );
+    and.push(buildTaskSearchSql(q.search));
   }
   return and;
+}
+
+/**
+ * Параметризованный SQL-предикат умного поиска задач по названию и номеру (`ПП-N` / `N`).
+ * Общий для ext-списка и CSV-выгрузки, чтобы выгрузка 1:1 совпадала с выдачей на экране (#1964, #1970).
+ */
+export function buildTaskSearchSql(search: string): Prisma.Sql {
+  const n = parseTaskNumberQuery(search);
+  return buildSmartSearchSql(search, [{ expr: Prisma.sql`t.title`, compact: true }], {
+    extraWholeQueryPredicate: n !== null ? Prisma.sql`t.number = ${n}::int` : null,
+  });
 }
 
 /** Оборачивает SQL-выражение в скобки с алиасом. */
