@@ -21,6 +21,7 @@ export function WorkspaceFilterPanel<T>({
   defs,
   builtinPresets = [],
   hasActiveExt = false,
+  columnsMode = 'columns',
   onOpenAdvanced,
   onOpenApplyForAll,
 }: {
@@ -28,6 +29,8 @@ export function WorkspaceFilterPanel<T>({
   defs: readonly FilterFieldDef<T>[];
   builtinPresets?: readonly FilterPreset[];
   hasActiveExt?: boolean;
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   onOpenAdvanced: (editViewId?: string | null) => void;
   onOpenApplyForAll: () => void;
 }) {
@@ -60,6 +63,7 @@ export function WorkspaceFilterPanel<T>({
       <WorkspaceFilterSidebar
         workspace={workspace}
         builtinPresets={builtinPresets}
+        columnsMode={columnsMode}
         onOpenAdvanced={onOpenAdvanced}
       />
 

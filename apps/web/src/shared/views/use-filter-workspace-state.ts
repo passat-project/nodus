@@ -47,6 +47,7 @@ export function useFilterWorkspaceState({
   extBridge?: FilterExtBridge;
 }) {
   const effectiveScopeKey = scopeKey ?? viewKey;
+  const [renderedScopeKey, setRenderedScopeKey] = useState(effectiveScopeKey);
   const [query, setQuery] = useState('');
   const [filters, setFiltersState] = useState<FilterState>(() =>
     computeInitialFilterState(cachedInitial, viewKey, builtinPresets, reverseKeyMap),
@@ -60,6 +61,28 @@ export function useFilterWorkspaceState({
       return cachedInitial.effectivePin.builtinId;
     return !cachedInitial ? systemBuiltinDefaultForViewKey(viewKey) : null;
   });
+
+  // Синхронный сброс состояния при смене `scopeKey` во время рендера (#1925):
+  // исключает промежуточные запросы со старым `filterTree` от прошлого типа/поверхности
+  // и пустой выборкой `{}` без `recent_14d` до ответа `GET /views/workspace`.
+  if (renderedScopeKey !== effectiveScopeKey) {
+    setRenderedScopeKey(effectiveScopeKey);
+    setQuery('');
+    setFiltersState(
+      computeInitialFilterState(cachedInitial, viewKey, builtinPresets, reverseKeyMap),
+    );
+    setAdvancedTree(null);
+    setActiveViewId(
+      cachedInitial?.effectivePin?.kind === 'view' ? cachedInitial.effectivePin.viewId : null,
+    );
+    setActiveBuiltinId(
+      cachedInitial?.effectivePin?.kind === 'builtin'
+        ? cachedInitial.effectivePin.builtinId
+        : !cachedInitial
+          ? systemBuiltinDefaultForViewKey(viewKey)
+          : null,
+    );
+  }
 
   /** Снапшот исходных колонок и привязанная функция отката того скоупа, где он был снят. */
   const baseColumnsRef = useRef<{
@@ -186,9 +209,11 @@ export function useFilterWorkspaceState({
       serverSyncedScopeRef.current = null;
       lastLiveWorkspaceRef.current = null;
       userTouchedRef.current = false;
-      setQuery('');
-      // Сначала откатываем временно подменённые колонки старого скоупа, затем очищаем состояние.
-      resetAllInternal(false);
+      appliedViewSigRef.current = null;
+      // Побочный откат временно подменённых колонок и sort/group/totals старого скоупа (#1925);
+      // сами `filters`/`activeViewId`/`activeBuiltinId` уже синхронно пересчитаны в рендере.
+      restoreBaseColumnsIfNeeded();
+      if (extBridge) extBridge.resetExt();
     }
     if (!workspace || isPlaceholderData) return;
 
@@ -263,8 +288,10 @@ export function useFilterWorkspaceState({
     applySavedViewInternal,
     dataUpdatedAt,
     effectiveScopeKey,
+    extBridge,
     isPlaceholderData,
     resetAllInternal,
+    restoreBaseColumnsIfNeeded,
     workspace,
   ]);
 

@@ -44,6 +44,7 @@ import { TasksEmpty } from './tasks-empty.js';
  * ручкой на грани хедера, с памятью между сессиями.
  */
 export function TaskList({
+  viewKey = 'tasks.list',
   filter,
   onCreate,
   onShowAllMine,
@@ -57,6 +58,8 @@ export function TaskList({
   onServerSortCycle,
   isServerSortable,
 }: {
+  /** Ключ поверхности хранения колонок/ширин (`tasks.list` или `tasks.list.type.<uuid>`, #1925). */
+  viewKey?: string;
   filter?: ActiveListFilter<TaskListItem>;
   onCreate?: () => void;
   onShowAllMine?: () => void;
@@ -103,8 +106,8 @@ export function TaskList({
     taskId: null,
     key: 1,
   }));
-  const taskListFields = useTaskListFields();
-  const view = useViewFields('tasks.list', taskListFields);
+  const taskListFields = useTaskListFields(typeId);
+  const view = useViewFields(viewKey, taskListFields);
   const containerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -152,7 +155,7 @@ export function TaskList({
     fixedTracksPx: LEADING_COL_W + graphWidth(maxDepth),
     fixedTracksCount: 2,
     hasRows: !isLoading && !isMobile && visible.length > 0,
-    viewKey: 'tasks.list',
+    viewKey,
   });
 
   const gridTemplateColumns = useMemo(

@@ -6,8 +6,9 @@
 
 - `use-filter-workspace.ts` + `filter-workspace-helpers.ts` — единый хук серверного рабочего
   пространства фильтров (`GET /views/workspace`, личные `visibleFields`, закрепление скрепкой,
-  личные и общие фильтры, откат колонок через `FilterColumnsBridge`, реакция на WS
-  `views.company_filters_changed`).
+  личные и общие фильтры, откат колонок/полей карточек через `FilterColumnsBridge` с
+  поддержкой `allowUiFields` для канбана и `columnsMode="card_fields"`, сброс `ext` при смене
+  `scopeKey`, реакция на WS `views.company_filters_changed`, #1925).
 - `filter-tree-codec.ts` — двусторонняя конвертация `FilterState` ↔ `FilterGroup` (включая
   булевые поля `booleanValue`, срез завершённых `closedSlice` и контроль лимита URL 4 096 байт).
 - `list-toolbar.tsx` — единая строка инструментов списка (десктоп и мобилка); клик по любому

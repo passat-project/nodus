@@ -22,6 +22,10 @@
   закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` и эпохи `pinned_epoch`/`fields_epoch`)
   и `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,
   инкремент `defaults_epoch`/`fields_epoch`, публикация outbox-события `views.company_filters_changed`).
+  В журнале «Задачи» поддерживаются отдельные per-type ключи поверхности
+  `tasks.list.type.<typeId>` и `tasks.kanban.type.<typeId>` (#1925) с независимым закреплением
+  и набором колонок / полей карточек (включая `VIEW_UI_FIELD_KEYS` в `SavedView.columns`, при
+  сохранении строго серверного `listExportColumnSchema` в CSV-выгрузке).
   Внутримодульные FK на `saved_views(id)` настроены с `ON DELETE SET NULL`.
 - `views-ports.module.ts` — экспортирует порты `SAVED_VIEW_READER`, `FILTER_ACTOR_RESOLVER`
   (`core/ports/filter-actor-resolver.provider.ts` — батчевый резолв `ActorToken`: `me`, `user`,

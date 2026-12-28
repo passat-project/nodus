@@ -166,11 +166,14 @@ export function attributeFieldDefs({
 export function attributeColumnFields<T extends object>({
   definitions,
   module,
+  targetId,
 }: {
   definitions?: readonly CustomFieldDefinition[];
   module: AttributeModule;
+  /** Идентификатор конкретного типа процесса/проекта/папки/реестра (опционально, #1925). */
+  targetId?: string;
 }): DataTableField<T>[] {
-  return attributeFieldDefs({ definitions, module }).map((field) => ({
+  return attributeFieldDefs({ definitions, module, targetId }).map((field) => ({
     ...field,
     render: (row: T) => {
       const definition = field.attribute;

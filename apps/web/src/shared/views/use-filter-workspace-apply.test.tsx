@@ -91,7 +91,11 @@ describe('useFilterWorkspace — applyDefaultsForAll и setAsDefault (#1744)', (
         }),
       { wrapper: makeWrapper() },
     );
-    await waitFor(() => expect(result.current.views).toHaveLength(1));
+    await waitFor(() => {
+      expect(result.current.views).toHaveLength(1);
+      // Ждём завершения синхронизации `syncPin` с серверным `effectivePin: null` (устраняет флак под нагрузкой).
+      expect(result.current.activeBuiltinId).toBeNull();
+    });
 
     // Отказ при попытке применить несохранённый фильтр без имени/allowClearDefault (никакого молчаливого null).
     await expect(
@@ -210,5 +214,68 @@ describe('useFilterWorkspace — applyDefaultsForAll и setAsDefault (#1744)', (
     });
     expect(caughtApply).toBeInstanceOf(PartialApplyDefaultError);
     expect((caughtApply as PartialApplyDefaultError).view.id).toBe(CREATED_ID);
+  });
+
+  it('при смене viewKey синхронно сбрасывает фильтры в дефолт нового скоупа до ответа сервера (#1925)', async () => {
+    const typeId = 'fffacc48-11db-441c-b465-2d9ce37effef';
+    const resetExt = vi.fn();
+    let resolveNextWs: ((v: FilterWorkspaceResponse) => void) | null = null;
+    const baseWs = (vk: string): FilterWorkspaceResponse => ({
+      viewKey: vk,
+      entity: 'task',
+      views: [],
+      effectivePin: { kind: 'builtin', builtinId: 'recent_14d' },
+      effectiveVisibleFields: ['status'],
+      companyDefaultsMeta: {
+        defaultsEpoch: 1,
+        fieldsEpoch: 1,
+        defaultPin: null,
+        visibleFields: null,
+        updatedAt: null,
+      },
+      canManageCompanyDefaults: false,
+    });
+    mocks.api.mockImplementation((path: string) => {
+      if (path.includes(`viewKey=tasks.list.type.${typeId}`)) {
+        return new Promise<FilterWorkspaceResponse>((res) => {
+          resolveNextWs = res;
+        });
+      }
+      return Promise.resolve(baseWs('tasks.list'));
+    });
+
+    const { result, rerender } = renderHook(
+      ({ viewKey }: { viewKey: string }) =>
+        useFilterWorkspace({
+          viewKey,
+          entity: 'task',
+          defs: [{ id: 'status', label: 'Статус', type: 'select', options: [], match: () => true }],
+          extBridge: {
+            applyViewExt: vi.fn(),
+            resetExt,
+            getExtSnapshot: () => ({ sort: [], totals: [], columns: [] }),
+          },
+        }),
+      { initialProps: { viewKey: 'tasks.list' }, wrapper: makeWrapper() },
+    );
+    await waitFor(() => expect(result.current.isLoadingWorkspace).toBe(false));
+
+    // Выставляем ручной фильтр на общем журнале `tasks.list`.
+    act(() => {
+      result.current.setFilter('status', 'open');
+    });
+    expect(result.current.filters.status).toBe('open');
+
+    // Переключаем viewKey на per-type: ещё ДО ответа сервера старый status сброшен,
+    // а activeBuiltinId синхронно установлен в системный `recent_14d` (нет пустого `{}` запроса).
+    rerender({ viewKey: `tasks.list.type.${typeId}` });
+    expect(result.current.filters.status).toBeUndefined();
+    expect(result.current.activeBuiltinId).toBe('recent_14d');
+    expect(resetExt).toHaveBeenCalled();
+
+    // Разрешаем висящий запрос, чтобы не оставлять незавершённых промисов.
+    await act(async () => {
+      resolveNextWs?.(baseWs(`tasks.list.type.${typeId}`));
+    });
   });
 });

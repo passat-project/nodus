@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import type { ListViewColumn, SavedView, ViewSort } from '@nodus/contracts';
+import type { ListExportColumn, SavedView, ViewSort } from '@nodus/contracts';
 
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
@@ -243,11 +243,11 @@ export function useCardSavedViewContent({
   );
   const exportCsv = useListExportAction();
   const { visibleFields } = useViewFields(viewKey, fields as never);
-  const visibleColumns = useMemo(() => {
+  const visibleColumns = useMemo<ListExportColumn[]>(() => {
     const active = visibleFields.length > 0 ? visibleFields : fields;
     return active.flatMap((field) => {
       const listField = listFieldOfColumn(field.id, entity);
-      return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+      return listField === null ? [] : [{ field: listField as ListExportColumn['field'] }];
     });
   }, [visibleFields, fields, entity]);
   /** Текущая серверная сортировка из расширенных параметров списка. */

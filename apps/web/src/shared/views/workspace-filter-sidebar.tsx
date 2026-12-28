@@ -28,10 +28,13 @@ import { WorkspacePresetRow, WorkspaceSavedViewRow } from './workspace-filter-ro
 export function WorkspaceFilterSidebar({
   workspace,
   builtinPresets,
+  columnsMode = 'columns',
   onOpenAdvanced,
 }: {
   workspace: FilterWorkspaceState;
   builtinPresets: readonly FilterPreset[];
+  /** Режим подписей сохранённого состава полей: колонки таблицы или поля карточек канбана (#1925). */
+  columnsMode?: 'columns' | 'card_fields';
   onOpenAdvanced: (editViewId?: string | null) => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -158,6 +161,7 @@ export function WorkspaceFilterSidebar({
                 pinned={isPinned({ kind: 'view', viewId: v.id })}
                 canDelete={workspace.canManageCompanyDefaults}
                 canEdit={workspace.advancedEnabled}
+                columnsMode={columnsMode}
                 onSelect={() => workspace.applySavedView(v)}
                 onTogglePin={() => workspace.togglePinRef({ kind: 'view', viewId: v.id })}
                 onEdit={() => onOpenAdvanced(v.id)}
@@ -178,6 +182,7 @@ export function WorkspaceFilterSidebar({
                 pinned={isPinned({ kind: 'view', viewId: v.id })}
                 canDelete
                 canEdit={workspace.advancedEnabled}
+                columnsMode={columnsMode}
                 onSelect={() => workspace.applySavedView(v)}
                 onTogglePin={() => workspace.togglePinRef({ kind: 'view', viewId: v.id })}
                 onEdit={() => onOpenAdvanced(v.id)}
@@ -214,7 +219,9 @@ export function WorkspaceFilterSidebar({
                 onCheckedChange={(v) => setIncludeColumns(v === true)}
                 className="mt-0.5"
               />
-              <span className="leading-4">{p.includeColumnsLabel}</span>
+              <span className="leading-4">
+                {columnsMode === 'card_fields' ? p.includeCardFieldsLabel : p.includeColumnsLabel}
+              </span>
             </label>
             {canCreateCompany ? (
               <>

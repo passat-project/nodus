@@ -200,17 +200,21 @@ export const taskListFields: ListFieldDef[] = [
 ];
 
 /**
- * Реестр колонок дерева-журнала + атрибуты места «задача» (#632, В3/В5):
- * атрибутные колонки скрыты по умолчанию, включаются шестерёнкой; сортировка
- * по ним не включается (серверная сортировка — #435).
+ * Реестр колонок дерева-журнала + атрибуты места «задача» (#632, В3/В5, #1925):
+ * атрибутные колонки скрыты по умолчанию, включаются шестерёнкой; при переданном
+ * `typeId` показываются только атрибуты выбранного типа задач.
  */
-export function useTaskListFields(): ListFieldDef[] {
+export function useTaskListFields(typeId?: string): ListFieldDef[] {
   const definitions = useCustomFieldDefinitions('task');
   return useMemo(
     () => [
       ...taskListFields,
-      ...attributeColumnFields<TaskListItem>({ definitions: definitions.data, module: 'task' }),
+      ...attributeColumnFields<TaskListItem>({
+        definitions: definitions.data,
+        module: 'task',
+        targetId: typeId,
+      }),
     ],
-    [definitions.data],
+    [definitions.data, typeId],
   );
 }

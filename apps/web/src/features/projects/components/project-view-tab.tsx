@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- вкладка-список проекта #435: применение вида, несохранённые правки, сохранение и права — один поток состояния панели; таблицы сущностей вынесены в project-view-tables.tsx (#1076) */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ListViewColumn, SavedView, ViewSort } from '@nodus/contracts';
+import type { ListExportColumn, SavedView, ViewSort } from '@nodus/contracts';
 import { listsStrings } from '@nodus/contracts';
 import { toast } from 'sonner';
 import { Button } from '@nodus/ui/components/button';
@@ -376,11 +376,11 @@ export function ProjectViewTab({
     );
 
   const { visibleFields } = useViewFields(viewKey, fields as never);
-  const visibleColumns = useMemo(() => {
+  const visibleColumns = useMemo<ListExportColumn[]>(() => {
     const active = visibleFields.length > 0 ? visibleFields : fields;
     return active.flatMap((field) => {
       const listField = listFieldOfColumn(field.id, view.entity);
-      return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+      return listField === null ? [] : [{ field: listField as ListExportColumn['field'] }];
     });
   }, [visibleFields, fields, view.entity]);
 

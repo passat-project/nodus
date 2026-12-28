@@ -25,6 +25,7 @@ import { useTasksPages } from '../api/tasks-api.js';
  * общая с деревом (id колонок совпадают).
  */
 export function TasksExtTable({
+  viewKey = 'tasks.list',
   scope,
   mode,
   role,
@@ -35,6 +36,8 @@ export function TasksExtTable({
   filter,
   lookupDefs,
 }: {
+  /** Ключ поверхности хранения колонок/ширин (`tasks.list` или `tasks.list.type.<uuid>`, #1925). */
+  viewKey?: string;
   scope?: 'mine' | 'all';
   mode?: TaskListMode;
   role?: 'assignee' | 'creator' | 'coexecutor' | 'observer';
@@ -58,7 +61,7 @@ export function TasksExtTable({
     typeId,
   );
   const openCard = useOpenCard();
-  const fields = useTaskTableFields({ projectVisible: projectsAvailable() });
+  const fields = useTaskTableFields({ projectVisible: projectsAvailable(), typeId });
   const { data: definitions } = useCustomFieldDefinitions('task');
   const items = useMemo(() => data?.pages.flatMap((page) => page.items) ?? [], [data]);
   const groupRowNames = useMemo(() => buildTaskGroupNames(items), [items]);
@@ -82,7 +85,7 @@ export function TasksExtTable({
 
   return (
     <DataTable
-      viewKey="tasks.list"
+      viewKey={viewKey}
       selectable={false}
       defs={fields}
       rows={rows}
