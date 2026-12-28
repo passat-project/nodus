@@ -4,7 +4,12 @@ import type {
   WorkflowTransition,
   WorkflowValidatorDto,
 } from '@nodus/contracts';
-import { canFixGateReason, customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
+import {
+  canEditWindowField,
+  canFixGateReason,
+  customFieldIdOfKey,
+  isCustomFieldValueFilled,
+} from '@nodus/contracts';
 
 import {
   timeEntryBody,
@@ -154,10 +159,14 @@ export function windowConditionLines({
           activeCustomFieldIds,
           serverMissingFields,
         );
+        const checkKeys = missing.length > 0 ? missing : validator.fields;
         return {
           validator,
           ok: missing.length === 0,
-          fixable: context.access.canEdit,
+          fixable:
+            checkKeys.length > 0
+              ? checkKeys.every((key) => canEditWindowField(key, context.access))
+              : context.access.canEdit,
           ...(reason ? { reason } : {}),
           missingFields: missing,
         };

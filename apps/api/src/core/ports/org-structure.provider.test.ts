@@ -162,3 +162,21 @@ describe('OrgStructureProvider.subordinateIds (W17-29)', () => {
     expect((sql.match(/u\.status = 'active'/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('OrgStructureProvider.departmentColleagueIds (#1961)', () => {
+  it('возвращает активных сотрудников и руководителя того же управленческого отдела', async () => {
+    const { provider, prisma } = make();
+    prisma.$queryRaw.mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }] as never);
+
+    await expect(provider.departmentColleagueIds('u-1')).resolves.toEqual(['u-1', 'u-2']);
+
+    const callArg = prisma.$queryRaw.mock.calls[0]![0] as {
+      strings?: readonly string[];
+      sql?: string;
+    };
+    const sql = callArg.sql ?? (callArg.strings ?? []).join('?');
+    expect(sql).toContain("d.kind = 'management'");
+    expect(sql).toContain("u.status = 'active'");
+    expect(sql).toContain('md.head_id');
+  });
+});

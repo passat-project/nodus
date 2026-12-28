@@ -2,6 +2,7 @@ import {
   hasUnrestrictedTaskTypeAccess,
   isTypeVisible,
   normalizeTypeConfig,
+  Permission,
   taskVisibilityOf,
 } from '@nodus/contracts';
 
@@ -29,7 +30,20 @@ export async function computeTaskVisibilityScope(
   if (restricted.length === 0) {
     return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
   }
-  const subject = await typeSubjectOf(membership, userId);
+  const [baseSubject, permissions] = await Promise.all([
+    typeSubjectOf(membership, userId),
+    typeof membership.effectivePermissions === 'function'
+      ? membership.effectivePermissions(userId)
+      : Promise.resolve<string[]>([]),
+  ]);
+  // Пользовательские админ-роли задач с парой `task.view_all + task.manage_any`
+  // получают полный доступ к ограниченным типам задач наравне с системным `admin` (#1961).
+  const isFullTasksAdmin =
+    baseSubject.isAdmin ||
+    (permissions.includes(Permission.TASK_VIEW_ALL) &&
+      permissions.includes(Permission.TASK_MANAGE_ANY));
+  const subject =
+    isFullTasksAdmin === baseSubject.isAdmin ? baseSubject : { ...baseSubject, isAdmin: true };
   const restrictedTypeIds: string[] = [];
   const allowedRestrictedTypeIds: string[] = [];
   for (const row of restricted) {

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единая сборка TaskDetail (поля, права, вложения, переходы) в одном хелпере (#1961) */
 import {
   attachmentPreviewKind,
   customFieldIdOfKey,
@@ -38,7 +39,7 @@ import type { RegistryReader } from '../../registries/ports/registry-reader.port
 import type { SavedViewReader } from '../../views/ports/saved-view-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, isTaskInDepartment, taskAccess } from '../access/task-access.js';
 import type { TaskProjectRights } from '../access/task-project-rights.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { hydrateTaskResultFiles, toTaskResultDto } from '../activity/result-files.helper.js';
@@ -133,7 +134,11 @@ export async function assembleTaskDetail(
   const roles = deps.projectRights
     ? await deps.projectRights.supplement(baseRoles, user.id, row.projectId)
     : baseRoles;
-  const baseAccess = taskAccess(roles, user.permissions, { systemState: row.systemState });
+  const baseAccess = taskAccess(roles, user.permissions, {
+    systemState: row.systemState,
+    inActorDepartment: isTaskInDepartment(row, viewer.departmentPeerIds),
+    confidential: row.confidential,
+  });
   const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
   const refs = await deps.mapper.refs([
     ...deps.mapper.userIdsOf([row as unknown as TaskListRow, ...children]),
@@ -262,14 +267,25 @@ export async function assembleTaskDetail(
       lockKeys,
       user,
       row.creatorId,
-      access.canEdit,
+      (key) => {
+        if (key.startsWith('cf.')) return access.canEditCustomFields;
+        if (key === 'assignee') return access.canDelegate;
+        if (key === 'participants') return access.canManageParticipants;
+        return access.canEdit;
+      },
       (uid) => deps.mapper.ref(refs, uid),
     ),
     ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
     nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
     access,
     attachments,
-    press: await deps.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
+    press: await deps.press.viewForRecord(
+      'task',
+      full.id,
+      full.stageId,
+      user.id,
+      access.canEdit || access.canEditCustomFields,
+    ),
     createdAt: full.createdAt.toISOString(),
   };
 }

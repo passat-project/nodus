@@ -109,6 +109,7 @@ describe('Синхронная защита соседних эндпоинто�
     const allowedTaskChat = {
       canView: vi.fn(async () => true),
       isDecider: vi.fn(async () => false),
+      confidentialTaskIds: vi.fn(async () => new Set<string>()),
     };
     await expect(
       resolveVaultReadAccess(
@@ -117,6 +118,16 @@ describe('Синхронная защита соседних эндпоинто�
         CONV,
       ),
     ).resolves.toEqual({ canForward: true });
+
+    // Тихий зритель задачи вне membership (#1961): чтение витрины без пересылки.
+    conversations.findMembership.mockResolvedValueOnce(null as never);
+    await expect(
+      resolveVaultReadAccess(
+        { conversations: conversations as never, taskChat: allowedTaskChat as never },
+        ACTOR,
+        CONV,
+      ),
+    ).resolves.toEqual({ canForward: false });
   });
 
   it('loadReadableConversationRow: отсекает 404 участника беседы задачи при canView=false', async () => {

@@ -2,11 +2,14 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   getLayoutFallbackQuery,
   listsStrings,
+  Permission,
   type AuthUser,
   type CustomFieldDefinition,
   type ListEntity,
   type ListSort,
 } from '@nodus/contracts';
+
+import { DomainException } from '../../../core/errors/domain-exception.js';
 
 import { filterTreeSql } from '../../../core/lists/filter-tree-sql.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
@@ -113,6 +116,9 @@ export class TaskListExportSource implements ListExportSource {
     ctx: ListSqlContext;
     defOf: Map<string, CustomFieldDefinition>;
   }> {
+    if (!actor.permissions.includes(Permission.TASK_EXPORT)) {
+      throw DomainException.forbidden('Task export not allowed');
+    }
     const viewer = await this.viewers.resolve(actor);
     const [defs, stageFlags] = await Promise.all([
       this.customFields.definitions(),

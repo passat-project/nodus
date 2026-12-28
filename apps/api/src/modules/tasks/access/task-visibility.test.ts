@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Permission } from '@nodus/contracts';
 
-import { visibleTasksWhere, ViewerResolver } from './task-visibility.js';
+import { visibleTasksSql, visibleTasksWhere, ViewerResolver } from './task-visibility.js';
 
 const viewer = {
   id: 'me',
@@ -179,5 +179,27 @@ describe('visibleTasksWhere (#37 + #52 Р3)', () => {
     expect(typeBranch).toBeDefined();
     expect(JSON.stringify(typeBranch)).toContain('"confidential":false');
     expect(JSON.stringify(typeBranch)).toContain('secret-1');
+  });
+
+  it('право task.view_department (#1961): открывает неконфиденциальные задачи отдела без наблюдателей и вне секретных/restricted (Prisma + SQL)', () => {
+    const deptViewer = {
+      ...viewer,
+      permissions: [Permission.TASK_VIEW_DEPARTMENT],
+      departmentPeerIds: ['peer-1', 'peer-2'],
+      hiddenProjectIds: ['secret-1'],
+      restrictedTypeIds: ['type-overtime'],
+    };
+    const where = visibleTasksWhere(deptViewer, 'all');
+    const deptBranch = where.OR?.find((b) => JSON.stringify(b).includes('peer-1'));
+    expect(deptBranch).toBeDefined();
+    const serialized = JSON.stringify(deptBranch);
+    expect(serialized).toContain('"role":"coexecutor"');
+    expect(serialized).toContain('"confidential":false');
+    expect(serialized).toContain('secret-1');
+    expect(serialized).toContain('type-overtime');
+
+    const sql = visibleTasksSql(deptViewer, 'all', 't');
+    expect(sql.strings.join(' ')).toContain("tp.role = 'coexecutor'");
+    expect(JSON.stringify(sql.values)).toContain('peer-1');
   });
 });

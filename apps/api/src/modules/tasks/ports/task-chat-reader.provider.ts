@@ -320,10 +320,16 @@ export class TaskChatReaderProvider implements TaskChatReader {
   ): Promise<'joined' | 'already_member' | 'forbidden'> {
     if (!this.prisma) return 'forbidden';
     if (this.flags && !(await this.flags.isEnabled('tasks'))) return 'forbidden';
-    if (!this.catalog?.restrictedTaskTypeIds) return 'forbidden';
+    if (expectedProjectId !== undefined && !this.catalog?.restrictedTaskTypeIds) return 'forbidden';
     const viewer = await this.viewers.resolve(actor);
     if (!(await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all')))) return 'forbidden';
-    const restrictedTypeIds = new Set(await this.catalog.restrictedTaskTypeIds());
+    // В «Ленте» проекта (`expectedProjectId` задан) режем все restricted-типы (#1711).
+    // В тихом чате видимой задачи (#1961) видимость типа уже проверена `visibleTasksWhere`
+    // (руководитель заявителя, роли типа и админы допускаются).
+    const restrictedTypeIds =
+      expectedProjectId !== undefined && this.catalog?.restrictedTaskTypeIds
+        ? new Set(await this.catalog.restrictedTaskTypeIds())
+        : new Set<string>();
     // Блокируем проект и строку задачи `FOR UPDATE` (защита от TOCTOU при смене конфиденциальности/типа/проекта, #456, #1711, W3-06).
     return this.prisma.$transaction((tx) =>
       joinTaskAsObserverTx(

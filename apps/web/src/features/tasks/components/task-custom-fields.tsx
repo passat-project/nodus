@@ -37,7 +37,7 @@ export function TaskCustomFields({ task }: { task: TaskDetail }) {
         targetId={task.type.id}
         values={customFieldValuesOf(task)}
         refs={task.customFieldRefs ?? []}
-        canEdit={task.access.canEdit}
+        canEdit={task.access.canEditCustomFields}
         locks={task.fieldLocks}
         readOnlyKeys={task.stageReadOnlyKeys}
         requiredKeys={task.layout?.requiredKeys}

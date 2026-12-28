@@ -199,6 +199,8 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       actsWithoutConditions: roles.has('creator') || roles.has('assignee'),
       windowAccess: {
         canEdit: access.canEdit,
+        canEditCustomFields: access.canEditCustomFields,
+        canDelegate: access.canDelegate,
         canLogTime: access.canLogTime,
         canCheck: access.canCheck,
       },

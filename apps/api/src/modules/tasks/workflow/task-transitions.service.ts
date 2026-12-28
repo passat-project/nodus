@@ -224,7 +224,7 @@ export class TaskTransitionsService {
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
     const access = taskAccess(roles, user.permissions);
-    const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
+    const assigneeId = access.canDelegate ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     let assignedNumbers: { fieldId: string; display: string }[] | undefined;
     const transitions = await this.txRunner.runRetryable(async (tx) => {
@@ -270,7 +270,7 @@ export class TaskTransitionsService {
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
     const access = taskAccess(roles, user.permissions);
-    const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
+    const assigneeId = access.canDelegate ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     const transitions = await this.txRunner.runRetryable(async (tx) => {
       // Канонический порядок блокировок (W3-09): проект → задача.

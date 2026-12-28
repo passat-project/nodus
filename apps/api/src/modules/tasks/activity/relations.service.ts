@@ -280,7 +280,8 @@ export class RelationsService {
     });
   }
 
-  /** Проверяет `canEdit` задачи с учётом прав руководства проекта (`TaskProjectRights`). */
+  /** Проверяет право менять связи задачи: постановщик, ответственный, соисполнитель,
+   *  руководство проекта (`TaskProjectRights`) или `task.manage_any` (#1961). */
   private async canEditTask(
     user: AuthUser,
     row: {
@@ -295,7 +296,8 @@ export class RelationsService {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId ?? null, tx)
       : baseRoles;
-    return taskAccess(roles, user.permissions).canEdit;
+    const access = taskAccess(roles, user.permissions);
+    return access.canEdit || access.canEditCustomFields;
   }
 
   private async emit(

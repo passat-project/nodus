@@ -117,6 +117,21 @@ describe('gateFixableBy и splitTransitionBlockers (#380, #1441)', () => {
         { kind: 'no_open_subtasks', count: 2 },
       ],
     });
+
+    // Ответственный/соисполнитель без `canEdit`, но с `canEditCustomFields` и `canDelegate` (#1961):
+    const worker = {
+      canEdit: false,
+      canEditCustomFields: true,
+      canDelegate: true,
+      canLogTime: true,
+      canCheck: true,
+    };
+    expect(
+      canFixGateReason({ kind: 'fields_required', fields: ['cf.123', 'assignee'] }, worker),
+    ).toBe(true);
+    expect(
+      canFixGateReason({ kind: 'fields_required', fields: ['cf.123', 'deadline'] }, worker),
+    ).toBe(false);
   });
 });
 

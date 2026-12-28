@@ -54,8 +54,25 @@ export async function resolveConversationReadAccess(
     typeof deps.conversations.findTaskId === 'function'
       ? await deps.conversations.findTaskId(conversationId)
       : null;
-  if (taskId !== null && deps.taskChat && (await deps.taskChat.isDecider(taskId, actor.id))) {
-    return { isMember: false, membership: null };
+  if (taskId != null && deps.taskChat) {
+    if (await deps.taskChat.isDecider(taskId, actor.id)) {
+      return { isMember: false, membership: null };
+    }
+    // Тихий просмотр чата задачи (#1961): любой, кто видит неконфиденциальную задачу
+    // через единую `visibleTasksWhere` (админ, руководитель отдела, коллега отдела,
+    // зритель открытого проекта), читает обсуждение в режиме `readOnly` без квитанций.
+    const confidentialSet =
+      typeof deps.taskChat.confidentialTaskIds === 'function'
+        ? await deps.taskChat.confidentialTaskIds([taskId])
+        : undefined;
+    const isConfidentialOrSecret = Boolean(confidentialSet?.has(taskId));
+    if (
+      !isConfidentialOrSecret &&
+      typeof deps.taskChat.canView === 'function' &&
+      (await deps.taskChat.canView(taskId, actor))
+    ) {
+      return { isMember: false, membership: null };
+    }
   }
 
   if (typeof deps.conversations.findTypeAndPermissions === 'function') {

@@ -15,7 +15,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { actorRoles, audienceIds, isTaskInDepartment, taskAccess } from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches, TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
@@ -78,12 +78,18 @@ export class TaskTypeChangeService {
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
-    const row = await this.query.visibleRow(user, taskId);
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
-    const access = taskAccess(roles, user.permissions);
+    const access = taskAccess(roles, user.permissions, {
+      systemState: row.systemState,
+      inActorDepartment: isTaskInDepartment(row, viewer?.departmentPeerIds),
+      confidential: row.confidential,
+    });
     if (!access.canEdit) throw DomainException.forbidden('Task edit not allowed');
     // У закрытой задачи, задачи с выданным результатом или замороженными полями тип зафиксирован (#557).
     await checkTaskTypeChangeAllowed(this.catalog, taskId, row);

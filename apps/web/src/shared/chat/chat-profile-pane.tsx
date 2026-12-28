@@ -54,6 +54,7 @@ export function ChatProfilePane({
   conversationId,
   conversation,
   backlinkTarget,
+  copyLinkOverride,
   extraVaultCounts,
   favoritesCount = 0,
   onOpenVaultType,
@@ -72,6 +73,8 @@ export function ChatProfilePane({
   conversation?: ConversationListItem | null;
   /** Явная цель для раздела «Обратные ссылки» (если не передана — определяется по `conversation`). */
   backlinkTarget?: BacklinkTarget | null;
+  /** Переопределение URL для кнопки «Копировать ссылку» (например, карточка задачи вместо чата, #1961). */
+  copyLinkOverride?: string | null;
   /** Дополнительные счётчики категорий из самой сущности (например, файлы карточки задачи #495). */
   extraVaultCounts?: Partial<VaultCounts>;
   /** Число личных закладок текущего пользователя в этой беседе (скрыто при 0). */
@@ -133,13 +136,14 @@ export function ChatProfilePane({
   }
 
   async function copyLink() {
-    if (!conversationId) return;
+    if (!copyLinkOverride && !conversationId) return;
     try {
-      // Ссылка несёт вкладку по типу беседы (#1062): получатель открывает
-      // чат задачи на «Чатах задач и писем», а не на пустом списке «Чатов».
-      await navigator.clipboard.writeText(
-        `${window.location.origin}${chatConversationUrl(conversationId, { type: item?.type })}`,
-      );
+      // В карточке задачи `copyLinkOverride` копирует ссылку на саму задачу (#1961);
+      // в мессенджере ссылка несёт вкладку по типу беседы (#1062).
+      const url =
+        copyLinkOverride ??
+        `${window.location.origin}${chatConversationUrl(conversationId!, { type: item?.type })}`;
+      await navigator.clipboard.writeText(url);
       toast(ui.common.linkCopied);
     } catch {
       /* буфер обмена недоступен — без тоста */

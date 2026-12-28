@@ -155,6 +155,8 @@ export async function emitTaskFieldWriteEvents(params: {
   projectChanged: boolean;
   nodeReset: boolean;
   reassigned: boolean;
+  /** При делегировании прежний ответственный автоматически добавлен в наблюдатели (#1961). */
+  delegatedObserverAdded?: boolean;
   foreignWrite?: boolean;
   formulaWrite?: boolean;
   formulaDepth?: number;
@@ -177,6 +179,7 @@ export async function emitTaskFieldWriteEvents(params: {
     projectChanged,
     nodeReset,
     reassigned,
+    delegatedObserverAdded,
     foreignWrite,
     formulaWrite,
     formulaDepth,
@@ -205,6 +208,14 @@ export async function emitTaskFieldWriteEvents(params: {
         assigneeId: after.assigneeId,
         previousAssigneeId: row.assigneeId,
       },
+      meta,
+    );
+  }
+  if (delegatedObserverAdded) {
+    await eventBus.emit(
+      tx,
+      TASK_EVENTS.PARTICIPANTS_CHANGED,
+      { ...base, added: [actorId], removed: [] },
       meta,
     );
   }

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type AuthUser, type FieldLocks } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser, type FieldLocks } from '@nodus/contracts';
 
 import { ParticipantsRepository } from './participants.repository.js';
 import { ParticipantsService } from './participants.service.js';
 
 const TX = { tx: true };
-const user = (id: string) => ({ id, displayName: id, permissions: [] }) as unknown as AuthUser;
+const user = (id: string, permissions: string[] = []) =>
+  ({ id, displayName: id, permissions }) as unknown as AuthUser;
 const ROW = {
   id: 't1',
   number: 7,
@@ -204,7 +205,10 @@ describe('ParticipantsService: замок состава (#496, Р4)', () => {
   it('замок «никто»: добавление наблюдателя — 422 FIELD_LOCKED', async () => {
     const { service, repo } = lockSetup(locks('none'));
     await expect(
-      service.add(user('bob'), 't1', { userId: 'new', role: 'observer' }),
+      service.add(user('bob', [Permission.TASK_ASSIGNEE_PARTICIPANTS]), 't1', {
+        userId: 'new',
+        role: 'observer',
+      }),
     ).rejects.toMatchObject({
       code: ErrorCode.FIELD_LOCKED,
       details: { keys: ['observers'], reason: 'locked' },
@@ -234,9 +238,18 @@ describe('ParticipantsService: замок состава (#496, Р4)', () => {
 
   it('снятие соисполнителя при замке «постановщик» не-постановщиком — owners_only', async () => {
     const { service } = lockSetup(locks('owners'));
-    await expect(service.remove(user('bob'), 't1', 'dave', undefined)).rejects.toMatchObject({
+    await expect(
+      service.remove(user('bob', [Permission.TASK_ASSIGNEE_PARTICIPANTS]), 't1', 'dave', undefined),
+    ).rejects.toMatchObject({
       code: ErrorCode.FIELD_LOCKED,
       details: { keys: ['coexecutors'], reason: 'owners_only' },
     });
+  });
+
+  it('исполнитель без TASK_ASSIGNEE_PARTICIPANTS не может добавлять участников (403, #1961)', async () => {
+    const { service } = setup();
+    await expect(
+      service.add(user('bob'), 't1', { userId: 'new', role: 'observer' }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 });

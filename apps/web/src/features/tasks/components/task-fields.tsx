@@ -64,7 +64,13 @@ export const TaskFields = memo(function TaskFields({
     stageReadOnlySet.has(key)
       ? {
           ...task,
-          access: { ...task.access, canEdit: false, canManageParticipants: false },
+          access: {
+            ...task.access,
+            canEdit: false,
+            canEditCustomFields: false,
+            canDelegate: false,
+            canManageParticipants: false,
+          },
         }
       : task;
   const lockOf = (key: string) => task.fieldLocks.find((lock) => lock.key === key);

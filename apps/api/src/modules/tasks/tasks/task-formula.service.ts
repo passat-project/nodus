@@ -381,7 +381,7 @@ export class TaskFormulaService {
     if (next !== locks) await this.repo.updateFields(tx, taskId, { fieldLocks: next });
   }
 
-  /** Право правки задачи (как у PATCH полей). */
+  /** Право правки формул кастомных атрибутов задачи (постановщик, ответственный, соисполнитель, #1961). */
   private async requireEdit(user: AuthUser, taskId: string) {
     const row = await this.query.visibleRow(user, taskId);
     const roles = await this.projectRights.supplement(
@@ -389,7 +389,8 @@ export class TaskFormulaService {
       user.id,
       row.projectId,
     );
-    if (!taskAccess(roles, user.permissions).canEdit) {
+    const access = taskAccess(roles, user.permissions, { systemState: row.systemState });
+    if (!access.canEdit && !access.canEditCustomFields) {
       throw DomainException.forbidden('Task edit not allowed');
     }
     return row;

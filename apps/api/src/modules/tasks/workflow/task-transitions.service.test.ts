@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser, WorkflowTransition } from '@nodus/contracts';
+import { Permission, type AuthUser, type WorkflowTransition } from '@nodus/contracts';
 
 import { TaskTransitionsService } from './task-transitions.service.js';
 
 const TX = { tx: true };
-const USER = { id: 'bob', displayName: 'Боб', permissions: [] } as unknown as AuthUser;
+const USER = {
+  id: 'bob',
+  displayName: 'Боб',
+  permissions: [Permission.TASK_ASSIGN],
+} as unknown as AuthUser;
 
 function logger() {
   return { setContext: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), info: vi.fn() };

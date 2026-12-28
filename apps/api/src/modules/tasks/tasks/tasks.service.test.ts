@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Permission } from '@nodus/contracts';
 
 import { DuplicateTaskSourceError } from './tasks.repository.js';
 import { ACTIVE, CLOSED_INITIAL, STAGE, TX, USER, setup } from './tasks.service.test-helper.js';
@@ -137,7 +138,10 @@ describe('TasksService', () => {
 
   it('удаление: дети — к ближайшему ЖИВОМУ предку под очередью дерева', async () => {
     const { service, repo, press } = setup();
-    await service.remove({ ...USER, id: 'alice' }, 't1');
+    await service.remove(
+      { ...USER, id: 'alice', permissions: [Permission.TASK_CREATOR_DELETE] },
+      't1',
+    );
     expect(repo.lockTree).toHaveBeenCalledWith(TX);
     expect(repo.liveAncestorId).toHaveBeenCalledWith(TX, 't1');
     expect(repo.reparentChildren).toHaveBeenCalledWith(TX, 't1', 'grand');
@@ -163,7 +167,10 @@ describe('TasksService', () => {
         { userId: 'ob', role: 'observer' },
       ],
     });
-    await service.remove({ ...USER, id: 'alice' }, 't1');
+    await service.remove(
+      { ...USER, id: 'alice', permissions: [Permission.TASK_CREATOR_DELETE] },
+      't1',
+    );
     const call = eventBus.emit.mock.calls.find((c) => c[1] === 'task.deleted');
     expect(call?.[2]).toMatchObject({
       taskId: 't1',

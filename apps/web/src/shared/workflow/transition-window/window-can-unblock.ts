@@ -1,4 +1,4 @@
-import type { TaskAccess, WorkflowTransition } from '@nodus/contracts';
+import type { TransitionWindowAccess, WorkflowTransition } from '@nodus/contracts';
 
 import { canFixReason } from './window-conditions.js';
 
@@ -9,7 +9,7 @@ import { canFixReason } from './window-conditions.js';
  */
 export function windowCanUnblock(
   transition: WorkflowTransition,
-  access: Pick<TaskAccess, 'canEdit' | 'canLogTime' | 'canCheck'>,
+  access: TransitionWindowAccess,
 ): boolean {
   return (
     transition.blockedBy.length > 0 &&
@@ -22,7 +22,7 @@ export type TransitionRoute = 'window' | 'dialog' | 'execute';
 
 export function routeTransition(
   transition: WorkflowTransition,
-  access: Pick<TaskAccess, 'canEdit' | 'canLogTime' | 'canCheck'>,
+  access: TransitionWindowAccess,
 ): TransitionRoute {
   // Окно дозаполнения шагов создания задач (#436) — тоже окно.
   if (transition.form !== null || (transition.stepInputs?.length ?? 0) > 0) return 'window';

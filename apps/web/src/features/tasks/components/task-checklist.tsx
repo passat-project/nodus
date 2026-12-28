@@ -25,10 +25,10 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
   const addItem = useAddChecklistItem(task.id);
   const toggleItem = useToggleChecklistItem(task.id);
   const deleteItem = useDeleteChecklistItem(task.id);
-  const { canEdit, canCheck } = task.access;
+  const { canEditChecklist, canCheck } = task.access;
   const total = task.checklistTotal;
 
-  if (total === 0 && !canEdit) return null;
+  if (total === 0 && !canEditChecklist) return null;
 
   return (
     <section className="mt-7">
@@ -79,7 +79,7 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
               >
                 {item.text}
               </span>
-              {canEdit && !pending ? (
+              {canEditChecklist && !pending ? (
                 <button
                   type="button"
                   onClick={() => deleteItem.mutate({ itemId: item.id })}
@@ -93,7 +93,7 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
             </div>
           );
         })}
-        {canEdit ? (
+        {canEditChecklist ? (
           <InlineAddRow
             label={ui.tasks.checklistAdd}
             icon={<Plus className="size-3.5" strokeWidth={1.75} />}

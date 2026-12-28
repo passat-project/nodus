@@ -193,8 +193,9 @@ export function TaskPeopleField({
   );
 }
 
-/** Ответственный: имя — триггер смены (право `canEdit`). В закрытом проекте
- *  показывает секции пикера и запрашивает подтверждение при выборе внешнего сотрудника (#1794). */
+/** Ответственный: имя — триггер смены (право `canDelegate`, #1961). Когда меняет
+ *  сам ответственный (не постановщик), он автоматически остаётся в наблюдателях.
+ *  В закрытом проекте показывает секции пикера и просит подтверждение для внешних (#1794). */
 export function TaskAssigneeField({
   task,
   lock,
@@ -205,10 +206,13 @@ export function TaskAssigneeField({
 }) {
   const setAssignee = useSetTaskAssignee(task.id);
   const { editable, request, dialog } = useFieldLock(lock);
-  const canEdit = task.access.canEdit && editable;
+  const canDelegate = task.access.canDelegate && editable;
   const isAccessibleClosedProject =
     task.project?.visibility === 'secret' && task.project.accessible !== false;
-  const { memberIds } = useProjectMemberIds(task.project?.id, isAccessibleClosedProject && canEdit);
+  const { memberIds } = useProjectMemberIds(
+    task.project?.id,
+    isAccessibleClosedProject && canDelegate,
+  );
   const projectContext: PeoplePickerProjectContext | null =
     isAccessibleClosedProject && memberIds ? { visibility: 'secret', memberIds } : null;
   const [pendingExternal, setPendingExternal] = useState<{
@@ -217,7 +221,7 @@ export function TaskAssigneeField({
     user?: UserRef;
   } | null>(null);
   const current = task.assignee ? <PersonChip person={task.assignee} /> : ui.common.notSet;
-  if (!canEdit) return <>{current}</>;
+  if (!canDelegate) return <>{current}</>;
 
   /** Назначает нового ответственного с учётом замка поля и оптимистичного UserRef (I4, #1968). */
   function commitAssignee(userId: string, displayName?: string, user?: UserRef) {
@@ -259,6 +263,13 @@ export function TaskAssigneeField({
         }}
         ariaLabel={ui.tasks.assignee}
         width="inline"
+        footer={
+          task.access.delegateAsObserver ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              {ui.tasks.delegateObserverHint}
+            </p>
+          ) : undefined
+        }
       >
         <button
           type="button"

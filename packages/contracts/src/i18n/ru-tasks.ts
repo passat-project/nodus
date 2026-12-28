@@ -78,6 +78,7 @@ export const tasksStrings = {
   addComment: 'Написать комментарий',
   discussionEmpty: 'Нет обсуждения — напишите первое сообщение',
   discussionMembersOnly: 'Обсуждение доступно участникам задачи',
+  delegateObserverHint: 'Вы останетесь наблюдателем',
   send: 'Отправить',
   task: 'Задача',
   instruction: 'Поручение',

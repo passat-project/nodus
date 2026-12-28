@@ -106,18 +106,25 @@ export class TaskFormApplier {
 
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
-    // просто не применяем (иначе 403 на пустом месте). Перевод шагом
-    // кнопки/правила (#634) — другое дело: окно пишется от имени системы,
-    // настройку задал автор маршрута, поэтому права нажавшего не спрашиваем.
-    if (input.fields && (access.canEdit || meta?.automation)) {
+    // просто не применяем (иначе 403 на пустом месте). Гранулярно (#1961):
+    // описание/срок/план → `canEdit`, ответственный → `canDelegate`,
+    // кастомные атрибуты → `canEditCustomFields`. Автоматизация (#634) пишет всё.
+    const canApplyCore = access.canEdit || Boolean(meta?.automation);
+    const canApplyAssignee = access.canDelegate || Boolean(meta?.automation);
+    const canApplyCustom = access.canEditCustomFields || Boolean(meta?.automation);
+    if (input.fields && (canApplyCore || canApplyAssignee || canApplyCustom)) {
       const patch: TaskFieldsWrite = {};
       const keys: string[] = [];
-      if (input.fields.description !== undefined && input.fields.description !== task.description) {
+      if (
+        canApplyCore &&
+        input.fields.description !== undefined &&
+        input.fields.description !== task.description
+      ) {
         patch.description = input.fields.description;
         keys.push('description');
         fields.description = { from: task.description, to: input.fields.description };
       }
-      if (input.fields.deadline !== undefined) {
+      if (canApplyCore && input.fields.deadline !== undefined) {
         // null — человек очистил срок в окне; пустая строка контрактом не
         // допускается, поэтому `undefined` остаётся «не трогали».
         const to =
@@ -130,6 +137,7 @@ export class TaskFormApplier {
         }
       }
       if (
+        canApplyCore &&
         input.fields.plannedMinutes !== undefined &&
         input.fields.plannedMinutes !== task.plannedMinutes
       ) {
@@ -137,7 +145,11 @@ export class TaskFormApplier {
         keys.push('plannedMinutes');
         fields.plannedMinutes = { from: task.plannedMinutes, to: input.fields.plannedMinutes };
       }
-      if (input.fields.assigneeId !== undefined && input.fields.assigneeId !== task.assigneeId) {
+      if (
+        canApplyAssignee &&
+        input.fields.assigneeId !== undefined &&
+        input.fields.assigneeId !== task.assigneeId
+      ) {
         // Проверяем активность нового ответственного в БД (W3-15).
         if (this.profiles) {
           const active = await this.profiles.filterActiveUserIds([input.fields.assigneeId], tx);
@@ -177,7 +189,7 @@ export class TaskFormApplier {
       // Формульно-заблокированные поля отфильтрованы (решение владельца по
       // #660): always-send слот с префиллом формулы не должен ни убить
       // формулу ячейки, ни получить 422 — переход не блокируется.
-      const customPatch = input.fields.customFields ?? {};
+      const customPatch = canApplyCustom ? (input.fields.customFields ?? {}) : {};
       const locked =
         Object.keys(customPatch).length > 0
           ? await this.formulaCells.lockedFieldIds(tx, 'task', taskId, Object.keys(customPatch))

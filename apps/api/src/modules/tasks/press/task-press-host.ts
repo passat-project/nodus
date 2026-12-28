@@ -104,7 +104,8 @@ export class TaskPressHost implements WorkflowPressHost {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, task.projectId, tx)
       : baseRoles;
-    return taskAccess(roles, user.permissions).canEdit;
+    const access = taskAccess(roles, user.permissions);
+    return access.canEdit || access.canEditCustomFields;
   }
 
   async sourcePeople(

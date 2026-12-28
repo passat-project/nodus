@@ -40,11 +40,17 @@ describe('TaskChatReaderProvider.canInviteObservers (#440)', () => {
     return { provider };
   }
 
-  it('разрешает постановщику, ответственному и task.manage_any; запрещает наблюдателю и на невидимой задаче', async () => {
+  it('разрешает постановщику, ответственному (с task.assignee_participants) и task.manage_any; запрещает наблюдателю и на невидимой задаче', async () => {
     const { provider } = setup({ visible: true });
     expect(await provider.canInviteObservers(TASK_ID, { id: CREATOR, permissions: [] })).toBe(true);
+    expect(
+      await provider.canInviteObservers(TASK_ID, {
+        id: ASSIGNEE,
+        permissions: [Permission.TASK_ASSIGNEE_PARTICIPANTS],
+      }),
+    ).toBe(true);
     expect(await provider.canInviteObservers(TASK_ID, { id: ASSIGNEE, permissions: [] })).toBe(
-      true,
+      false,
     );
     expect(await provider.canInviteObservers(TASK_ID, { id: OBSERVER, permissions: [] })).toBe(
       false,

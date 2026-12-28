@@ -210,26 +210,41 @@ export function gateFixableBy(
   }
 }
 
-/** Права актора на заполнение разделов окна перехода (#1441). */
+/** Права актора на заполнение разделов окна перехода (#1441, #1961). */
 export interface TransitionWindowAccess {
   canEdit: boolean;
+  /** Право править кастомные поля задачи (`cf.*`) в окне кнопки без `canEdit`. */
+  canEditCustomFields?: boolean;
+  /** Право менять ответственного (`assignee`) в окне кнопки без `canEdit`. */
+  canDelegate?: boolean;
   canLogTime: boolean;
   canCheck: boolean;
 }
 
+/** Проверяет право актора редактировать конкретный ключ поля в окне перехода (#1961). */
+export function canEditWindowField(key: string, access: TransitionWindowAccess): boolean {
+  if (access.canEdit) return true;
+  if (key.startsWith('cf.')) return Boolean(access.canEditCustomFields);
+  if (key === 'assignee') return Boolean(access.canDelegate);
+  return false;
+}
+
 /**
- * Может ли текущий актор закрыть причину блокировки прямо в окне кнопки (#1441):
+ * Может ли текущий актор закрыть причину блокировки прямо в окне кнопки (#1441, #1961):
  * единая проверка для бэкенда (главная кнопка канбана) и веба (панель карточки,
  * меню канбана, маршрутизация клика).
  */
 export function canFixGateReason(
-  reason: Pick<TransitionBlockReason, 'kind'>,
+  reason: Pick<TransitionBlockReason, 'kind'> & { fields?: readonly string[] },
   access: TransitionWindowAccess,
 ): boolean {
   const section = gateFixableBy(reason.kind);
   if (!section) return false;
   switch (section) {
     case 'fields':
+      if (reason.fields && reason.fields.length > 0) {
+        return reason.fields.every((key) => canEditWindowField(key, access));
+      }
       return access.canEdit;
     case 'time':
       return access.canLogTime;
