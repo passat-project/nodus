@@ -2,7 +2,12 @@
 
 import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationListItem, TaskDetail, TaskRelation } from '@nodus/contracts';
+import {
+  ui,
+  type ConversationListItem,
+  type TaskDetail,
+  type TaskRelation,
+} from '@nodus/contracts';
 
 import { useViewerStore, type ViewerTarget } from '../../../shared/files/viewer-store.js';
 import { TaskCardSideTabs, useTaskCardSourceTabs } from './task-card-side-tabs.js';
@@ -80,6 +85,55 @@ describe('правая зона карточки задачи', () => {
     expect(onToggleAbout).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'фулскрин' }));
     expect(useViewerStore.getState().target).toEqual(file);
+  });
+
+  it('показывает кнопку-лупу поиска на активной вкладке «Чат» и скрывает на файловой вкладке (#1964)', () => {
+    const onOpenSearch = vi.fn();
+    const chatState = createCardTabsState(
+      [{ id: 'area-1', tabs: ['chat', 'file:f1'], active: 'chat' }],
+      { visited: ['chat', 'file:f1'] },
+    );
+    const { rerender } = render(
+      <TaskCardSideTabs
+        task={task}
+        tabs={tabs}
+        conversation={conversation}
+        aboutOpen={false}
+        showAbout
+        state={chatState}
+        groupW={[600]}
+        collapsedGroupId={null}
+        onStateChange={vi.fn()}
+        onGroupWidthsChange={vi.fn()}
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        onToggleAbout={vi.fn()}
+        onOpenSearch={onOpenSearch}
+      />,
+    );
+    const searchBtn = screen.getByRole('button', { name: ui.chat.searchMessages });
+    fireEvent.click(searchBtn);
+    expect(onOpenSearch).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TaskCardSideTabs
+        task={task}
+        tabs={tabs}
+        conversation={conversation}
+        aboutOpen={false}
+        showAbout
+        state={state}
+        groupW={[600]}
+        collapsedGroupId={null}
+        onStateChange={vi.fn()}
+        onGroupWidthsChange={vi.fn()}
+        onActivate={vi.fn()}
+        onClose={vi.fn()}
+        onToggleAbout={vi.fn()}
+        onOpenSearch={onOpenSearch}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
   });
 
   it('useTaskCardSourceTabs собирает relatedTasks, tabHost и stableTabs', () => {

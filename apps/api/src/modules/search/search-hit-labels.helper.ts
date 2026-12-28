@@ -35,6 +35,7 @@ export function conversationLabel(
       ? `${ui.search.messageInLetterChat} ${regNumber}`
       : ui.search.messageInLetterChat;
   }
+  if (conversation.isSelfNotes) return ui.chat.notes;
   return conversation.title ?? ui.search.types.message;
 }
 

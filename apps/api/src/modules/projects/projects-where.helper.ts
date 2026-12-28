@@ -3,6 +3,10 @@ import { Prisma } from '../../generated/prisma/client.js';
 
 import { escapeLikePattern as escapeLike } from '../../core/database/like-pattern.js';
 import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
+import {
+  buildSmartSearchPrismaAnd,
+  buildSmartSearchSql,
+} from '../../core/search/smart-search-sql.js';
 import type { ProjectListFilter } from './projects.repository.types.js';
 
 /**
@@ -58,18 +62,38 @@ export function buildProjectVisibleWhere(filter: ProjectListFilter): Prisma.Proj
     });
   }
   if (filter.search) {
-    const needle = escapeLike(filter.search);
-    and.push({
-      OR: [
-        { name: { contains: needle, mode: 'insensitive' } },
-        {
-          customFields: {
-            path: [SYSTEM_FIELD_IDS.projectCode],
-            string_contains: needle,
+    // Многословный поиск в любом порядке по названию/шифру (основная выдача при search
+    // идёт через SQL `buildProjectVisibleSql` с ё↔е и игнором дефисов/регистра шифра, #1964).
+    const tokenConds = buildSmartSearchPrismaAnd<Prisma.ProjectWhereInput>(
+      filter.search,
+      (escaped) => ({
+        OR: [
+          { name: { contains: escaped, mode: 'insensitive' } },
+          {
+            customFields: {
+              path: [SYSTEM_FIELD_IDS.projectCode],
+              string_contains: escaped,
+            },
           },
-        },
-      ],
-    });
+        ],
+      }),
+    );
+    if (tokenConds.length > 0) {
+      and.push(...tokenConds);
+    } else {
+      const needle = escapeLike(filter.search);
+      and.push({
+        OR: [
+          { name: { contains: needle, mode: 'insensitive' } },
+          {
+            customFields: {
+              path: [SYSTEM_FIELD_IDS.projectCode],
+              string_contains: needle,
+            },
+          },
+        ],
+      });
+    }
   }
   return and.length > 0 ? { AND: and } : {};
 }
@@ -141,9 +165,12 @@ export function buildProjectVisibleSql(filter: ProjectListFilter): Prisma.Sql {
     parts.push(Prisma.sql`p.custom_fields @> ${clientMatch}::jsonb`);
   }
   if (filter.search) {
-    const needle = `%${escapeLike(filter.search)}%`;
+    // Единый умный поиск: многословность, ё↔е, регистронезависимый шифр и снятие дефисов (`5023` → `50-23`, #1964).
     parts.push(
-      Prisma.sql`(p.name ILIKE ${needle} OR (p.custom_fields ->> ${SYSTEM_FIELD_IDS.projectCode}) ILIKE ${needle})`,
+      buildSmartSearchSql(filter.search, [
+        { expr: Prisma.sql`p.name` },
+        { expr: Prisma.sql`(p.custom_fields ->> ${SYSTEM_FIELD_IDS.projectCode})`, compact: true },
+      ]),
     );
   }
   return parts.length > 0 ? Prisma.join(parts, ' AND ') : Prisma.sql`true`;

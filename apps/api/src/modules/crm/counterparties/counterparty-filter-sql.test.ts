@@ -131,7 +131,7 @@ describe('counterpartyFilterSqlSpec (#1319)', () => {
       25,
     );
     expect(sql.sql).toContain('c.archived_at IS NULL');
-    expect(sql.sql).toContain('c.unp ILIKE');
+    expect(sql.sql).toContain("replace(lower(COALESCE(c.unp, '')), 'ё', 'е') LIKE");
     expect(sql.sql).toContain('(c.short_name, c.id) >');
     expect(sql.sql).toContain('ORDER BY c.short_name ASC, c.id ASC');
   });

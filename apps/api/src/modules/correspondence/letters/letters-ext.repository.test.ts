@@ -56,7 +56,7 @@ describe('LettersExtRepository.frameSql (#464 security)', () => {
 
   it('searchSql включает текстовые поля, приложенные номера и контрагентов', () => {
     const sql = repo.searchSql('100%', ['22222222-2222-4222-8222-222222222222']).strings.join('?');
-    expect(sql).toContain('l.subject ILIKE');
+    expect(sql).toContain("replace(lower(COALESCE(l.subject, '')), 'ё', 'е') LIKE");
     expect(sql).toContain('letter_attached_refs');
     expect(sql).toContain('l.counterparty_id = ANY');
   });

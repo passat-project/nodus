@@ -65,4 +65,16 @@ describe('FavoritesRepository.list — keyset-курсор', () => {
       id: '00000000-0000-0000-0000-0000000000b2',
     });
   });
+
+  it('поиск q идёт через listRaw с умным экранированным SQL и нормализацией ё↔е (#1964)', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([]);
+    await repo.list(ME, { limit: 20, q: 'Семёнов 50%_' }, null);
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const sqlArg = prisma.$queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
+    expect(sqlArg.sql).toContain("replace(lower(COALESCE(m.text, '')), 'ё', 'е') LIKE");
+    expect(sqlArg.sql).toContain("ESCAPE '\\'");
+    expect(sqlArg.values).toContain('%семенов%');
+    expect(sqlArg.values).toContain('%50\\%\\_%');
+  });
 });

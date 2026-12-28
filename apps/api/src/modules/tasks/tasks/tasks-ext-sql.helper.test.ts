@@ -18,7 +18,7 @@ describe('tasks-ext-sql.helper (#1916)', () => {
       );
       expect(filters).toHaveLength(1);
       const sqlText = filters[0]!.strings.join('?');
-      expect(sqlText).toContain('t.title ILIKE');
+      expect(sqlText).toContain("replace(lower(COALESCE(t.title, '')), 'ё', 'е') LIKE");
       expect(sqlText).not.toContain('t.number =');
       expect(sqlText).not.toContain('::int');
     });

@@ -2,21 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { TasksQueryRepository } from './tasks-query.repository.js';
 
-describe('TasksQueryRepository.findIdsBySearch — защита INT4 (#1510)', () => {
+describe('TasksQueryRepository.findIdsBySearch — защита INT4 и умный SQL (#1510, #1964)', () => {
   it('не подставляет числа > INT4 (2147483647) в числовой фильтр Task.number', async () => {
-    const findMany = vi.fn().mockResolvedValue([]);
-    const repo = new TasksQueryRepository({ task: { findMany } } as never);
+    const $queryRaw = vi.fn().mockResolvedValue([]);
+    const repo = new TasksQueryRepository({ $queryRaw } as never);
     await repo.findIdsBySearch('12345678901', 20);
-    const where = findMany.mock.calls[0]![0].where as { OR: Array<Record<string, unknown>> };
-    expect(where.OR.some((c) => 'number' in c)).toBe(false);
+    const sqlArg = $queryRaw.mock.calls[0]![0] as { sql: string; values: unknown[] };
+    expect(sqlArg.sql).not.toContain('number =');
   });
 
-  it('подставляет валидный номер задачи в пределах INT4', async () => {
-    const findMany = vi.fn().mockResolvedValue([]);
-    const repo = new TasksQueryRepository({ task: { findMany } } as never);
-    await repo.findIdsBySearch('ПП-42', 20);
-    const where = findMany.mock.calls[0]![0].where as { OR: Array<Record<string, unknown>> };
-    expect(where.OR).toContainEqual({ number: 42 });
+  it('подставляет валидный номер задачи в пределах INT4 и умный SQL (ё↔е, без дефисов)', async () => {
+    const $queryRaw = vi.fn().mockResolvedValue([{ id: 't-42' }]);
+    const repo = new TasksQueryRepository({ $queryRaw } as never);
+    await expect(repo.findIdsBySearch('ПП-42', 20)).resolves.toEqual(['t-42']);
+    const sqlArg = $queryRaw.mock.calls[0]![0] as { sql: string; values: unknown[] };
+    expect(sqlArg.sql).toContain('number =');
+    expect(sqlArg.sql).toContain("replace(lower(COALESCE(title, '')), 'ё', 'е') LIKE");
+    expect(sqlArg.values).toContain(42);
+    expect(sqlArg.values).toContain('%пп42%');
+    expect(sqlArg.values).toContain(20);
   });
 
   it('делегирует feedFilters с hiddenProjectIds и фильтрует видимые parentId в visibleTaskIds', async () => {

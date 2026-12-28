@@ -2,7 +2,7 @@ import { Clock, Network, Search, Shield, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   actorTokenKey,
-  filterWithLayoutFallback,
+  filterSmartSearch,
   filtersStrings,
   Permission,
   ui,
@@ -138,13 +138,8 @@ export function MobileSubjectPickerSheet({
   const filteredUsers = useMemo(
     () =>
       q
-        ? filterWithLayoutFallback(
-            users,
-            q,
-            (u, needle) =>
-              u.displayName.toLowerCase().includes(needle) ||
-              (u.positionName?.toLowerCase().includes(needle) ?? false) ||
-              (u.departmentName?.toLowerCase().includes(needle) ?? false),
+        ? filterSmartSearch(users, q, (u) =>
+            [u.displayName, u.positionName, u.departmentName].filter(Boolean).join(' '),
           )
         : users,
     [q, users],
@@ -152,13 +147,8 @@ export function MobileSubjectPickerSheet({
   const filteredDeactivatedUsers = useMemo(
     () =>
       q
-        ? filterWithLayoutFallback(
-            deactivatedUsers,
-            q,
-            (u, needle) =>
-              u.displayName.toLowerCase().includes(needle) ||
-              (u.positionName?.toLowerCase().includes(needle) ?? false) ||
-              (u.departmentName?.toLowerCase().includes(needle) ?? false),
+        ? filterSmartSearch(deactivatedUsers, q, (u) =>
+            [u.displayName, u.positionName, u.departmentName].filter(Boolean).join(' '),
           )
         : [],
     [deactivatedUsers, q],
@@ -166,19 +156,16 @@ export function MobileSubjectPickerSheet({
   const filteredDepts = useMemo(
     () =>
       q
-        ? filterWithLayoutFallback(
+        ? filterSmartSearch(
             flatDepts.filter((d) => d.isActive),
             q,
-            (d, needle) => d.name.toLowerCase().includes(needle),
+            (d) => d.name,
           )
         : [],
     [flatDepts, q],
   );
   const filteredRoles = useMemo(
-    () =>
-      q
-        ? filterWithLayoutFallback(roles, q, (r, needle) => r.name.toLowerCase().includes(needle))
-        : roles,
+    () => (q ? filterSmartSearch(roles, q, (r) => r.name) : roles),
     [q, roles],
   );
 

@@ -28,13 +28,16 @@ describe('search-query-attachments.sql (#1250, #1774)', () => {
     // В `file_text_pages` для 2-буквенного «Ша» префикс `:*` отключён (только `websearch_to_tsquery`).
     expect(buildAttachmentTsqExpr('Ша').sql).not.toContain('|| to_tsquery(');
     expect(buildAttachmentTsqExpr('АС КЖ').sql).not.toContain('|| to_tsquery(');
-    // Для токенов длиной ≥ 3 символов префикс `:*` работает, а 2-символьные марки сохраняются в AND.
+    // Для токенов длиной ≥ 3 символов префикс `:*` работает (с защитой стоп-префикса через COALESCE/simple, #1964),
+    // а 2-символьные марки сохраняются в AND.
     const threeChar = buildAttachmentTsqExpr('Шай');
-    expect(threeChar.sql).toContain('|| to_tsquery(');
+    expect(threeChar.sql).toContain("to_tsquery('russian',");
+    expect(threeChar.sql).toContain("to_tsquery('simple',");
     expect(threeChar.values).toContain('Шай:*');
     const mixed = buildAttachmentTsqExpr('АС договор');
-    expect(mixed.sql).toContain('|| to_tsquery(');
-    expect(mixed.values).toContain('АС & договор:*');
+    expect(mixed.sql).toContain("to_tsquery('russian',");
+    expect(mixed.values).toContain('АС');
+    expect(mixed.values).toContain('договор:*');
   });
 
   it('buildTsqExpr и buildAttachmentTsqExpr параметризуют составные токены через CAST(... AS tsquery) (#1801)', () => {

@@ -8,7 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { buildLetterSearchSql } from './letter-search-sql.helper.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { isValidIsoCalendarDate } from '../../../core/lists/list-ext-cursor.js';
@@ -24,7 +24,6 @@ import {
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { mapExportRow, type LetterExportRow } from './letter-export-row.js';
-import { uuidArraySql } from './letter-journal-sql.js';
 import { letterListSqlContext, letterSortSqlContext } from './letter-list-sql-context.js';
 
 export { letterListSqlContext, letterSortSqlContext, type LetterExportRow };
@@ -106,22 +105,9 @@ export class LettersExtRepository {
     return and;
   }
 
-  /** Поиск реестра: тема/рег.номер/номер корреспондента/приложенные номера + контрагенты. */
+  /** Поиск реестра: умный многословный поиск по теме/номерам (без дефисов и с ё↔е) + приложенные номера + контрагенты (#1964). */
   searchSql(search: string, counterpartyIds: readonly string[]): Prisma.Sql {
-    const needle = `%${escapeLikePattern(search)}%`;
-    const parts: Prisma.Sql[] = [
-      Prisma.sql`l.subject ILIKE ${needle}`,
-      Prisma.sql`l.reg_number ILIKE ${needle}`,
-      Prisma.sql`l.their_number ILIKE ${needle}`,
-      Prisma.sql`EXISTS (
-        SELECT 1 FROM letter_attached_refs lar
-        WHERE lar.letter_id = l.id AND lar.number ILIKE ${needle}
-      )`,
-    ];
-    if (counterpartyIds.length > 0) {
-      parts.push(Prisma.sql`l.counterparty_id = ANY(${uuidArraySql(counterpartyIds)})`);
-    }
-    return Prisma.sql`(${Prisma.join(parts, ' OR ')})`;
+    return buildLetterSearchSql(search, counterpartyIds);
   }
 
   /** Страница по умолчанию для журналов (#465): «мои действия сверху», затем свежие. */

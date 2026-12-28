@@ -241,12 +241,12 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
           </Section>
         </div>
       )}
-      {/* Окно категории витрины — поверх всей панели (работает и без беседы, если есть файлы задачи #495). */}
+      {/* Окно категории витрины — поверх всей панели (скрыто при перекрытии поиском, чтобы не перехватывать Escape, #1964). */}
       {conversationId || extraItems.length > 0 ? (
         <VaultWindow
           conversationId={conversationId}
           extraItems={extraItems}
-          type={vaultType}
+          type={open ? vaultType : null}
           onClose={() => setVaultType(null)}
         />
       ) : null}
@@ -261,7 +261,7 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
       ) : null}
       <BacklinksWindow
         target={{ kind: 'task', id: task.id }}
-        open={backlinksOpen}
+        open={open && backlinksOpen}
         onClose={() => setBacklinksOpen(false)}
         headerClass={onClose ? 'h-10' : 'h-11'}
       />

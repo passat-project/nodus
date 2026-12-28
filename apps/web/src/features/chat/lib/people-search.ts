@@ -1,17 +1,18 @@
 import type { UserListItem } from '@nodus/contracts';
 import { getLayoutFallbackQuery } from '@nodus/contracts';
 
-/** Разбивает текст на слова в нижнем регистре (скобки вокруг двойных фамилий учитываются как разделитель). */
+/** Разбивает текст на слова в нижнем регистре с нормализацией `ё → е` (скобки вокруг двойных фамилий — разделитель). */
 function wordsOf(value: string | null | undefined): string[] {
   if (!value) return [];
   return value
     .toLowerCase()
+    .replaceAll('ё', 'е')
     .split(/[\s()[\]«»".,/\\-]+/)
     .filter(Boolean);
 }
 
 /**
- * Ранг релевантности совпадения для сортировки результатов поиска (#1589):
+ * Ранг релевантности совпадения для сортировки результатов поиска (#1589, #1964):
  * 0 — слово в ФИО начинается с запроса («Анна» выше «Суз-анна»);
  * 1 — вхождение внутри слова в ФИО;
  * 2 — слово в должности или подразделении начинается с запроса;
@@ -20,7 +21,7 @@ function wordsOf(value: string | null | undefined): string[] {
 function matchRank(user: UserListItem, tokens: readonly string[]): number {
   const nameWords = wordsOf(user.displayName);
   if (tokens.some((t) => nameWords.some((w) => w.startsWith(t)))) return 0;
-  const nameLower = user.displayName.toLowerCase();
+  const nameLower = user.displayName.toLowerCase().replaceAll('ё', 'е');
   if (tokens.every((t) => nameLower.includes(t))) return 1;
   const metaWords = [...wordsOf(user.positionName), ...wordsOf(user.departmentName)];
   if (tokens.some((t) => metaWords.some((w) => w.startsWith(t)))) return 2;
@@ -47,7 +48,8 @@ function matchPeopleByTokens(
       const haystack = [user.displayName, user.positionName, user.departmentName]
         .filter((part): part is string => Boolean(part))
         .join(' ')
-        .toLowerCase();
+        .toLowerCase()
+        .replaceAll('ё', 'е');
       return tokens.every((token) => haystack.includes(token));
     })
     .sort(
@@ -73,7 +75,7 @@ export function filterPeopleForChat(
 ): UserListItem[] {
   const active = sortActivePeople(users, options.meId);
   const trimmed = options.query.trim();
-  const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+  const tokens = trimmed.toLowerCase().replaceAll('ё', 'е').split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return active;
 
   const direct = matchPeopleByTokens(active, tokens);
@@ -82,6 +84,6 @@ export function filterPeopleForChat(
   const fallback = getLayoutFallbackQuery(trimmed);
   if (!fallback) return direct;
 
-  const fallbackTokens = fallback.toLowerCase().split(/\s+/).filter(Boolean);
+  const fallbackTokens = fallback.toLowerCase().replaceAll('ё', 'е').split(/\s+/).filter(Boolean);
   return fallbackTokens.length > 0 ? matchPeopleByTokens(active, fallbackTokens) : direct;
 }

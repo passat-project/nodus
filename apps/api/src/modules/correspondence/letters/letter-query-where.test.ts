@@ -78,7 +78,7 @@ describe('letter-query-where (#464)', () => {
   });
 
   it('buildSearchWhere экранирует LIKE-метасимволы и добавляет контрагентов', () => {
-    const [cond] = buildSearchWhere('100%', ['cp-1']);
-    expect(cond!.OR).toContainEqual({ counterpartyId: { in: ['cp-1'] } });
+    const [cond] = buildSearchWhere('100%', ['cp-1']) as Array<{ OR?: unknown[] }>;
+    expect(cond?.OR).toContainEqual({ counterpartyId: { in: ['cp-1'] } });
   });
 });

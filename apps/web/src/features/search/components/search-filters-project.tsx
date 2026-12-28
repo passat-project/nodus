@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Search } from 'lucide-react';
 import type { ProjectListItem } from '@nodus/contracts';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -23,13 +23,8 @@ export function SearchProjectFilterStep({
 }) {
   const [query, setQuery] = useState('');
   const q = query.trim();
-  // Фильтрация проектов по названию и шифру с fallback по раскладке клавиатуры.
-  const filtered = filterWithLayoutFallback(
-    items,
-    q,
-    (p, needle) =>
-      p.name.toLowerCase().includes(needle) || (p.code ?? '').toLowerCase().includes(needle),
-  );
+  // Умная фильтрация проектов по шифру и названию: многословность, ё↔е, снятие дефисов, раскладка (#1964).
+  const filtered = filterSmartSearch(items, q, (p) => (p.code ? `${p.code} ${p.name}` : p.name));
 
   return (
     <div className="flex flex-col">

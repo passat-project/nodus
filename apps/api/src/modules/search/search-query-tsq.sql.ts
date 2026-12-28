@@ -9,19 +9,42 @@ export type SearchCursor =
 /** Минимальная длина токена для префиксного `:*` в постраничном индексе вложений `file_text_pages` (#1774). */
 const ATTACHMENT_PREFIX_MIN_TOKEN_LEN = 3;
 
+/** Минимальная длина токена, для которого при совпадении со стоп-словом допускается префикс через `simple` (#1964). */
+const STOPWORD_PREFIX_FALLBACK_MIN_LEN = 3;
+
 /**
- * Собирает SQL-часть префиксного `tsquery`: обычные слова проходят через `to_tsquery('russian', ...)`,
- * а составные ASCII-токены с точкой/`@` — через параметризованный `CAST(... AS tsquery)`, чтобы
- * парсер `russian` не дробил частичные email и 1-буквенные TLD (#1801).
+ * Собирает SQL-выражение для обычных слов префиксного `tsquery`:
+ * если последнее слово запроса (длиной ≥ 3, префикс `:*`) целиком совпало со стоп-словом
+ * словаря `russian` (например, пользователь печатает «раз…» для «разработка» или «про…»
+ * для «проект»), подставляем `to_tsquery('simple', '<слово>:*')` — это находит длинные
+ * проиндексированные лексемы на этот префикс, не возвращая сами одиночные стоп-слова (#1964).
+ */
+function buildWordsPrefixSqlExpr(wordsExpr: string): Prisma.Sql {
+  const parts = wordsExpr.split(' & ');
+  const last = parts[parts.length - 1];
+  if (last && last.endsWith(':*') && last.length - 2 >= STOPWORD_PREFIX_FALLBACK_MIN_LEN) {
+    const tail = Prisma.sql`COALESCE(NULLIF(to_tsquery('russian', ${last}), ''::tsquery), to_tsquery('simple', ${last}))`;
+    if (parts.length === 1) return tail;
+    const leading = parts.slice(0, -1).join(' & ');
+    return Prisma.sql`(to_tsquery('russian', ${leading}) && ${tail})`;
+  }
+  return Prisma.sql`to_tsquery('russian', ${wordsExpr})`;
+}
+
+/**
+ * Собирает SQL-часть префиксного `tsquery`: обычные слова проходят через `to_tsquery('russian', ...)`
+ * (с защитой последнего стоп-префикса длиной ≥ 3), а составные ASCII-токены с точкой/`@` —
+ * через параметризованный `CAST(... AS tsquery)`, чтобы парсер `russian` не дробил частичные
+ * email и 1-буквенные TLD (#1801, #1964).
  */
 function buildPrefixSqlExpr(parts: PrefixTsQueryParts): Prisma.Sql {
   if (parts.words && parts.literals) {
-    return Prisma.sql`(to_tsquery('russian', ${parts.words}) && CAST(${parts.literals} AS tsquery))`;
+    return Prisma.sql`(${buildWordsPrefixSqlExpr(parts.words)} && CAST(${parts.literals} AS tsquery))`;
   }
   if (parts.literals) {
     return Prisma.sql`CAST(${parts.literals} AS tsquery)`;
   }
-  return Prisma.sql`to_tsquery('russian', ${parts.words!})`;
+  return buildWordsPrefixSqlExpr(parts.words!);
 }
 
 /**

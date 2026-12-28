@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterSmartSearch, isMultipleCustomField, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { stageTone } from '../../ui/board/stage-tone.js';
@@ -36,10 +36,8 @@ export function ListEditor(props: EditorProps) {
 
   const baseItems =
     effectiveTab === 'selected' ? items.filter((item) => selected.has(item.id)) : items;
-  // Фильтрация элементов справочника с поддержкой автосмены раскладки.
-  const visible = filterWithLayoutFallback(baseItems, query, (item, q) =>
-    item.name.toLowerCase().includes(q),
-  );
+  // Умная фильтрация элементов справочника: многословность, ё↔е, снятие дефисов, раскладка (#1964).
+  const visible = filterSmartSearch(baseItems, query, (item) => item.name);
 
   function refsFor(targetIds: readonly string[]) {
     return items

@@ -62,8 +62,7 @@ async function fetchFavorites(
   if (filters.conversationId) params.set('conversationId', filters.conversationId);
   if (filters.label) params.set('label', filters.label);
   if (filters.q) params.set('q', filters.q);
-  const qs = params.toString();
-  return api<FavoritePage>(`/chat/favorites${qs ? `?${qs}` : ''}`);
+  return api<FavoritePage>(`/chat/favorites?${params.toString()}`);
 }
 
 /** Список карточек (страницами; витрина склеивает по nextCursor). `enabled`
@@ -98,11 +97,12 @@ export function useNotesConversationId(): string | null {
   }, [data, meId]);
 }
 
-/** Существующие метки (подсказки при вводе). */
-export function useFavoriteLabels() {
+/** Существующие метки (подсказки при вводе; `enabled` позволяет не слать лишний запрос вне «Избранного», #1964). */
+export function useFavoriteLabels(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: favoriteKeys.labels(),
     queryFn: () => api<FavoriteLabelList>('/chat/favorites/labels'),
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -163,12 +163,10 @@ function upsertCards(qc: QueryClient, cards: FavoriteCard[]): void {
   qc.setQueryData<InfiniteData<FavoritePage, string | null>>(favoriteKeys.list(), (old) => {
     const first: FavoritePage = old?.pages[0] ?? { items: [], nextCursor: null };
     const byId = new Map(cards.map((card) => [card.messageId, card]));
-    const replaced: FavoriteCard[] = [];
     const kept = first.items.map((card) => {
       const next = byId.get(card.messageId);
       if (next) {
         byId.delete(card.messageId);
-        replaced.push(next);
         return next;
       }
       return card;
@@ -212,11 +210,8 @@ function snapshotPagedFavorites(qc: QueryClient): PagedFavoriteSnapshot[] {
  *  удаляет кэш целиком (`setQueryData(undefined)` данные не чистит). */
 function restorePagedFavorites(qc: QueryClient, snapshots: PagedFavoriteSnapshot[]): void {
   for (const { key, data } of snapshots) {
-    if (data === undefined) {
-      void qc.removeQueries({ queryKey: key, exact: true });
-    } else {
-      qc.setQueryData(key, data);
-    }
+    if (data === undefined) void qc.removeQueries({ queryKey: key, exact: true });
+    else qc.setQueryData(key, data);
   }
 }
 

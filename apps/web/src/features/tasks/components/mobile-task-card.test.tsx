@@ -31,6 +31,15 @@ vi.mock('./task-about-drawer.js', () => ({
   ),
 }));
 vi.mock('./task-discussion.js', () => ({ TaskDiscussion: () => <div data-testid="chat" /> }));
+vi.mock('../../../shared/chat/chat-search-panel.js', () => ({
+  ChatSearchPanel: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="mobile-task-chat-search">
+      <button type="button" onClick={onClose}>
+        close-search
+      </button>
+    </div>
+  ),
+}));
 vi.mock('./mobile-task-timer.js', () => ({ MobileTaskTimer: () => <div data-testid="timer" /> }));
 vi.mock('../../../shared/card-tabs/card-source-tab-body.js', () => ({
   CardSourceTabBody: ({ tab }: { tab: { id: string } }) => <div data-testid={`source-${tab.id}`} />,
@@ -114,5 +123,22 @@ describe('MobileTaskCard', () => {
     expect(screen.queryByRole('tab', { name: ui.mobile.card.taskTabTimer })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: ui.tasks.branchRelations }));
     expect(screen.getByTestId('branch')).toBeTruthy();
+  });
+
+  it('показывает кнопку-лупу на вкладке «Чат» и открывает полноэкранный поиск (#1964)', () => {
+    render(
+      <MobileTaskCard
+        {...makeProps({
+          conversation: { id: 'conv-1', unreadCount: 0 } as never,
+        })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabChat }));
+    const searchBtn = screen.getByRole('button', { name: ui.chat.searchMessages });
+    fireEvent.click(searchBtn);
+    expect(screen.getByTestId('mobile-task-chat-search')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'close-search' }));
+    expect(screen.queryByTestId('mobile-task-chat-search')).toBeNull();
   });
 });

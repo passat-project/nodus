@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { getLayoutFallbackQuery, matchesSmartSearch, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
@@ -67,14 +67,14 @@ export function CatalogPicker({
     if (!q) return groups;
     const direct = groups.map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.name.toLowerCase().includes(q.toLowerCase())),
+      items: group.items.filter((item) => matchesSmartSearch(item.name, q)),
     }));
     if (direct.some((g) => g.items.length > 0)) return direct;
+    const fallback = getLayoutFallbackQuery(q);
+    if (!fallback) return direct;
     return groups.map((group) => ({
       ...group,
-      items: filterWithLayoutFallback(group.items, q, (item, needle) =>
-        item.name.toLowerCase().includes(needle),
-      ),
+      items: group.items.filter((item) => matchesSmartSearch(item.name, fallback)),
     }));
   }, [groups, q]);
   const leftTotal = filtered.reduce((sum, group) => sum + group.items.length, 0);
