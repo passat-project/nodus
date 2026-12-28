@@ -100,7 +100,12 @@ export function transitionErrorText(error: unknown): string {
       return `${ui.tasks.transitionNotAllowedFrom} «${from}» ${ui.tasks.transitionNotAllowedTail}`;
     }
     const known = errorMessages[error.code as ErrorCode];
-    if (known && (error.code.startsWith('TASK_') || error.code.startsWith('WORKFLOW_'))) {
+    if (
+      known &&
+      (error.code.startsWith('TASK_') ||
+        error.code.startsWith('WORKFLOW_') ||
+        error.code === 'STAGE_FIELD_READ_ONLY')
+    ) {
       return known;
     }
   }

@@ -44,7 +44,9 @@ export function TaskCreateResolveAlert({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-/** Закреплённый над кнопками подвал ошибок и подсказок обязательных полей окна создания (#1969). */
+/** Закреплённый над кнопками подвал ошибок и подсказок обязательных полей окна создания
+ *  (#1969, #1978): зарезервированный слот `min-h-5` держит постоянную высоту диалога
+ *  (`Δh = 0px`, канон `nodus-ui-style`), чтобы окно не прыгало при заполнении последнего поля. */
 export function TaskCreateBodyAlerts({
   failure,
   notice,
@@ -59,20 +61,29 @@ export function TaskCreateBodyAlerts({
   missingText: string;
 }) {
   const hasFailure = Boolean(failure && (failure.secretMembers || failure.message));
-  if (!hasFailure && pastDateKeys.length === 0 && missingCount === 0) return null;
   return (
-    <div data-task-create-alerts="" className="flex shrink-0 flex-col gap-1.5 px-4 pt-2">
-      {hasFailure && failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
-      {pastDateKeys.length > 0 ? (
-        <p id="task-create-past-date" className="text-xs text-danger" aria-live="polite">
-          {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
-        </p>
-      ) : null}
-      {missingCount > 0 ? (
-        <p id="task-create-missing" className="text-xs text-muted-foreground" aria-live="polite">
-          {ui.taskCreate.missing} <span className="text-foreground">{missingText}</span>
-        </p>
-      ) : null}
+    <div data-task-create-alerts="" data-slot="task-create-alerts" className="shrink-0 px-4 pt-2">
+      <div className="flex min-h-5 flex-col gap-1.5">
+        {hasFailure && failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
+        {pastDateKeys.length > 0 ? (
+          <p
+            id="task-create-past-date"
+            className="text-xs leading-5 text-danger"
+            aria-live="polite"
+          >
+            {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
+          </p>
+        ) : null}
+        {missingCount > 0 ? (
+          <p
+            id="task-create-missing"
+            className="text-xs leading-5 text-muted-foreground"
+            aria-live="polite"
+          >
+            {ui.taskCreate.missing} <span className="text-foreground">{missingText}</span>
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

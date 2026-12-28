@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { automationKeys } from '../api/automation-keys.js';
 import type { useCreateTask } from '../api/task-create.js';
+import { workflowKeys } from '../workflow/workflow-api.js';
 import { createFailureOf, secretMemberKeys, type CreateFailure } from './task-create-errors.js';
 import {
   buildCreateBody,
@@ -74,6 +75,7 @@ export function taskCreateSubmit({
         );
         if (next.refetchTypes) {
           void queryClient.invalidateQueries({ queryKey: automationKeys.types('exclude', 'task') });
+          void queryClient.invalidateQueries({ queryKey: workflowKeys.resolveCreationAll() });
         }
       },
     });

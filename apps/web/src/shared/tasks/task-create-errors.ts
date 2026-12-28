@@ -56,6 +56,14 @@ export function createFailureOf(error: unknown): CreateFailure {
         new Set((error.details?.fields ?? []) as CreationFieldKey[]),
         false,
       );
+    case ErrorCode.STAGE_FIELD_READ_ONLY:
+      // Поле закрыто от правки на стартовом статусе (#1978): показываем точную
+      // причину, подсвечиваем поля и перечитываем типы (форма/статус могли измениться).
+      return fail(
+        errorMessages[error.code],
+        new Set((error.details?.fields ?? []) as CreationFieldKey[]),
+        true,
+      );
     case ErrorCode.CUSTOM_FIELD_VALUE_INVALID: {
       const issues = (error.details?.issues ?? []) as { fieldId: string }[];
       return fail(null, new Set(issues.map((issue) => `cf.${issue.fieldId}`)));

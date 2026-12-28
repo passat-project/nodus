@@ -4,6 +4,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { calendarAvailableForModules } from '../../shared/api/calendar-available.js';
 import { browserAllowsWarmup } from '../../shared/lib/network-warmup.js';
 import { queryClient } from '../../shared/lib/query-client.js';
+import { preloadRichTextEditor } from '../../shared/rich-text/rich-text-editor.js';
 import { registerSessionReset } from '../../shared/session-reset.js';
 import { withBackgroundPreload } from '../chunk-reload.js';
 import { PAGE_IMPORTS, type PageImportKey } from '../page-imports.js';
@@ -27,7 +28,7 @@ export { browserAllowsWarmup, networkAllowsWarmup } from '../../shared/lib/netwo
  * раздел это делает штатный guard роутера.
  */
 
-export type WarmupKey = PageImportKey | 'pdf';
+export type WarmupKey = PageImportKey | 'rich-text' | 'pdf';
 
 /** Движок PDF — отдельный чанк (`shared/files/file-viewer-body.ts`). */
 const PDF_VIEWER_IMPORT = () => import('../../shared/files/pdf-viewer.js');
@@ -49,7 +50,7 @@ export interface WarmupEnv {
   data?: (key: WarmupKey) => Promise<unknown>;
 }
 
-/** Что грузить: страницы видимых и включённых модулей в личном порядке, последним — PDF. */
+/** Что грузить: страницы видимых и включённых модулей в личном порядке, затем редактор и PDF. */
 export function warmupPlan(
   navOrder?: string[],
   navHidden?: string[],
@@ -61,7 +62,7 @@ export function warmupPlan(
     .filter((id) => !resolveHidden(ids, navHidden).includes(id))
     .map((id) => enabledModules.find((m) => m.id === id)?.page)
     .filter((page): page is PageImportKey => Boolean(page));
-  return [...new Set<WarmupKey>([...pages, 'pdf'])];
+  return [...new Set<WarmupKey>([...pages, 'rich-text', 'pdf'])];
 }
 
 /** Эпоха прогрева: инкрементируется при сбросе сессии, чтобы остановить цикл `runModuleWarmup` (W16-23). */
@@ -137,9 +138,11 @@ export function browserEnv(): WarmupEnv {
     },
     allowed: browserAllowsWarmup,
     load: (key) =>
-      withBackgroundPreload<unknown>(() =>
-        key === 'pdf' ? PDF_VIEWER_IMPORT() : PAGE_IMPORTS[key](),
-      ),
+      withBackgroundPreload<unknown>(() => {
+        if (key === 'pdf') return PDF_VIEWER_IMPORT();
+        if (key === 'rich-text') return preloadRichTextEditor();
+        return PAGE_IMPORTS[key]();
+      }),
     data: (key) => DATA_WARMUP[key]?.() ?? Promise.resolve(),
   };
 }

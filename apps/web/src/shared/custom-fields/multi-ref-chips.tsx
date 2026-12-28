@@ -46,7 +46,7 @@ function RefValueItem({
         )}
       >
         <span className={cn('size-1.5 shrink-0 rounded-full', stageTone[tone].dot)} aria-hidden />
-        <span className="min-w-0 truncate optical-center">{label}</span>
+        <span className="min-w-0 truncate">{label}</span>
       </span>
     );
   }
@@ -59,9 +59,10 @@ function RefValueItem({
           {refItem.hint}
         </span>
       ) : null}
+      {/* Без optical-center: text-box-trim + truncate срезает выносные хвосты букв (#1978). */}
       <span
         className={cn(
-          'min-w-0 truncate optical-center',
+          'min-w-0 truncate',
           unavailable ? 'text-muted-foreground' : 'text-foreground',
         )}
       >
@@ -126,11 +127,7 @@ export function MultiRefChips({
   onOpenPicker?: () => void;
 }) {
   if (ids.length === 0) {
-    return (
-      <span className="truncate text-muted-foreground optical-center">
-        {ui.customFields.value.empty}
-      </span>
-    );
+    return <span className="truncate text-muted-foreground">{ui.customFields.value.empty}</span>;
   }
 
   const firstId = ids[0]!;

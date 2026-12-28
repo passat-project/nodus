@@ -75,7 +75,8 @@ export function SegmentedControl<T extends string>({
           className={cn(
             // Фиксированная чётная высота: text-box-trim обнуляет padding-top,
             // поэтому вертикальные py-* здесь давали перекос и сжатие (#1195).
-            'inline-flex min-w-0 flex-1 items-center justify-center truncate optical-center text-xs transition-colors',
+            // Без truncate: сегмент не обрезается, а overflow:hidden + text-box-trim срезает хвосты букв (#1978).
+            'inline-flex min-w-0 flex-1 items-center justify-center whitespace-nowrap optical-center text-xs transition-colors',
             size === 'sm' ? 'h-[1.2rem] px-2' : 'h-[1.8rem] px-2',
             value === option.value
               ? (activeClassName ?? 'bg-primary text-primary-foreground')

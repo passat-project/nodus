@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import type { TransitionBlockReason } from '@nodus/contracts';
 
 import { ApiError } from '../api-client.js';
@@ -18,6 +18,13 @@ describe('transitionErrorText (#402)', () => {
       fromStageName: 'В работе',
     });
     expect(transitionErrorText(error)).toContain('«В работе»');
+  });
+
+  it('422 «поле закрыто на статусе» — понятное сообщение из словаря ошибок (#1978)', () => {
+    const error = new ApiError(ErrorCode.STAGE_FIELD_READ_ONLY, 'readonly', 422, {
+      fields: ['cf.duration-1'],
+    });
+    expect(transitionErrorText(error)).toBe(errorMessages[ErrorCode.STAGE_FIELD_READ_ONLY]);
   });
 });
 
