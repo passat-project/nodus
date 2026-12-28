@@ -57,10 +57,28 @@ export function TaskProjectField({
     [task.id],
   );
 
-  /** Выполняет перепривязку задачи с учётом замка поля. */
+  /** Выполняет перепривязку задачи с учётом замка поля и оптимистично передаёт метаданные проекта (I4, #1968). */
   function commitProjectChange(next: string | null) {
+    const target = next ? projects?.items.find((entry) => entry.id === next) : undefined;
+    const optimisticProject =
+      next === null
+        ? null
+        : target
+          ? {
+              id: target.id,
+              code: target.code,
+              name: target.name,
+              color: target.color,
+              visibility: target.visibility,
+              accessible: true,
+            }
+          : undefined;
     request((reason) =>
-      update.mutate({ projectId: next, ...(reason ? { lockReason: reason } : {}) }),
+      update.mutate({
+        projectId: next,
+        ...(optimisticProject !== undefined ? { optimisticProject } : {}),
+        ...(reason ? { lockReason: reason } : {}),
+      }),
     );
   }
 

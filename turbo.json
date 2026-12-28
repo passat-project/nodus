@@ -12,11 +12,13 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["CI", "NODUS_VITEST_MAX_WORKERS"]
     },
     "test:coverage": {
       "dependsOn": ["^build"],
-      "outputs": ["coverage/**"]
+      "outputs": ["coverage/**"],
+      "passThroughEnv": ["CI", "NODUS_VITEST_MAX_WORKERS"]
     },
     "dev": {
       "dependsOn": ["^build"],

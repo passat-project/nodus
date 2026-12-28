@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NavModuleDef, NavTabDef } from './nav-registry.js';
 
-const h = vi.hoisted(() => ({ width: 343 }));
+const h = vi.hoisted(() => ({ width: 343, openInNewTab: vi.fn() }));
 
 vi.mock('../../shared/ui/use-element-width.js', () => ({
   useElementWidth: () => h.width,
+}));
+vi.mock('../../shared/lib/tab-bridge.js', () => ({
+  openInNewTab: (...args: unknown[]) => h.openInNewTab(...args),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
@@ -16,13 +19,19 @@ vi.mock('@tanstack/react-router', () => ({
     ...props
   }: {
     to?: string;
-    search?: Record<string, string>;
+    search?: Record<string, string> | ((prev: Record<string, unknown>) => Record<string, unknown>);
     children?: React.ReactNode;
-  } & Record<string, unknown>) => (
-    <a href={`${to ?? ''}?${new URLSearchParams(search).toString()}`} {...props}>
-      {children}
-    </a>
-  ),
+  } & Record<string, unknown>) => {
+    const resolved = typeof search === 'function' ? search({ type: 't-1', q: 'abc' }) : search;
+    const params = new URLSearchParams(
+      Object.entries(resolved ?? {}).map(([k, v]) => [k, String(v)]),
+    ).toString();
+    return (
+      <a href={params ? `${to ?? ''}?${params}` : (to ?? '')} {...props}>
+        {children}
+      </a>
+    );
+  },
 }));
 vi.mock('@nodus/ui/components/dropdown-menu', () => ({
   DropdownMenu: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
@@ -64,6 +73,7 @@ function items(activeId: string): TopBarTabItem[] {
 
 beforeEach(() => {
   h.width = 343;
+  h.openInNewTab.mockReset();
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() {
@@ -110,5 +120,35 @@ describe('TopBarTabs — компактное меню «Ещё» на узко�
       .getAllByRole('link')
       .filter((link) => !link.closest('[data-testid="more-menu"]'));
     expect(navLinks[0]?.getAttribute('data-active')).toBe('true');
+  });
+
+  it('сохраняет preserveSearchKeys при переключении видимых/скрытых вкладок и открытии в новой вкладке (#1970)', async () => {
+    const preservedItems: TopBarTabItem[] = items('personal').map((item, idx) => ({
+      ...item,
+      tab: {
+        ...item.tab,
+        search: { view: idx === 0 ? 'list' : 'board' },
+        preserveSearchKeys: ['type'],
+      },
+    }));
+    render(
+      <TopBarTabs
+        module={moduleDef}
+        items={preservedItems}
+        search={new URLSearchParams('type=t-1&ignored=1')}
+        inShell
+      />,
+    );
+
+    const navLinks = (await screen.findAllByRole('link')).filter(
+      (link) => !link.closest('[data-testid="more-menu"]'),
+    );
+    expect(navLinks[0]?.getAttribute('href')).toBe('/reports/my?type=t-1&view=list');
+    // Средний клик в оболочке сохраняет разрешённый параметр `type` и отбрасывает `ignored`.
+    fireEvent.auxClick(navLinks[0]!, { button: 1 });
+    expect(h.openInNewTab).toHaveBeenCalledWith('/reports/my?type=t-1&view=list', { focus: false });
+
+    const moreLinks = Array.from(screen.getByTestId('more-menu').querySelectorAll('a'));
+    expect(moreLinks[0]?.getAttribute('href')).toBe('/reports/templates?type=t-1&view=board');
   });
 });

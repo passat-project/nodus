@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- запросы и мутации проектного пространства и вступления в тихие чаты (#456, #1961) */
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -24,6 +25,7 @@ import type {
 import { api, ApiError } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { useModuleEnabled } from '../api/module-available.js';
+import { tasksKeys } from '../api/tasks-keys.js';
 import { rejoinConversation } from '../socket/socket-client.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys } from './chat-keys.js';
@@ -281,6 +283,17 @@ export function useJoinConversation(projectId?: string) {
       }),
     onSuccess: (conversation) => {
       queryClient.setQueryData(chatKeys.conversation(conversation.id), conversation);
+      queryClient.setQueryData(chatKeys.conversationLookup(conversation.id), conversation);
+      // Синхронно обновляем одиночные ключи карточки (`byTask`/`byLetter`) и
+      // инвалидируем деталь задачи, чтобы тихий режим, подсказка и блок «Наблюдатели»
+      // обновились сразу без ожидания WS или F5 (#1961).
+      if (conversation.task?.id) {
+        queryClient.setQueryData(chatKeys.byTask(conversation.task.id), conversation);
+        void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(conversation.task.id) });
+      }
+      if (conversation.letter?.id) {
+        queryClient.setQueryData(chatKeys.byLetter(conversation.letter.id), conversation);
+      }
       // После вступления в обсуждение повторно подписываемся на WS-комнату беседы,
       // если предыдущая попытка join отклонилась до подтверждения членства.
       rejoinConversation(conversation.id);

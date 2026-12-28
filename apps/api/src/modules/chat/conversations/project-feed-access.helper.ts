@@ -33,7 +33,11 @@ export interface ProjectFeedAccessDeps {
   projects?: Pick<ProjectChatReader, 'canView' | 'roster'>;
   taskChat?: Pick<
     TaskChatReader,
-    'confidentialTaskIds' | 'canView' | 'projectIdAndClosed' | 'isPublicToProject'
+    | 'confidentialTaskIds'
+    | 'canView'
+    | 'projectIdAndClosed'
+    | 'isPublicToProject'
+    | 'canJoinQuietly'
   >;
   letterChat?: Pick<
     LetterChatReader,
@@ -84,9 +88,14 @@ export async function checkProjectFeedAccess(
     }
     const entity = await deps.taskChat.projectIdAndClosed?.(conv.taskId);
     if (!entity || entity.projectId !== conv.projectId) return { allowed: false, canJoin: false };
+    const canJoin = !entity.closed
+      ? typeof deps.taskChat.canJoinQuietly === 'function'
+        ? await deps.taskChat.canJoinQuietly(conv.taskId, actor, conv.projectId)
+        : true
+      : false;
     return {
       allowed: true,
-      canJoin: !entity.closed,
+      canJoin,
       projectId: conv.projectId,
       entityType: 'task',
       entityId: conv.taskId,
@@ -149,7 +158,46 @@ export async function executeFollowToggle(
   return { following };
 }
 
-/** Присоединение участника проекта к открытой задаче/письму из «Ленты» (`POST /join`, #456, I5). */
+/**
+ * Проверяет тихий read-only доступ к обсуждению задачи для любого пользователя,
+ * видящего задачу через `visibleTasksWhere` (#1961): админ, руководитель отдела,
+ * коллега по праву `task.view_department`, зритель открытого проекта.
+ * `canJoin` открывает авто-подключение наблюдателем при отправке сообщения для
+ * незакрытых неконфиденциальных задач (вне чужих секретных проектов — W3-06).
+ */
+async function checkTaskQuietReadAccess(
+  deps: ProjectFeedAccessDeps,
+  taskId: string,
+  actor: ProjectFeedViewerActor,
+): Promise<ProjectFeedAccessResult> {
+  // Fail-closed (#1961): без `confidentialTaskIds` или при попадании в конфиденциальные/
+  // удалённые/секретные проекты тихий доступ не-участнику закрыт — строго согласовано с
+  // `resolveConversationReadAccess` и `TaskChatService.openForUser` (200 vs 404).
+  if (!deps.taskChat?.canView || typeof deps.taskChat.confidentialTaskIds !== 'function') {
+    return { allowed: false, canJoin: false };
+  }
+  const denied = await deps.taskChat.confidentialTaskIds([taskId]);
+  if (denied.has(taskId)) {
+    return { allowed: false, canJoin: false };
+  }
+  if (!(await deps.taskChat.canView(taskId, actor))) {
+    return { allowed: false, canJoin: false };
+  }
+  const entity = await deps.taskChat.projectIdAndClosed?.(taskId);
+  const canJoin =
+    typeof deps.taskChat.canJoinQuietly === 'function'
+      ? await deps.taskChat.canJoinQuietly(taskId, actor)
+      : Boolean(entity && !entity.closed);
+  return {
+    allowed: true,
+    canJoin,
+    ...(entity?.projectId ? { projectId: entity.projectId } : {}),
+    entityType: 'task',
+    entityId: taskId,
+  };
+}
+
+/** Присоединение к открытой задаче/письму из «Ленты» или тихого чата задачи (`POST /join`, #456, #1961). */
 export async function executeJoinFromFeed(
   deps: ProjectFeedAccessDeps & {
     taskChat?: TaskChatReader;
@@ -160,11 +208,23 @@ export async function executeJoinFromFeed(
   actor: ProjectFeedViewerActor,
   conversationId: string,
 ): Promise<void> {
-  const access = await checkProjectFeedAccess(deps, conversationId, actor);
+  let access = await checkProjectFeedAccess(deps, conversationId, actor);
+  let fromProjectFeed = access.allowed;
+  if (!access.allowed) {
+    const conv = await deps.conversations.findTypeAndPermissions(conversationId);
+    if (conv?.type === 'task' && conv.taskId) {
+      access = await checkTaskQuietReadAccess(deps, conv.taskId, actor);
+      fromProjectFeed = false;
+    }
+  }
   if (!access.allowed) throw DomainException.notFound('Conversation not found');
   if (!access.canJoin) throw DomainException.forbidden('Cannot join this conversation');
   if (access.entityType === 'task' && access.entityId) {
-    const outcome = await deps.taskChat?.joinAsObserver?.(access.entityId, actor, access.projectId);
+    const outcome = await deps.taskChat?.joinAsObserver?.(
+      access.entityId,
+      actor,
+      fromProjectFeed ? access.projectId : undefined,
+    );
     if (!outcome || outcome === 'forbidden') {
       throw DomainException.forbidden('Cannot join this task conversation');
     }
@@ -225,13 +285,17 @@ export async function loadReadableConversationRow(
     }
   } else {
     const taskId = await deps.conversations.findTaskId(conversationId);
-    if (taskId !== null && (await deps.taskChat.isDecider(taskId, viewerId))) {
-      row = await deps.conversations.findListItemAsReader(conversationId, viewerId);
-    } else {
-      const feedAccess = await checkProjectFeedAccess(deps, conversationId, actor);
-      if (feedAccess.allowed) {
+    const feedAccess = await checkProjectFeedAccess(deps, conversationId, actor);
+    if (feedAccess.allowed) {
+      const readerRow = await deps.conversations.findListItemAsReader(conversationId, viewerId);
+      row = readerRow ? { ...readerRow, canJoin: feedAccess.canJoin } : null;
+    } else if (taskId !== null) {
+      const quietAccess = await checkTaskQuietReadAccess(deps, taskId, actor);
+      if (quietAccess.allowed) {
         const readerRow = await deps.conversations.findListItemAsReader(conversationId, viewerId);
-        row = readerRow ? { ...readerRow, canJoin: feedAccess.canJoin } : null;
+        row = readerRow ? { ...readerRow, canJoin: quietAccess.canJoin } : null;
+      } else if (await deps.taskChat.isDecider(taskId, viewerId)) {
+        row = await deps.conversations.findListItemAsReader(conversationId, viewerId);
       }
     }
   }

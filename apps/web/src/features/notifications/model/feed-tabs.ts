@@ -1,4 +1,9 @@
-import type { Notification, NotificationKind, NotificationPriority } from '@nodus/contracts';
+import type {
+  Notification,
+  NotificationKind,
+  NotificationPriority,
+  NotificationSummary,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 /**
@@ -86,4 +91,104 @@ export function ensureActiveTab(activeId: string, tabs: FeedTab[]): string {
 export function isValidTabName(name: string): boolean {
   const trimmed = name.trim();
   return trimmed.length > 0 && trimmed.length <= 40;
+}
+
+/** Сумма приоритетов сводки для кастомной вкладки без фильтра по `kinds` (#1967). */
+function sumSummaryPriorities(
+  summary: NotificationSummary,
+  priorities: readonly NotificationPriority[],
+): number {
+  if (priorities.length === 0) return summary.attention + summary.low;
+  const unique = new Set(priorities);
+  let total = 0;
+  if (unique.has('urgent')) total += summary.urgent;
+  if (unique.has('high')) total += summary.high;
+  if (unique.has('medium')) total += summary.medium;
+  if (unique.has('low')) total += summary.low;
+  return total;
+}
+
+/** Проверяет, загружены ли все серверные страницы, способные содержать записи вкладки (#1967). */
+function isUnreadScopeComplete(
+  tab: FeedTab,
+  customById: ReadonlyMap<string, CustomFeedTab>,
+  hasMoreAttention: boolean,
+  hasMoreBackground: boolean,
+): boolean {
+  if (tab.system === 'urgent' || tab.system === 'high') {
+    return !hasMoreAttention;
+  }
+  if (tab.system === 'all' || tab.system === 'mentions') {
+    return !hasMoreAttention && !hasMoreBackground;
+  }
+  const def = customById.get(tab.id);
+  if (!def || def.priorities.length === 0) {
+    return !hasMoreAttention && !hasMoreBackground;
+  }
+  const needsAttention = def.priorities.some((p) => p !== 'low');
+  const needsLow = def.priorities.includes('low');
+  return (!needsAttention || !hasMoreAttention) && (!needsLow || !hasMoreBackground);
+}
+
+/**
+ * Вычисляет честные счётчики вкладок Центра уведомлений без прыжков при пагинации (#1967):
+ * - в режиме «История» счётчики скрыты (`undefined`): это архивные фильтры без ложного итога по 1-й странице;
+ * - в режиме «Новые» без поиска системные вкладки («Все», «Срочные», «Важные», «Упоминания»)
+ *   и кастомные вкладки по приоритетам опираются на точную серверную сводку `summary`;
+ * - для остальных случаев (поиск, кастомные вкладки по `kinds`) счётчик показывается только
+ *   когда все релевантные страницы загружены, иначе `undefined` (не занижаем число).
+ */
+export function computeFeedTabCounts(params: {
+  mode: 'unread' | 'history';
+  tabs: readonly FeedTab[];
+  customTabs: readonly CustomFeedTab[];
+  summary?: NotificationSummary;
+  unreadItems: readonly Notification[];
+  searching: boolean;
+  hasMoreAttention: boolean;
+  hasMoreBackground: boolean;
+}): Map<string, number | undefined> {
+  const result = new Map<string, number | undefined>();
+  if (params.mode === 'history') {
+    for (const tab of params.tabs) result.set(tab.id, undefined);
+    return result;
+  }
+
+  const customById = new Map(params.customTabs.map((t) => [t.id, t]));
+  const { summary, searching, unreadItems, hasMoreAttention, hasMoreBackground } = params;
+
+  for (const tab of params.tabs) {
+    if (!searching && summary !== undefined) {
+      if (tab.system === 'all') {
+        result.set(tab.id, summary.attention + summary.low);
+        continue;
+      }
+      if (tab.system === 'urgent') {
+        result.set(tab.id, summary.urgent);
+        continue;
+      }
+      if (tab.system === 'high') {
+        result.set(tab.id, summary.high);
+        continue;
+      }
+      if (tab.system === 'mentions' && summary.mentions !== undefined) {
+        result.set(tab.id, summary.mentions);
+        continue;
+      }
+      if (tab.system === null) {
+        const def = customById.get(tab.id);
+        if (def && def.kinds.length === 0) {
+          result.set(tab.id, sumSummaryPriorities(summary, def.priorities));
+          continue;
+        }
+      }
+    }
+
+    if (isUnreadScopeComplete(tab, customById, hasMoreAttention, hasMoreBackground)) {
+      result.set(tab.id, unreadItems.filter((n) => tab.match(n)).length);
+    } else {
+      result.set(tab.id, undefined);
+    }
+  }
+  return result;
 }

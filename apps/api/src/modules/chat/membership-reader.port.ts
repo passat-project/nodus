@@ -48,6 +48,8 @@ export interface ChatConversationRef {
   title: string | null;
   taskId: string | null;
   letterId: string | null;
+  /** Личная беседа «Избранное» (`direct` с `userMin === userMax`, #1964). */
+  isSelfNotes?: boolean;
 }
 
 export const CHAT_MEMBERSHIP_READER = Symbol('CHAT_MEMBERSHIP_READER');

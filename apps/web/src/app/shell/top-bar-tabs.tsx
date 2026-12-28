@@ -29,11 +29,33 @@ export interface TopBarTabItem {
   unread?: UnreadBuckets;
 }
 
-/** Адрес моно-вкладки для новой вкладки (pathname+search, как Link строит). */
-function tabUrl(module: NavModuleDef, tab: NavTabDef): string {
+/** Объединяет текущие search-параметры маршрута с параметрами вкладки, сохраняя разрешённые ключи (#1970). */
+function mergeTabSearch(prev: Record<string, unknown>, tab: NavTabDef): Record<string, unknown> {
+  if (!tab.preserveSearchKeys?.length) return { ...tab.search };
+  const next: Record<string, unknown> = {};
+  for (const key of tab.preserveSearchKeys) {
+    if (prev[key] !== undefined && prev[key] !== '') {
+      next[key] = prev[key];
+    }
+  }
+  return { ...next, ...tab.search };
+}
+
+/** Адрес моно-вкладки для новой вкладки (pathname+search, как Link строит, #1970). */
+function tabUrl(module: NavModuleDef, tab: NavTabDef, currentSearch?: URLSearchParams): string {
   const base = tab.to ?? module.to;
-  const params = new URLSearchParams(tab.search).toString();
-  return params ? `${base}?${params}` : base;
+  const params = new URLSearchParams();
+  if (currentSearch && tab.preserveSearchKeys?.length) {
+    for (const key of tab.preserveSearchKeys) {
+      const value = currentSearch.get(key);
+      if (value !== null && value !== '') params.set(key, value);
+    }
+  }
+  for (const [key, value] of Object.entries(tab.search)) {
+    params.set(key, value);
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
 }
 
 const TAB_LINK_CLASS =
@@ -49,10 +71,13 @@ const TAB_LINK_CLASS =
 export function TopBarTabs({
   module,
   items,
+  search,
   inShell,
 }: {
   module: NavModuleDef;
   items: readonly TopBarTabItem[];
+  /** Текущие query-параметры маршрута для сохранения `preserveSearchKeys` (#1970). */
+  search?: URLSearchParams;
   inShell: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -91,7 +116,7 @@ export function TopBarTabs({
       <Link
         key={tab.id}
         to={tab.to ?? module.to}
-        search={tab.search}
+        search={tab.preserveSearchKeys?.length ? (prev) => mergeTabSearch(prev, tab) : tab.search}
         data-tab-port
         data-active={active ? 'true' : undefined}
         className={cn(
@@ -107,7 +132,7 @@ export function TopBarTabs({
         onAuxClick={(event) => {
           if (event.defaultPrevented || !inShell || event.button !== 1) return;
           event.preventDefault();
-          openInNewTab(tabUrl(module, tab), { focus: false });
+          openInNewTab(tabUrl(module, tab, search), { focus: false });
         }}
       >
         <span data-tab-label className="whitespace-nowrap">
@@ -122,7 +147,9 @@ export function TopBarTabs({
       <ContextMenu key={tab.id}>
         <ContextMenuTrigger asChild>{link}</ContextMenuTrigger>
         <ContextMenuContent className="w-56">
-          <ContextMenuItem onClick={() => openInNewTab(tabUrl(module, tab), { focus: false })}>
+          <ContextMenuItem
+            onClick={() => openInNewTab(tabUrl(module, tab, search), { focus: false })}
+          >
             <Plus className="size-4" strokeWidth={1.75} />
             {ui.desktop.tabOpenInNew}
           </ContextMenuItem>
@@ -171,7 +198,11 @@ export function TopBarTabs({
                 >
                   <Link
                     to={tab.to ?? module.to}
-                    search={tab.search}
+                    search={
+                      tab.preserveSearchKeys?.length
+                        ? (prev) => mergeTabSearch(prev, tab)
+                        : tab.search
+                    }
                     aria-current={active ? 'page' : undefined}
                     className="flex w-full items-center gap-2"
                   >

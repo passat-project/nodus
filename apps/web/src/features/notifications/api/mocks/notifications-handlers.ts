@@ -158,6 +158,7 @@ export const notificationsHandlers = [
       medium: items.filter((n) => n.priority === 'medium').length,
       low: items.filter((n) => n.priority === 'low').length + demoBackgroundBulk.length,
       attention: items.filter((n) => n.priority !== 'low').length,
+      mentions: items.filter((n) => n.kind === 'chat.mention').length,
     });
   }),
 

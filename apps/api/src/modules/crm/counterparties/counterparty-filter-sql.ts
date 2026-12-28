@@ -1,7 +1,7 @@
 import { ErrorCode, type FilterOp } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { buildSmartSearchSql } from '../../../core/search/smart-search-sql.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { FilterSqlSpec } from '../../../core/lists/filter-tree-sql.js';
 import type { ListCfDef } from '../../../core/lists/list-ext-sql.js';
@@ -67,11 +67,13 @@ export function buildCounterpartyPageSql(
   if (!filter.includeArchived) parts.push(Prisma.sql`c.archived_at IS NULL`);
   const search = filter.search?.trim();
   if (search) {
-    const pattern = `%${escapeLikePattern(search)}%`;
+    // Умный многословный поиск с ё↔е и игнорированием кавычек/дефисов/пробелов в названиях и УНП (#1964).
     parts.push(
-      /\d/u.test(search)
-        ? Prisma.sql`(c.short_name ILIKE ${pattern} OR c.full_name ILIKE ${pattern} OR c.unp ILIKE ${pattern})`
-        : Prisma.sql`(c.short_name ILIKE ${pattern} OR c.full_name ILIKE ${pattern})`,
+      buildSmartSearchSql(search, [
+        { expr: Prisma.sql`c.short_name`, compact: true },
+        { expr: Prisma.sql`c.full_name`, compact: true },
+        ...(/\d/u.test(search) ? [{ expr: Prisma.sql`c.unp`, compact: true }] : []),
+      ]),
     );
   }
   if (after) {

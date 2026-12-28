@@ -72,7 +72,7 @@ export class TaskCreationScope {
       target,
       {
         projectId: projectChanged ? patch.projectId! : task.projectId,
-        nodeId: projectChanged ? null : patch.nodeId !== undefined ? patch.nodeId : task.nodeId,
+        nodeId: patch.nodeId !== undefined ? patch.nodeId : projectChanged ? null : task.nodeId,
       },
       tx,
     );

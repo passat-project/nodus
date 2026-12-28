@@ -29,6 +29,7 @@ function setup(
     assertProjectAttachable: vi.fn(async () => void 0),
     assertMembersAllowed: vi.fn(async () => void 0),
     lockProject: vi.fn(async () => ({ visibility: 'open', status: 'active' })),
+    lockNodeStructure: vi.fn(async () => void 0),
     ...overrides.projects,
   };
   const engine = {
@@ -42,6 +43,7 @@ function setup(
     stageKeyAt: vi.fn(async () => 'k1'),
     setStageOrder: vi.fn(async () => void 0),
     lock: vi.fn(async () => void 0),
+    lockTree: vi.fn(async () => void 0),
     findWithParticipants: vi.fn(async () => activeRow),
   };
   const catalog = {
@@ -237,6 +239,28 @@ describe('TaskEditService.update: смена и отвязка проекта (s
       code: 'VALIDATION_FAILED',
       details: { projectId: 'p-arch' },
     });
+  });
+
+  it('разделение прав PATCH (#1961): исполнитель без task.assignee_edit не правит title, но делегирует и правит customFields', async () => {
+    const kit = setup({ row: { creatorId: 'creator-1', assigneeId: 'alice' } });
+    const assigneeNoCoreEdit = { ...USER, permissions: ['task.assign'] };
+
+    await expect(
+      kit.service.update(assigneeNoCoreEdit, 't1', { title: 'Новое имя' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    await expect(
+      kit.service.update(assigneeNoCoreEdit, 't1', { assigneeId: 'bob' }),
+    ).resolves.toBeDefined();
+
+    await expect(
+      kit.service.update(assigneeNoCoreEdit, 't1', { customFields: { 'cf-1': 'ok' } }),
+    ).resolves.toBeDefined();
+
+    const assigneeNoDelegate = { ...USER, permissions: [] };
+    await expect(
+      kit.service.update(assigneeNoDelegate, 't1', { assigneeId: 'bob' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 });
 

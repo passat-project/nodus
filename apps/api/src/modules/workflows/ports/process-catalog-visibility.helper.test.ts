@@ -1,3 +1,4 @@
+import { Permission } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -93,6 +94,48 @@ describe('process-catalog-visibility.helper (#437, #469)', () => {
     expect(scope).toEqual({
       restrictedTypeIds: ['t-denied'],
       allowedRestrictedTypeIds: ['t-allowed-role'],
+    });
+  });
+
+  it('computeTaskVisibilityScope: кастомная роль с парой task.view_all + task.manage_any видит restricted-типы, а только task.view_all — нет (#1961)', async () => {
+    const types = {
+      list: vi.fn(async () => [
+        makeTypeRow('t-restricted', {
+          config: {
+            access: {
+              view: null,
+              create: null,
+              taskVisibility: 'restricted',
+              taskVisibilityRoles: [ROLE_OTHER],
+            },
+          },
+        }),
+      ]),
+    };
+
+    const fullTaskAdmin = {
+      effectiveRoles: vi.fn(async () => [{ id: ROLE_LEAD, code: 'custom_admin' }]),
+      effectivePermissions: vi.fn(async () => [
+        Permission.TASK_VIEW_ALL,
+        Permission.TASK_MANAGE_ANY,
+      ]),
+    };
+    await expect(
+      computeTaskVisibilityScope(types as never, fullTaskAdmin as never, 'u-admin'),
+    ).resolves.toEqual({
+      restrictedTypeIds: [],
+      allowedRestrictedTypeIds: ['t-restricted'],
+    });
+
+    const viewOnly = {
+      effectiveRoles: vi.fn(async () => [{ id: ROLE_LEAD, code: 'analyst' }]),
+      effectivePermissions: vi.fn(async () => [Permission.TASK_VIEW_ALL]),
+    };
+    await expect(
+      computeTaskVisibilityScope(types as never, viewOnly as never, 'u-analyst'),
+    ).resolves.toEqual({
+      restrictedTypeIds: ['t-restricted'],
+      allowedRestrictedTypeIds: [],
     });
   });
 

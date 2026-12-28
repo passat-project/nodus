@@ -22,12 +22,14 @@
   явно показывает закрепляемую цель (общий / повышение личного / готовый / сохранение
   несохранённых условий / явный сброс) и исключает молчаливый сброс дефолта в `null`.
   Кнопка скрывается внутри рамок проекта и реестра (`canCreateCompanyFilter`).
-- `filter-field-control.tsx` + `filter-field-operators.tsx` + `filter-cascade-menu.tsx` +
-  `filter-combobox.tsx` — контролы строк с единым кеглем `text-sm`, словами-операторами,
-  каскадным выбором статусов (`Тип → Статусы`), `SubjectPicker` и `EntityRefFilterPicker`.
+- `filter-field-control.tsx` + `filter-select-enhanced-control.tsx` + `filter-multi-select.tsx` +
+  `filter-field-operators.tsx` + `filter-cascade-menu.tsx` + `filter-combobox.tsx` — контролы
+  строк с единым кеглем `text-sm`, словами-операторами, множественным выбором для списковых
+  полей (`in`/`not_in` через `FilterMultiSelect`, #1962), `SubjectPicker` и `EntityRefFilterPicker`.
 - `advanced-filter-dialog.tsx` + `advanced-filter-sidebar.tsx` + `advanced-filter-rules-builder.tsx`
   - `advanced-filter-rule-row.tsx` — большое окно «Расширенный фильтр» (конструктор `И / ИЛИ`
-    до 2 уровней и ≤ 20 правил, Группировка, Итоги, экспорт CSV, сохранение и «Для всех»).
+    до 2 уровней и ≤ 20 правил, сохраняемый охват `taskScope` «Включая задачи без моего участия»
+    для журнала задач (#1962), Группировка, Итоги, экспорт CSV, сохранение и «Для всех»).
 - `mobile-filter-panel.tsx` + `mobile-filter-workspace-presets.tsx` + `mobile-subject-picker-sheet.tsx`
   - `mobile-filter-field-enhanced.tsx` + `mobile-filter-range-fields.tsx` + `mobile-filter-subsheets.tsx`
     — полноширинная мобильная шторка фильтров (`< 768px`, цели ≥ 44px, вложенные листы с `overlay={false}`).

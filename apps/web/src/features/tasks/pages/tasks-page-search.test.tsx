@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов страницы «Задачи»: серверный поиск, per-type виды, URL-синхронизация и защита от чужих маршрутов (#956, #1925, #1970) */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,6 +24,8 @@ const {
   toolbar,
   widthState,
   extState,
+  navigateMock,
+  exportCsvMock,
 } = vi.hoisted(() => ({
   listProps: { current: null as Record<string, unknown> | null },
   extTableProps: { current: null as Record<string, unknown> | null },
@@ -31,17 +34,32 @@ const {
   workspaceCalls: [] as Record<string, unknown>[],
   stagesCalls: [] as Record<string, unknown>[],
   countersState: { data: undefined as { actionRequired: number; overdue: number } | undefined },
-  viewState: { view: 'list', type: undefined as string | undefined },
-  widthState: { below: false },
+  viewState: {
+    pathname: '/tasks',
+    view: 'list',
+    type: undefined as string | undefined,
+    role: undefined as string | undefined,
+    q: undefined as string | undefined,
+  },
+  widthState: { width: 1600 },
   extState: {
     group: undefined as { field: string } | undefined,
     totals: [] as { fn: string; field?: string }[],
   },
+  navigateMock: vi.fn(),
+  exportCsvMock: vi.fn(),
   toolbar: {
     query: 'Смета',
-    filters: {},
+    filters: {} as Record<string, unknown>,
+    activeBuiltinId: null as string | null,
+    activeViewId: null as string | null,
+    advancedTree: null as unknown,
+    isUserTouched: false,
+    hasComplexTree: false,
+    setQuery: vi.fn(),
     setFilter: vi.fn(),
     setFilters: vi.fn(),
+    resetAll: vi.fn(),
     serverFilter: {
       filterTree: null as unknown,
       fullTree: null as unknown,
@@ -53,7 +71,17 @@ const {
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-  useSearch: () => ({ view: viewState.view, ...(viewState.type ? { type: viewState.type } : {}) }),
+  useSearch: () => ({
+    view: viewState.view,
+    ...(viewState.type ? { type: viewState.type } : {}),
+    ...(viewState.role ? { role: viewState.role } : {}),
+    ...(viewState.q ? { q: viewState.q } : {}),
+  }),
+  useRouterState: (opts?: { select?: (s: { location: { pathname: string } }) => unknown }) => {
+    const state = { location: { pathname: viewState.pathname } };
+    return opts?.select ? opts.select(state) : state;
+  },
+  useNavigate: () => navigateMock,
 }));
 vi.mock('../components/task-list.js', () => ({
   TaskList: (props: Record<string, unknown>) => {
@@ -72,6 +100,9 @@ vi.mock('../components/task-kanban.js', () => ({
     kanbanProps.current = props;
     return null;
   },
+}));
+vi.mock('../components/task-type-picker.js', () => ({
+  TaskTypePicker: () => null,
 }));
 vi.mock('../../../shared/views/list-toolbar.js', () => ({
   ListToolbar: (props: Record<string, unknown>) => {
@@ -101,7 +132,7 @@ vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
 vi.mock('../../../shared/ui/use-element-width.js', () => ({
-  useElementWidthBelow: () => ({ ref: { current: null }, below: widthState.below }),
+  useElementWidth: () => widthState.width,
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({
   useTaskStages: (args: Record<string, unknown>) => {
@@ -129,6 +160,9 @@ vi.mock('../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),
 }));
 vi.mock('../../../shared/views/task-table-fields.js', () => ({ useTaskTableFields: () => [] }));
+vi.mock('../../../shared/views/list-ext/use-list-export-action.js', () => ({
+  useListExportAction: () => exportCsvMock,
+}));
 vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
   useJournalSavedViews: () => ({ data: [] }),
   useCreateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
@@ -143,8 +177,19 @@ beforeEach(() => {
   workspaceCalls.length = 0;
   stagesCalls.length = 0;
   countersState.data = undefined;
+  navigateMock.mockReset();
+  exportCsvMock.mockReset();
+  toolbar.query = 'Смета';
+  toolbar.filters = {};
+  toolbar.activeBuiltinId = null;
+  toolbar.activeViewId = null;
+  toolbar.advancedTree = null;
+  toolbar.isUserTouched = false;
+  toolbar.hasComplexTree = false;
+  toolbar.setQuery.mockReset();
   toolbar.setFilter.mockReset();
   toolbar.setFilters.mockReset();
+  toolbar.resetAll.mockReset();
   toolbar.serverFilter = {
     filterTree: null,
     fullTree: null,
@@ -152,9 +197,12 @@ beforeEach(() => {
     closedSliceDays: null,
     exceedsUrlLimit: false,
   };
+  viewState.pathname = '/tasks';
   viewState.view = 'list';
   viewState.type = undefined;
-  widthState.below = false;
+  viewState.role = undefined;
+  viewState.q = undefined;
+  widthState.width = 1600;
   extState.group = undefined;
   extState.totals = [];
 });
@@ -179,7 +227,7 @@ describe('TasksPage — серверный поиск (#956)', () => {
   });
 
   it('на узкой шапке переключатель роли переносится во вторую строку (#1870)', () => {
-    widthState.below = true;
+    widthState.width = 1280;
     render(<TasksPage />);
 
     expect(
@@ -256,7 +304,7 @@ describe('TasksPage — серверный поиск (#956)', () => {
 
     // Клик по «Требует действия» из per-type режима сбрасывает тип и применяет scope после смены viewKey.
     countersState.data = { actionRequired: 3, overdue: 2 };
-    widthState.below = true;
+    widthState.width = 1280;
     rerender(<TasksPage />);
     const attentionBtn = screen.getByRole('button', {
       name: new RegExp(ui.tasks.summaryAttention),
@@ -264,5 +312,50 @@ describe('TasksPage — серверный поиск (#956)', () => {
     fireEvent.click(attentionBtn);
     expect(workspaceCalls.at(-1)?.viewKey).toBe('tasks.list');
     expect(toolbar.setFilters).toHaveBeenCalledWith({ scope: 'my_actions' });
+  });
+
+  it('синхронизирует поиск/роль в URL, передаёт search в CSV и сбрасывает фильтры по onResetFilters (#1970)', () => {
+    viewState.view = 'list';
+    viewState.role = 'assignee';
+    render(<TasksPage />);
+
+    // Роль из URL доходит до списка, а поиск синхронизируется через navigate({ replace: true }).
+    expect(listProps.current?.role).toBe('assignee');
+    expect(listProps.current?.hasActiveFilters).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
+
+    // CSV-экспорт получает активный поисковый запрос.
+    const onExportCsv = toolbarProps.current?.onExportCsv as (() => void) | undefined;
+    expect(onExportCsv).toBeTypeOf('function');
+    onExportCsv?.();
+    expect(exportCsvMock).toHaveBeenCalledWith(expect.objectContaining({ search: 'Смета' }));
+
+    // Сброс фильтров очищает поиск, фильтры и роль.
+    const onResetFilters = listProps.current?.onResetFilters as (() => void) | undefined;
+    onResetFilters?.();
+    expect(toolbar.setQuery).toHaveBeenCalledWith('');
+    expect(toolbar.resetAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('не вызывает navigate и игнорирует чужой search при уходе с /tasks и на неактивной вкладке пейджера (#1466, #1970)', () => {
+    // 1. Уход с `/tasks` на `/letters?role=observer&q=письмо`: чужой search не применяется, navigate не зовётся.
+    viewState.pathname = '/letters';
+    viewState.role = 'observer';
+    viewState.q = 'письмо';
+    toolbar.query = 'Смета';
+    render(<TasksPage />);
+
+    expect(listProps.current?.role).toBeUndefined();
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    // 2. На `/tasks`, но вкладка мобильного пейджера неактивна (`isActiveTab={false}`): URL не трогаем.
+    cleanup();
+    navigateMock.mockReset();
+    viewState.pathname = '/tasks';
+    viewState.role = 'creator';
+    render(<TasksPage isActiveTab={false} />);
+
+    expect(listProps.current?.role).toBeUndefined();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });

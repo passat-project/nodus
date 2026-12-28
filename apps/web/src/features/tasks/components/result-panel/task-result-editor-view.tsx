@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { TASK_ATTACHMENT_LIMITS, ui, type TaskDetail, type TaskResult } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -27,6 +27,7 @@ export function TaskResultEditorView({
   conversationId,
   editingResult,
   onDirtyChange,
+  cleanupRef,
   onDone,
   onCancel,
 }: {
@@ -34,8 +35,10 @@ export function TaskResultEditorView({
   conversationId?: string;
   /** Передаётся в режиме редактирования существующего итога; `undefined` — создание нового. */
   editingResult?: TaskResult;
-  /** Сообщает хост-панели о наличии несохранённых данных (защита от случайного закрытия кликом снаружи). */
+  /** Сообщает хост-панели о наличии несохранённых данных (защита от случайного закрытия). */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Ссылка для очистки временных черновых файлов после подтверждённого сброса черновика (#1968). */
+  cleanupRef?: MutableRefObject<() => void>;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -60,10 +63,14 @@ export function TaskResultEditorView({
     return () => onDirtyChange?.(false);
   }, [isDirty, onDirtyChange]);
 
+  if (cleanupRef) cleanupRef.current = abortAndCleanup;
+
   const fileDrop = useFileDrop(uploadFiles, !canAttach);
 
   const handleCancel = () => {
-    abortAndCleanup();
+    // Если хост передал `cleanupRef`, он сам запросит подтверждение при dirty и очистит файлы;
+    // при автономном использовании (без хоста) очищаем файлы сразу.
+    if (!cleanupRef) abortAndCleanup();
     onCancel();
   };
 

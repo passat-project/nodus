@@ -45,9 +45,14 @@ describe('TaskModeSwitch (#438)', () => {
     fireEvent.click(within(menuThird).getByRole('option', { name: ui.tasks.modeAllMine }));
     expect(onChangeMode).toHaveBeenLastCalledWith('all_mine');
     expect(onChangeRole).toHaveBeenLastCalledWith(undefined);
+
+    const menuFourth = await openRolesMenu();
+    fireEvent.click(within(menuFourth).getByRole('option', { name: ui.tasks.scopeAll }));
+    expect(onChangeMode).toHaveBeenLastCalledWith('all');
+    expect(onChangeRole).toHaveBeenLastCalledWith(undefined);
   });
 
-  it('показывает выбранную роль на кнопке и приглушается в режиме «Все доступные» (all)', () => {
+  it('показывает выбранную роль на кнопке и «Все доступные» в режиме all (#1962)', () => {
     const { rerender } = render(
       <TaskModeSwitch
         mode="all_mine"
@@ -67,8 +72,9 @@ describe('TaskModeSwitch (#438)', () => {
       <TaskModeSwitch mode="all" role="assignee" onChangeMode={vi.fn()} onChangeRole={vi.fn()} />,
     );
     const allTrigger = screen.getByRole('button', {
-      name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`,
+      name: `${ui.tasks.roleLabel}: ${ui.tasks.scopeAll}`,
     });
-    expect(allTrigger.className).toContain('text-muted-foreground');
+    expect(allTrigger.textContent).toContain(ui.tasks.scopeAll);
+    expect(allTrigger.className).toContain('text-primary');
   });
 });

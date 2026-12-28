@@ -39,6 +39,8 @@ export interface SearchSqlParams {
   scopedAttachmentFileIds?: readonly string[];
   /** Отключить `trgm_leg` по `doc.title` для длинных естественных вопросов (`> 4` слов, #1269). */
   disableTitleTrigram?: boolean;
+  /** Ограничить окно кандидатов `fts_leg` до `3000` строк ДО расчёта `ts_rank_cd` на широких запросах (#1695). */
+  capFtsCandidates?: boolean;
   from?: Date;
   /** Верхняя граница периода не включается (`to` + 1 день). */
   toExclusive?: Date;

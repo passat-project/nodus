@@ -35,8 +35,8 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
-import { TaskProjectRights } from '../access/task-project-rights.js';
+import { actorRoles, audienceIds } from '../access/task-access.js';
+import { resolveTaskAccess, TaskProjectRights } from '../access/task-project-rights.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
@@ -322,6 +322,8 @@ export class TaskAttachmentsService {
       assigneeId: string;
       projectId: string | null;
       systemState: string;
+      confidential?: boolean;
+      typeId?: string | null;
       participants: readonly { userId: string; role: string }[];
     },
     tx?: TransactionClient,
@@ -330,7 +332,7 @@ export class TaskAttachmentsService {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, task.projectId, tx)
       : baseRoles;
-    return taskAccess(roles, user.permissions, { systemState: task.systemState });
+    return resolveTaskAccess(this.projectRights, user, roles, task, undefined, tx);
   }
 
   private async resolveUserRef(userId: string) {

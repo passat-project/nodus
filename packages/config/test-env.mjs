@@ -40,6 +40,46 @@ export function isolateIntegrationEnv() {
   }
 }
 
+/**
+ * Безопасный дефолт воркеров Vitest на машине разработки (#1986).
+ * На 16-ядерном/32-поточном ПК дефолтный `cpus - 1` (31 воркер) в одном прогоне
+ * полностью забивает CPU, провоцирует таймауты и мешает параллельным сессиям.
+ * Потолок 4 воркера даёт ~5 комфортных одновременных прогонов без тормозов ОС.
+ */
+export const DEFAULT_LOCAL_VITEST_MAX_WORKERS = 4;
+
+/**
+ * Верхняя граница ручного переопределения `NODUS_VITEST_MAX_WORKERS`,
+ * чтобы опечатка в env не породила сотни Node-процессов.
+ */
+const MAX_OVERRIDE_VITEST_WORKERS = 32;
+
+/** Проверяет, запущен ли процесс в CI (значения `false`/`0`/пусто считаются локальными). */
+function isCiEnvironment(env) {
+  const raw = env?.CI;
+  if (raw === undefined || raw === null) return false;
+  const normalized = String(raw).trim().toLowerCase();
+  return normalized !== '' && normalized !== 'false' && normalized !== '0';
+}
+
+/**
+ * Вычисляет `maxWorkers` для unit-конфигов Vitest (#1986):
+ * - в CI возвращает `undefined` (раннер использует доступный максимум);
+ * - локально читает `NODUS_VITEST_MAX_WORKERS` (целое число 1..32),
+ *   иначе возвращает `DEFAULT_LOCAL_VITEST_MAX_WORKERS` (4).
+ */
+export function resolveLocalMaxWorkers(env = process.env) {
+  if (isCiEnvironment(env)) return undefined;
+  const raw = env?.NODUS_VITEST_MAX_WORKERS;
+  if (raw !== undefined && String(raw).trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_OVERRIDE_VITEST_WORKERS) {
+      return parsed;
+    }
+  }
+  return DEFAULT_LOCAL_VITEST_MAX_WORKERS;
+}
+
 /** Громкий отказ, если тест-контур всё-таки смотрит в чужой Redis db или бакет
  *  (конфиг без `isolateIntegrationEnv`, ручной запуск с env). */
 export function assertIsolatedTestEnv() {

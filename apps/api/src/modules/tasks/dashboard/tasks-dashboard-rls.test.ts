@@ -145,11 +145,12 @@ describe('tasks-dashboard RLS и drill-down трудозатрат (#1843)', () 
     expect(queries[0]?.sql).toContain('FROM "time_entries" te_rls');
     expect(queries[0]?.sql).toContain('te_rls."user_id" = ANY(');
 
-    // ГИП проекта P_VISIBLE получает CASE WHEN t."project_id" = ANY(...) для управляемого проекта.
+    // ГИП проекта P_VISIBLE получает CASE WHEN t."project_id" = ANY(...) для управляемого проекта (с учётом живых таймеров, #1974).
     queries.length = 0;
     await executeTasksBuilder(prisma, spentQuery, REGULAR_VIEWER, null, null, [P_VISIBLE], false);
     expect(queries[0]?.sql).toContain('CASE WHEN t."project_id" = ANY(');
-    expect(queries[0]?.sql).toContain('THEN COALESCE(t."spent_minutes", 0)');
+    expect(queries[0]?.sql).toContain('THEN (COALESCE(t."spent_minutes", 0) +');
+    expect(queries[0]?.sql).toContain('FROM "time_entries" te_open');
 
     // В time_entries скрытый проект также маскируется в CASE WHEN и hiddenProjectIds прокинут в spec.
     queries.length = 0;

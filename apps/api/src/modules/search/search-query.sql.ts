@@ -1,12 +1,12 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import { SEARCH_SNIPPET_END, SEARCH_SNIPPET_START } from '@nodus/contracts';
 import {
-  attachmentFtsMatchesCteSql,
   attachmentHeadlineSql,
-  attachmentTrgmCountUnionSql,
   attachmentTrgmLegCteSql,
   filePagesLegSql,
 } from './search-query-attachments.sql.js';
+export { buildCountsSql } from './search-query-counts.sql.js';
+import { buildFtsLegSql } from './search-query-fts.sql.js';
 import {
   baseFilter,
   exactCondition,
@@ -34,10 +34,6 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
   const attTrgmLeg = attachmentTrgmLegCteSql(attTrgmHits);
   const attTrgmUnion =
     attTrgmHits.length === 0 ? Prisma.empty : Prisma.sql`UNION ALL SELECT * FROM att_trgm_leg`;
-  const ftsWindowOrder =
-    p.sort === 'newest'
-      ? Prisma.sql`ORDER BY doc.source_created_at DESC, doc.source_id ASC`
-      : Prisma.sql`ORDER BY ((fts_r.r / (fts_r.r + 0.18::float8)) * (${recencyMultiplierSql()})) DESC, doc.source_id ASC`;
   const counterpartyLeg =
     p.counterpartyIds.length === 0
       ? Prisma.empty
@@ -68,21 +64,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
       LIMIT 1000
     ),
     fts_leg AS (
-      SELECT ranked.source_type, ranked.source_id,
-             (ranked.r / (ranked.r + 0.18::float8))::float8 AS score_base, 'fts'::text AS leg
-      FROM (
-        SELECT doc.source_type, doc.source_id, fts_r.r
-        FROM search_documents doc
-        CROSS JOIN tsq
-        -- LATERAL вычисляет дорогой ts_rank_cd(search_tsv(...)) строго один раз на строку (#1833).
-        CROSS JOIN LATERAL (
-          SELECT ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 5)::float8 AS r
-        ) fts_r
-        WHERE ${base}
-          AND search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
-        ${ftsWindowOrder}
-        LIMIT 300
-      ) ranked
+      ${buildFtsLegSql(base, p)}
     ),
     ${filePagesLegSql(base, p.sort, p.scopedAttachmentFileIds)},
     trgm_leg AS (
@@ -126,45 +108,6 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
       FROM legs
       GROUP BY source_type, source_id
     )
-  `;
-}
-
-/** Счётчики по типам для `total`/фасетов — все фильтры, КРОМЕ выбранных
- *  типов, и полный предикат совпадения (без окон ног): иначе на общих словах
- *  `total` упирался бы в окно FTS-ноги (300), а не в кап 1000 (Р14, #952).
- *  Ветка вложений (`att_matches`) и триграмм вложений (`attTrgmUnion`) вынесены
- *  в отдельные CTE с `UNION ALL` + `GROUP BY` (#1281), чтобы не ломать `BitmapOr`
- *  по индексам `search_documents` коррелированным `OR EXISTS`. */
-export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Prisma.Sql {
-  const base = baseFilter(p);
-  const trigram = includeTrigram ? Prisma.sql`OR ${p.q} <% doc.title` : Prisma.empty;
-  const attTrgmUnion = attachmentTrgmCountUnionSql(base, p.attachmentTrgmHits ?? []);
-  const counterparty =
-    p.counterpartyIds.length === 0
-      ? Prisma.empty
-      : Prisma.sql`OR doc.counterparty_id = ANY(${[...p.counterpartyIds]}::uuid[])`;
-  return Prisma.sql`
-    WITH tsq AS (SELECT ${buildTsqExpr(p.q)} AS q),
-    att_tsq AS (SELECT ${buildAttachmentTsqExpr(p.q)} AS q),
-    doc_matches AS (
-      SELECT doc.source_type, doc.source_id,
-             (search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q) AS doc_fts,
-             false AS att_fts
-      FROM search_documents doc, tsq
-      WHERE ${base}
-        AND (${exactCondition(p)} OR search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q ${trigram} ${counterparty})
-    ),
-    att_matches AS (${attachmentFtsMatchesCteSql(base, p.scopedAttachmentFileIds, p.enabledTypes)}),
-    combined AS (
-      SELECT source_type, source_id, bool_or(doc_fts) AS doc_fts, bool_or(att_fts) AS att_fts
-      FROM (SELECT * FROM doc_matches UNION ALL SELECT * FROM att_matches ${attTrgmUnion}) u
-      GROUP BY source_type, source_id
-    )
-    SELECT source_type, count(*)::int AS cnt,
-           count(*) FILTER (WHERE doc_fts OR att_fts)::int AS fts_cnt,
-           count(*) FILTER (WHERE att_fts)::int AS att_fts_cnt
-    FROM combined
-    GROUP BY source_type
   `;
 }
 

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ui, type ConversationListItem, type TaskDetail } from '@nodus/contracts';
 
+import { registerModalLayer } from '../../../shared/attention/modal-layers.js';
 import type {
   CardTabHostContext,
   CardTabRelatedTask,
@@ -8,8 +9,15 @@ import type {
 import { CardRelatedRecordsTab } from '../../../shared/card-tabs/card-related-records-tab.js';
 import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
 import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-source-tabs.js';
+import { ChatSearchToggle } from '../../../shared/chat/chat-panel-toggle.js';
+import { ChatSearchPanel } from '../../../shared/chat/chat-search-panel.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
+import {
+  consumeEscape,
+  hasOpenPopperLayer,
+  isEscapePassthrough,
+} from '../../../shared/lib/overlay-layers.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
 import {
@@ -45,6 +53,8 @@ export interface MobileTaskCardProps {
   onNavigateInCard: (nextId: string) => void;
   /** Шаг назад по истории ветки. */
   onNavigateBack: () => void;
+  /** Обновление корня дерева ветки после смены/открепления родителя (#1965). */
+  onResetRoot?: (id: string) => void;
   /** Хост-контекст вкладок карточки. */
   tabHost: CardTabHostContext;
   /** Динамические вкладки-источники задачи. */
@@ -91,6 +101,7 @@ export function MobileTaskCard({
   showBranch,
   canBack,
   onNavigateBack,
+  onResetRoot,
   tabHost,
   sourceTabs,
   relatedTasks,
@@ -100,8 +111,33 @@ export function MobileTaskCard({
   onCloseFile,
 }: MobileTaskCardProps) {
   const [mobileTab, setMobileTab] = useState<string>('details');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchOverlayRef = useRef<HTMLDivElement>(null);
   const openFullscreen = useViewerStore((s) => s.open);
   const sourceDefs = sourceTabs?.tabDefs ?? [];
+
+  // Блокируем пометку входящих прочитанными, пока полноэкранный поиск накрывает ленту (#1516, #1964).
+  useEffect(() => {
+    if (!searchOpen || !searchOverlayRef.current) return;
+    return registerModalLayer(searchOverlayRef.current);
+  }, [searchOpen]);
+
+  // Закрытие полноэкранного поиска по Escape вне поля ввода (канон «один Escape = один слой», #1964).
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented && !isEscapePassthrough(event)) return;
+      if (hasOpenPopperLayer()) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, select')) return;
+      event.preventDefault();
+      consumeEscape(event);
+      setSearchOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [searchOpen]);
 
   // Идентификатор первой вкладки подзадач (для переключения из тела задачи).
   const firstSubtasksTabId = (() => {
@@ -170,11 +206,14 @@ export function MobileTaskCard({
           task={task}
           layout={layout}
           onOpenSubtask={openRelatedTask}
+          onOpenRelated={openRelatedTask}
+          onReparented={() => onResetRoot?.(taskId)}
           showBranch={false}
           branchOpen={false}
           onToggleBranch={() => setMobileTab(firstSubtasksTabId)}
           onFileRemoved={onCloseFile}
           onOpenChat={showChat ? () => setMobileTab('chat') : undefined}
+          onOpenTime={layout.blockVisible('time') ? () => setMobileTab('timer') : undefined}
         />
       );
     }
@@ -188,9 +227,11 @@ export function MobileTaskCard({
           fixedTab={section === 'relations' ? 'relations' : 'subtasks'}
           rootId={rootId}
           currentId={taskId}
+          currentTask={task}
           canBack={canBack}
           onBack={onNavigateBack}
           onNavigate={openRelatedTask}
+          onResetRoot={onResetRoot}
           onClose={() => setMobileTab('details')}
         />
       );
@@ -245,13 +286,41 @@ export function MobileTaskCard({
         setMobileTab(fileTabId(target.fileId));
       }}
     >
-      <MobileTabPager
-        label={ui.tasks.title}
-        tabs={mobileTabs}
-        activeId={active}
-        onTabChange={setMobileTab}
-        renderPanel={renderPanel}
-      />
+      <div className="relative flex h-full min-w-0 flex-col">
+        <MobileTabPager
+          label={ui.tasks.title}
+          tabs={mobileTabs}
+          activeId={active}
+          onTabChange={setMobileTab}
+          trailing={
+            active === 'chat' && conversation ? (
+              <ChatSearchToggle active={searchOpen} onOpen={() => setSearchOpen(true)} />
+            ) : undefined
+          }
+          renderPanel={renderPanel}
+        />
+        {conversation && searchOpen ? (
+          <div
+            ref={searchOverlayRef}
+            data-no-swipe=""
+            className="absolute inset-0 z-30 flex flex-col bg-card"
+          >
+            <ChatSearchPanel
+              conversationId={conversation.id}
+              isFavorites={false}
+              active={searchOpen}
+              overFiles={false}
+              onBack={() => setSearchOpen(false)}
+              onClose={() => setSearchOpen(false)}
+              onAfterJump={() => {
+                setMobileTab('chat');
+                setSearchOpen(false);
+              }}
+              headerClass="h-12"
+            />
+          </div>
+        ) : null}
+      </div>
     </ViewerHostProvider>
   );
 }

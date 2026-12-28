@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { TASK_EVENTS, WORKFLOW_EVENTS } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
+import { setClientTabIdForTests } from '../api/client-tab-id.js';
 import { projectsKeys } from '../api/projects-list.js';
 import { resetRecentInvalidations, stampRecentInvalidation } from '../api/task-invalidate.js';
 import { tasksKeys } from '../api/tasks-keys.js';
@@ -38,6 +39,7 @@ describe('Realtime-инвалидация задач, правил автома�
   afterEach(() => {
     vi.useRealTimers();
     resetRecentInvalidations();
+    setClientTabIdForTests(null);
   });
 
   it('событие асинхронного правила автоматизации (via) не гасится echo-batcher у инициатора', async () => {
@@ -172,5 +174,62 @@ describe('Realtime-инвалидация задач, правил автома�
     expect(invalidated).toContainEqual(colTask);
     expect(invalidated).toContainEqual(colChild);
     expect(invalidated).not.toContainEqual(colOther);
+  });
+
+  it('две вкладки одного пользователя (#1967): эхо своей вкладки гасится, а правка из второй вкладки обновляет задачу', async () => {
+    setClientTabIdForTests('tab-first-1111');
+    const { qc, invalidated } = makeQueryClient();
+    const invalidator = createRealtimeInvalidator(qc);
+    const taskId = 'task-two-tabs';
+    stampRecentInvalidation(tasksKeys.detail(taskId));
+
+    // Своё эхо из той же вкладки в окне 2с — гасится (нет лишнего refetch).
+    invalidator.handle({
+      type: TASK_EVENTS.UPDATED,
+      actorId: 'user-me',
+      originTabId: 'tab-first-1111',
+      seq: 20,
+      ts: new Date().toISOString(),
+      payload: { taskId, fields: ['title'] },
+    });
+    invalidator.flush();
+    await vi.runAllTimersAsync();
+    expect(invalidated).not.toContainEqual(tasksKeys.detail(taskId));
+
+    // Правка того же пользователя во ВТОРОЙ вкладке в те же < 2с — НЕ гасится!
+    invalidator.handle({
+      type: TASK_EVENTS.UPDATED,
+      actorId: 'user-me',
+      originTabId: 'tab-second-2222',
+      seq: 21,
+      ts: new Date().toISOString(),
+      payload: { taskId, fields: ['title'] },
+    });
+    invalidator.flush();
+    await vi.runAllTimersAsync();
+    expect(invalidated).toContainEqual(tasksKeys.detail(taskId));
+  });
+
+  it('гонка двух вкладок (#1967): если refetch detail ещё в полёте (isFetching > 0), внешнее событие отменяет его перед invalidate', async () => {
+    setClientTabIdForTests('tab-first-1111');
+    const { qc, invalidated, cancelled } = makeQueryClient();
+    (qc as unknown as { isFetching: ReturnType<typeof vi.fn> }).isFetching = vi.fn(() => 1);
+    const invalidator = createRealtimeInvalidator(qc);
+    const taskId = 'task-race-1';
+    stampRecentInvalidation(tasksKeys.detail(taskId));
+
+    invalidator.handle({
+      type: TASK_EVENTS.UPDATED,
+      actorId: 'user-me',
+      originTabId: 'tab-second-2222',
+      seq: 22,
+      ts: new Date().toISOString(),
+      payload: { taskId, fields: ['title'] },
+    });
+    invalidator.flush();
+    await vi.runAllTimersAsync();
+
+    expect(cancelled).toContainEqual(tasksKeys.detail(taskId));
+    expect(invalidated).toContainEqual(tasksKeys.detail(taskId));
   });
 });

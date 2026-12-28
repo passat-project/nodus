@@ -4,7 +4,7 @@ import type { LetterBox, LetterRef } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { buildSmartSearchSql } from '../../../core/search/smart-search-sql.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { LetterParticipantRole } from './letter-participant-role.js';
 import {
@@ -343,19 +343,20 @@ export class LettersRepository {
   /** id живых писем, чей номер/тема содержат запрос (#956): поиск бесед
    *  писем по названию сущности (чат фильтрует СВОИ letter_id). */
   async findIdsBySearch(query: string, limit: number): Promise<string[]> {
-    const needle = escapeLikePattern(query);
-    const rows = await this.prisma.letter.findMany({
-      where: {
-        deletedAt: null,
-        OR: [
-          { regNumber: { contains: needle, mode: 'insensitive' } },
-          { subject: { contains: needle, mode: 'insensitive' } },
-        ],
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit,
-      select: { id: true },
-    });
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const predicate = buildSmartSearchSql(trimmed, [
+      { expr: Prisma.sql`reg_number`, compact: true },
+      { expr: Prisma.sql`subject` },
+    ]);
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id::text AS id
+      FROM letters
+      WHERE deleted_at IS NULL
+        AND ${predicate}
+      ORDER BY created_at DESC, id DESC
+      LIMIT ${limit}::int
+    `);
     return rows.map((row) => row.id);
   }
 

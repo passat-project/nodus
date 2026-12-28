@@ -26,7 +26,9 @@ export function BoardScroller({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { panning, handlers, hintProps } = useBoardEdgeScroll(ref);
+  const { panning, handlers, hintProps } = useBoardEdgeScroll(ref, {
+    trackViewportWidth: false,
+  });
 
   return (
     <div className="relative h-full min-h-0">

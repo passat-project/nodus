@@ -203,7 +203,18 @@ describe.skipIf(!process.env.DATABASE_URL)(
         where: { id: task.id },
         select: { projectId: true, nodeId: true },
       });
-      expect(after).toEqual({ projectId: b.id, nodeId: null });
+      // Валидный узел целевого проекта сохраняется (#1965), а при смене проекта без nodeId — обнуляется.
+      expect(after).toEqual({ projectId: b.id, nodeId: nodeB.id });
+
+      const movedWithoutNode = await s.fx.api(s.alice, 'PATCH', `/tasks/${task.id}`, {
+        body: { projectId: a.id },
+      });
+      expect(movedWithoutNode.status).toBe(200);
+      const afterReset = await s.fx.prisma.task.findUniqueOrThrow({
+        where: { id: task.id },
+        select: { projectId: true, nodeId: true },
+      });
+      expect(afterReset).toEqual({ projectId: a.id, nodeId: null });
     });
 
     it('архивный проект: перенос в узел заморожен, снятие узла разрешено', async () => {

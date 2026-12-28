@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- полный цикл управления участниками задачи (добавление, удаление, роли, события) в одном сервисе (#1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   TASK_EVENTS,
@@ -12,7 +13,12 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  taskAccess,
+} from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -66,15 +72,25 @@ export class ParticipantsService {
       creatorId: string;
       assigneeId: string;
       projectId: string | null;
+      systemState?: string;
+      confidential?: boolean;
+      typeId?: string | null;
       participants: readonly { userId: string; role: string }[];
     },
     tx?: TransactionClient,
+    viewer?: { departmentPeerIds?: readonly string[]; restrictedTypeIds?: readonly string[] },
   ): Promise<boolean> {
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId, tx)
       : baseRoles;
-    if (!taskAccess(roles, user.permissions).canManageParticipants) return false;
+    const opts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer, tx)
+        : buildTaskAccessOptions(row, viewer);
+    if (!taskAccess(roles, user.permissions, opts).canManageParticipants) {
+      return false;
+    }
     if (row.projectId && this.projects.canActorManageTaskParticipants) {
       return this.projects.canActorManageTaskParticipants(user, row.projectId, tx);
     }
@@ -82,8 +98,10 @@ export class ParticipantsService {
   }
 
   async add(user: AuthUser, taskId: string, body: TaskParticipantAddBody): Promise<TaskDetail> {
-    const row = await this.query.visibleRow(user, taskId);
-    if (!(await this.canManageParticipants(user, row))) {
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
+    if (!(await this.canManageParticipants(user, row, undefined, viewer))) {
       throw DomainException.forbidden('Participants change not allowed');
     }
     if (body.userId === row.assigneeId) {
@@ -118,7 +136,7 @@ export class ParticipantsService {
         throw DomainException.conflict('Task project changed, retry');
       }
       // Перепроверка прав, ролей и привлечения под FOR UPDATE внутри tx (W3-11).
-      if (!(await this.canManageParticipants(user, fresh, tx))) {
+      if (!(await this.canManageParticipants(user, fresh, tx, viewer))) {
         throw DomainException.forbidden('Participants change not allowed');
       }
       if (body.userId === fresh.assigneeId) {
@@ -205,8 +223,10 @@ export class ParticipantsService {
     userId: string,
     lockReason?: string,
   ): Promise<TaskDetail | null> {
-    const row = await this.query.visibleRow(user, taskId);
-    const manager = await this.canManageParticipants(user, row);
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
+    const manager = await this.canManageParticipants(user, row, undefined, viewer);
     if (userId !== user.id && !manager) {
       throw DomainException.forbidden('Participants change not allowed');
     }
@@ -224,7 +244,7 @@ export class ParticipantsService {
         throw DomainException.conflict('Task project changed, retry');
       }
       // Против TOCTOU (#1794, W3-11): перепроверяем права на управление составом под FOR UPDATE.
-      const freshManager = await this.canManageParticipants(user, fresh, tx);
+      const freshManager = await this.canManageParticipants(user, fresh, tx, viewer);
       const freshSelfObserver = userId === user.id && !freshManager;
       if (userId !== user.id && !freshManager) {
         throw DomainException.forbidden('Participants change not allowed');

@@ -7,6 +7,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { buildSelectFilterValue, extractSelectValues } from './filter-select-enhanced-control.js';
 import {
   isFilterConditionValue,
   sameFilterState,
@@ -97,17 +98,23 @@ export function MobileFilterRemovedFields({
   );
 }
 
-/** Вложенный drill-down список вариантов поля с поиском и группировкой по `option.group`. */
+/** Вложенный drill-down список вариантов поля с поиском, группировкой по `option.group` и опциональным мультивыбором (#1962). */
 export function MobileFilterDrillDown<T>({
   def,
   value,
   query,
+  multi = false,
+  multiOp = 'in',
   onQueryChange,
   onSelect,
 }: {
   def: FilterFieldDef<T>;
   value: FilterValue;
   query: string;
+  /** Режим множественного выбора списковых опций (не закрывает список после клика). */
+  multi?: boolean;
+  /** Оператор включения/исключения для мультивыбора (`in` | `not_in`). */
+  multiOp?: 'in' | 'not_in';
   onQueryChange: (next: string) => void;
   onSelect: (nextValue: FilterValue) => void;
 }) {
@@ -125,9 +132,24 @@ export function MobileFilterDrillDown<T>({
       )
     : options;
   const cond = isFilterConditionValue(value) ? value : null;
-  const currentValue =
-    cond && typeof cond.value === 'string' ? cond.value : typeof value === 'string' ? value : '';
-  const op = cond?.op === 'ne' ? 'ne' : 'eq';
+  const selectedValues = extractSelectValues(value);
+  const selectedSet = new Set(selectedValues);
+  const currentValue = selectedValues[0] ?? '';
+  const op = cond?.op === 'ne' || cond?.op === 'not_in' ? 'ne' : 'eq';
+  const effectiveMultiOp: 'in' | 'not_in' =
+    cond?.op === 'ne' || cond?.op === 'not_in' ? 'not_in' : multiOp;
+
+  /** Переключает опцию в мультивыборе или выбирает единственное значение. */
+  const handlePickOption = (optionValue: string) => {
+    if (!multi) {
+      onSelect(op === 'ne' ? { __cond: true, op: 'ne', value: optionValue } : optionValue);
+      return;
+    }
+    const next = new Set(selectedValues);
+    if (next.has(optionValue)) next.delete(optionValue);
+    else next.add(optionValue);
+    onSelect(buildSelectFilterValue(effectiveMultiOp, [...next]));
+  };
 
   return (
     <div className="flex flex-col">
@@ -162,15 +184,19 @@ export function MobileFilterDrillDown<T>({
           <button
             type="button"
             role="option"
-            aria-selected={!currentValue}
+            aria-selected={selectedValues.length === 0}
             onClick={() => onSelect(undefined)}
             className={cn(
               'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
-              !currentValue ? 'bg-accent/55 font-medium text-foreground' : 'text-foreground',
+              selectedValues.length === 0
+                ? 'bg-accent/55 font-medium text-foreground'
+                : 'text-foreground',
             )}
           >
             <span className="min-w-0 flex-1">{ui.filters.any}</span>
-            {!currentValue ? <Check className="size-4 shrink-0 text-primary" /> : null}
+            {selectedValues.length === 0 ? (
+              <Check className="size-4 shrink-0 text-primary" />
+            ) : null}
           </button>
         ) : null}
 
@@ -180,7 +206,7 @@ export function MobileFilterDrillDown<T>({
           </p>
         ) : (
           filtered.map((option, idx) => {
-            const selected = currentValue === option.value;
+            const selected = multi ? selectedSet.has(option.value) : currentValue === option.value;
             const showGroupHeader =
               option.group !== undefined && option.group !== filtered[idx - 1]?.group;
             return (
@@ -194,11 +220,7 @@ export function MobileFilterDrillDown<T>({
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  onClick={() =>
-                    onSelect(
-                      op === 'ne' ? { __cond: true, op: 'ne', value: option.value } : option.value,
-                    )
-                  }
+                  onClick={() => handlePickOption(option.value)}
                   className={cn(
                     'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
                     selected ? 'bg-accent/55 font-medium text-foreground' : 'text-foreground',

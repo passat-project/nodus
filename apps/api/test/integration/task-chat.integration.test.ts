@@ -47,7 +47,7 @@ describe.skipIf(!process.env.DATABASE_URL)('task chat (integration)', () => {
           id: fx.users.alice.id,
           email: fx.users.alice.email,
           displayName: fx.users.alice.displayName,
-          permissions: [Permission.TASK_CREATE],
+          permissions: [Permission.TASK_CREATE, Permission.TASK_CREATOR_DELETE],
         },
         'integration-test-session',
       ),

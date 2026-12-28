@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единая строка инструментов журналов: поиск, поповер фильтров, расширенный фильтр и «для всех» (#1319, #1970) */
 import { Suspense, lazy, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
 import { filtersStrings, ui } from '@nodus/contracts';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
@@ -84,6 +85,7 @@ export function ListToolbar<T>({
   className,
   hiddenChips = [],
   searchPlaceholder = ui.common.searchPlaceholder,
+  searchMaxLength = 128,
   searchAssist,
   ext,
   workspace,
@@ -111,6 +113,8 @@ export function ListToolbar<T>({
   hiddenChips?: readonly string[];
   /** Подсказка поиска — по полям серверного поиска сущности (I15: строка из i18n). */
   searchPlaceholder?: string;
+  /** Максимальная длина поискового запроса (по умолчанию 128 — лимит серверных контрактов, #1970). */
+  searchMaxLength?: number;
   searchAssist?: ListSearchAssist;
   /** Расширение панели #435 (группировка/итоги/виды/CSV); без него — прежняя
    *  панель, журналы без расширения не меняются. */
@@ -248,6 +252,7 @@ export function ListToolbar<T>({
         mobileSecondary={mobileSecondary}
         searchAssist={searchAssist}
         searchPlaceholder={searchPlaceholder}
+        searchMaxLength={searchMaxLength}
         left={left}
         right={right}
         className={className}
@@ -279,7 +284,7 @@ export function ListToolbar<T>({
           <div
             ref={anchorRef}
             className={cn(
-              'relative min-w-28 shrink transition-[width] duration-200',
+              'relative min-w-36 shrink transition-[width] duration-200',
               panelOpen || searchAssist?.open
                 ? workspace
                   ? 'w-[min(42rem,calc(100vw-3rem))]'
@@ -298,6 +303,7 @@ export function ListToolbar<T>({
               builtinPresets={builtinPresets}
               searchAssist={searchAssist}
               searchPlaceholder={searchPlaceholder}
+              searchMaxLength={searchMaxLength}
               toolbar={toolbar}
               activeDefs={activeDefs}
               openAdvanced={openAdvanced}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
+import { hydrateTaskRelations } from './relations-hydrate.helper.js';
 import { RelationsService } from './relations.service.js';
 
 const TX = { tx: true };
@@ -110,12 +111,32 @@ describe('RelationsService', () => {
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
-  it('запрещает добавлять связь, если нет canEdit на второй стороне (403, W3-23)', async () => {
+  it('для relates достаточно canEdit на текущей задаче и видимости второй задачи (#1965)', async () => {
+    const { service, repo, eventBus } = setup(null, {
+      t2: roster('t2', 8, 'carol', { creatorId: 'dave' }),
+    });
+    await service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never);
+    expect(repo.ensure).toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      TASK_EVENTS.RELATION_CHANGED,
+      expect.objectContaining({
+        taskId: 't1',
+        action: 'added',
+        kind: 'relates',
+        relatedTaskId: 't2',
+        relatedTaskNumber: 8,
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it('для blocks/precedes по-прежнему требует canEdit на второй стороне (403, W3-23)', async () => {
     const { service, repo } = setup(null, {
       t2: roster('t2', 8, 'carol', { creatorId: 'dave' }),
     });
     await expect(
-      service.add(USER, 't1', { toTaskId: 't2', kind: 'relates' } as never),
+      service.add(USER, 't1', { toTaskId: 't2', kind: 'blocks' } as never),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
     expect(repo.ensure).not.toHaveBeenCalled();
   });
@@ -207,5 +228,82 @@ describe('RelationsService', () => {
     await expect(none.service.remove(USER, 't1', 'r1')).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+  });
+
+  it('удаление blocks/precedes без canEdit второй стороны запрещено (403, симметрия add/remove, #1965)', async () => {
+    const kit = setup({ fromTaskId: 't1', toTaskId: 't2', kind: 'blocks' } as never, {
+      t2: roster('t2', 8, 'other', { creatorId: 'other' }),
+    });
+    await expect(kit.service.remove(USER, 't1', 'r1')).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+    expect(kit.repo.removeOfTask).not.toHaveBeenCalled();
+  });
+
+  it('hydrateTaskRelations батч-обогащает стадии, типы, ответственного и срок', async () => {
+    const deadline = new Date('2026-12-30T10:00:00.000Z');
+    const items = await hydrateTaskRelations(
+      [
+        {
+          id: 'r1',
+          kind: 'relates',
+          toTask: {
+            id: 't2',
+            number: 12,
+            title: 'Смежная',
+            typeId: 'tp1',
+            stageId: 'st1',
+            assigneeId: 'u1',
+            deadline,
+          },
+        },
+      ],
+      [
+        {
+          id: 'r2',
+          kind: 'blocks',
+          fromTask: {
+            id: 't3',
+            number: 13,
+            title: 'Блокирующая',
+            assigneeId: null,
+            deadline: null,
+          },
+        },
+      ],
+      {
+        stagesByIds: vi.fn(async () => [
+          {
+            id: 'st1',
+            name: 'В работе',
+            color: 'info',
+            systemState: 'active',
+            order: 1,
+            outcome: null,
+          },
+        ]),
+        typeRefs: vi.fn(async () => [
+          {
+            id: 'tp1',
+            code: 'default',
+            name: 'Задача',
+            category: 'task',
+            icon: 'star',
+            color: 'info',
+          },
+        ]),
+      } as never,
+      {
+        findRefs: vi.fn(async () => [{ id: 'u1', displayName: 'Алиса', avatarUrl: null }]),
+      } as never,
+    );
+
+    expect(items).toHaveLength(2);
+    expect(items[0]?.task.stage?.name).toBe('В работе');
+    expect(items[0]?.task.type?.code).toBe('default');
+    expect(items[0]?.task.assignee?.id).toBe('u1');
+    expect(items[0]?.task.dueDate).toBe(deadline.toISOString());
+    expect(items[1]?.direction).toBe('in');
+    expect(items[1]?.task.dueDate).toBeNull();
   });
 });

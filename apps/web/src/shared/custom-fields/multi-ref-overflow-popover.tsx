@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { CustomFieldRef, CustomFieldType } from '@nodus/contracts';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -108,13 +108,10 @@ export function MultiRefOverflowPopover({
     setSearch('');
   };
 
-  // Фильтруем выбранные ссылки с fallback по раскладке клавиатуры.
-  const filteredIds = filterWithLayoutFallback(ids, search, (id, needle) => {
+  // Умная фильтрация выбранных ссылок: многословность, ё↔е, снятие дефисов, раскладка (#1964).
+  const filteredIds = filterSmartSearch(ids, search, (id) => {
     const ref = refs.get(id);
-    return (
-      refLabelOf(ref).toLowerCase().includes(needle) ||
-      (ref?.hint ?? '').toLowerCase().includes(needle)
-    );
+    return ref?.hint ? `${refLabelOf(ref)} ${ref.hint}` : refLabelOf(ref);
   });
 
   return (
@@ -186,7 +183,7 @@ export function MultiRefOverflowPopover({
                     ) : null}
                     <span
                       className={cn(
-                        'min-w-0 flex-1 truncate text-xs optical-center',
+                        'min-w-0 flex-1 truncate text-xs',
                         (!ref || ref.name === null) && 'text-muted-foreground',
                       )}
                       title={name}

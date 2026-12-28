@@ -1,7 +1,14 @@
-import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type {
   ErrorCode,
   Paginated,
+  ProjectListItem,
+  ProjectRef,
   TaskBulkBody,
   TaskBulkResult,
   TaskDetail,
@@ -36,7 +43,30 @@ export type TaskFieldsPatch = Partial<
 > & {
   /** Причина правки закреплённого поля (#496): сервер требует 3..500. */
   lockReason?: string;
+  /** Метаданные выбранного проекта для оптимистичного обновления кэша (I4, #1968); в HTTP body не уходит. */
+  optimisticProject?: ProjectRef | null;
 };
+
+/** Извлекает краткую ссылку на проект из кэша справочника проектов, если не передана явно. */
+function resolveOptimisticProject(
+  queryClient: QueryClient,
+  patch: TaskFieldsPatch,
+): ProjectRef | null | undefined {
+  if (patch.projectId === undefined) return undefined;
+  if (patch.projectId === null) return null;
+  if (patch.optimisticProject !== undefined) return patch.optimisticProject;
+  const cached = queryClient.getQueryData<Paginated<ProjectListItem>>(projectsKeys.options());
+  const found = cached?.items.find((entry) => entry.id === patch.projectId);
+  if (!found) return undefined;
+  return {
+    id: found.id,
+    code: found.code,
+    name: found.name,
+    color: found.color,
+    visibility: found.visibility,
+    accessible: true,
+  };
+}
 
 /** Правка полей задачи (I4): значение меняется сразу везде, где задача видна
  *  — карточка, журналы и канбан-доски (оверлей досок, #1051), откат по
@@ -50,8 +80,17 @@ export type TaskFieldsPatch = Partial<
 export function useUpdateTask(taskId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (patch: TaskFieldsPatch) =>
-      api<TaskListItem>(`/tasks/${taskId}`, { method: 'PATCH', body: patch }),
+    mutationFn: (patch: TaskFieldsPatch) => {
+      const body: Record<string, unknown> = {};
+      if (patch.title !== undefined) body.title = patch.title;
+      if (patch.description !== undefined) body.description = patch.description;
+      if (patch.priority !== undefined) body.priority = patch.priority;
+      if (patch.deadline !== undefined) body.deadline = patch.deadline;
+      if (patch.plannedMinutes !== undefined) body.plannedMinutes = patch.plannedMinutes;
+      if (patch.projectId !== undefined) body.projectId = patch.projectId;
+      if (patch.lockReason !== undefined) body.lockReason = patch.lockReason;
+      return api<TaskListItem>(`/tasks/${taskId}`, { method: 'PATCH', body });
+    },
     onMutate: async (patch) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: tasksKeys.detail(taskId) }),
@@ -61,12 +100,13 @@ export function useUpdateTask(taskId: string) {
       const previousPages = queryClient.getQueriesData<InfiniteData<Paginated<TaskListItem>>>({
         queryKey: tasksKeys.listPages(),
       });
-      const row = listPatch(patch);
+      const resolvedProject = resolveOptimisticProject(queryClient, patch);
+      const row = listPatch(patch, resolvedProject);
       const overlayToken = publishTaskFace(taskId, row);
       if (previous) {
         queryClient.setQueryData<TaskDetail>(
           tasksKeys.detail(taskId),
-          applyDetailPatch(previous, patch),
+          applyDetailPatch(previous, patch, resolvedProject),
         );
       }
       queryClient.setQueriesData<InfiniteData<Paginated<TaskListItem>>>(
@@ -102,7 +142,13 @@ export function useUpdateTask(taskId: string) {
 }
 
 /** Поля, которые оптимистично применяются к кэшу карточки `TaskDetail`. */
-function applyDetailPatch(previous: TaskDetail, patch: TaskFieldsPatch): TaskDetail {
+function applyDetailPatch(
+  previous: TaskDetail,
+  patch: TaskFieldsPatch,
+  resolvedProject: ProjectRef | null | undefined,
+): TaskDetail {
+  const projectChanged =
+    patch.projectId !== undefined && patch.projectId !== (previous.project?.id ?? null);
   return {
     ...previous,
     ...(patch.title !== undefined ? { title: patch.title } : {}),
@@ -110,16 +156,25 @@ function applyDetailPatch(previous: TaskDetail, patch: TaskFieldsPatch): TaskDet
     ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
     ...(patch.deadline !== undefined ? { deadline: patch.deadline } : {}),
     ...(patch.plannedMinutes !== undefined ? { plannedMinutes: patch.plannedMinutes } : {}),
-    ...(patch.projectId === null ? { project: null, nodeId: null, nodeRef: null } : {}),
+    ...(resolvedProject !== undefined
+      ? {
+          project: resolvedProject,
+          ...(projectChanged ? { nodeId: null, nodeRef: null } : {}),
+        }
+      : {}),
   };
 }
 
 /** Поля, которые есть и у строки журнала (описания/плана там нет). */
-function listPatch(patch: TaskFieldsPatch): Partial<TaskListItem> {
+function listPatch(
+  patch: TaskFieldsPatch,
+  resolvedProject: ProjectRef | null | undefined,
+): Partial<TaskListItem> {
   const out: Partial<TaskListItem> = {};
   if (patch.title !== undefined) out.title = patch.title;
   if (patch.priority !== undefined) out.priority = patch.priority;
   if (patch.deadline !== undefined) out.deadline = patch.deadline;
+  if (resolvedProject !== undefined) out.project = resolvedProject;
   return out;
 }
 

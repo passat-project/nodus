@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useState } from 'react';
-import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterSmartSearch, isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
@@ -41,12 +41,11 @@ export function RegistryRowEditor(props: EditorProps) {
     multiple && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
   const refsMap = refsById(props.refs);
   const byId = new Map(items.map((item) => [item.id, item]));
-  // Локальная фильтрация вкладки «Выбрано» с поддержкой смены раскладки.
-  const filteredSelectedIds = filterWithLayoutFallback(ids, text, (id, q) => {
+  // Умная локальная фильтрация вкладки «Выбрано» (#1964).
+  const filteredSelectedIds = filterSmartSearch(ids, text, (id) => {
     const live = byId.get(id);
     const ref = refsMap.get(id);
-    const label = (live?.label ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
-    return label.includes(q);
+    return live?.label ?? ref?.name ?? ui.customFields.block.unavailable;
   });
 
   const toggle = (id: string, label?: string) => {

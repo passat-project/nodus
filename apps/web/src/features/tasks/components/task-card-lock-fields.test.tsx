@@ -140,6 +140,10 @@ function confirmReason(reason = 'по звонку') {
   fireEvent.click(screen.getByRole('button', { name: l.reasonSave }));
 }
 
+/** Матчит опции мутации с колбэком `onError`/`onSettled`. */
+const withOnError = expect.objectContaining({ onError: expect.any(Function) });
+const withOnSettled = expect.objectContaining({ onSettled: expect.any(Function) });
+
 describe('TaskTitle: закреплённое название (#496)', () => {
   it('Enter сохраняет правку, Esc — отменяет', () => {
     spies.task.value = task();
@@ -149,7 +153,7 @@ describe('TaskTitle: закреплённое название (#496)', () => {
     const input = screen.getByRole('textbox', { name: ui.tasks.editTitle });
     fireEvent.change(input, { target: { value: '  Покрасить фасад ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(spies.update).toHaveBeenCalledWith({ title: 'Покрасить фасад' });
+    expect(spies.update).toHaveBeenCalledWith({ title: 'Покрасить фасад' }, withOnError);
 
     fireEvent.click(screen.getByTitle(ui.tasks.editTitle));
     fireEvent.keyDown(screen.getByRole('textbox', { name: ui.tasks.editTitle }), {
@@ -177,10 +181,10 @@ describe('TaskTitle: закреплённое название (#496)', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(spies.update).not.toHaveBeenCalled();
     confirmReason();
-    expect(spies.update).toHaveBeenCalledWith({
-      title: 'Другой заголовок',
-      lockReason: 'по звонку',
-    });
+    expect(spies.update).toHaveBeenCalledWith(
+      { title: 'Другой заголовок', lockReason: 'по звонку' },
+      withOnError,
+    );
   });
 
   it('деталь ещё грузится — нейтральная подпись', () => {
@@ -203,7 +207,7 @@ describe('TaskDescription: закреплённое описание (#496)', ()
       },
     });
     fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
-    expect(spies.update).toHaveBeenCalledWith({ description: 'Сначала грунт' });
+    expect(spies.update).toHaveBeenCalledWith({ description: 'Сначала грунт' }, withOnError);
   });
 
   it('существующее описание правится по клику; Esc отменяет', async () => {
@@ -249,10 +253,10 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
     expect(spies.update).not.toHaveBeenCalled();
     confirmReason('заказчик попросил');
-    expect(spies.update).toHaveBeenCalledWith({
-      description: 'Новый текст',
-      lockReason: 'заказчик попросил',
-    });
+    expect(spies.update).toHaveBeenCalledWith(
+      { description: 'Новый текст', lockReason: 'заказчик попросил' },
+      withOnError,
+    );
   });
 });
 
@@ -270,10 +274,10 @@ describe('TaskPeopleField: закреплённые участники (#496)', 
       screen.getByRole('button', { name: `${ui.common.remove}: ${USER.displayName}` }),
     );
     confirmReason();
-    expect(spies.remove).toHaveBeenCalledWith({
-      userId: USER.id,
-      lockReason: 'по звонку',
-    });
+    expect(spies.remove).toHaveBeenCalledWith(
+      { userId: USER.id, lockReason: 'по звонку' },
+      withOnSettled,
+    );
   });
 
   it('наблюдатель снимает себя и без права управления', () => {
@@ -288,7 +292,7 @@ describe('TaskPeopleField: закреплённые участники (#496)', 
     fireEvent.click(
       screen.getByRole('button', { name: `${ui.common.remove}: ${USER.displayName}` }),
     );
-    expect(spies.remove).toHaveBeenCalledWith({ userId: USER.id });
+    expect(spies.remove).toHaveBeenCalledWith({ userId: USER.id }, withOnSettled);
   });
 
   it('пусто без права — «Не задано»; с правом — «+ Добавить»', () => {

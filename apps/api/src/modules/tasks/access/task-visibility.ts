@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единая пара Prisma-where + SQL-предикат видимости задач (#1961): разрез разорвёт синхронность двух веток I11 */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Permission, type AuthUser } from '@nodus/contracts';
 
@@ -22,6 +23,9 @@ export interface Viewer {
   id: string;
   permissions: readonly string[];
   subordinateIds: readonly string[];
+  /** Активные сотрудники того же управленческого подразделения (заполняется при наличии
+   *  прав `task.view_department` / `task.edit_department` / `task.delete_department`, #1961). */
+  departmentPeerIds?: readonly string[];
   visibleProjectIds: readonly string[];
   hiddenProjectIds: readonly string[];
   /** Задачи, где актор — решающий текущего шага (#433). Необязательно:
@@ -47,6 +51,16 @@ function involves(userIds: readonly string[]): Prisma.TaskWhereInput[] {
     { creatorId: { in: [...userIds] } },
     { assigneeId: { in: [...userIds] } },
     { participants: { some: { userId: { in: [...userIds] } } } },
+  ];
+}
+
+/** Участие без наблюдателей (постановщик, ответственный, соисполнитель):
+ *  используется для права `task.view_department` (#1961, канон Битрикс24). */
+function involvesCore(userIds: readonly string[]): Prisma.TaskWhereInput[] {
+  return [
+    { creatorId: { in: [...userIds] } },
+    { assigneeId: { in: [...userIds] } },
+    { participants: { some: { userId: { in: [...userIds] }, role: 'coexecutor' } } },
   ];
 }
 
@@ -145,6 +159,24 @@ export function visibleTasksWhere(
     // начальнику: ветка гейтится скрытыми проектами (Т1) и конфиденциальными.
     or.push({ AND: [subordinateTasks, openOnly, ...(gate ? [gate] : [])] });
   }
+  if (
+    viewer.permissions.includes(Permission.TASK_VIEW_DEPARTMENT) &&
+    !viewer.permissions.includes(Permission.TASK_VIEW_ALL) &&
+    viewer.departmentPeerIds &&
+    viewer.departmentPeerIds.length > 0
+  ) {
+    // Право «Видеть задачи своего отдела» (#1961): только постановщик, ответственный
+    // или соисполнитель из отдела актора; конфиденциальные, чужие секретные проекты
+    // и ограниченные типы (`restricted`) закрыты.
+    or.push({
+      AND: [
+        { OR: involvesCore(viewer.departmentPeerIds) },
+        openOnly,
+        ...(gate ? [gate] : []),
+        ...(restrictedGate ? [restrictedGate] : []),
+      ],
+    });
+  }
   if (viewer.visibleProjectIds.length > 0) {
     or.push({
       AND: [
@@ -209,6 +241,21 @@ function involvesSql(t: string, userIds: readonly string[]): Prisma.Sql {
   )`;
 }
 
+/** SQL-эквивалент `involvesCore` (без наблюдателей, #1961). */
+function involvesCoreSql(t: string, userIds: readonly string[]): Prisma.Sql {
+  const ids = [...new Set(userIds)];
+  return Prisma.sql`(
+    ${Prisma.raw(t)}.creator_id = ANY(${uuidArray(ids)})
+    OR ${Prisma.raw(t)}.assignee_id = ANY(${uuidArray(ids)})
+    OR EXISTS (
+      SELECT 1 FROM task_participants tp
+      WHERE tp.task_id = ${Prisma.raw(t)}.id
+        AND tp.role = 'coexecutor'
+        AND tp.user_id = ANY(${uuidArray(ids)})
+    )
+  )`;
+}
+
 /** Один bind-параметр `uuid[]` вместо N параметров `ARRAY[$1, ..., $N]` (PERF-06). */
 function uuidArray(ids: readonly string[]): Prisma.Sql {
   return Prisma.sql`${[...ids]}::uuid[]`;
@@ -260,6 +307,17 @@ export function visibleTasksSql(viewer: Viewer, scope: 'mine' | 'all', t = 't'):
       Prisma.sql`(${sub} AND ${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty})`,
     );
   }
+  if (
+    viewer.permissions.includes(Permission.TASK_VIEW_DEPARTMENT) &&
+    !viewer.permissions.includes(Permission.TASK_VIEW_ALL) &&
+    viewer.departmentPeerIds &&
+    viewer.departmentPeerIds.length > 0
+  ) {
+    const dept = involvesCoreSql(t, viewer.departmentPeerIds);
+    or.push(
+      Prisma.sql`(${dept} AND ${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty}${restrictedSql})`,
+    );
+  }
   if (viewer.visibleProjectIds.length > 0) {
     or.push(
       Prisma.sql`(${tbl}.project_id = ANY(${uuidArray(viewer.visibleProjectIds)}) AND ${tbl}.confidential = false${restrictedSql})`,
@@ -305,19 +363,35 @@ export class ViewerResolver {
       opts?.freshProjects && typeof this.projects.freshViewScopeFor === 'function'
         ? this.projects.freshViewScopeFor(user)
         : this.projects.viewScopeFor(user);
-    const [subordinateIds, scope, deciderTaskIds, pressTaskIds, typeVis, secretProjectIds] =
-      await Promise.all([
-        this.org.subordinateIds(user.id),
-        projectScopePromise,
-        this.deciders.taskIdsFor(user.id),
-        this.press.waitingRecordIds('task', user.id),
-        this.catalog?.taskVisibilityScope
-          ? this.catalog.taskVisibilityScope(user.id)
-          : Promise.resolve({ restrictedTypeIds: [], allowedRestrictedTypeIds: [] }),
-        excludeConfidential && this.projects.allSecretProjectIds
-          ? this.projects.allSecretProjectIds()
-          : Promise.resolve<string[] | null>(null),
-      ]);
+    const hasViewAll = user.permissions.includes(Permission.TASK_VIEW_ALL);
+    const hasManageAny = user.permissions.includes(Permission.TASK_MANAGE_ANY);
+    const needDeptPeers =
+      typeof this.org.departmentColleagueIds === 'function' &&
+      !(hasViewAll && hasManageAny) &&
+      (user.permissions.includes(Permission.TASK_VIEW_DEPARTMENT) ||
+        user.permissions.includes(Permission.TASK_EDIT_DEPARTMENT) ||
+        user.permissions.includes(Permission.TASK_DELETE_DEPARTMENT));
+    const [
+      subordinateIds,
+      departmentPeerIds,
+      scope,
+      deciderTaskIds,
+      pressTaskIds,
+      typeVis,
+      secretProjectIds,
+    ] = await Promise.all([
+      this.org.subordinateIds(user.id),
+      needDeptPeers ? this.org.departmentColleagueIds!(user.id) : Promise.resolve<string[]>([]),
+      projectScopePromise,
+      this.deciders.taskIdsFor(user.id),
+      this.press.waitingRecordIds('task', user.id),
+      this.catalog?.taskVisibilityScope
+        ? this.catalog.taskVisibilityScope(user.id)
+        : Promise.resolve({ restrictedTypeIds: [], allowedRestrictedTypeIds: [] }),
+      excludeConfidential && this.projects.allSecretProjectIds
+        ? this.projects.allSecretProjectIds()
+        : Promise.resolve<string[] | null>(null),
+    ]);
     const secretSet = secretProjectIds ? new Set(secretProjectIds) : null;
     const visibleProjectIds = excludeConfidential
       ? secretSet
@@ -332,6 +406,7 @@ export class ViewerResolver {
       id: user.id,
       permissions: user.permissions,
       subordinateIds,
+      ...(departmentPeerIds.length > 0 ? { departmentPeerIds } : {}),
       visibleProjectIds,
       hiddenProjectIds,
       deciderTaskIds,

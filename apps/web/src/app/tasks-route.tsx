@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 
 import { ProjectsPage } from '../features/projects/pages/projects-page.js';
 import { TasksPage } from '../features/tasks/pages/tasks-page.js';
+import { ModuleAccessMatrix } from '../shared/access/module-access-matrix.js';
 import { useModuleEnabled } from '../shared/api/module-available.js';
 import { useProjectCounters } from '../shared/api/projects-counters.js';
 import { useTaskCounters } from '../shared/api/tasks-counters.js';
@@ -83,22 +84,26 @@ function MobileTasksProjectsPager({
   );
 }
 
-/** Страница `/tasks`: на десктопе — канонический журнал задач, на телефоне — «Задачи и проекты». */
+/** Страница `/tasks`: на десктопе — канонический журнал задач (или вкладка «Права доступа»), на телефоне — «Задачи и проекты». */
 export function TasksRoute() {
   const isMobile = useIsMobile();
+  const search = useSearch({ strict: false }) as { tab?: unknown };
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
   const projectsEnabled = useModuleEnabled('projects', 'projects');
   if (!tasksEnabled) return <NotFoundScreen />;
+  if (search.tab === 'access') return <ModuleAccessMatrix module="tasks" />;
   if (!isMobile || !projectsEnabled) return <TasksPage />;
   return <MobileTasksProjectsPager initialTab="tasks" routePath="/tasks" />;
 }
 
-/** Страница `/projects`: на десктопе — журнал проектов, на телефоне — те же «Задачи и проекты» с активной вкладкой «Проекты». */
+/** Страница `/projects`: на десктопе — журнал проектов (или вкладка «Права доступа»), на телефоне — те же «Задачи и проекты» с активной вкладкой «Проекты». */
 export function ProjectsRoute() {
   const isMobile = useIsMobile();
+  const search = useSearch({ strict: false }) as { tab?: unknown };
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
   const projectsEnabled = useModuleEnabled('projects', 'projects');
   if (!projectsEnabled) return <NotFoundScreen />;
+  if (search.tab === 'access') return <ModuleAccessMatrix module="projects" />;
   if (!isMobile || !tasksEnabled) return <ProjectsPage />;
   return <MobileTasksProjectsPager initialTab="projects" routePath="/projects" />;
 }

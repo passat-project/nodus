@@ -8,6 +8,7 @@ import type { CardRef } from './card-stack.js';
 const mocks = vi.hoisted(() => ({
   stack: [] as CardRef[],
   closeCard: vi.fn(),
+  taskDirty: false,
 }));
 
 vi.mock('./use-card-stack.js', () => ({
@@ -15,13 +16,38 @@ vi.mock('./use-card-stack.js', () => ({
   useCloseCard: () => mocks.closeCard,
   useCloseCardAt: () => mocks.closeCard,
 }));
-vi.mock('./slider-panel.js', () => ({
-  SliderPanel: ({ children, dormant }: { children: ReactNode; dormant?: boolean }) => (
-    <div data-testid="slider-panel" data-dormant={dormant ? 'true' : 'false'}>
-      {children}
-    </div>
-  ),
-}));
+vi.mock('./slider-panel.js', async () => {
+  const { useImperativeHandle } = await import('react');
+  return {
+    SliderPanel: ({
+      children,
+      dormant,
+      closeGuard,
+      onClose,
+      ref,
+    }: {
+      children: ReactNode;
+      dormant?: boolean;
+      closeGuard?: () => boolean;
+      onClose?: () => void;
+      ref?: React.Ref<{ close: () => void }>;
+    }) => {
+      const requestClose = () => {
+        if (closeGuard?.() === false) return;
+        onClose?.();
+      };
+      useImperativeHandle(ref, () => ({ close: requestClose }));
+      return (
+        <div data-testid="slider-panel" data-dormant={dormant ? 'true' : 'false'}>
+          <button type="button" onClick={requestClose}>
+            slider-close
+          </button>
+          {children}
+        </div>
+      );
+    },
+  };
+});
 vi.mock('../../features/chat/components/use-conversation-tab.js', () => ({
   useConversationTab: () => ['chats', vi.fn()] as const,
 }));
@@ -52,8 +78,10 @@ vi.mock('../../features/chat/components/messenger-body.js', () => ({
 vi.mock('../../features/tasks/components/task-card.js', () => ({ TaskCard: () => null }));
 vi.mock('./card-stack-lazy.js', async () => {
   const { useState } = await import('react');
+  const { useTaskDraftDirty } = await import('../../shared/tasks/task-draft-guard.js');
   const LazyTaskCard = ({ taskId }: { taskId: string }) => {
     const [mountToken] = useState(() => Math.random().toString(36).slice(2));
+    useTaskDraftDirty('description', mocks.taskDirty);
     return <div data-testid="lazy-task-card" data-task-id={taskId} data-mount={mountToken} />;
   };
   return {
@@ -112,6 +140,7 @@ import { CardStackHost } from './card-stack-host.js';
 beforeEach(() => {
   mocks.stack = [];
   mocks.closeCard.mockReset();
+  mocks.taskDirty = false;
   takeMessengerNavigation();
   takeMessengerThread('conv-1');
   takeMessengerThread('conv-2');
@@ -219,5 +248,26 @@ describe('CardStackHost — MessengerEntry навигация из Ctrl+K (#1264
     expect(cardAfter.getAttribute('data-letter-id')).toBe('letter-2');
     // Та же карточка письма: «ёлочка» и история «Назад» не сбрасываются.
     expect(cardAfter.getAttribute('data-mount')).toBe(mountBefore);
+  });
+
+  it('TaskEntry перехватывает закрытие при несохранённом черновике описания и закрывает после подтверждения (#1968)', async () => {
+    const { ui } = await import('@nodus/contracts');
+    mocks.taskDirty = true;
+    mocks.stack = [{ kind: 'task', id: 'task-1' }];
+    render(<CardStackHost />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'slider-close' }));
+    expect(mocks.closeCard).not.toHaveBeenCalled();
+    expect(screen.getByText(ui.tasks.unsavedDraftTitle)).toBeTruthy();
+
+    // «Остаться» держит карточку открытой.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.unsavedDraftStay }));
+    expect(mocks.closeCard).not.toHaveBeenCalled();
+    expect(screen.queryByText(ui.tasks.unsavedDraftTitle)).toBeNull();
+
+    // Повторное закрытие + подтверждение закрывает карточку.
+    fireEvent.click(screen.getByRole('button', { name: 'slider-close' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.unsavedDraftDiscard }));
+    expect(mocks.closeCard).toHaveBeenCalledTimes(1);
   });
 });

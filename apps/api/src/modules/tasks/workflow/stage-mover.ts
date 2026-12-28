@@ -11,9 +11,9 @@ import type {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { audienceIds } from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
-import { ALL_PROJECT_ROLES, filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
-import { stopOpenTimersForTaskUsers } from '../time/task-timer-stop.helper.js';
+import { stopOpenTimersOnLeaveActive } from '../time/timer-stage-policy.js';
 
 export interface MovableTask {
   id: string;
@@ -21,6 +21,7 @@ export interface MovableTask {
   /** Название задачи на момент перехода (#1626): пробрасывается в stage_changed для уведомлений. */
   title?: string | null;
   projectId?: string | null;
+  confidential?: boolean;
   stageId: string;
   systemState: string;
   creatorId: string;
@@ -76,11 +77,15 @@ export class StageMover {
       ...this.stateFields(task, target.systemState, now),
       ...(resultIssuedAt !== undefined ? { resultIssuedAt } : {}),
     });
-    // При закрытии задачи в секретном проекте внешние участники теряют доступ —
-    // останавливаем их открытые таймеры в той же транзакции (W3-20).
-    if (target.systemState === 'closed') {
-      await this.stopExternalSecretProjectTimers(tx, task, actorId);
-    }
+    // При уходе задачи из «В работе» (или при входе в проверку/закрытие) атомарно
+    // останавливаем все открытые таймеры по этой задаче в той же транзакции (#1974, W3-20).
+    await stopOpenTimersOnLeaveActive(
+      tx,
+      { eventBus: this.eventBus, projects: this.projects },
+      task,
+      target.systemState,
+      actorId,
+    );
     // Точечный post-commit сброс кэша новых решающих (без thrashing всех 170 сотрудников и workflow_migration, #1616).
     if (meta.cause !== 'workflow_migration' && meta.deciderIds?.length) {
       invalidateAllTaskDecidersCaches(meta.deciderIds);
@@ -174,49 +179,14 @@ export class StageMover {
   async restate(tx: TransactionClient, task: MovableTask, systemState: string): Promise<void> {
     if (task.systemState === systemState) return;
     await this.tasks.setState(tx, task.id, this.stateFields(task, systemState));
-    if (systemState === 'closed') {
-      await this.stopExternalSecretProjectTimers(tx, task, null);
-    }
-    await this.afterStateChange(tx, task, systemState, null);
-  }
-
-  /** Останавливает открытые таймеры всех внешних (не входящих в секретный проект) пользователей
-   *  по фактическим записям `time_entries` при переводе задачи в `closed` (`apply` и `restate`, W3-20). */
-  private async stopExternalSecretProjectTimers(
-    tx: TransactionClient,
-    task: MovableTask,
-    actorId: string | null,
-  ): Promise<void> {
-    if (
-      !task.projectId ||
-      !this.projects ||
-      typeof tx.timeEntry?.findMany !== 'function' ||
-      typeof this.projects.visibilityOf !== 'function' ||
-      typeof this.projects.usersWithRoles !== 'function'
-    ) {
-      return;
-    }
-    const visibility = await this.projects.visibilityOf(task.projectId, tx);
-    if (visibility === 'open') return;
-    const openTimers = await tx.timeEntry.findMany({
-      where: { taskId: task.id, method: 'timer', endedAt: null },
-      select: { userId: true },
-    });
-    if (openTimers.length === 0) return;
-    const projectMembers = new Set(
-      await this.projects.usersWithRoles(task.projectId, ALL_PROJECT_ROLES, tx),
-    );
-    const externalUsers = [...new Set(openTimers.map((entry) => entry.userId))].filter(
-      (uid) => !projectMembers.has(uid),
-    );
-    if (externalUsers.length === 0) return;
-    await stopOpenTimersForTaskUsers(
+    await stopOpenTimersOnLeaveActive(
       tx,
-      { eventBus: this.eventBus, projects: this.projects, alreadyLockedTask: true, hidden: true },
-      task.id,
-      externalUsers,
-      actorId,
+      { eventBus: this.eventBus, projects: this.projects },
+      task,
+      systemState,
+      null,
     );
+    await this.afterStateChange(tx, task, systemState, null);
   }
 
   /** completedAt — момент входа в «Итог»: ставится при входе, сохраняется

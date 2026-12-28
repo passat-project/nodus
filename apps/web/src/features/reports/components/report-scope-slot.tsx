@@ -113,7 +113,7 @@ export function ReportScopeSlot({
       >
         <ScopeIcon className="size-3 shrink-0 text-muted-foreground" />
         <span className="optical-center text-muted-foreground">{prefix}</span>
-        <span className="optical-center max-w-[260px] truncate">{name}</span>
+        <span className="max-w-[260px] truncate">{name}</span>
       </span>
     );
   }
@@ -137,7 +137,7 @@ export function ReportScopeSlot({
     >
       <ScopeIcon className="size-3 shrink-0 text-muted-foreground" />
       <span className="optical-center text-muted-foreground">{prefix}</span>
-      <span className="optical-center max-w-[260px] truncate">{pickerName}</span>
+      <span className="max-w-[260px] truncate">{pickerName}</span>
       <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
     </button>
   );

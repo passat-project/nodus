@@ -8,6 +8,7 @@ import {
   type ListSort,
   type ListTotal,
   type ListViewColumn,
+  type SavedViewTaskScope,
   type UpdateSavedViewBody,
   type FilterGroup,
 } from '@nodus/contracts';
@@ -47,10 +48,11 @@ export function buildUpdateViewPatch(params: {
   name: string;
   tree: FilterGroup;
   includeColumns: boolean;
+  taskScope?: SavedViewTaskScope;
   forAll: boolean;
   canCreateCompany: boolean;
 }): UpdateSavedViewBody {
-  const { wsExt, name, tree, includeColumns, forAll, canCreateCompany } = params;
+  const { wsExt, name, tree, includeColumns, taskScope, forAll, canCreateCompany } = params;
   const extSnap =
     typeof wsExt.extSnapshot === 'function'
       ? wsExt.extSnapshot()
@@ -63,6 +65,7 @@ export function buildUpdateViewPatch(params: {
     name,
     filterTree: tree,
     includeColumns,
+    ...(taskScope ? { taskScope } : {}),
     ...(canCreateCompany ? { level: forAll ? 'company' : 'personal' } : {}),
     ...(extSnap
       ? { sort: extSnap.sort, group: extSnap.group ?? null, totals: extSnap.totals }

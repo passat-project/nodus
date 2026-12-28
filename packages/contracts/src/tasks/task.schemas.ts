@@ -31,33 +31,13 @@ import {
   taskSystemStateSchema,
 } from '../workflows/workflow-primitives.schemas.js';
 import {
+  TASK_TITLE_MAX_LENGTH,
   taskListModeSchema,
   taskPrimaryActionSchema,
   taskStageSchema,
 } from './task-board.schemas.js';
 
-export {
-  taskBranchNodeSchema,
-  taskBranchSchema,
-  taskCountersSchema,
-  taskRoleBucketsSchema,
-  taskListModeSchema,
-  taskPrimaryActionSchema,
-  taskPrimaryPressSchema,
-  taskStagesQuerySchema,
-  taskStageSchema,
-  taskStageWithCountSchema,
-  type TaskBranch,
-  type TaskBranchNode,
-  type TaskCounters,
-  type TaskRoleBuckets,
-  type TaskListMode,
-  type TaskPrimaryAction,
-  type TaskPrimaryPress,
-  type TaskStage,
-  type TaskStagesQuery,
-  type TaskStageWithCount,
-} from './task-board.schemas.js';
+export * from './task-board.schemas.js';
 
 /**
  * Контракты модуля задач (tasks.Task). Системное состояние — скрытое (I15),
@@ -80,14 +60,12 @@ export const taskRefSchema = z.object({
   id: z.uuid(),
   number: z.number().int().min(1),
   title: z.string().min(1),
-  /** Тип задачи (иконка и цвет) для отображения в списке чатов (#1407). */
+  /** Тип, ответственный, срок и стадия задачи для списков чатов и связей (#1407, #1510, #1965). */
   type: processTypeRefSchema.optional(),
-  /** Ответственный исполнитель задачи (для списка задач в мессенджере проекта, #1510). */
   assignee: userRefSchema.nullable().optional(),
-  /** Срок задачи ISO (для списка задач в мессенджере проекта, #1510). */
   dueDate: z.string().nullable().optional(),
-  /** Название текущей стадии задачи (для списка задач в мессенджере проекта, #1510). */
   stageName: z.string().nullable().optional(),
+  stage: taskStageSchema.optional(),
 });
 
 export type TaskRef = z.infer<typeof taskRefSchema>;
@@ -182,14 +160,24 @@ export type TaskChainNode = z.infer<typeof taskChainNodeSchema>;
 /** Что текущий пользователь может делать с задачей (сервер — истина, I8;
  *  UI прячет недоступные действия). */
 export const taskAccessSchema = z.object({
-  /** Правка полей (название, описание, срок, приоритет, план). */
+  /** Правка основных полей («шапки»: название, описание, срок, приоритет, план, проект). */
   canEdit: z.boolean(),
-  /** Смена ответственного, соисполнителей и наблюдателей. */
+  /** Правка кастомных полей (атрибутов) карточки задачи (#1961). */
+  canEditCustomFields: z.boolean(),
+  /** Смена ответственного (переназначение или делегирование исполнителем, #1961). */
+  canDelegate: z.boolean(),
+  /** Делегирование исполнителем: при смене ответственного актор автоматически станет наблюдателем (#1961). */
+  delegateAsObserver: z.boolean(),
+  /** Добавление и снятие соисполнителей и наблюдателей. */
   canManageParticipants: z.boolean(),
   /** Запись времени и таймер. */
   canLogTime: z.boolean(),
-  /** Отметка пунктов чек-листа (соисполнители — тоже). */
+  /** Добавление, правка и удаление пунктов чек-листа (#1961). */
+  canEditChecklist: z.boolean(),
+  /** Отметка пунктов чек-листа и работа с итогами (соисполнители — тоже). */
   canCheck: z.boolean(),
+  /** Создание подзадач и перепривязка родителя (включая соисполнителей, #1961). */
+  canCreateSubtask: z.boolean(),
   canDelete: z.boolean(),
   /** Загрузка файлов в задачу и правка в ONLYOFFICE (постановщик, ответственный, соисполнители, руководство, админ; в закрытой задаче — false; #495). */
   canUploadAttachments: z.boolean(),
@@ -267,7 +255,7 @@ export const pressExecuteResultSchema = z.object({
 export type PressExecuteResult = z.infer<typeof pressExecuteResultSchema>;
 
 export const createSubtaskBodySchema = z.object({
-  title: z.string().trim().min(1).max(200),
+  title: z.string().trim().min(1).max(TASK_TITLE_MAX_LENGTH),
   assigneeId: z.uuid().optional(),
   deadline: z.iso.datetime().optional(),
   /** Узел структуры (#467): без явного значения подзадача наследует узел
@@ -286,7 +274,7 @@ export type CreateSubtaskBody = z.infer<typeof createSubtaskBodySchema>;
 export const createTaskBodySchema = z.object({
   /** Название задачи; может быть пустым/опущено, только если у формы создания
    *  типа включено `hideTitle` (#437) — иначе отклоняется политикой создания. */
-  title: z.string().trim().max(200).optional().default(''),
+  title: z.string().trim().max(TASK_TITLE_MAX_LENGTH).optional().default(''),
   personalStageId: z.uuid().optional(),
   stageId: z.uuid().optional(),
   projectId: z.uuid().optional(),
@@ -353,7 +341,7 @@ export const taskUpdateBodySchema = z
     stageId: z.uuid().optional(),
     personalStageId: z.uuid().optional(),
     index: z.number().int().min(0).max(2_147_483_647).optional(),
-    title: z.string().trim().min(1).max(200).optional(),
+    title: z.string().trim().min(1).max(TASK_TITLE_MAX_LENGTH).optional(),
     description: z.string().trim().max(5000).optional(),
     priority: taskPrioritySchema.optional(),
     deadline: z.iso.datetime().nullable().optional(),
@@ -428,6 +416,12 @@ export const taskRelationCreateBodySchema = z.object({
 });
 export type TaskRelationCreateBody = z.infer<typeof taskRelationCreateBodySchema>;
 
+/** Строковый булев query-параметр (`'true' | 'false'`). */
+const boolQueryParam = z
+  .enum(['true', 'false'])
+  .transform((v) => v === 'true')
+  .optional();
+
 /** Парсер списка UUID из query-параметра (`id1,id2` или массив `string[]`). */
 const uuidListQueryParam = z.preprocess((raw) => {
   if (raw === undefined || raw === null || raw === '') return undefined;
@@ -447,10 +441,7 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
    *  `decider` — задачи, где я держатель шага (#433), серверный фильтр. */
   role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
   /** Только просроченные (deadline < now, состояние ∉ done/closed). */
-  overdue: z
-    .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .optional(),
+  overdue: boolQueryParam,
   /** Подзадачи родителя. */
   parentId: z.uuid().optional(),
   typeId: z.uuid().optional(),
@@ -466,10 +457,7 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** Срез этапа «Итог» по дате завершения (дней назад, #438). */
   recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
   /** Вычислить главную кнопку-действие на карточках канбана батчем (#438). */
-  includePrimaryAction: z
-    .enum(['true', 'false'])
-    .transform((v) => v === 'true')
-    .optional(),
+  includePrimaryAction: boolQueryParam,
   /** Задачи проекта (список/канбан в карточке проекта). */
   projectId: z.uuid().optional(),
   /** Задачи конкретной папки структуры проекта (рамка «Эта папка» вкладки #637). */

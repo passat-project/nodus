@@ -83,6 +83,7 @@ export class SavedViewsRepository {
     if (patch.filter !== undefined) config.filter = patch.filter;
     if (patch.filterTree !== undefined) config.filterTree = patch.filterTree ?? null;
     if (patch.includeColumns !== undefined) config.includeColumns = patch.includeColumns;
+    if (patch.taskScope !== undefined) config.taskScope = patch.taskScope ?? null;
     if (patch.sort !== undefined) config.sort = patch.sort;
     if (patch.group !== undefined) config.group = patch.group ?? null;
     if (patch.totals !== undefined) config.totals = patch.totals;
@@ -220,6 +221,7 @@ function configOf(body: Partial<CreateSavedViewBody>): SavedViewConfig {
     filter: body.filter ?? [],
     filterTree: body.filterTree ?? null,
     includeColumns: body.includeColumns ?? false,
+    ...(body.taskScope !== undefined ? { taskScope: body.taskScope } : {}),
     sort: body.sort ?? [],
     group: body.group ?? null,
     totals: body.totals ?? [],
@@ -232,6 +234,7 @@ interface SavedViewConfig {
   filter: CreateSavedViewBody['filter'];
   filterTree?: FilterGroup | null;
   includeColumns?: boolean;
+  taskScope?: CreateSavedViewBody['taskScope'] | null;
   sort: CreateSavedViewBody['sort'];
   group: CreateSavedViewBody['group'] | null;
   totals: CreateSavedViewBody['totals'];
@@ -244,6 +247,7 @@ export function savedViewDto(row: SavedViewRow): SavedView {
     filter?: SavedView['filter'];
     filterTree?: FilterGroup | null;
     includeColumns?: boolean;
+    taskScope?: SavedView['taskScope'] | null;
     sort?: SavedView['sort'];
     group?: SavedView['group'] | null;
     totals?: SavedView['totals'];
@@ -262,6 +266,7 @@ export function savedViewDto(row: SavedViewRow): SavedView {
     filter: config.filter ?? [],
     ...(config.filterTree ? { filterTree: config.filterTree } : {}),
     includeColumns,
+    ...(config.taskScope ? { taskScope: config.taskScope } : {}),
     sort: config.sort ?? [],
     group: config.group ?? undefined,
     totals: config.totals ?? [],

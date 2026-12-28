@@ -175,6 +175,7 @@ export async function setupConditionWorld(): Promise<ConditionWorld> {
     alice: await mint(fx.users.alice, [
       Permission.PROJECT_CREATE,
       Permission.TASK_CREATE,
+      Permission.TASK_EXPORT,
       Permission.CORRESPONDENCE_REGISTER,
     ]),
     bob: await mint(fx.users.bob, [Permission.TASK_CREATE]),

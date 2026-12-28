@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый писатель полей задачи в tx: валидация, замки, делегирование и события (#380, #1961) */
 import { Inject, Injectable } from '@nestjs/common';
 import {
   effectiveTaskCreationForm,
@@ -22,6 +23,10 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
+import {
+  emitCascadeTaskPlaceMoveBatchFromArgs,
+  type CascadePlaceBatchArgs,
+} from './task-reparent.helper.js';
 import { assertTaskRequiredFieldsKept } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
@@ -115,6 +120,10 @@ export class TaskFieldsWriter {
       /** Причина ручной правки закреплённого (3..500): только PATCH карточки
        *  и участники; окно кнопки причины не спрашивает. */
       lockReason?: string;
+      /** Не добавлять прежнего ответственного наблюдателем при передаче через окно
+       *  кнопки перехода маршрута (#741, #1961): там передача по процессу выводит
+       *  исполнителя из задачи, в отличие от ручного делегирования в карточке. */
+      skipDelegateObserver?: boolean;
     } = {},
   ): Promise<{ customFieldChanges: RegistryFieldChange[] }> {
     const reparent = patch.parentId !== undefined;
@@ -144,12 +153,18 @@ export class TaskFieldsWriter {
       throw DomainException.notFound('Task not found');
     }
     const beforeLockValues = lockValuesOf(before);
-    // Поля «только чтение» текущего статуса (#557, ADR-0037 п.4): ручная
-    // правка заблокированных статусом полей запрещена (422 STAGE_FIELD_READ_ONLY).
-    // Системная запись шагом маршрута (`stepWrite`) и формулами (`formulaWrite`) допустима.
+    // Поля «только чтение» текущего статуса (#557, #1978, ADR-0037 п.4): ручная
+    // правка заблокированных статусом полей в карточке запрещена (422 STAGE_FIELD_READ_ONLY).
+    // Исключения: системная запись шагом маршрута (`stepWrite`), формулы (`formulaWrite`)
+    // и поля, явно выведенные в окне кнопки перехода/действия (`writableKeys`).
     if (!opts.formulaWrite && !opts.stepWrite && typeof this.catalog.stagesByIds === 'function') {
       const [currentStage] = await this.catalog.stagesByIds([before.stageId], tx);
-      assertStageReadOnlyFields(currentStage?.readOnlyFields, beforeLockValues, patch);
+      assertStageReadOnlyFields(
+        currentStage?.readOnlyFields,
+        beforeLockValues,
+        patch,
+        opts.writableKeys,
+      );
     }
     const lockResult = opts.formulaWrite
       ? null
@@ -175,16 +190,15 @@ export class TaskFieldsWriter {
         explicitParentId: patch.parentId,
       });
     }
-    // Узел структуры (#467): валидна привязка только к ЭФФЕКТИВНОМУ проекту
-    // патча. Совмещённый PATCH projectId+nodeId не должен валидировать узел
-    // против старого проекта: иначе задача уезжает в проект B с узлом проекта
-    // A (утечка агрегатов A и вечный 409 на удаление узла). Смена проекта
-    // всегда обнуляет узел — перенос в узел отдельным действием после него.
+    // Узел структуры (#467, #1965): валидна привязка только к ЭФФЕКТИВНОМУ проекту
+    // патча. Смена проекта без явного `nodeId` всегда обнуляет старый узел;
+    // если `nodeId` передан явно (перенос ветки к новому родителю в папке), он уже
+    // проверен через `assertNodeAllowed(effectiveProjectId, patch.nodeId, tx)`.
     let nodeReset = false;
     if (patch.nodeId !== undefined && patch.nodeId !== null && effectiveProjectId) {
       await this.projects.assertNodeAllowed(effectiveProjectId, patch.nodeId, tx);
     }
-    if (projectChanged) nodeReset = true;
+    if (projectChanged && patch.nodeId === undefined) nodeReset = true;
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
     // не должны блокировать сохранение формулы проверкой обязательных полей
     // (Р13: ошибка живёт в ячейке, а не отменяет действие). Учитываем форму ветки старта (#1808 Р6).
@@ -212,6 +226,7 @@ export class TaskFieldsWriter {
         ? patch.assigneeId
         : undefined;
     const reassigned = newAssigneeId !== undefined;
+    let delegatedObserverAdded = false;
     if (newAssigneeId !== undefined) {
       // #1166, #1676: новый ответственный должен сам получить напоминание и просрочку —
       // флаги прежнего адресата снимаем (срок не менялся).
@@ -222,6 +237,18 @@ export class TaskFieldsWriter {
       });
       // Новый ответственный перестаёт быть соисполнителем/наблюдателем.
       await this.participantsRepo.remove(tx, row.id, newAssigneeId);
+      // Делегирование (#1961): когда сам ответственный (не постановщик) передаёт
+      // задачу другому через карточку, он автоматически остаётся в наблюдателях, если ещё не участник.
+      if (
+        !opts.skipDelegateObserver &&
+        actor.id === before.assigneeId &&
+        actor.id !== before.creatorId &&
+        !before.participants.some((p) => p.userId === actor.id) &&
+        typeof this.participantsRepo.assignRole === 'function'
+      ) {
+        await this.participantsRepo.assignRole(tx, row.id, actor.id, 'observer');
+        delegatedObserverAdded = true;
+      }
     }
     if (patch.customFields && Object.keys(patch.customFields).length > 0) {
       const current = await this.facts.customFieldsOf(tx, row.id);
@@ -315,6 +342,7 @@ export class TaskFieldsWriter {
       projectChanged,
       nodeReset,
       reassigned,
+      delegatedObserverAdded,
       foreignWrite: opts.foreignWrite,
       formulaWrite: opts.formulaWrite,
       formulaDepth: opts.formulaDepth,
@@ -324,13 +352,13 @@ export class TaskFieldsWriter {
     return { customFieldChanges: fieldChanges };
   }
 
-  /** Публикует `task.updated` после перестановки карточки внутри той же стадии канбана (#1452). */
+  /** Публикует `task.updated` после перестановки в стадии (#1452) или каскадного переноса (#557, #1965). */
   emitStageReorder(
     tx: TransactionClient,
     actor: Pick<AuthUser, 'id'>,
     taskId: string,
     stageId: string,
-  ): Promise<void> {
+  ) {
     return emitTaskStageReorder(
       this.repo,
       this.projects,
@@ -342,23 +370,26 @@ export class TaskFieldsWriter {
     );
   }
 
-  /** Публикует `task.updated` для подзадачи после каскадного переноса папки (#557). */
   emitCascadeNodeMove(
     tx: TransactionClient,
     actor: Pick<AuthUser, 'id'>,
     taskId: string,
-    previousNodeId: string | null,
+    prevNodeId: string | null,
     nextNodeId: string | null,
-  ): Promise<void> {
+  ) {
     return emitCascadeTaskNodeMove(
       this.repo,
       this.eventBus,
       tx,
       actor,
       taskId,
-      previousNodeId,
+      prevNodeId,
       nextNodeId,
       this.projects,
     );
+  }
+
+  emitCascadePlaceMoveBatch(a: CascadePlaceBatchArgs) {
+    return emitCascadeTaskPlaceMoveBatchFromArgs(this.repo, this.eventBus, a, this.projects);
   }
 }

@@ -84,6 +84,7 @@ export function dto(view: StoredView): SavedView {
     filter: view.filter,
     ...(view.filterTree ? { filterTree: view.filterTree } : {}),
     includeColumns: view.includeColumns,
+    ...(view.taskScope ? { taskScope: view.taskScope } : {}),
     sort: view.sort,
     group: view.group,
     totals: view.totals,

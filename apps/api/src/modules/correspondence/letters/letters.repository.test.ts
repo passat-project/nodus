@@ -28,24 +28,23 @@ describe('LettersRepository.removeCustomFieldValues (#582)', () => {
   });
 });
 
-describe('LettersRepository.findIdsBySearch (#956)', () => {
-  it('ищет живые письма по номеру/теме, экранирует LIKE-метасимволы', async () => {
-    const findMany = vi.fn().mockResolvedValue([{ id: 'letter-1' }]);
-    const repo = new LettersRepository({ letter: { findMany } } as never);
+describe('LettersRepository.findIdsBySearch (#956, #1964)', () => {
+  it('ищет живые письма умным SQL с экранированием LIKE, ё↔е и снятием дефисов', async () => {
+    const $queryRaw = vi.fn(async (...args: unknown[]) => {
+      expect(args.length).toBe(1);
+      return [{ id: 'letter-1' }];
+    });
+    const repo = new LettersRepository({ $queryRaw } as never);
 
-    await expect(repo.findIdsBySearch('100%', 200)).resolves.toEqual(['letter-1']);
-    expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          deletedAt: null,
-          OR: [
-            { regNumber: { contains: '100\\%', mode: 'insensitive' } },
-            { subject: { contains: '100\\%', mode: 'insensitive' } },
-          ],
-        },
-        take: 200,
-      }),
-    );
+    await expect(repo.findIdsBySearch('Вх-100% Семёнов', 200)).resolves.toEqual(['letter-1']);
+    const sqlArg = $queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
+    expect(sqlArg.sql).toContain('deleted_at IS NULL');
+    expect(sqlArg.sql).toContain("replace(lower(COALESCE(reg_number, '')), 'ё', 'е') LIKE");
+    expect(sqlArg.sql).toContain("ESCAPE '\\'");
+    expect(sqlArg.values).toContain('%вх-100\\%%');
+    expect(sqlArg.values).toContain('%вх100%');
+    expect(sqlArg.values).toContain('%семенов%');
+    expect(sqlArg.values).toContain(200);
   });
 });
 

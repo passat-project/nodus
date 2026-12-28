@@ -139,7 +139,7 @@ export async function findProjectsPageWithPins(
   pinnedAtMap: Map<string, string>;
   updatedAtIsoMap: Map<string, string>;
 }> {
-  if (filter.treeWhereSql || filter.pinUserId) {
+  if (filter.treeWhereSql || filter.pinUserId || filter.search) {
     return findProjectsPageBySql(prisma, filter, filter.treeWhereSql, cursor, limit);
   }
   const rows = await findProjectsPage(prisma, visibleWhere, filter, cursor, limit);
@@ -158,7 +158,7 @@ export async function findProjectsPage(
   cursor: ProjectListCursor | null,
   limit: number,
 ): Promise<ProjectListRow[]> {
-  if (filter.treeWhereSql || filter.pinUserId) {
+  if (filter.treeWhereSql || filter.pinUserId || filter.search) {
     const { rows } = await findProjectsPageBySql(
       prisma,
       filter,

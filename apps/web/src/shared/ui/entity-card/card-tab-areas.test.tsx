@@ -138,7 +138,13 @@ describe('CardTabAreas: клик, клавиатура, меню (WCAG 2.5.7)', 
       />,
     );
     expect(screen.getAllByRole('tablist')).toHaveLength(1);
-    expect(screen.getByText(/Вторая область свёрнута/)).not.toBeNull();
+    const hintText = screen.getByText(/Вторая область свёрнута/);
+    expect(hintText).not.toBeNull();
+    // Подсказка адаптивно сворачивается в компактный значок на узкой полосе (@container, #1968).
+    expect(hintText.className).toContain('sr-only');
+    expect(hintText.className).toContain('@min-[520px]:not-sr-only');
+    expect(hintText.parentElement?.className).not.toContain('pointer-events-none');
+    expect(hintText.parentElement?.getAttribute('title')).toContain('Вторая область свёрнута');
     // Все вкладки доступны в объединённой полосе.
     expect(screen.getByRole('tab', { name: /Гамма/ })).not.toBeNull();
   });

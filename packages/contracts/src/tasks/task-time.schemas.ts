@@ -40,11 +40,14 @@ export const timeEntrySchema = z.object({
 });
 export type TimeEntry = z.infer<typeof timeEntrySchema>;
 
+/** Максимальная длина комментария записи времени (#1967). */
+export const TIME_ENTRY_COMMENT_MAX = 500;
+
 export const timeEntryCreateBodySchema = z.object({
   /** До суток одной записью. */
   minutes: z.number().int().min(1).max(1440),
   date: workDateSchema,
-  comment: z.string().trim().max(500).optional(),
+  comment: z.string().trim().max(TIME_ENTRY_COMMENT_MAX).optional(),
 });
 export type TimeEntryCreateBody = z.infer<typeof timeEntryCreateBodySchema>;
 
@@ -54,7 +57,7 @@ export const timeEntryUpdateBodySchema = z
     /** До суток одной записью. */
     minutes: z.number().int().min(1).max(1440).optional(),
     date: workDateSchema.optional(),
-    comment: z.string().trim().max(500).nullable().optional(),
+    comment: z.string().trim().max(TIME_ENTRY_COMMENT_MAX).nullable().optional(),
   })
   .refine(
     (value) =>
@@ -118,5 +121,9 @@ export const runningTimerSchema = z.object({
   pausedAt: z.iso.datetime().nullable(),
   /** Полное учтённое время на момент ответа сервера, секунды. */
   elapsedSeconds: z.number().int().min(0),
+  /** Сумма закрытых и ручных списаний сотрудника за сегодня в поясе компании, минуты (#1974). */
+  todayClosedMinutes: z.number().int().min(0).optional(),
+  /** Запущена ли текущая сессия таймера в сегодняшний рабочий день компании (#1974). */
+  startedToday: z.boolean().optional(),
 });
 export type RunningTimer = z.infer<typeof runningTimerSchema>;

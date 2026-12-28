@@ -163,6 +163,67 @@ describe('task-create-files и task-file-tile', () => {
     expect(onOpenCreatedTask).toHaveBeenCalledTimes(1);
   });
 
+  it('во время загрузки после создания задачи показывает спокойный статус без красного двойного «Открыть задачу» (#1969)', () => {
+    const files: PendingCreateFile[] = [
+      makePending('1', 'spec.pdf', 'application/pdf', { status: 'uploading', progress: 35 }),
+    ];
+
+    const { container, rerender } = render(
+      <TaskCreateFilesStrip
+        files={files}
+        inlineError={null}
+        partialTaskCreated
+        uploading
+        onRemove={vi.fn()}
+        onRetryFailed={vi.fn()}
+        onOpenCreatedTask={vi.fn()}
+      />,
+    );
+
+    const statusBanner = container.querySelector('[data-slot="task-create-files-uploading"]');
+    expect(statusBanner?.textContent).toContain(ui.tasks.files.createdUploading);
+    expect(screen.getByText(ui.tasks.files.createdUploading)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(ui.tasks.files.openTask)).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.tasks.files.openTask })).toBeNull();
+
+    // После успешного завершения загрузки всех файлов красный блок не появляется.
+    rerender(
+      <TaskCreateFilesStrip
+        files={[makePending('1', 'spec.pdf', 'application/pdf', { status: 'done', progress: 100 })]}
+        inlineError={null}
+        partialTaskCreated
+        uploading={false}
+        onRemove={vi.fn()}
+        onRetryFailed={vi.fn()}
+        onOpenCreatedTask={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('[data-slot="task-create-files-uploading"]')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(ui.tasks.files.openTask)).toBeNull();
+
+    // После частичного сбоя пользователь удалил упавший файл крестиком: остаётся спокойный баннер «Задача создана» + «Открыть задачу».
+    const onOpenAfterRemove = vi.fn();
+    rerender(
+      <TaskCreateFilesStrip
+        files={[]}
+        inlineError={null}
+        partialTaskCreated
+        partialUploadFailed
+        uploading={false}
+        onRemove={vi.fn()}
+        onRetryFailed={vi.fn()}
+        onOpenCreatedTask={onOpenAfterRemove}
+      />,
+    );
+    const createdBanner = container.querySelector('[data-slot="task-create-files-created"]');
+    expect(createdBanner?.textContent).toContain(ui.tasks.created);
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.files.openTask }));
+    expect(onOpenAfterRemove).toHaveBeenCalledTimes(1);
+  });
+
   it('TaskFileTile обрабатывает клик открытия, удаление × без всплытия и действия меню «⋯»', () => {
     const onOpen = vi.fn();
     const onRemove = vi.fn();

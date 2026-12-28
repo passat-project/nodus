@@ -61,6 +61,8 @@ export function windowContextOf(
       : null,
     access: {
       canEdit: task.access.canEdit,
+      canEditCustomFields: task.access.canEditCustomFields,
+      canDelegate: task.access.canDelegate,
       canLogTime: task.access.canLogTime,
       canCheck: task.access.canCheck,
     },

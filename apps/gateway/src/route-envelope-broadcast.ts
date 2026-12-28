@@ -20,6 +20,7 @@ export function routeCrmAndSettingsBroadcast(
     const safePayload = typeof payload.count === 'number' ? { count: payload.count } : {};
     const anon: RealtimeEnvelope = { ...envelope, payload: safePayload };
     delete (anon as Partial<RealtimeEnvelope>).actorId;
+    delete (anon as Partial<RealtimeEnvelope>).originTabId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anon);
     return true;
   }
@@ -31,6 +32,7 @@ export function routeCrmAndSettingsBroadcast(
         payload: { counterpartyId: payload.counterpartyId },
       };
       delete (anon as Partial<RealtimeEnvelope>).actorId;
+      delete (anon as Partial<RealtimeEnvelope>).originTabId;
       io.to(PRESENCE_ROOM).emit(envelope.type, anon);
     }
     return true;

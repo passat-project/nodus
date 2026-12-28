@@ -104,6 +104,7 @@ export class ListExportService {
       filter: body.filter,
       ...(filterTrees.length > 0 ? { filterTrees } : {}),
       ...(resolvedActors ? { resolvedActors } : {}),
+      ...(body.search ? { search: body.search } : {}),
       sort: body.sort,
       ...(body.letterJournal ? { letterJournal: body.letterJournal } : {}),
     };
@@ -120,11 +121,14 @@ export class ListExportService {
         422,
       );
     }
+    const storedScope: Record<string, unknown> = {
+      ...body.scope,
+      ...(body.letterJournal ? { __letterJournal: body.letterJournal } : {}),
+      ...(body.search ? { __search: body.search } : {}),
+    };
     const baseRecord = {
       entity: body.entity,
-      scope: body.letterJournal
-        ? { ...body.scope, __letterJournal: body.letterJournal }
-        : (body.scope as object),
+      scope: storedScope,
       filter: body.filter as unknown[],
       filterTrees: filterTrees.length > 0 ? filterTrees : null,
       sort: body.sort as unknown[],

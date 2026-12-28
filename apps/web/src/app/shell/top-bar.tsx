@@ -128,7 +128,7 @@ export function TopBar() {
           <HomeGreeting />
         </nav>
       ) : (
-        <TopBarTabs module={module} items={tabItems} inShell={inShell} />
+        <TopBarTabs module={module} items={tabItems} search={search} inShell={inShell} />
       )}
 
       <div className="flex shrink-0 items-center justify-end">

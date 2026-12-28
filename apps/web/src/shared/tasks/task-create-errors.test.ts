@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultCreationForm, ErrorCode, errorMessages, ui } from '@nodus/contracts';
 
 import { ApiError } from '../api-client.js';
+import { automationKeys } from '../api/automation-keys.js';
+import { workflowKeys } from '../workflow/workflow-api.js';
+import { emptyDraft } from './task-create-draft.js';
 import { createFailureOf, secretMemberKeys } from './task-create-errors.js';
+import { taskCreateSubmit } from './task-create-submit.js';
 
 /** Отказы сервера в окне создания (#432, Р9): текст, подсветка, перечитка типов. */
 
@@ -32,6 +36,15 @@ describe('createFailureOf', () => {
     expect(failure.message).toBe(errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]);
     expect([...failure.invalidKeys]).toEqual(['cf.date-1', 'deadline']);
     expect(failure.refetchTypes).toBe(false);
+  });
+
+  it('422 «поле закрыто на статусе» — точный текст, подсветка полей и перечитка типов (#1978)', () => {
+    const failure = createFailureOf(
+      apiError(ErrorCode.STAGE_FIELD_READ_ONLY, { fields: ['cf.duration-1'] }),
+    );
+    expect(failure.message).toBe(errorMessages[ErrorCode.STAGE_FIELD_READ_ONLY]);
+    expect([...failure.invalidKeys]).toEqual(['cf.duration-1']);
+    expect(failure.refetchTypes).toBe(true);
   });
 
   it('422 атрибута — подсветка поля `cf.<id>`', () => {
@@ -99,5 +112,36 @@ describe('createFailureOf', () => {
         ['u-1', 'u-3'],
       ),
     ).toEqual(['assignee', 'observers']);
+  });
+
+  it('taskCreateSubmit при 422 STAGE_FIELD_READ_ONLY инвалидирует типы и resolve-creation (#1978)', () => {
+    const invalidateQueries = vi.fn(async () => undefined);
+    const setFailure = vi.fn();
+    const setInvalidKeys = vi.fn();
+    const create = {
+      isPending: false,
+      mutate: (_body: unknown, opts: { onError: (err: unknown) => void }) => {
+        opts.onError(apiError(ErrorCode.STAGE_FIELD_READ_ONLY, { fields: ['cf.duration-1'] }));
+      },
+    };
+    const handler = taskCreateSubmit({
+      create: create as never,
+      draft: { ...emptyDraft({}), title: 'Переработка' },
+      prefill: {},
+      form: defaultCreationForm('task'),
+      canSubmit: true,
+      setDraft: vi.fn(),
+      setFailure,
+      setInvalidKeys,
+      queryClient: { invalidateQueries } as never,
+      onClose: vi.fn(),
+    });
+    handler.submit();
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: automationKeys.types('exclude', 'task'),
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: workflowKeys.resolveCreationAll(),
+    });
   });
 });

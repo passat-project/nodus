@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../core/database/like-pattern.js';
+import { buildSmartSearchSql } from '../../core/search/smart-search-sql.js';
 import {
   countJsonbMultiValuesSql,
   normalizeJsonbSingleValuesSql,
@@ -69,20 +69,17 @@ export class UsersRepository {
     limit = DEFAULT_LIMIT,
   ): Promise<{ items: UserListRow[]; nextCursor: string | null }> {
     const take = Math.min(limit, MAX_LIMIT);
-    if (filter.extraFilter) {
-      return this.findPageWithExtraSql(filter, filter.extraFilter, cursor, take);
+    if (filter.extraFilter || filter.search) {
+      return this.findPageWithExtraSql(
+        filter,
+        filter.extraFilter ?? Prisma.sql`true`,
+        cursor,
+        take,
+      );
     }
     const where: Prisma.UserWhereInput = {
       ...(filter.status ? { status: filter.status } : {}),
       ...(filter.departmentId ? { departmentId: filter.departmentId } : {}),
-      ...(filter.search
-        ? {
-            OR: [
-              { displayName: { contains: escapeLikePattern(filter.search), mode: 'insensitive' } },
-              { email: { contains: escapeLikePattern(filter.search), mode: 'insensitive' } },
-            ],
-          }
-        : {}),
     };
 
     const rows = await this.prisma.user.findMany({
@@ -109,8 +106,13 @@ export class UsersRepository {
     if (filter.status) parts.push(Prisma.sql`u.status::text = ${filter.status}::text`);
     if (filter.departmentId) parts.push(Prisma.sql`u.department_id = ${filter.departmentId}::uuid`);
     if (filter.search) {
-      const pattern = `%${escapeLikePattern(filter.search)}%`;
-      parts.push(Prisma.sql`(u.display_name ILIKE ${pattern} OR u.email ILIKE ${pattern})`);
+      // Умный многословный поиск по ФИО в любом порядке («Иван Петров») и email с ё↔е (#1964).
+      parts.push(
+        buildSmartSearchSql(filter.search, [
+          { expr: Prisma.sql`u.display_name` },
+          { expr: Prisma.sql`u.email`, compact: true },
+        ]),
+      );
     }
     if (cursor) {
       const cur = await this.prisma.user.findUnique({

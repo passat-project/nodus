@@ -42,13 +42,25 @@ describe('реестр навигации: вкладка «Права дост�
     expect(processes.isActive(new URLSearchParams(''), [])).toBe(true);
   });
 
-  it('у модуля без прав в каталоге вкладки access нет', () => {
+  it('у «Задач» и «Проектов» вкладка access последняя; у «Главной» её нет (#1961)', () => {
     const home = NAV_MODULES.find((module) => module.id === 'home')!;
     expect(home.tabs).toEqual([]);
     const tasks = NAV_MODULES.find((module) => module.id === 'tasks')!;
-    // Права «Задач» в каталоге есть — вкладку модуль получит отдельной
-    // строкой `...accessTab('tasks')`, пока её нет (скоуп #379: «Автоматизация»).
-    expect(tasks.tabs.map((tab) => tab.id)).not.toContain('access');
+    expect(tasks.tabs.map((tab) => tab.id)).toEqual(['kanban', 'list', 'access']);
+    expect(
+      tasks.tabs.find((t) => t.id === 'kanban')!.isActive(new URLSearchParams('tab=access'), []),
+    ).toBe(false);
+    expect(
+      tasks.tabs.find((t) => t.id === 'access')!.isActive(new URLSearchParams('tab=access'), []),
+    ).toBe(true);
+    const projects = NAV_MODULES.find((module) => module.id === 'projects')!;
+    expect(projects.tabs.map((tab) => tab.id)).toEqual(['list', 'access']);
+    expect(
+      projects.tabs.find((t) => t.id === 'list')!.isActive(new URLSearchParams('tab=access'), []),
+    ).toBe(false);
+    expect(
+      projects.tabs.find((t) => t.id === 'access')!.isActive(new URLSearchParams('tab=access'), []),
+    ).toBe(true);
   });
 
   it('«Компания» объединяет сотрудников, структуру, отсутствия, БЗ и права; иконки Company/CRM обновлены (#1239)', () => {
@@ -100,8 +112,9 @@ describe('реестр навигации: вкладка «Права дост�
     expect(isSplitWindowPath('/letters')).toBe(true);
     expect(isSplitWindowPath('/settings')).toBe(true);
     expect(isSplitWindowPath('/chat')).toBe(true);
-    expect(isSplitWindowPath('/tasks')).toBe(false);
-    expect(isSplitWindowPath('/projects')).toBe(false);
+    // У «Задач» и «Проектов» появилась вкладка «Права доступа» → ось контура во всю ширину (#1961).
+    expect(isSplitWindowPath('/tasks')).toBe(true);
+    expect(isSplitWindowPath('/projects')).toBe(true);
     expect(isSplitWindowPath('/crm')).toBe(false);
   });
 

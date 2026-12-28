@@ -6,6 +6,9 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useAuthStore } from '../../auth-store.js';
 import { isDashOnly } from '../../custom-fields/formula/formula-preview.js';
 import { useCommentsCount } from '../../tasks/comments-live.js';
+import { TaskQuickTimerChip } from '../../tasks/task-quick-timer-chip.js';
+import { canUserLogTime, useTaskActiveTimer } from '../../tasks/task-timer-live.js';
+import { isTimerStartBlockedState } from '../../tasks/timer-start-bridge.js';
 import {
   attributeFormula,
   attributeRefs,
@@ -65,8 +68,11 @@ function BoardTaskCardInner({
   /** Главная кнопка прямо сейчас выполняется (защита от двойного клика). */
   primaryActionPending?: boolean;
 }) {
-  const viewerId = useAuthStore((s) => s.user?.id);
+  const viewer = useAuthStore((s) => s.user);
+  const viewerId = viewer?.id;
   const highlightRole = useBoardCardHighlightRole(overlay ? null : task.id);
+  const { data: activeTimer } = useTaskActiveTimer(overlay ? '' : task.id);
+  const timerState = activeTimer?.state ?? null;
 
   const isTargetParent = highlightRole === 'parent';
   const isSourceChild = highlightRole === 'child';
@@ -94,10 +100,14 @@ function BoardTaskCardInner({
   const showAttachments = isVisible('attachments') && attachmentsCount > 0;
   const showComments = isVisible('comments') && commentsCount > 0;
   const showSpent = isVisible('spent') && task.spentMinutes > 0;
+  const showCardTimer =
+    !overlay &&
+    (timerState !== null ||
+      (canUserLogTime(task, viewer) && !isTimerStartBlockedState(task.stage?.systemState)));
   const hasCounters = showAttachments || showComments || showSpent;
 
   const countersAbovePeople = showChecklist || (showCoexecutors && showObservers && hasCounters);
-  const showMetaRow = hasPeople || (!countersAbovePeople && hasCounters);
+  const showMetaRow = hasPeople || (!countersAbovePeople && hasCounters) || showCardTimer;
 
   const attributes = (fields ?? []).filter(
     (field) => field.attribute !== undefined && isVisible(field.id),
@@ -107,12 +117,16 @@ function BoardTaskCardInner({
 
   const countersNode = hasCounters ? (
     <BoardCardCounters
+      task={task}
       attachmentsCount={attachmentsCount}
       commentsCount={commentsCount}
       spentMinutes={task.spentMinutes}
       showAttachments={showAttachments}
       showComments={showComments}
       showSpent={showSpent}
+      timerState={timerState}
+      hideSpentOnHover={!countersAbovePeople && showCardTimer && timerState === null}
+      hideSpentWhenActive={!countersAbovePeople && timerState !== null}
     />
   ) : null;
 
@@ -122,12 +136,16 @@ function BoardTaskCardInner({
       data-board-card-id={!overlay ? task.id : undefined}
       data-parent-highlighted={isTargetParent ? 'true' : undefined}
       data-subtask-source={isSourceChild ? 'true' : undefined}
+      data-timer-active={timerState ?? undefined}
       className={cn(
         'relative isolate w-full transition-opacity duration-300 ease-out',
-        isTargetParent && 'z-10',
+        isTargetParent ? 'z-20' : isSourceChild ? 'z-[15]' : timerState !== null && 'z-10',
       )}
     >
       {isTargetParent ? <span aria-hidden className="card-parent-shadow-wave" /> : null}
+      {!isTargetParent && timerState ? (
+        <span aria-hidden data-timer-state={timerState} className="card-timer-aura" />
+      ) : null}
 
       <div
         role="button"
@@ -153,6 +171,8 @@ function BoardTaskCardInner({
           aria-hidden
           className={cn(
             'pointer-events-none absolute inset-0 z-[5] rounded-[inherit] border border-[var(--card-border)] transition-colors group-hover/bcard:border-[var(--card-border-hover)]',
+            timerState === 'running' && '!border-success/75 group-hover/bcard:!border-success',
+            timerState === 'paused' && '!border-warning/75 group-hover/bcard:!border-warning',
             overlay && '!border-input',
             placeholder && '!border-dashed !border-border group-hover/bcard:!border-input',
           )}
@@ -259,7 +279,7 @@ function BoardTaskCardInner({
         {showMetaRow ? (
           <span
             data-card-meta=""
-            className="flex min-w-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 pt-0.5 text-label-sm text-muted-foreground"
+            className="relative mt-0.5 flex min-h-[22px] min-w-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 text-label-sm text-muted-foreground"
           >
             <BoardCardPeopleCluster
               creator={task.creator}
@@ -273,6 +293,14 @@ function BoardTaskCardInner({
               viewerId={viewerId}
             />
             {!countersAbovePeople ? countersNode : null}
+            {showCardTimer ? (
+              <span
+                data-card-timer-slot=""
+                className="pointer-events-none absolute top-1/2 right-0 z-10 flex -translate-y-1/2 items-center"
+              >
+                <TaskQuickTimerChip task={task} variant="card" />
+              </span>
+            ) : null}
           </span>
         ) : null}
 

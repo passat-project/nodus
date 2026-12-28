@@ -7,13 +7,13 @@ import {
 } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import {
+  buildSmartSearchSql,
+  parseTaskNumberQuery,
+} from '../../../core/search/smart-search-sql.js';
 import { decodeCursor } from '../../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import type { ListExtCursor, ListSqlContext } from '../../../core/lists/list-ext-sql.js';
-
-/** Верхняя граница PostgreSQL INT4 для безопасного каста `${n}::int` (#1916). */
-const MAX_INT4 = 2_147_483_647;
 
 /**
  * «Кто решил/когда» (#435): последнее решение человека по журналу переходов.
@@ -133,15 +133,20 @@ export function buildTaskFeedFiltersSql(
     and.push(Prisma.sql`(t.deadline < ${now}::timestamptz AND t.system_state IN (${open}))`);
   }
   if (q.search) {
-    const needle = `%${escapeLikePattern(q.search)}%`;
-    const n = Number(q.search.replace(/^ПП-/i, ''));
-    and.push(
-      Number.isSafeInteger(n) && n > 0 && n <= MAX_INT4
-        ? Prisma.sql`(t.title ILIKE ${needle} OR t.number = ${n}::int)`
-        : Prisma.sql`t.title ILIKE ${needle}`,
-    );
+    and.push(buildTaskSearchSql(q.search));
   }
   return and;
+}
+
+/**
+ * Параметризованный SQL-предикат умного поиска задач по названию и номеру (`ПП-N` / `N`).
+ * Общий для ext-списка и CSV-выгрузки, чтобы выгрузка 1:1 совпадала с выдачей на экране (#1964, #1970).
+ */
+export function buildTaskSearchSql(search: string): Prisma.Sql {
+  const n = parseTaskNumberQuery(search);
+  return buildSmartSearchSql(search, [{ expr: Prisma.sql`t.title`, compact: true }], {
+    extraWholeQueryPredicate: n !== null ? Prisma.sql`t.number = ${n}::int` : null,
+  });
 }
 
 /** Оборачивает SQL-выражение в скобки с алиасом. */

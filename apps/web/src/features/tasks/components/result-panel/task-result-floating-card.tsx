@@ -8,6 +8,8 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useTaskConversation } from '../../../../shared/chat/chat-queries.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
+import { useTaskDraftDirty } from '../../../../shared/tasks/task-draft-guard.js';
+import { UnsavedDraftDialog } from '../../../../shared/ui/unsaved-draft-dialog.js';
 import { TaskResultEditorView } from './task-result-editor-view.js';
 import { useTaskResultPanel, type TaskResultPanelState } from './task-result-panel-context.js';
 import { TaskResultsListView } from './task-results-list-view.js';
@@ -76,28 +78,58 @@ function TaskResultFloatingCardOpen({
   const isMobile = useIsMobile();
   const { data: conversation } = useTaskConversation(task.id);
   const [editorDirty, setEditorDirty] = useState(false);
+  /** Отложенное действие выхода из редактора результата при наличии несохранённого черновика (#1968). */
+  const [pendingExit, setPendingExit] = useState<'close' | 'back' | null>(null);
+  /** Колбэк очистки временных файлов редактора (вызывается только после подтверждения выхода). */
+  const cleanupDraftRef = useRef<() => void>(() => undefined);
 
   const mode = panel.mode!;
   const expanded = panel.expanded;
   const canExpand = Boolean(surfaceHost) && !isMobile;
   const setMode = panel.setMode;
   const toggleExpanded = panel.toggleExpanded;
+  const canGoBack = mode.kind !== 'list' && Boolean(mode.returnToList);
+  const hasUnsavedEditor = mode.kind !== 'list' && editorDirty;
+
+  // Защищаем черновик результата также при закрытии внешней карточки задачи (#1968).
+  useTaskDraftDirty('result', hasUnsavedEditor);
 
   const requestCloseRef = useRef<() => void>(() => panel.close());
-  const handleBackOrClose = useCallback(() => {
-    if (mode.kind !== 'list' && mode.returnToList) {
-      setMode({ kind: 'list' });
-      return;
-    }
-    requestCloseRef.current();
-  }, [mode, setMode]);
+  /** Выполняет выход из редактора без запроса подтверждения (после сохранения или явного сброса). */
+  const performExit = useCallback(
+    (action: 'close' | 'back') => {
+      if (action === 'back' && canGoBack) {
+        setMode({ kind: 'list' });
+        return;
+      }
+      requestCloseRef.current();
+    },
+    [canGoBack, setMode],
+  );
+
+  /** Единая точка выхода (Esc, ×, «Назад», «Отмена», подложка): при несохранённом черновике спрашивает подтверждение (#1968). */
+  const attemptExit = useCallback(
+    (action: 'close' | 'back') => {
+      if (hasUnsavedEditor) {
+        setPendingExit(action);
+        return;
+      }
+      performExit(action);
+    },
+    [hasUnsavedEditor, performExit],
+  );
+
+  const handleEscape = useCallback(
+    () => attemptExit(canGoBack ? 'back' : 'close'),
+    [attemptExit, canGoBack],
+  );
 
   const { cardRef, bodyRef, colBounds, requestClose } = useResultFloatingMotion({
     columnHost,
     surfaceHost,
     sourceRect: panel.sourceRect,
     closePanel: panel.close,
-    onEscape: handleBackOrClose,
+    onEscape: handleEscape,
   });
   requestCloseRef.current = requestClose;
 
@@ -113,7 +145,6 @@ function TaskResultFloatingCardOpen({
         ? ui.tasks.resultEditTitle
         : ui.tasks.resultCreateTitle;
 
-  const canGoBack = mode.kind !== 'list' && Boolean(mode.returnToList);
   const resultsCount = task.resultsCount ?? (task.result ? 1 : 0);
 
   const wrapperStyle: CSSProperties | undefined =
@@ -138,10 +169,7 @@ function TaskResultFloatingCardOpen({
       <div
         aria-hidden
         data-testid="result-floating-backdrop"
-        onClick={() => {
-          if (mode.kind !== 'list' && editorDirty) return;
-          requestClose();
-        }}
+        onClick={() => attemptExit('close')}
         className="pointer-events-auto absolute inset-0"
       />
       <div
@@ -158,7 +186,7 @@ function TaskResultFloatingCardOpen({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => setMode({ kind: 'list' })}
+                onClick={() => attemptExit('back')}
                 className="-ml-2 min-w-0 gap-1.5 font-semibold text-foreground"
               >
                 <ArrowLeft className="size-4 shrink-0" strokeWidth={1.75} />
@@ -195,7 +223,7 @@ function TaskResultFloatingCardOpen({
                 type="button"
                 variant="ghost"
                 size="icon"
-                onClick={requestClose}
+                onClick={() => attemptExit('close')}
                 aria-label={ui.common.close}
                 title={ui.common.close}
               >
@@ -221,12 +249,23 @@ function TaskResultFloatingCardOpen({
               conversationId={conversation?.id}
               editingResult={mode.kind === 'edit' ? mode.result : undefined}
               onDirtyChange={setEditorDirty}
-              onDone={handleBackOrClose}
-              onCancel={handleBackOrClose}
+              cleanupRef={cleanupDraftRef}
+              onDone={() => performExit(canGoBack ? 'back' : 'close')}
+              onCancel={() => attemptExit(canGoBack ? 'back' : 'close')}
             />
           )}
         </div>
       </div>
+      <UnsavedDraftDialog
+        open={pendingExit !== null}
+        onStay={() => setPendingExit(null)}
+        onDiscard={() => {
+          const next = pendingExit;
+          setPendingExit(null);
+          cleanupDraftRef.current();
+          if (next) performExit(next);
+        }}
+      />
     </div>
   );
 

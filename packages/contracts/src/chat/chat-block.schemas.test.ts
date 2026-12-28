@@ -93,7 +93,7 @@ describe('вид сообщения и блок перехода (#380)', () => 
     expect(() => chatMessageBlockSchema.parse({ ...pressBlock, state: 'waiting' })).toThrow();
   });
 
-  it('сообщение шага «Написать в чат» (#634): текст, кнопка и запись-источник', () => {
+  it('сообщение шага «Написать в чат» (#634, #1966): текст, кнопка/правило, source и запись-источник', () => {
     const stepBlock = {
       kind: 'step_message',
       text: 'Комплект собран — проверьте состав',
@@ -102,7 +102,17 @@ describe('вид сообщения и блок перехода (#380)', () => 
       sourceId: crypto.randomUUID(),
     };
     expect(chatMessageKindSchema.parse('step_message')).toBe('step_message');
+    // Обратная совместимость: старые блоки без `source` валидны.
     expect(chatMessageBlockSchema.parse(stepBlock)).toEqual(stepBlock);
+    expect(chatMessageBlockSchema.parse({ ...stepBlock, source: 'step' })).toEqual({
+      ...stepBlock,
+      source: 'step',
+    });
+    expect(chatMessageBlockSchema.parse({ ...stepBlock, source: 'rule' })).toEqual({
+      ...stepBlock,
+      source: 'rule',
+    });
+    expect(() => chatMessageBlockSchema.parse({ ...stepBlock, source: 'manual' })).toThrow();
     expect(() => chatMessageBlockSchema.parse({ ...stepBlock, text: '' })).toThrow();
     expect(() =>
       chatMessageBlockSchema.parse({ ...stepBlock, buttonName: 'я'.repeat(61) }),

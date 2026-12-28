@@ -23,7 +23,6 @@ import '../../features/projects/components/project-link-preview.js';
 import '../../features/projects/components/project-node-link-preview.js';
 import { ProjectTitle } from '../../features/projects/components/project-title.js';
 import '../../features/tasks/components/task-link-preview.js';
-import { TaskTitle } from '../../features/tasks/components/task-title.js';
 import type { CardRef } from './card-stack.js';
 import {
   LazyBookingCard,
@@ -31,10 +30,10 @@ import {
   LazyEmployeeCard,
   LazyKbProjectTab,
   LazyMeetingCard,
-  LazyTaskCard,
 } from './card-stack-lazy.js';
 import { TypeCardEntry } from './card-type-entry.js';
 import { SliderPanel, type SourceRect } from './slider-panel.js';
+import { TaskCardEntry } from './task-card-entry.js';
 import { useShellStore } from './shell-store.js';
 import { useCardStack, useCloseCardAt } from './use-card-stack.js';
 
@@ -63,26 +62,6 @@ interface EntryProps {
   /** Карточка спит под верхними (content-visibility, issue #63): рендеринг
    *  её поддерева пропускается, состояние сохраняется. */
   dormant: boolean;
-}
-
-function TaskEntry({ id, source, onClose, dormant }: EntryProps) {
-  return (
-    <SliderPanel
-      title={<TaskTitle key={id} taskId={id} />}
-      onClose={onClose}
-      sourceRect={source}
-      fadeContent={false}
-      dormant={dormant}
-    >
-      {/* Без `key={id}` на `LazyTaskCard` (#1879): при переходе по подзадачам
-          через `replaceTopCard` сохраняются `useTaskBranchNav` и левая панель
-          `CardBranchSlot`; сброс состояния тела задачи (W16-06) выполняется
-          внутри `TaskCard` по `key={taskId}` на правой зоне. */}
-      <Suspense fallback={null}>
-        <LazyTaskCard taskId={id} />
-      </Suspense>
-    </SliderPanel>
-  );
 }
 
 function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
@@ -289,7 +268,7 @@ function CardStackEntry({
 
   switch (cardRef.kind) {
     case 'task':
-      return <TaskEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />;
+      return <TaskCardEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />;
     case 'project':
       return <ProjectEntry id={cardRef.id} source={source} onClose={onClose} dormant={dormant} />;
     case 'letter':

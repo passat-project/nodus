@@ -234,7 +234,15 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     if (ids.length === 0) return [];
     const rows = await this.prisma.conversation.findMany({
       where: { id: { in: ids } },
-      select: { id: true, type: true, title: true, taskId: true, letterId: true },
+      select: {
+        id: true,
+        type: true,
+        title: true,
+        taskId: true,
+        letterId: true,
+        userMin: true,
+        userMax: true,
+      },
     });
     return rows.map((row) => ({
       id: row.id,
@@ -242,6 +250,9 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       title: row.title,
       taskId: row.taskId,
       letterId: row.letterId,
+      ...(row.type === 'direct' && row.userMin !== null && row.userMin === row.userMax
+        ? { isSelfNotes: true }
+        : {}),
     }));
   }
 

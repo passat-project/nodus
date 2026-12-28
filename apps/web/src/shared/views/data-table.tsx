@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- универсальная таблица журналов: ресайз, sticky-колонки, группы, итоги и пустое состояние (#435, #1970) */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
@@ -99,6 +100,7 @@ export function DataTable<T>({
   getRowClassName,
   emptyTitle = ui.common.empty,
   emptyDescription,
+  emptyAction,
   label,
   selectable = true,
   isRowSelectable,
@@ -129,6 +131,8 @@ export function DataTable<T>({
   emptyTitle?: string;
   /** Пояснение под заголовком пустого состояния (опционально, #469). */
   emptyDescription?: string;
+  /** Кнопка действия в пустом состоянии (например, «Сбросить фильтры», #1970). */
+  emptyAction?: ReactNode;
   /** Доступное имя таблицы — название списка. Без него имя — `emptyTitle`
    *  (у отфильтрованного списка «Ничего не найдено» звучало бы названием). */
   label?: string;
@@ -252,6 +256,7 @@ export function DataTable<T>({
         <Empty>
           <EmptyTitle>{emptyTitle}</EmptyTitle>
           {emptyDescription ? <EmptyDescription>{emptyDescription}</EmptyDescription> : null}
+          {emptyAction}
         </Empty>
       </div>
     );

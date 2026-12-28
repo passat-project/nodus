@@ -24,7 +24,9 @@ import {
   lockTasksMany,
   queryIsDescendant,
   queryLiveAncestorId,
-  type LiveTaskDescendantRow,
+  queryParticipantsByTaskIds,
+  syncTimeEntriesProjectMany,
+  updateTasksPlaceBulk,
 } from './tasks-tree.queries.js';
 import { taskListInclude } from './task-row.js';
 export type { NewTaskData, TaskFieldsPatch, TaskStageMove } from './task-write.types.js';
@@ -338,25 +340,24 @@ export class TasksRepository {
     return queryIsDescendant(tx, ancestorId, candidateId);
   }
 
-  /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку, #557). */
-  findLiveDescendants(tx: TransactionClient, rootId: string): Promise<LiveTaskDescendantRow[]> {
-    return findLiveTaskDescendants(tx, rootId);
-  }
+  /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку/проект, #557, #1965). */
+  readonly findLiveDescendants = findLiveTaskDescendants;
 
   /** Блокирует набор задач `FOR UPDATE` в каноническом порядке `id ASC` (защита от дедлоков). */
   lockMany(tx: TransactionClient, ids: readonly string[]): Promise<void> {
     return lockTasksMany(tx, ids);
   }
 
-  /** Массово обновляет папку `node_id` у набора подзадач (каскад переноса, #557). */
-  async updateNodesBulk(
-    tx: TransactionClient,
-    ids: readonly string[],
-    nodeId: string | null,
-  ): Promise<void> {
-    if (ids.length === 0) return;
-    await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
+  /** Массово обновляет папку `node_id` у набора подзадач (#557). */
+  async updateNodesBulk(tx: TransactionClient, ids: readonly string[], nodeId: string | null) {
+    if (ids.length > 0)
+      await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
   }
+
+  /** Массово обновляет проект/папку и списания времени у подзадач и читает участников батчем (#1965). */
+  readonly updatePlaceBulk = updateTasksPlaceBulk;
+  readonly syncTimeEntriesProjectMany = syncTimeEntriesProjectMany;
+  readonly findParticipantsByTaskIds = queryParticipantsByTaskIds;
 
   /** Своё время задачи + всех ЖИВЫХ подзадач на любую глубину (#463): один
    *  рекурсивный CTE на пачку корней, суммы — по возвращённым строкам (без

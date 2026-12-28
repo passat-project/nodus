@@ -1,8 +1,9 @@
 import { Flag, Mail, MessageSquare, Paperclip, SquareCheckBig } from 'lucide-react';
-import { ui, type TaskListItem } from '@nodus/contracts';
+import { ui, type RunningTimerState, type TaskListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatMinutes } from '../../lib/format.js';
+import { TaskLiveSpentCell } from '../../tasks/task-quick-timer-chip.js';
 import { DeadlineChip } from '../deadline-chip.js';
 import { BoardNonStickyTooltip } from './board-card-people.js';
 
@@ -77,21 +78,33 @@ export function BoardCardTopRow({
 
 /** Счётчики карточки канбана: файлы карточки, сообщения чата и затраченное время. */
 export function BoardCardCounters({
+  task,
   attachmentsCount,
   commentsCount,
   spentMinutes,
   showAttachments,
   showComments,
   showSpent,
+  timerState = null,
+  hideSpentOnHover = false,
+  hideSpentWhenActive = false,
 }: {
+  task?: TaskListItem;
   attachmentsCount: number;
   commentsCount: number;
   spentMinutes: number;
   showAttachments: boolean;
   showComments: boolean;
   showSpent: boolean;
+  timerState?: RunningTimerState | null;
+  /** Скрывает статичное время на ховере, если поверх него в этой строке встаёт кнопка таймера. */
+  hideSpentOnHover?: boolean;
+  /** Скрывает статичное время, когда в этой же строке поверх лежит активная капсула таймера. */
+  hideSpentWhenActive?: boolean;
 }) {
-  if (!showAttachments && !showComments && !showSpent) return null;
+  const activeHere = timerState !== null;
+  const renderSpent = showSpent && !(activeHere && hideSpentWhenActive);
+  if (!showAttachments && !showComments && !renderSpent) return null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-label-xs text-muted-foreground tabular-nums">
       {showAttachments ? (
@@ -106,7 +119,20 @@ export function BoardCardCounters({
           <span className="optical-center">{commentsCount}</span>
         </span>
       ) : null}
-      {showSpent ? <span className="optical-center">{formatMinutes(spentMinutes)}</span> : null}
+      {renderSpent ? (
+        activeHere && task ? (
+          <TaskLiveSpentCell task={task} className="optical-center" />
+        ) : (
+          <span
+            className={cn(
+              'optical-center transition-opacity duration-150',
+              hideSpentOnHover && 'group-hover/bcard:opacity-0 group-focus-within/bcard:opacity-0',
+            )}
+          >
+            {formatMinutes(spentMinutes)}
+          </span>
+        )
+      ) : null}
     </span>
   );
 }

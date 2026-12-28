@@ -176,6 +176,18 @@ export function absenceFilterDefs(
         if (isFilterConditionValue(value)) {
           if (value.op === 'empty') return !user.positionName;
           if (value.op === 'not_empty') return Boolean(user.positionName);
+          if (value.op === 'in' || value.op === 'not_in') {
+            const rawNames = Array.isArray(value.value)
+              ? value.value.filter(
+                  (item): item is string => typeof item === 'string' && item.length > 0,
+                )
+              : typeof value.value === 'string' && value.value.length > 0
+                ? [value.value]
+                : [];
+            if (rawNames.length === 0) return true;
+            const inAny = Boolean(user.positionName && rawNames.includes(user.positionName));
+            return value.op === 'not_in' ? !inAny : inAny;
+          }
           if (typeof value.value !== 'string') return true;
           return value.op === 'ne'
             ? user.positionName !== value.value

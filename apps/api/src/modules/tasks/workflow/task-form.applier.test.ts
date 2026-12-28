@@ -1,5 +1,6 @@
+/* eslint-disable nodus-internal/max-lines-warn -- полный набор unit-тестов окна перехода (поля, замки, время, итог, права #380/#496/#1961) */
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
 import { TaskFormApplier } from './task-form.applier.js';
 
@@ -57,18 +58,23 @@ function setup(overrides: Record<string, unknown> = {}) {
   return { applier, tasks, writer, time, revisions, messages, formulas };
 }
 
-const actor = (id: string) => ({ id, permissions: [] });
+const actor = (id: string, permissions: readonly string[] = []) => ({ id, permissions });
 
 describe('TaskFormApplier — окно перехода задачи (#380)', () => {
   it('поля: в журнал только реально изменённое, assignee → assigneeId', async () => {
     const { applier, writer } = setup();
-    const applied = await applier.apply(TX, 't1', actor('bob'), {
-      fields: {
-        description: 'Новое',
-        deadline: TASK.deadline.toISOString(),
-        assigneeId: 'dave',
+    const applied = await applier.apply(
+      TX,
+      't1',
+      actor('bob', [Permission.TASK_ASSIGNEE_EDIT, Permission.TASK_ASSIGN]),
+      {
+        fields: {
+          description: 'Новое',
+          deadline: TASK.deadline.toISOString(),
+          assigneeId: 'dave',
+        },
       },
-    });
+    );
     expect(writer.apply).toHaveBeenCalledWith(
       TX,
       expect.objectContaining({ id: 'bob' }),
@@ -87,7 +93,7 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
   it('очистка срока и планового времени — null в писатель (#994)', async () => {
     const { applier, writer } = setup({ plannedMinutes: 120 });
 
-    const applied = await applier.apply(TX, 't1', actor('bob'), {
+    const applied = await applier.apply(TX, 't1', actor('bob', [Permission.TASK_ASSIGNEE_EDIT]), {
       fields: { deadline: null, plannedMinutes: null },
     });
 
@@ -231,12 +237,63 @@ describe('TaskFormApplier: синхронный пересчёт формул в
 
 /** Замки записи в окне кнопки (#496, Р4, В10). */
 describe('TaskFormApplier — замки записи (#496)', () => {
+  it('исполнитель без task.assignee_edit пишет в окне кастомные поля и делегирует, но не меняет шапку (#1961)', async () => {
+    const { applier, writer } = setup();
+    const fieldId = '60000000-0000-4000-8000-000000000001';
+    const applied = await applier.apply(TX, 't1', actor('bob', [Permission.TASK_ASSIGN]), {
+      fields: {
+        description: 'Чужая правка',
+        deadline: null,
+        assigneeId: 'dave',
+        customFields: { [fieldId]: 'готово' },
+      },
+    });
+    expect(writer.apply).toHaveBeenCalledWith(
+      TX,
+      expect.objectContaining({ id: 'bob' }),
+      expect.objectContaining({ id: 't1' }),
+      { assigneeId: 'dave', customFields: { [fieldId]: 'готово' } },
+      ['assigneeId'],
+      {},
+    );
+    expect(applied.fields).toEqual({ assignee: { from: 'bob', to: 'dave' } });
+  });
+
+  it('поля, явно выведенные админом в окно перехода (writableKeys), применяются исполнителю без task.assignee_edit; передача по окну передаёт skipDelegateObserver (#1961, #741)', async () => {
+    const { applier, writer } = setup();
+    const applied = await applier.apply(
+      TX,
+      't1',
+      actor('bob'),
+      {
+        fields: {
+          deadline: '2026-12-01T10:00:00.000Z',
+          description: 'Не из окна',
+          assigneeId: 'dave',
+        },
+      },
+      { writableKeys: new Set(['deadline', 'assignee']) },
+    );
+    expect(writer.apply).toHaveBeenCalledWith(
+      TX,
+      expect.objectContaining({ id: 'bob' }),
+      expect.objectContaining({ id: 't1' }),
+      { deadline: '2026-12-01T10:00:00.000Z', assigneeId: 'dave' },
+      ['deadline', 'assigneeId'],
+      { writableKeys: new Set(['deadline', 'assignee']), skipDelegateObserver: true },
+    );
+    expect(applied.fields).toEqual({
+      deadline: { from: '2026-10-30T10:00:00.000Z', to: '2026-12-01T10:00:00.000Z' },
+      assignee: { from: 'bob', to: 'dave' },
+    });
+  });
+
   it('окно пишет свои поля мимо замка: writableKeys — в писатель', async () => {
     const { applier, writer } = setup();
     await applier.apply(
       TX,
       't1',
-      actor('bob'),
+      actor('bob', [Permission.TASK_ASSIGNEE_EDIT]),
       { fields: { description: 'Новое' } },
       { writableKeys: new Set(['description']) },
     );

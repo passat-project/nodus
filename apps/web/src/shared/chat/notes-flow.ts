@@ -1,4 +1,4 @@
-import { filterWithLayoutFallback, type ChatMessage, type FavoriteCard } from '@nodus/contracts';
+import { filterSmartSearch, type ChatMessage, type FavoriteCard } from '@nodus/contracts';
 
 /**
  * Витрина «Избранного» (#171): плоский единый поток — свои записи (сообщения
@@ -64,10 +64,9 @@ export function filterNotesFlow(
   });
   const trimmed = q?.trim() ?? '';
   if (!trimmed) return byMeta;
-  return filterWithLayoutFallback(byMeta, trimmed, (entry, needle) => {
-    const haystack = entry.kind === 'note' ? entry.message.text : entry.card.text;
-    return haystack.toLowerCase().includes(needle);
-  });
+  return filterSmartSearch(byMeta, trimmed, (entry) =>
+    entry.kind === 'note' ? entry.message.text : entry.card.text,
+  );
 }
 
 /** Фильтр окна-источника (#211 Ф3): 'notes' — только СВОИ записи (автор =

@@ -73,6 +73,7 @@ export function DateTimePicker({
   placeholder = ui.common.noDeadline,
   children,
   clearLabel,
+  alwaysShowClear = false,
   withTime = true,
   format = 'short',
   minDate,
@@ -87,6 +88,8 @@ export function DateTimePicker({
   children?: ReactNode;
   /** Кнопка очистки внутри поповера (у своего триггера крестика нет). */
   clearLabel?: string;
+  /** Показывать кнопку очистки даже при `value === null` (например, «Убрать срок» в массовых действиях, #1970). */
+  alwaysShowClear?: boolean;
   /** false — «только дата» (кастомные поля типа «Дата», #431): без поля
    *  времени, значение — локальная полночь выбранного дня. */
   withTime?: boolean;
@@ -263,6 +266,7 @@ export function DateTimePicker({
           maxDate={maxDate}
           showQuickOptions={showQuickOptions}
           clearLabel={clearLabel}
+          alwaysShowClear={alwaysShowClear}
           onShiftMonth={shiftMonth}
           onShiftYearBlock={shiftYearBlock}
           onPickYear={(year) => {
@@ -413,8 +417,8 @@ export function DateTimePicker({
                 />
               </div>
             ) : null}
-            {/* При скрытых быстрых вариантах кнопка очистки остаётся доступной под календарём (W16-30). */}
-            {!showQuickOptions && clearLabel && validValue ? (
+            {/* При скрытых быстрых вариантах кнопка очистки остаётся доступной под календарём (W16-30, #1970). */}
+            {!showQuickOptions && clearLabel && (validValue || alwaysShowClear) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -456,7 +460,7 @@ export function DateTimePicker({
                   </button>
                 );
               })}
-              {clearLabel && validValue ? (
+              {clearLabel && (validValue || alwaysShowClear) ? (
                 <button
                   type="button"
                   onClick={() => {

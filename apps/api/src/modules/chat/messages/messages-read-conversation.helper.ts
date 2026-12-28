@@ -20,7 +20,6 @@ import type {
   MemberRow,
 } from '../conversations/conversations.repository.js';
 import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
-import { checkProjectFeedAccess } from '../conversations/project-feed-access.helper.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
 import type { MessageRow } from './message-row.js';
 import type { MessagesReadStateRepository } from './messages-read-state.repository.js';
@@ -62,27 +61,16 @@ export async function executeListMessages(
 ): Promise<Paginated<ChatMessage>> {
   const actor = normalizeTaskChatActor(actorOrUserId);
   const userId = actor.id;
-  const membership = await deps.conversations.findMembership(conversationId, userId);
-  if (membership) {
-    await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
-  } else {
-    const taskId = await deps.conversations.findTaskId(conversationId);
-    const decider =
-      taskId !== null && Boolean(deps.taskChat && (await deps.taskChat.isDecider(taskId, userId)));
-    if (!decider) {
-      const feedAccess = await checkProjectFeedAccess(
-        {
-          conversations: deps.conversations,
-          projects: deps.projectChat,
-          taskChat: deps.taskChat,
-          letterChat: deps.letterChat,
-        },
-        conversationId,
-        actor,
-      );
-      if (!feedAccess.allowed) throw DomainException.notFound('Conversation not found');
-    }
-  }
+  await resolveConversationReadAccess(
+    {
+      conversations: deps.conversations,
+      projectChat: deps.projectChat,
+      taskChat: deps.taskChat,
+      letterChat: deps.letterChat,
+    },
+    actor,
+    conversationId,
+  );
   if (AiPrivacyContext.shouldExcludeConfidential()) {
     const confidential = await isConfidentialConversation(
       deps.conversations,

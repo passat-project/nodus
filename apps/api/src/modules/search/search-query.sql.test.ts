@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../core/database/like-pattern.js';
-import { buildPageSql, exactCondition, type SearchSqlParams } from './search-query.sql.js';
+import {
+  buildCountsSql,
+  buildPageSql,
+  exactCondition,
+  type SearchSqlParams,
+} from './search-query.sql.js';
+import { buildTsqExpr } from './search-query-tsq.sql.js';
 
 const params = (): SearchSqlParams => ({
   q: 'смета',
@@ -148,5 +154,34 @@ describe('курсор newest с микросекундами (#1328)', () => {
     });
     expect(built.sql).toContain('::timestamptz');
     expect(built.values).toContain('2026-12-08T10:00:00.123456Z');
+    // В `sort='newest'` сначала берётся LIMIT 300 по дате, и только затем считается `ts_rank_cd` (#1695).
+    expect(built.sql).toContain('ORDER BY doc.source_created_at DESC, doc.source_id ASC');
+    expect(built.sql).toContain('LIMIT 300');
+  });
+});
+
+describe('ускорение счётчиков и широких FTS-запросов (#1695, #1964)', () => {
+  it('buildCountsSql разделяет doc_fts_matches и doc_exact_matches через UNION ALL без OR по search_tsv', () => {
+    const sql = buildCountsSql(params(), false).sql;
+    expect(sql).toContain('doc_fts_matches AS');
+    expect(sql).toContain('doc_exact_matches AS');
+    expect(sql).toContain('UNION ALL SELECT * FROM doc_exact_matches');
+    expect(sql).not.toContain('OR search_tsv(');
+  });
+
+  it('capFtsCandidates ограничивает FTS-кандидатов до LIMIT 3000 перед ts_rank_cd', () => {
+    const uncapped = buildPageSql(params()).sql;
+    const capped = buildPageSql({ ...params(), capFtsCandidates: true }).sql;
+    expect(uncapped).not.toContain('LIMIT 3000');
+    expect(capped).toContain('LIMIT 3000');
+    expect(uncapped).toContain('OFFSET 0');
+    expect(capped).toContain('OFFSET 0');
+  });
+
+  it('buildTsqExpr сохраняет префиксный поиск для стоп-префиксов длиной ≥ 3 (раз → разработка)', () => {
+    const tsq = buildTsqExpr('раз');
+    expect(tsq.sql).toContain("COALESCE(NULLIF(to_tsquery('russian',");
+    expect(tsq.sql).toContain("to_tsquery('simple',");
+    expect(tsq.values).toContain('раз:*');
   });
 });

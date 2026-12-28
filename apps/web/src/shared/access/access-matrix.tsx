@@ -90,6 +90,7 @@ export function AccessMatrix({
     pan: false,
     mounted: rows.length > 0,
     insetLeft: ROW_HEADER_W,
+    trackViewportWidth: false,
   });
   const hintPrefix = useId();
   const gridTemplateColumns = [

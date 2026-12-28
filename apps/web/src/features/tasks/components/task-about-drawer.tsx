@@ -19,6 +19,7 @@ import {
 import { useConversationFavoritesCount } from '../../../shared/chat/vault-api.js';
 import { VaultWindow } from '../../../shared/chat/vault-window.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { cardLink } from '../../../shared/lib/card-link.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { useTaskHistory } from '../api/task-history-query.js';
 import { actionHistoryRows } from '../lib/task-history-rows.js';
@@ -178,6 +179,7 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
                 conversationId={conversationId}
                 conversation={conversation}
                 backlinkTarget={{ kind: 'task', id: task.id }}
+                copyLinkOverride={cardLink({ kind: 'task', id: task.id })}
                 extraVaultCounts={extraCounts}
                 favoritesCount={favoritesCount}
                 onOpenVaultType={setVaultType}
@@ -190,6 +192,7 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
             <div className="shrink-0">
               <ChatProfilePane
                 backlinkTarget={{ kind: 'task', id: task.id }}
+                copyLinkOverride={cardLink({ kind: 'task', id: task.id })}
                 extraVaultCounts={extraCounts}
                 favoritesCount={favoritesCount}
                 onOpenVaultType={setVaultType}
@@ -241,12 +244,12 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
           </Section>
         </div>
       )}
-      {/* Окно категории витрины — поверх всей панели (работает и без беседы, если есть файлы задачи #495). */}
+      {/* Окно категории витрины — поверх всей панели (скрыто при перекрытии поиском, чтобы не перехватывать Escape, #1964). */}
       {conversationId || extraItems.length > 0 ? (
         <VaultWindow
           conversationId={conversationId}
           extraItems={extraItems}
-          type={vaultType}
+          type={open ? vaultType : null}
           onClose={() => setVaultType(null)}
         />
       ) : null}
@@ -261,7 +264,7 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
       ) : null}
       <BacklinksWindow
         target={{ kind: 'task', id: task.id }}
-        open={backlinksOpen}
+        open={open && backlinksOpen}
         onClose={() => setBacklinksOpen(false)}
         headerClass={onClose ? 'h-10' : 'h-11'}
       />

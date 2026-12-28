@@ -143,9 +143,9 @@ export class LettersController {
     })
     q: ListLettersQuery,
   ): Promise<ListResult<LetterListItem>> {
-    // Расширение (#435, #465): любые ext-параметры или параметры журнала
-    // (включая box/preset/фильтры) идут через ext-конвейер.
-    return hasListExt(q) || hasJournalQueryParams(q)
+    // Расширение (#435, #465, #1964): ext-параметры, параметры журнала или текстовый
+    // `search` идут через ext-конвейер с единым умным SQL-поиском (ё↔е, номера без дефисов).
+    return hasListExt(q) || hasJournalQueryParams(q) || Boolean(q.search?.trim())
       ? this.ext.list(user, q)
       : this.query.list(user, q);
   }

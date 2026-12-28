@@ -37,9 +37,9 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { actorRoles, audienceIds } from '../access/task-access.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
-import { TaskProjectRights } from '../access/task-project-rights.js';
+import { resolveTaskAccess, TaskProjectRights } from '../access/task-project-rights.js';
 import { countTotalResultFiles } from '../activity/result-files.helper.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
@@ -188,7 +188,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     const projectRoles = task.projectId
       ? new Set((await this.projects.rolesIn(actor.id, [task.projectId], tx))[task.projectId] ?? [])
       : new Set<ProjectRole>();
-    const access = taskAccess(roles, actor.permissions);
+    const access = await resolveTaskAccess(this.projectRights, actor, roles, task, undefined, tx);
     return {
       workflowId: task.workflowId,
       typeId: task.typeId,
@@ -199,6 +199,8 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       actsWithoutConditions: roles.has('creator') || roles.has('assignee'),
       windowAccess: {
         canEdit: access.canEdit,
+        canEditCustomFields: access.canEditCustomFields,
+        canDelegate: access.canDelegate,
         canLogTime: access.canLogTime,
         canCheck: access.canCheck,
       },

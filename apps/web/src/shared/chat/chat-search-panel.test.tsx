@@ -42,12 +42,19 @@ const emptyPage = {
 
 const searchState = vi.hoisted(() => ({
   data: undefined as unknown,
+  error: null as unknown,
   isFetching: false,
   isPlaceholderData: false,
   isError: false,
   hasNextPage: false,
   isFetchingNextPage: false,
   fetchNextPage: vi.fn(),
+}));
+const favoritesState = vi.hoisted(() => ({
+  data: undefined as unknown,
+  error: null as unknown,
+  isFetching: false,
+  isError: false,
 }));
 
 vi.mock('../api/search.js', async (importOriginal) => {
@@ -59,7 +66,7 @@ vi.mock('./chat-queries.js', () => ({
 }));
 vi.mock('./favorites-api.js', () => ({
   useFavoriteLabels: () => ({ data: { items: [] } }),
-  useFavorites: () => ({ data: undefined }),
+  useFavorites: vi.fn(() => favoritesState),
   useFavoriteIds: () => new Set([MESSAGE]),
 }));
 
@@ -92,11 +99,16 @@ function searchWith(text: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   searchState.data = undefined;
+  searchState.error = null;
   searchState.isFetching = false;
   searchState.isPlaceholderData = false;
   searchState.isError = false;
   searchState.hasNextPage = false;
   searchState.isFetchingNextPage = false;
+  favoritesState.data = undefined;
+  favoritesState.error = null;
+  favoritesState.isFetching = false;
+  favoritesState.isError = false;
 });
 
 /**

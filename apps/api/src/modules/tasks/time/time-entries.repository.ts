@@ -259,4 +259,22 @@ export class TimeEntriesRepository {
       include: { participants: true },
     });
   }
+
+  /** Сумма минут закрытых и ручных записей сотрудника за календарный день (индекс `[userId, date]`, #1974). */
+  async sumClosedMinutesForUserOnDate(
+    userId: string,
+    date: Date,
+    tx?: TransactionClient,
+  ): Promise<number> {
+    const client = tx ?? this.prisma;
+    const agg = await client.timeEntry.aggregate({
+      where: {
+        userId,
+        date,
+        NOT: { method: 'timer', endedAt: null },
+      },
+      _sum: { minutes: true },
+    });
+    return agg._sum.minutes ?? 0;
+  }
 }

@@ -168,6 +168,23 @@ export function buildVitestScopedArgs(tests, coverageIncludes) {
   return args;
 }
 
+/**
+ * Гарантирует наличие сгенерированного Prisma Client для `@nodus/api` в свежем worktree (#1986),
+ * если `scoped-coverage.mjs` вызван напрямую без предварительного `typecheck`/`build`.
+ */
+function ensurePrismaClientForApi(pkgDir) {
+  const clientFile = path.join(pkgDir, 'src/generated/prisma/client.ts');
+  if (fs.existsSync(clientFile)) return 0;
+  console.log('▶ @nodus/api: Prisma Client не найден — запускаю prisma generate...');
+  const bin = path.resolve(pkgDir, 'node_modules/prisma/build/index.js');
+  const res = spawnSync(process.execPath, [bin, 'generate'], {
+    cwd: pkgDir,
+    stdio: 'inherit',
+    shell: false,
+  });
+  return res.status ?? 1;
+}
+
 /** Запускает быстрый scoped-прогон тестов и покрытия для одного пакета. */
 function runPackageScopedCoverage(pkgName, repoChangedFiles) {
   const spec = COVERAGE_PACKAGES[pkgName];
@@ -176,6 +193,10 @@ function runPackageScopedCoverage(pkgName, repoChangedFiles) {
     return 0;
   }
   const pkgDir = path.resolve(spec.dir);
+  if (pkgName === '@nodus/api') {
+    const genStatus = ensurePrismaClientForApi(pkgDir);
+    if (genStatus !== 0) return genStatus;
+  }
   const prefix = `${spec.dir}/`;
   const pkgRelChanged = repoChangedFiles
     .filter((f) => f.startsWith(prefix))

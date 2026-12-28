@@ -7,6 +7,7 @@ import { Button } from '@nodus/ui/components/button';
 import { TaskLockBadge, useFieldLock } from '../../../shared/forms/field-lock-ui.js';
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import { RichTextView } from '../../../shared/rich-text/rich-text-view.js';
+import { useTaskDraftDirty } from '../../../shared/tasks/task-draft-guard.js';
 import { useUpdateTask } from '../api/task-edit-api.js';
 
 /** Описание задачи — правка на месте (модель Jira): клик по тексту
@@ -21,14 +22,27 @@ export function TaskDescription({ task }: { task: TaskDetail }) {
   const stageReadOnly = task.stageReadOnlyKeys?.includes('description') ?? false;
   const field = useFieldLock(lock);
   const canEdit = task.access.canEdit && field.editable && !stageReadOnly;
+  const hasUnsavedDraft = draft !== null && draft.trim() !== task.description.trim();
+  // Защищаем несохранённый черновик описания от молчаливой потери при закрытии карточки (#1968).
+  useTaskDraftDirty('description', hasUnsavedDraft);
 
   function save() {
     if (draft === null) return;
-    const value = draft.trim();
+    const submitted = draft;
+    const value = submitted.trim();
     setDraft(null);
     if (value !== task.description) {
       field.request((reason) =>
-        update.mutate({ description: value, ...(reason ? { lockReason: reason } : {}) }),
+        update.mutate(
+          { description: value, ...(reason ? { lockReason: reason } : {}) },
+          {
+            // При ошибке сети/500 возвращаем редактор с введённым текстом,
+            // сохраняя оптимистичный UI в успешном сценарии (I4, #1968).
+            onError: () => {
+              setDraft((current) => (current === null ? submitted : current));
+            },
+          },
+        ),
       );
     }
   }

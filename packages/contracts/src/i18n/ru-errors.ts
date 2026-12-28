@@ -45,6 +45,8 @@ export const errorMessages: Record<ErrorCode, string> = {
     'У типа не настроена нумерация — номер присвоить нельзя, обратитесь к администратору',
   [ErrorCode.TASK_PARENT_CYCLE]: 'Задачу нельзя сделать подзадачей её же подзадачи',
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: 'Таймер не запущен',
+  [ErrorCode.TASK_TIMER_STAGE_NOT_ACTIVE]:
+    'Переведите задачу в статус «В работе», чтобы запустить таймер',
   [ErrorCode.TASK_TIME_DATE_IN_FUTURE]: 'Дата трудозатрат не может быть в будущем',
   [ErrorCode.WORKFLOW_VERSION_CONFLICT]: 'Маршрут уже изменили — загрузите свежую версию',
   [ErrorCode.WORKFLOW_INVALID]: 'Схема маршрута содержит проблемы — исправьте их',
@@ -240,7 +242,10 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
   [ErrorCode.REGISTRY_APPEND_ONLY]:
     'Удаление строк запрещено настройками реестра — меняйте статус через атрибуты',
-  [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
+  [ErrorCode.TASK_PARENT_CLOSED]:
+    'Нельзя прикреплять или откреплять подзадачи у закрытой родительской задачи',
+  [ErrorCode.TASK_CLOSED_REPARENT]:
+    'Нельзя изменить родителя у закрытой задачи — сначала верните её в работу',
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
   [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',
   [ErrorCode.REPORT_NOT_FOUND]: 'Отчёт не найден или недоступен',

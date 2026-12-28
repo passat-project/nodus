@@ -72,6 +72,7 @@
   (завершить, в архив с подтверждением, вернуть в работу). В шапке карточки
   рядом с правкой также доступна кнопка скрепки.
 - Открытие карточки — `openCard({ kind: 'project', id }, rect)`.
+- **Вкладка «Права доступа» (`/projects?tab=access`, #1961)** — добавлена в `nav-registry.ts` через `accessTab('projects')` и рендерит общую `ModuleAccessMatrix` для проектных прав (`project.create`, `project.manage`, `project.channel.post`, `project.view_secret`); ось контура раздела проходит во всю ширину. В проектных списках задач (`ProjectViewTab`, `CardSavedViewTab`) кнопка «Выгрузить CSV» скрывается без права `task.export`.
 
 ## Карточка (`components/project-card.tsx`)
 

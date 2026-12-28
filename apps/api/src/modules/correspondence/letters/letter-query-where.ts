@@ -6,7 +6,7 @@ import {
   type UserRef,
 } from '@nodus/contracts';
 
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { buildSmartSearchPrismaAnd } from '../../../core/search/smart-search-sql.js';
 import { runPaginatedWithLayoutFallback } from '../../../core/search/layout-fallback.helper.js';
 import {
   canRegisterLetters,
@@ -122,24 +122,28 @@ export async function fetchLetterRowsWithLayout<T, C>(
   return result;
 }
 
-/** Условие поиска по теме, рег. номеру, их номеру, приложенным письмам и контрагентам. */
+/** Условие поиска по теме, рег. номеру, их номеру, приложенным письмам и контрагентам (многословность, #1964). */
 export function buildSearchWhere(search: string, counterpartyIds: readonly string[]) {
-  const needle = escapeLikePattern(search);
-  return [
-    {
-      OR: [
-        { subject: { contains: needle, mode: 'insensitive' as const } },
-        { regNumber: { contains: needle, mode: 'insensitive' as const } },
-        { theirNumber: { contains: needle, mode: 'insensitive' as const } },
-        {
-          attachedRefs: {
-            some: { number: { contains: needle, mode: 'insensitive' as const } },
-          },
+  const tokenConds = buildSmartSearchPrismaAnd(search, (escaped) => ({
+    OR: [
+      { subject: { contains: escaped, mode: 'insensitive' as const } },
+      { regNumber: { contains: escaped, mode: 'insensitive' as const } },
+      { theirNumber: { contains: escaped, mode: 'insensitive' as const } },
+      {
+        attachedRefs: {
+          some: { number: { contains: escaped, mode: 'insensitive' as const } },
         },
-        ...(counterpartyIds.length > 0 ? [{ counterpartyId: { in: [...counterpartyIds] } }] : []),
-      ],
-    },
-  ];
+      },
+    ],
+  }));
+  const textMatch =
+    tokenConds.length === 1 ? tokenConds[0]! : tokenConds.length > 1 ? { AND: tokenConds } : null;
+  if (textMatch && counterpartyIds.length > 0) {
+    return [{ OR: [textMatch, { counterpartyId: { in: [...counterpartyIds] } }] }];
+  }
+  if (textMatch) return [textMatch];
+  if (counterpartyIds.length > 0) return [{ counterpartyId: { in: [...counterpartyIds] } }];
+  return [];
 }
 
 /** Вычисляет множество id писем страницы, требующих действия пользователя (#465):

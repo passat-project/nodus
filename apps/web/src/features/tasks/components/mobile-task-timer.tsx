@@ -16,6 +16,11 @@ import {
   timeEntryHasInput,
   type TimeEntryDraft,
 } from '../../../shared/tasks/time-entry-fields.js';
+import { formatClockHms, openEntryElapsedSeconds } from '../../../shared/tasks/task-timer-live.js';
+import {
+  dispatchSmartTimerStart,
+  isTimerStartBlockedState,
+} from '../../../shared/tasks/timer-start-bridge.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
@@ -51,12 +56,15 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
   const paused = here && timer?.state === 'paused';
   const running = here && !paused;
   const elapsed = useElapsed(here ? timer : undefined, dataUpdatedAt);
+  const startBlocked = !here && isTimerStartBlockedState(task.stage?.systemState);
   const busy = start.isPending || pause.isPending || resume.isPending || stop.isPending;
   const label = running
     ? ui.tasks.timer.pause
     : paused
       ? ui.tasks.timer.resume
-      : ui.tasks.timer.start;
+      : startBlocked
+        ? ui.tasks.timer.onlyInWorkHint
+        : ui.tasks.timer.start;
   const entries = entriesQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const canLog = task.access.canLogTime;
 
@@ -91,7 +99,7 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
           <ul className="flex flex-col gap-2">
             {entries.map((e) => {
               const live = e.method === 'timer' && e.endedAt === null;
-              const livePaused = live && paused && timer?.entryId === e.id;
+              const livePaused = live && (timer?.entryId === e.id ? paused : e.pausedAt != null);
               return (
                 <li
                   key={e.id}
@@ -104,8 +112,17 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
                     className="size-9 shrink-0"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-[15px] font-semibold whitespace-nowrap tabular-nums">
-                      {duration(e.minutes)}
+                    <span
+                      className={cn(
+                        'block font-mono text-[15px] font-semibold whitespace-nowrap tabular-nums',
+                        live && (livePaused ? 'text-warning' : 'text-success'),
+                      )}
+                    >
+                      {live
+                        ? timer?.entryId === e.id
+                          ? elapsed
+                          : formatClockHms(openEntryElapsedSeconds(e, Date.now()))
+                        : duration(e.minutes)}
                     </span>
                     <span className="block text-xs break-words text-muted-foreground">
                       {[
@@ -175,8 +192,23 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
           </button>
           <button
             type="button"
-            disabled={busy}
-            onClick={() => (running ? pause.mutate() : paused ? resume.mutate() : start.mutate())}
+            disabled={busy || startBlocked}
+            title={startBlocked ? ui.tasks.timer.onlyInWorkHint : undefined}
+            onClick={() => {
+              if (busy || startBlocked) return;
+              if (running) pause.mutate();
+              else if (paused) resume.mutate();
+              else if (
+                !dispatchSmartTimerStart({
+                  id: task.id,
+                  number: task.number,
+                  title: task.title,
+                  stageSystemState: task.stage?.systemState,
+                })
+              ) {
+                start.mutate();
+              }
+            }}
             className={cn(
               'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3.5 text-sm font-medium transition-colors disabled:opacity-60',
               running

@@ -117,6 +117,7 @@ export async function runInstantSearchBranch(
     startedAt: number;
     instantParams: SearchSqlParams;
     instantHasTerms: boolean | null;
+    instantHasExactTerms?: boolean | null;
     enabledTypes: readonly SearchSourceType[];
     types: readonly SearchSourceType[];
     semanticAvailable: boolean;
@@ -179,17 +180,63 @@ export async function runInstantSearchBranch(
   let correctedQuery: string | undefined;
 
   if (sumFacetCounts(counts, ctx.enabledTypes) === 0) {
-    const fallback = await trySearchLayoutFallback(
-      { repo: cb.repo, counterparties: cb.counterparties },
-      ctx.instantParams,
-      ctx.needCounterparties,
-      ctx.signal,
-    );
-    if (fallback) {
-      page = fallback.page;
-      counts = fallback.counts;
-      effectiveQuery = fallback.correctedQuery;
-      correctedQuery = fallback.correctedQuery;
+    const hasExactTerms =
+      ctx.instantHasExactTerms ??
+      (cb.repo.hasExactSearchTerms ? await cb.repo.hasExactSearchTerms(ctx.request.q) : true);
+
+    // Запасной подстроковый поиск внутри одной беседы для значимых (не стоп-словных) запросов (#1964):
+    // находит середину логина/email (`etrov` в `i.petrov@example.com`), фрагменты шифров и имён файлов.
+    let substringTimedOut = false;
+    if (
+      ctx.request.conversationId &&
+      hasExactTerms &&
+      cb.repo.searchConversationSubstring &&
+      !ctx.signal?.aborted
+    ) {
+      try {
+        const subPage = await cb.repo.searchConversationSubstring(ctx.instantParams);
+        const subCounts = new Map(subPage.counts.map((row) => [row.source_type, row.cnt]));
+        if (sumFacetCounts(subCounts, ctx.enabledTypes) > 0) {
+          page = subPage;
+          counts = subCounts;
+        }
+      } catch (error) {
+        if (error instanceof DomainException && error.code === ErrorCode.SEARCH_TIMEOUT) {
+          substringTimedOut = true;
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    if (sumFacetCounts(counts, ctx.enabledTypes) === 0) {
+      const fallback = await trySearchLayoutFallback(
+        { repo: cb.repo, counterparties: cb.counterparties },
+        ctx.instantParams,
+        ctx.needCounterparties,
+        ctx.signal,
+        { skipConversationSubstring: substringTimedOut },
+      );
+      if (fallback) {
+        page = fallback.page;
+        counts = fallback.counts;
+        effectiveQuery = fallback.correctedQuery;
+        correctedQuery = fallback.correctedQuery;
+      }
+    }
+
+    // Если запрос состоял только из служебных слов длиной ≥ 3 (например, «так») и префиксный
+    // FTS ничего не нашёл — возвращаем честную подсказку `stopwords`, а не безликое «Ничего не найдено» (#1964).
+    if (sumFacetCounts(counts, ctx.enabledTypes) === 0 && !hasExactTerms) {
+      return cb.finish(ctx.actor, ctx.request, ctx.startedAt, {
+        ...ctx.emptyBase,
+        facets: {
+          types: Object.fromEntries(ctx.enabledTypes.map((type) => [type, 0])),
+        },
+        hint: 'stopwords',
+        mode: 'instant',
+        ...(ctx.degradedToInstant ? { degradedToInstant: true } : {}),
+      });
     }
   }
 

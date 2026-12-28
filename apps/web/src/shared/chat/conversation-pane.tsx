@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единая панель чата (история, composer, read-only, WS-догон): правка #1961 добавила 2 строки пропса readOnlyTaskChat */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ui } from '@nodus/contracts';
@@ -617,7 +618,9 @@ function ConversationFeed({
           conversation && isDeactivatedDirect(conversation, me?.id)
             ? ui.chat.directUnavailable
             : conversation?.readOnly && !canAutoJoin
-              ? ui.chat.readOnlyChat
+              ? conversation.type === 'task'
+                ? ui.chat.readOnlyTaskChat
+                : ui.chat.readOnlyChat
               : null
         }
         onSubmit={handleSubmit}

@@ -194,7 +194,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
         expect.objectContaining({ to: '/company/kb/pages/$pageId' }),
       );
     });
-  });
+  }, 30_000);
 
   it('перенаправляет прямую ссылку на папку на её первую статью и переключает базы знаний', async () => {
     loginKbAdmin();

@@ -57,6 +57,24 @@ vi.mock('../../../../shared/chat/composer-mention-autocomplete.js', () => ({
   MentionAutocompletePanel: () => null,
 }));
 
+vi.mock('./task-result-rich-editor.js', () => ({
+  TaskResultRichEditor: ({
+    value,
+    onChange,
+    placeholder,
+  }: {
+    value: string;
+    onChange: (next: string) => void;
+    placeholder?: string;
+  }) => (
+    <textarea
+      aria-label={placeholder ?? 'result-editor'}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
 const TASK: TaskDetail = {
   id: 'task-1',
   number: 7,
@@ -150,5 +168,52 @@ describe('TaskResultFloatingCard + TaskResultsListView (#1848)', () => {
 
     fireEvent.click(screen.getByTestId('result-floating-backdrop'));
     expect(screen.queryByTestId('result-floating-card')).toBeNull();
+  });
+
+  it('защищает несохранённый черновик результата диалогом подтверждения по Esc, ×, «Назад» и подложке (#1968)', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ViewerHostProvider open={vi.fn()}>
+          <div data-task-card-surface="">
+            <TaskResultPanelProvider>
+              <TaskResultSection task={TASK} onOpenChat={vi.fn()} />
+              <TaskResultFloatingCard task={TASK} onOpenChat={vi.fn()} />
+            </TaskResultPanelProvider>
+          </div>
+        </ViewerHostProvider>
+      </QueryClientProvider>,
+    );
+
+    // Открываем список → редактор, чтобы была доступна кнопка «Назад».
+    fireEvent.click(screen.getByText(/Показать ещё 2 результата/i));
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.resultAdd }));
+    const editor = await screen.findByLabelText(ui.tasks.resultPlaceholder);
+    fireEvent.change(editor, { target: { value: 'Несохранённый черновик итога' } });
+
+    // 1. Escape спрашивает подтверждение, «Остаться» сохраняет редактор.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByText(ui.tasks.unsavedDraftTitle)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.unsavedDraftStay }));
+    expect(screen.queryByText(ui.tasks.unsavedDraftTitle)).toBeNull();
+    expect((screen.getByLabelText(ui.tasks.resultPlaceholder) as HTMLTextAreaElement).value).toBe(
+      'Несохранённый черновик итога',
+    );
+
+    // 2. Кнопка «×» спрашивает подтверждение.
+    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
+    expect(screen.getByText(ui.tasks.unsavedDraftTitle)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.unsavedDraftStay }));
+
+    // 3. Клик по подложке спрашивает подтверждение.
+    fireEvent.click(screen.getByTestId('result-floating-backdrop'));
+    expect(screen.getByText(ui.tasks.unsavedDraftTitle)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.unsavedDraftStay }));
+
+    // 4. Кнопка «Назад» спрашивает подтверждение, а «Закрыть без сохранения» возвращает к списку.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.resultCreateTitle }));
+    expect(screen.getByText(ui.tasks.unsavedDraftTitle)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.unsavedDraftDiscard }));
+    expect(screen.getByText(ui.tasks.resultAllTitle)).toBeTruthy();
   });
 });

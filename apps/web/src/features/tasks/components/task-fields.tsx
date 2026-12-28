@@ -4,6 +4,7 @@ import {
   Eye,
   Flag,
   FolderKanban,
+  GitBranch,
   Hourglass,
   Lock,
   Milestone,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import type { TaskDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { taskHierarchyStrings, ui } from '@nodus/contracts';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { TaskLockBadge } from '../../../shared/forms/field-lock-ui.js';
@@ -29,6 +30,7 @@ import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
 import { TaskDeadlineField, TaskPlannedField, TaskPriorityField } from './task-field-editors.js';
 import { issuedStageIdsOf, TaskChangeTypeDialog } from './task-change-type-dialog.js';
 import { TaskAssigneeField, TaskPeopleField } from './task-people-field.js';
+import { TaskParentField } from './task-parent-field.js';
 import { TaskProjectField } from './task-project-field.js';
 import { TaskStageField } from './task-stage-controls.js';
 import { TaskSpentField } from './task-time.js';
@@ -46,12 +48,15 @@ export const TaskFields = memo(function TaskFields({
   task,
   layout,
   onOpenSubtask,
+  onReparented,
 }: {
   task: TaskDetail;
   /** Состав карточки по типу (#432): подписи ролей, скрытые блоки, обязательные. */
   layout: TaskCardLayoutView;
-  /** Переход к подзадаче из окна причин перехода (#391). */
+  /** Переход к подзадаче/родителю заменой в карточке (#391, #1965). */
   onOpenSubtask?: (id: string) => void;
+  /** Сброс корня левой панели после смены/открепления родителя (#1965). */
+  onReparented?: () => void;
 }) {
   const stageReadOnlySet = new Set(task.stageReadOnlyKeys ?? []);
   /** Задача с выключенной правкой конкретного поля, если оно read-only на статусе (#557). */
@@ -59,7 +64,13 @@ export const TaskFields = memo(function TaskFields({
     stageReadOnlySet.has(key)
       ? {
           ...task,
-          access: { ...task.access, canEdit: false, canManageParticipants: false },
+          access: {
+            ...task.access,
+            canEdit: false,
+            canEditCustomFields: false,
+            canDelegate: false,
+            canManageParticipants: false,
+          },
         }
       : task;
   const lockOf = (key: string) => task.fieldLocks.find((lock) => lock.key === key);
@@ -268,6 +279,18 @@ export const TaskFields = memo(function TaskFields({
         ]
       : []),
     ...(withProject ? [type, created] : [created]),
+    ...(layout.blockVisible('subtasks')
+      ? [
+          {
+            key: 'parent',
+            icon: <GitBranch className="size-3.5" />,
+            label: taskHierarchyStrings.parentField,
+            render: () => (
+              <TaskParentField task={task} onOpenTask={onOpenSubtask} onReparented={onReparented} />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return <EntityFields defs={defs} storageKey={VISIBILITY_KEY} />;
