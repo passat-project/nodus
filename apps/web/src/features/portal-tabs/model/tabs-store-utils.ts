@@ -40,9 +40,23 @@ export function unpinnedRange(tabs: readonly PortalTab[]): { from: number; to: n
   return { from: tabs.filter((t) => t.pinned).length, to: tabs.length };
 }
 
-/** Обновляет текущий URL вкладки в массиве вкладок. */
+/** Возвращает pathname части URL (без query/hash). */
+function pathnameOf(url: string): string {
+  return url.split(/[?#]/, 1)[0] ?? url;
+}
+
+/**
+ * Обновляет текущий URL вкладки в массиве вкладок.
+ * При смене `pathname` (уход с маршрута чата на другой раздел или другую беседу)
+ * сбрасывает сессионный `title`, чтобы заголовок не «прилипал» к новому разделу,
+ * но сохранялся при простом скрытии вкладки в `<Activity mode="hidden">` (#1992).
+ */
 export function withCurrentUrl(tabs: PortalTab[], id: string, url: string): PortalTab[] {
-  return tabs.map((t) => (t.id === id ? { ...t, url } : t));
+  return tabs.map((t) => {
+    if (t.id !== id) return t;
+    const samePath = pathnameOf(t.url) === pathnameOf(url);
+    return samePath ? { ...t, url } : { ...t, url, title: undefined };
+  });
 }
 
 /**

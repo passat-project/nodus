@@ -176,7 +176,7 @@ export function SelectionQuoteBubble() {
       onClick={apply}
       aria-label={ui.chat.quoteBubble}
       title={ui.chat.quoteBubble}
-      className="fixed z-[80] flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-card text-info shadow-md transition-colors hover:bg-accent"
+      className="pointer-events-auto fixed z-[80] flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-card text-info shadow-md transition-colors hover:bg-accent"
       style={{ left: bubble.x, top: bubble.y }}
     >
       <Quote className="size-3.5" strokeWidth={1.75} />

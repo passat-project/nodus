@@ -113,7 +113,7 @@ export function EntityMentionAutocompletePanel({
         ...style,
         maxHeight: Math.min(typeof style.maxHeight === 'number' ? style.maxHeight : 320, 320),
       }}
-      className="z-[75] overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
+      className="pointer-events-auto z-[75] overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
     >
       {isError ? (
         <div className="px-2.5 py-3 text-center text-xs text-muted-foreground">

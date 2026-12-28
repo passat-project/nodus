@@ -395,9 +395,9 @@ export function CircuitFrame() {
             stroke="var(--edge)"
           />
         ) : null}
-        {geo.tabs.map((t) => (
+        {geo.tabs.map((t, i) => (
           <circle
-            key={t.x}
+            key={`${t.label}-${i}`}
             cx={snapPx(t.x)}
             cy={snapPx(geo.tabY)}
             r="2.5"

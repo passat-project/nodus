@@ -183,6 +183,17 @@ describe('tabs-store: сессионный заголовок с привязк�
     expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'c')?.title).toBeUndefined();
   });
 
+  it('syncHistoryFromRouter сохраняет title при смене query, но сбрасывает при смене pathname', () => {
+    seedThree();
+    const store = usePortalTabsStore.getState();
+    store.syncHistoryFromRouter('b', ['/chat/c1'], 0, '/chat/c1');
+    store.setTabTitle('b', 'Чат·Проект');
+    store.syncHistoryFromRouter('b', ['/chat/c1', '/chat/c1?thread=t1'], 1, '/chat/c1?thread=t1');
+    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'b')?.title).toBe('Чат·Проект');
+    store.syncHistoryFromRouter('b', ['/chat/c1', '/tasks'], 1, '/tasks');
+    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'b')?.title).toBeUndefined();
+  });
+
   it('заголовок и сессионные поля не персистятся (только id/url/pinned + activeId)', () => {
     setCurrentUserId('u-1');
     seedThree();
