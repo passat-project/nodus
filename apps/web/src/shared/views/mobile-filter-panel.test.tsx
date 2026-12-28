@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filtersStrings, ui } from '@nodus/contracts';
 
 const h = vi.hoisted(() => ({ isMobile: true }));
@@ -16,6 +16,12 @@ import { ListToolbar } from './list-toolbar.js';
 import { useListToolbar } from './use-list-toolbar.js';
 import { MobileJournalTools } from './mobile-journal-tools.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
+
+// Прогреваем ленивый импорт MobileFilterSheet до первого теста, чтобы под нагрузкой
+// `test:coverage` он не упирался в 5-секундный таймаут `findByRole` (флаки-фикс, #1968).
+beforeAll(async () => {
+  await import('./mobile-filter-panel.js');
+});
 
 interface TestItem {
   stage: string;
@@ -110,6 +116,13 @@ function makeMobileWorkspace(
 
 /** Тесты мобильного тулбара и одноколоночной шторки фильтров с drill-down (#1283, #1319). */
 describe('MobileListToolbar и MobileFilterSheet', () => {
+  // Прогреваем lazy-чанк `MobileFilterSheet` до старта тестов: под нагрузкой
+  // `test:coverage` первый динамический `import('./mobile-filter-panel.js')`
+  // мог превышать таймаут `findByRole` и флакать.
+  beforeAll(async () => {
+    await import('./mobile-filter-panel.js');
+  });
+
   beforeEach(() => {
     h.isMobile = true;
     localStorage.clear();
@@ -129,12 +142,12 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     const open = () =>
       fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
     open();
-    // Под нагрузкой test:coverage первый lazy-импорт MobileFilterSheet может превысить дефолтные 1000 мс.
-    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 5000 }));
+    // Под нагрузкой test:coverage первый lazy-импорт MobileFilterSheet может превысить 5000 мс.
+    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 10000 }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
     open();
-    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 10000 }));
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(screen.getByText('В работе')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: В работе` }));
@@ -143,7 +156,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
 
   it('рендерит строку поиска с очисткой, кнопкой фильтра и шторкой drill-down', async () => {
     render(<MobileHarness withSecondary />);
-    expect(screen.getByRole('button', { name: 'Все типы' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Все типы' })).toBeTruthy();
 
     const input = screen.getByPlaceholderText(ui.common.search);
     fireEvent.change(input, { target: { value: 'смета' } });
@@ -213,7 +226,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     }
 
     render(<WorkspaceMobileHarness />);
-    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
+    fireEvent.click(await screen.findByRole('button', { name: ui.mobile.sheet.filtersTitle }));
 
     // Подшторки не смонтированы до открытия.
     expect(

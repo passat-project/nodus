@@ -11,7 +11,7 @@
 
 **Храповик предупреждений I5 (#320):** корневой `pnpm lint` = `eslint . --max-warnings N`, где N — текущее число предупреждений (все они — `max-lines-warn`). Новый файл > 300 строк валит lint и CI. Раздробил файл и число упало — уменьши N в корневом `package.json` в том же PR (храповик идёт только вниз).
 
-- `test-env.mjs` (`@nodus/config/test-env`) — изоляция Redis интеграционных тестов (#332): `isolateIntegrationEnv()` в `vitest.integration.config.ts` переписывает `REDIS_URL` на db 15, `STORAGE_BUCKET` на `nodus-test-files` и учётку хранилища на учётку тест-контура `STORAGE_TEST_*`, если она задана (#324), `assertIsolatedTestEnv()` в хелперах тестовых БД — громкий отказ при чужом db или бакете (корневой `.env` смотрит в Redis живого стека).
+- `test-env.mjs` (`@nodus/config/test-env`) — изоляция Redis/хранилища интеграционных тестов (#332, #324): `isolateIntegrationEnv()` в `vitest.integration.config.ts` переписывает `REDIS_URL` на db 15, `STORAGE_BUCKET` на `nodus-test-files` и учётку хранилища на `STORAGE_TEST_*`, `assertIsolatedTestEnv()` громко отказывает при чужом db/бакете; там же `resolveLocalMaxWorkers()` / `DEFAULT_LOCAL_VITEST_MAX_WORKERS = 4` (#1986) — локальный потолок воркеров во всех 5 unit-конфигах Vitest (переопределяется env `NODUS_VITEST_MAX_WORKERS` 1..32; в CI без лимита).
 
 ## Использование
 

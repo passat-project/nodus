@@ -34,6 +34,10 @@ vi.mock('./task-project-field.js', () => ({
   TaskProjectField: () => <span>project</span>,
 }));
 
+vi.mock('./task-parent-field.js', () => ({
+  TaskParentField: () => <span>parent</span>,
+}));
+
 vi.mock('./task-stage-controls.js', () => ({
   TaskStageField: () => <span>stage</span>,
 }));

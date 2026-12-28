@@ -13,10 +13,7 @@ import {
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
-import {
-  activeProjectRosterIds,
-  isActiveProjectRosterMember,
-} from '../conversations/roster-active.helper.js';
+import { activeProjectRosterIds } from '../conversations/roster-active.helper.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
 /**
@@ -289,12 +286,11 @@ export class TaskChatService {
     }
   }
 
-  /** Беседа задачи для карточки: задача видна И пользователь — её участник,
-   *  решающий текущего шага (#433) ЛИБО участник открытого проекта для публичной
-   *  неконфиденциальной задачи (выравнивание с «Лентой» проекта `/feed`, #1794):
-   *  решающему и читателю из проекта чат открывается `readOnly` (sync не добавляет
-   *  в состав). Руководитель по оргструктуре и `task.view_all` без участия в проекте
-   *  обсуждение не читают — 404 тем же текстом (без оракула). */
+  /** Беседа задачи для карточки (#1961): любой пользователь, видящий задачу через
+   *  единую `visibleTasksWhere` (участник, решающий, админ/`task.view_all`,
+   *  руководитель отдела, коллега с `task.view_department`, зритель открытого проекта),
+   *  получает доступ к её беседе. Не-участнику `sync` не добавляет членство —
+   *  обсуждение открывается в тихом режиме `readOnly` без квитанций прочтения. */
   async openForUser(
     taskId: string,
     user: { id: string; permissions: readonly string[] },
@@ -310,34 +306,20 @@ export class TaskChatService {
       : null;
     if (!roster) throw DomainException.notFound('Task not found');
     const isMember = roster.members.some((member) => member.userId === user.id);
-    const allowed =
-      isMember ||
-      (await this.tasks.isDecider(taskId, user.id)) ||
-      (await this.canOpenViaProjectFeed(taskId, user));
-    const id = allowed ? await this.sync(taskId, user.id) : null;
+    // Defense-in-depth (#1961, fail-closed): для не-участника беседы конфиденциальная
+    // задача или задача закрытого проекта не раскрывается (исключение — решающий шага).
+    if (!isMember) {
+      const denied =
+        typeof this.tasks.confidentialTaskIds === 'function'
+          ? await this.tasks.confidentialTaskIds([taskId])
+          : new Set([taskId]);
+      if (denied.has(taskId)) {
+        const isDecider = await this.tasks.isDecider(taskId, user.id);
+        if (!isDecider) throw DomainException.notFound('Task not found');
+      }
+    }
+    const id = await this.sync(taskId, user.id);
     if (!id) throw DomainException.notFound('Task not found');
     return id;
-  }
-
-  /** Проверяет read-only доступ участника открытого проекта к беседе публичной
-   *  неконфиденциальной задачи по тем же правилам, что `checkProjectFeedAccess` (#1794). */
-  private async canOpenViaProjectFeed(
-    taskId: string,
-    user: { id: string; permissions: readonly string[] },
-  ): Promise<boolean> {
-    if (
-      !this.projects ||
-      !this.tasks.projectIdAndClosed ||
-      !this.tasks.confidentialTaskIds ||
-      !this.tasks.isPublicToProject
-    ) {
-      return false;
-    }
-    const entity = await this.tasks.projectIdAndClosed(taskId);
-    if (!entity?.projectId) return false;
-    if ((await this.tasks.confidentialTaskIds([taskId])).has(taskId)) return false;
-    if (!(await this.tasks.isPublicToProject(taskId))) return false;
-    if (!(await this.projects.canView(entity.projectId, user))) return false;
-    return isActiveProjectRosterMember(await this.projects.roster(entity.projectId), user.id);
   }
 }

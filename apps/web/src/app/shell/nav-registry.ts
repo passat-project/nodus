@@ -66,14 +66,17 @@ export const NAV_MODULES: NavModuleDef[] = [
         id: 'kanban',
         label: ui.tasks.viewKanban,
         search: { view: 'kanban' },
-        isActive: (s) => (s.get('view') ?? 'kanban') === 'kanban',
+        preserveSearchKeys: ['type', 'q', 'role', 'f', 'preset', 'viewId', 'ft', 'cards'],
+        isActive: (s) => s.get('tab') !== 'access' && (s.get('view') ?? 'kanban') === 'kanban',
       },
       {
         id: 'list',
         label: ui.tasks.viewList,
         search: { view: 'list' },
-        isActive: (s) => s.get('view') === 'list',
+        preserveSearchKeys: ['type', 'q', 'role', 'f', 'preset', 'viewId', 'ft', 'cards'],
+        isActive: (s) => s.get('tab') !== 'access' && s.get('view') === 'list',
       },
+      ...accessTab('tasks'),
     ],
   },
   {
@@ -137,7 +140,15 @@ export const NAV_MODULES: NavModuleDef[] = [
     icon: FolderOpen,
     badge: 'projects',
     enabled: (modules) => isModuleEnabledFor('projects', 'projects', modules),
-    tabs: [{ id: 'list', label: ui.tasks.viewList, search: {}, isActive: () => true }],
+    tabs: [
+      {
+        id: 'list',
+        label: ui.tasks.viewList,
+        search: {},
+        isActive: (s) => s.get('tab') !== 'access',
+      },
+      ...accessTab('projects'),
+    ],
   },
   CALENDAR_NAV_MODULE,
   {

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { buildSmartSearchSql } from '../../../core/search/smart-search-sql.js';
 import type { MessageRow } from '../messages/message-row.js';
 import type { ListFavoritesQuery } from '@nodus/contracts';
 
@@ -145,8 +146,8 @@ export class FavoritesRepository {
       );
     }
     if (query.q) {
-      // Поиск: подстрока в тексте оригинала (без регистра).
-      conditions.push(Prisma.sql`m.text ILIKE ${'%' + query.q + '%'}`);
+      // Умный многословный поиск с экранированием LIKE и эквивалентностью ё↔е (#1964).
+      conditions.push(buildSmartSearchSql(query.q, [{ expr: Prisma.sql`m.text` }]));
     }
     if (cursor) {
       conditions.push(

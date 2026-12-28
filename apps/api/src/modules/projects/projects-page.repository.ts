@@ -6,6 +6,7 @@ import {
   findActivityPageWithPins,
   hydrateProjectRows,
   PINNED_AT_ISO_SQL,
+  UPDATED_AT_ISO_SQL,
   type ProjectPageIdRow,
 } from './projects-page-pins.repository.js';
 import { findProjectsByRawSort } from './projects-sort.repository.js';
@@ -57,14 +58,18 @@ function buildProjectSqlOrderBy(
     : Prisma.sql`p.updated_at DESC, p.id DESC`;
 }
 
-/** Выполняет фильтрацию, сортировку, курсор и LIMIT в SQL с возвратом карты `pinned_at`. */
+/** Выполняет фильтрацию, сортировку, курсор и LIMIT в SQL с возвратом карт `pinned_at` и `updated_at_iso`. */
 async function findProjectsPageBySql(
   prisma: PrismaService,
   filter: ProjectListFilter,
   treeWhereSql: Prisma.Sql | undefined,
   cursor: ProjectListCursor | null,
   limit: number,
-): Promise<{ rows: ProjectListRow[]; pinnedAtMap: Map<string, string> }> {
+): Promise<{
+  rows: ProjectListRow[];
+  pinnedAtMap: Map<string, string>;
+  updatedAtIsoMap: Map<string, string>;
+}> {
   const visibleSql = buildProjectVisibleSql(filter);
   const whereSql = treeWhereSql ? Prisma.sql`${visibleSql} AND (${treeWhereSql})` : visibleSql;
   const sortBy = filter.sortBy ?? 'activity';
@@ -92,13 +97,10 @@ async function findProjectsPageBySql(
   if (sortBy === 'activity' && sortDir === 'desc') {
     const keysetSql =
       cursor?.kind === 'activity'
-        ? (() => {
-            const at = new Date(cursor.at);
-            return Prisma.sql` AND ((p.updated_at < ${at}::timestamptz) OR (p.updated_at = ${at}::timestamptz AND p.id < ${cursor.id}::uuid))`;
-          })()
+        ? Prisma.sql` AND ((p.updated_at < ${cursor.at}::timestamptz) OR (p.updated_at = ${cursor.at}::timestamptz AND p.id < ${cursor.id}::uuid))`
         : Prisma.empty;
     idRows = await prisma.$queryRaw<ProjectPageIdRow[]>(Prisma.sql`
-      SELECT p.id${pinSelectSql}
+      SELECT p.id${pinSelectSql}, ${UPDATED_AT_ISO_SQL} AS updated_at_iso
       FROM projects p
       ${pinJoinSql}
       WHERE ${whereSql}${keysetSql}
@@ -109,7 +111,7 @@ async function findProjectsPageBySql(
     const offset = cursor?.kind === 'offset' ? cursor.offset : 0;
     const orderBySql = buildProjectSqlOrderBy(sortBy, sortDir, filter.orderedStageIds);
     idRows = await prisma.$queryRaw<ProjectPageIdRow[]>(Prisma.sql`
-      SELECT p.id${pinSelectSql}
+      SELECT p.id${pinSelectSql}, ${UPDATED_AT_ISO_SQL} AS updated_at_iso
       FROM projects p
       ${pinJoinSql}
       WHERE ${whereSql}
@@ -123,8 +125,8 @@ async function findProjectsPageBySql(
 }
 
 /**
- * Запрашивает страницу журнала проектов вместе с картой точных меток `pinned_at`,
- * полученных вместе с ID закреплённых строк без повторного запроса.
+ * Запрашивает страницу журнала проектов вместе с картами точных микросекундных
+ * меток `pinned_at` и `updated_at`, полученных из того же SQL-снимка без повторного запроса.
  */
 export async function findProjectsPageWithPins(
   prisma: PrismaService,
@@ -132,12 +134,16 @@ export async function findProjectsPageWithPins(
   filter: ProjectListFilter,
   cursor: ProjectListCursor | null,
   limit: number,
-): Promise<{ rows: ProjectListRow[]; pinnedAtMap: Map<string, string> }> {
-  if (filter.treeWhereSql || filter.pinUserId) {
+): Promise<{
+  rows: ProjectListRow[];
+  pinnedAtMap: Map<string, string>;
+  updatedAtIsoMap: Map<string, string>;
+}> {
+  if (filter.treeWhereSql || filter.pinUserId || filter.search) {
     return findProjectsPageBySql(prisma, filter, filter.treeWhereSql, cursor, limit);
   }
   const rows = await findProjectsPage(prisma, visibleWhere, filter, cursor, limit);
-  return { rows, pinnedAtMap: new Map() };
+  return { rows, pinnedAtMap: new Map(), updatedAtIsoMap: new Map() };
 }
 
 /**
@@ -152,7 +158,7 @@ export async function findProjectsPage(
   cursor: ProjectListCursor | null,
   limit: number,
 ): Promise<ProjectListRow[]> {
-  if (filter.treeWhereSql || filter.pinUserId) {
+  if (filter.treeWhereSql || filter.pinUserId || filter.search) {
     const { rows } = await findProjectsPageBySql(
       prisma,
       filter,

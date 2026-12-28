@@ -112,7 +112,7 @@ describe('RichTextTable', () => {
         'ФИО\tОтдел\tТелефон\nИванов И.И.\tОКР\t+375 29 111-11-11\nПетров П.П.\tГИП\t+375 29 222-22-22',
       );
     });
-    expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Скопировано' })).toBeTruthy();
   });
 
   it('открывает ленивое окно просмотра с закреплённой первой колонкой и переключателем переноса', async () => {

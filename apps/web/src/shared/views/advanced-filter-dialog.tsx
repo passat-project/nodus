@@ -84,6 +84,12 @@ export function AdvancedFilterDialog<T>({
   );
   const [name, setName] = useState(initView?.name ?? '');
   const [includeColumns, setIncludeColumns] = useState(initView?.includeColumns ?? false);
+  // Чекбокс охвата показывается только в журнале задач (не в карточке проекта и не в карточке сотрудника, #1962).
+  const showTaskScope =
+    workspace.entity === 'task' && !workspace.projectId && Boolean(workspace.onApplyTaskScope);
+  const [includeForeignTasks, setIncludeForeignTasks] = useState(
+    initView ? initView.taskScope === 'all' : workspace.defaultTaskScope === 'all',
+  );
   const [forAll, setForAll] = useState(
     initView?.level === 'company' || initView?.level === 'project',
   );
@@ -99,6 +105,7 @@ export function AdvancedFilterDialog<T>({
     setEditingBuiltin(v ? null : builtin);
     setName(v?.name ?? '');
     setIncludeColumns(v?.includeColumns ?? false);
+    setIncludeForeignTasks(v ? v.taskScope === 'all' : workspace.defaultTaskScope === 'all');
     setForAll(v?.level === 'company' || v?.level === 'project');
     setTree(
       v
@@ -129,28 +136,18 @@ export function AdvancedFilterDialog<T>({
   );
   const makeBlankRule = (): FilterRule => {
     const uiId = firstDef?.id ?? 'title';
-    const field = fieldKeyMap?.[uiId] ?? uiId;
     const op = firstDef ? (operatorsForFieldType(firstDef.type)[0] ?? 'eq') : 'contains';
-    return { kind: 'rule', field, op };
+    return { kind: 'rule', field: fieldKeyMap?.[uiId] ?? uiId, op };
   };
-
   const selectSavedView = (v: SavedView) => applyDraftView(v, null);
-
   const selectBuiltinRecent14d = () => {
-    setEditingViewId(null);
-    setEditingBuiltin(BUILTIN_TASK_RECENT_14D_ID);
+    applyDraftView(undefined, BUILTIN_TASK_RECENT_14D_ID);
     setName(p.builtinRecent14d);
-    setIncludeColumns(false);
-    setForAll(false);
+    setIncludeForeignTasks(false);
     setTree(BUILTIN_TASK_RECENT_14D_TREE);
   };
-
   const startNew = () => {
-    setEditingViewId(null);
-    setEditingBuiltin(null);
-    setName('');
-    setIncludeColumns(false);
-    setForAll(false);
+    applyDraftView(undefined, null);
     setTree({ kind: 'group', logic: 'and', items: [makeBlankRule()] });
   };
 
@@ -160,29 +157,40 @@ export function AdvancedFilterDialog<T>({
     const cleanedTree = sanitizeFilterTree(tree);
     setBusy(true);
     try {
+      const taskScope = showTaskScope ? (includeForeignTasks ? 'all' : 'mine') : undefined;
+      let savedView: SavedView;
       if (!asNew && editingViewId) {
-        const updated = await workspace.updateFilter(
+        savedView = await workspace.updateFilter(
           editingViewId,
           buildUpdateViewPatch({
             wsExt,
             name: trimmed,
             tree: cleanedTree,
             includeColumns,
+            ...(taskScope ? { taskScope } : {}),
             forAll,
             canCreateCompany,
           }),
         );
-        workspace.applySavedView(updated);
+        workspace.applySavedView(savedView);
       } else {
-        const created = await workspace.saveFilter({
+        savedView = await workspace.saveFilter({
           name: trimmed,
           includeColumns,
+          ...(taskScope ? { taskScope } : {}),
           forAll: canCreateCompany && forAll,
           treeOverride: cleanedTree,
         });
-        setEditingViewId(created.id);
+        setEditingViewId(savedView.id);
         setEditingBuiltin(null);
-        workspace.applySavedView(created);
+        workspace.applySavedView(savedView);
+      }
+      if (showTaskScope && taskScope) {
+        workspace.onApplyTaskScope?.(taskScope, {
+          activeViewId: savedView.id,
+          taskScope: savedView.taskScope,
+          tree: effectiveFilterTree(savedView),
+        });
       }
       toast.success(listsStrings.panel.viewSaved);
     } catch {
@@ -194,7 +202,13 @@ export function AdvancedFilterDialog<T>({
 
   const handleApply = () => {
     const cleanedTree = sanitizeFilterTree(tree);
-    workspace.applyAdvancedTree(cleanedTree.items.length > 0 ? cleanedTree : null);
+    const nextTree = cleanedTree.items.length > 0 ? cleanedTree : null;
+    workspace.applyAdvancedTree(nextTree);
+    if (showTaskScope)
+      workspace.onApplyTaskScope?.(includeForeignTasks ? 'all' : 'mine', {
+        activeViewId: null,
+        tree: nextTree,
+      });
     onOpenChange(false);
   };
 
@@ -252,6 +266,15 @@ export function AdvancedFilterDialog<T>({
             <div className="flex flex-col gap-3 border-t border-border/60 pt-4">
               <NodeLabel label={s.displaySection} />
               {extSections}
+              {showTaskScope ? (
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                  <Checkbox
+                    checked={includeForeignTasks}
+                    onCheckedChange={(v) => setIncludeForeignTasks(v === true)}
+                  />
+                  <span>{p.includeForeignTasksLabel}</span>
+                </label>
+              ) : null}
               <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
                 <Checkbox
                   checked={includeColumns}
@@ -274,7 +297,10 @@ export function AdvancedFilterDialog<T>({
         <AdvancedFilterFooter
           onReset={() => {
             setTree({ kind: 'group', logic: 'and', items: [] });
+            setIncludeForeignTasks(false);
             workspace.resetAll();
+            if (showTaskScope)
+              workspace.onApplyTaskScope?.('mine', { activeViewId: null, tree: null });
           }}
           onExportCsv={onExportCsv}
           onOpenApplyForAll={
@@ -285,6 +311,7 @@ export function AdvancedFilterDialog<T>({
                     editingBuiltin,
                     name,
                     includeColumns,
+                    ...(showTaskScope ? { taskScope: includeForeignTasks ? 'all' : 'mine' } : {}),
                     tree: sanitizeFilterTree(tree),
                   })
               : undefined

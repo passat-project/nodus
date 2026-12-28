@@ -1,8 +1,9 @@
 import {
   EMPTY_UNREAD_BUCKETS,
   NO_PROJECT_SPACE_ID,
-  filterWithLayoutFallback,
+  filterSmartSearch,
   hasActionableUnread,
+  matchesSmartSearch,
   searchLayoutVariants,
   totalUnreadBuckets,
   ui,
@@ -31,13 +32,12 @@ export function selectCandidateProjectIds(
   projects: readonly ProjectChatUserState[],
   search?: string,
 ): string[] {
-  const variants = search ? searchLayoutVariants(search).map((v) => v.toLowerCase()) : [];
+  const variants = search ? searchLayoutVariants(search) : [];
   if (variants.length === 0) return projects.map((p) => p.id);
   return projects
     .filter((p) => {
-      const name = p.name.toLowerCase();
-      const code = p.code?.toLowerCase();
-      return variants.some((v) => name.includes(v) || (code?.includes(v) ?? false));
+      const text = p.code ? `${p.code} ${p.name}` : p.name;
+      return variants.some((v) => matchesSmartSearch(text, v));
     })
     .map((p) => p.id);
 }
@@ -135,11 +135,8 @@ export function buildSortedProjectCandidates(opts: {
   });
 
   if (!hasSearch) return sorted;
-  // Детерминированный поиск с автосменой раскладки на полном списке кандидатов до `slice` (#1807).
-  return filterWithLayoutFallback(
-    sorted,
-    trimmedSearch,
-    (c, q) =>
-      c.item.name.toLowerCase().includes(q) || (c.item.code?.toLowerCase().includes(q) ?? false),
+  // Детерминированный умный поиск (многословность, ё↔е, шифры без дефисов, раскладка) до `slice` (#1807, #1964).
+  return filterSmartSearch(sorted, trimmedSearch, (c) =>
+    c.item.code ? `${c.item.code} ${c.item.name}` : c.item.name,
   );
 }

@@ -18,12 +18,14 @@ import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
 import { fetchTaskDetail } from '../api/task-detail.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { openTaskCreate } from '../tasks/task-create-store.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { affectedProjectSpaceIds, conversationRowKeys } from './conversation-rows.js';
+import { clearThreadUnwatched, markThreadUnwatched } from './deleted-messages-state.js';
 import { messageTaskDescription } from './message-task-description.js';
 import { chatMessageUrl } from './messenger-nav.js';
 
@@ -72,8 +74,14 @@ export function useWatchThread(conversationId: string) {
         `/chat/conversations/${conversationId}/threads/${threadRootId}/watch`,
         { method: 'POST' },
       ),
+    onSuccess: (result, threadRootId) => {
+      // После снятия «Следить» защищаем откат превью/активности канала от залипания в кэше (#1955).
+      if (result.watching) clearThreadUnwatched(conversationId, threadRootId);
+      else markThreadUnwatched(conversationId, threadRootId);
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
+      void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
       void invalidateConversationLists(queryClient);
     },
   });

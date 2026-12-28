@@ -130,11 +130,11 @@ export function RulesTab({
         badges={(rule) => (
           <>
             {disabledIds.has(rule.id) ? (
-              <span className="inline-flex h-5 shrink-0 items-center rounded bg-danger/10 px-1.5 pt-px text-xs leading-none text-danger">
+              <span className="optical-center inline-flex h-5 shrink-0 items-center rounded bg-danger/10 px-1.5 text-xs leading-none text-danger">
                 {r.disabledByFailures}
               </span>
             ) : !rule.enabled ? (
-              <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 pt-px text-xs leading-none text-muted-foreground">
+              <span className="optical-center inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-xs leading-none text-muted-foreground">
                 {r.disabledBadge}
               </span>
             ) : null}

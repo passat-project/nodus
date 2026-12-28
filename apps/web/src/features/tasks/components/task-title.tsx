@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
+import { useTaskDraftDirty } from '../../../shared/tasks/task-draft-guard.js';
 import { useTaskDetail } from '../api/tasks-api.js';
 import { useUpdateTask } from '../api/task-edit-api.js';
 
@@ -18,20 +19,38 @@ export function TaskTitle({ taskId }: { taskId: string }) {
     error instanceof ApiError && (error.status === 404 || error.status === 403);
   const update = useUpdateTask(taskId);
   const [draft, setDraft] = useState<string | null>(null);
+  /** Защита от двойного commit (Enter + немедленный blur при размонтировании). */
+  const committedRef = useRef(false);
   const lock = task?.fieldLocks.find((entry) => entry.key === 'title');
   const stageReadOnly = task?.stageReadOnlyKeys?.includes('title') ?? false;
   const field = useFieldLock(lock);
   const canEdit = Boolean(task?.access.canEdit) && field.editable && !stageReadOnly;
+  const hasUnsavedDraft =
+    Boolean(task) && draft !== null && draft.trim() !== (task?.title.trim() ?? '');
+  // Защищаем несохранённый черновик названия при закрытии карточки (#1968).
+  useTaskDraftDirty('title', hasUnsavedDraft);
 
   if (!task || isRevokedOrNotFound) return <>{ui.tasks.task}</>;
   if (!canEdit) return <>{task.title}</>;
 
   function commit() {
-    const value = draft?.trim();
+    if (draft === null || committedRef.current) return;
+    committedRef.current = true;
+    const submitted = draft;
+    const value = submitted.trim();
     setDraft(null);
     if (value && task && value !== task.title) {
       field.request((reason) =>
-        update.mutate({ title: value, ...(reason ? { lockReason: reason } : {}) }),
+        update.mutate(
+          { title: value, ...(reason ? { lockReason: reason } : {}) },
+          {
+            // При ошибке сохранения возвращаем поле ввода с введённым названием (#1968).
+            onError: () => {
+              committedRef.current = false;
+              setDraft((current) => (current === null ? submitted : current));
+            },
+          },
+        ),
       );
     }
   }
@@ -46,11 +65,15 @@ export function TaskTitle({ taskId }: { taskId: string }) {
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') commit();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          }
           if (e.key === 'Escape') {
             // Esc гасит правку, а не закрывает карточку (SliderPanel слушает Esc).
             e.preventDefault();
             e.stopPropagation();
+            committedRef.current = true;
             setDraft(null);
           }
         }}
@@ -67,7 +90,10 @@ export function TaskTitle({ taskId }: { taskId: string }) {
       <button
         type="button"
         title={ui.tasks.editTitle}
-        onClick={() => setDraft(task.title)}
+        onClick={() => {
+          committedRef.current = false;
+          setDraft(task.title);
+        }}
         // БЕЗ отрицательных отступов и padding: обёртка хрома (truncate,
         // ширина по содержимому) резала кнопку ровно на отступы — «т…» вместо
         // названия (фидбек владельца #311). Режем только когда не влезает.

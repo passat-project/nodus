@@ -108,6 +108,15 @@ export interface TaskChatReader {
    */
   nonPublicTaskIds?(taskIds: readonly string[]): Promise<Set<string>>;
 
+  /** Проверяет, может ли не-участник вступить наблюдателем в открытую неконфиденциальную
+   *  задачу (#1961): требует постоянной видимости (вне временных веток `decider`/`press`),
+   *  допуска к `restricted`-типу, отсутствия замка `observers` и read-only стадии. */
+  canJoinQuietly?(
+    taskId: string,
+    actor: { id: string; permissions: readonly string[] },
+    expectedProjectId?: string,
+  ): Promise<boolean>;
+
   /** Добавляет участника проекта наблюдателем открытой неконфиденциальной задачи (`POST /join`, #456). */
   joinAsObserver?(
     taskId: string,

@@ -39,8 +39,6 @@ describe('Волна 9B — ревью-фиксы блокировок, W3-08, �
       { projectId: 'p-b', parentId: null },
       { projectId: 'p-a', nodeId: 'n1' },
       lockProjects,
-      () => new Error('closed'),
-      () => new Error('missing'),
     );
 
     expect(order).toEqual(['lockProjects', 'lockNodeStructure', 'lockTree', 'lockTask']);

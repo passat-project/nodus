@@ -129,13 +129,31 @@ describe('контракт списков #435', () => {
     ).toBe(false);
   });
 
-  it('выгрузка CSV: тело валидно, статусы полны, константы русского Excel', () => {
+  it('выгрузка CSV: тело валидно, search валидируется (1..128), статусы полны, константы русского Excel', () => {
     const body = createListExportBodySchema.parse({
       entity: 'task',
       scope: { kind: 'journal' },
+      search: '  Смета  ',
       columns: [{ field: 'number' }, { field: hours }],
     });
     expect(body.columns).toHaveLength(2);
+    expect(body.search).toBe('Смета');
+    expect(
+      createListExportBodySchema.safeParse({
+        entity: 'task',
+        scope: { kind: 'journal' },
+        search: '   ',
+        columns: [{ field: 'number' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      createListExportBodySchema.safeParse({
+        entity: 'task',
+        scope: { kind: 'journal' },
+        search: 'а'.repeat(129),
+        columns: [{ field: 'number' }],
+      }).success,
+    ).toBe(false);
     expect(
       createListExportBodySchema.safeParse({
         entity: 'task',

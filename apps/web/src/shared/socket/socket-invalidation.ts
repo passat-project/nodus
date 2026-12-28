@@ -4,7 +4,7 @@ import { isQuietUnreadSystemBlock, type RealtimeEnvelope } from '@nodus/contract
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
-import { conversationRowKeys, inListCaches } from '../chat/conversation-rows.js';
+import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { pruneRemovedReader } from '../chat/ws-apply-conversations.js';
 import {
@@ -29,10 +29,10 @@ import {
 import { flushViewsWorkspaceEntityKey } from './views-invalidation.js';
 import {
   dispatchChatMetaInvalidation,
-  pushProjectMessageSent,
   pushVaultInvalidation,
 } from './socket-invalidation-chat-meta.js';
 import {
+  dispatchSentConversationInvalidation,
   pushConversationCreated,
   pushConversationLifecycle,
   pushMessageBodyInvalidation,
@@ -67,13 +67,18 @@ export interface RealtimeInvalidator {
   dispose: () => void;
 }
 
+/** Проверяет, является ли ключ запросом карточки задачи (`['tasks', 'detail', taskId]`). */
+function isTaskDetailKey(key: readonly unknown[]): boolean {
+  return key[0] === 'tasks' && key[1] === 'detail' && typeof key[2] === 'string';
+}
+
 export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInvalidator {
   const echo = createEchoBatcher(
     (key, mark) => {
-      // Своё эхо (#1051): мутация уже перезапросила ключ по ответу — второй
-      // раунд той же волны не нужен. Гасится ТОЛЬКО эхо текущего пользователя:
-      // правка коллеги по тому же ключу в эти же 2 секунды проходит. Событие без
-      // автора (старый gateway, системный таймер) не гасим.
+      // Своё эхо (#1051, #1967): мутация текущей вкладки уже перезапросила ключ
+      // по ответу — второй раунд той же волны не нужен. Гасится ТОЛЬКО эхо
+      // текущей вкладки: правка коллеги И одновременная правка в другой вкладке
+      // того же пользователя проходят всегда.
       if (mark?.ownOnly && wasInvalidatedRecently(key)) return;
       // Куст бесед — точечно списками (`invalidateConversationLists`), без
       // префикса `conversations()`: одиночные строки соседей не трогаются.
@@ -82,6 +87,21 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
         return;
       }
       if (flushViewsWorkspaceEntityKey(queryClient, key)) return;
+      // Гонка одновременных правок (< 500 мс, #1967): если в момент прихода
+      // внешнего события по карточке задачи уже летит старый refetch собственной
+      // мутации, отменяем его перед повторной инвалидацией, чтобы старый ответ
+      // не перетёр более новое серверное состояние.
+      if (
+        !mark?.ownOnly &&
+        isTaskDetailKey(key) &&
+        (queryClient.isFetching?.({ queryKey: key }) ?? 0) > 0 &&
+        typeof queryClient.cancelQueries === 'function'
+      ) {
+        void queryClient
+          .cancelQueries({ queryKey: key })
+          .then(() => queryClient.invalidateQueries({ queryKey: key }));
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: key });
     },
     // Джиттер поверх окна (#1431): размазывает синхронный залп 170 клиентов на broadcast/list.
@@ -147,7 +167,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
       const fromAutomation =
         payload.automation === true ||
         (payload.via !== undefined && payload.via !== null && typeof payload.via === 'object');
-      const batcher = echo.forEvent(fromAutomation ? null : (envelope.actorId ?? null));
+      const batcher = echo.forEvent(
+        fromAutomation ? null : (envelope.actorId ?? null),
+        fromAutomation ? null : (envelope.originTabId ?? null),
+      );
 
       switch (envelope.type) {
         case 'chat.message_sent': {
@@ -158,7 +181,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
                 text?: string;
                 attachments?: unknown[];
                 replyToId?: string | null;
-                reply?: { author?: unknown } | null;
+                reply?: { author?: { id?: string } | null } | null;
+                mentionedUserIds?: readonly string[] | null;
                 forwardedFrom?: unknown;
               }
             | undefined;
@@ -191,6 +215,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // беседы в карточке перечитывает чужое сообщение (моё непрочитанным
           // не считается).
           push(batcher, conversationId, 'states');
+          if (
+            conversationId &&
+            payload.threadRootId !== null &&
+            payload.threadRootId !== undefined
+          ) {
+            batcher.push(chatKeys.channelThreads(conversationId), 'list');
+          }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
           // Витрина #211 (PERF-14): одиночную витрину обновляем точечно; проектную — только при наличии вложений/ссылок.
@@ -199,25 +230,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             (Array.isArray(msgDto.attachments) && msgDto.attachments.length > 0) ||
             (typeof msgDto.text === 'string' && /https?:\/\//i.test(msgDto.text));
           pushVault(batcher, conversationId, mayTouchVault);
-          // #1431: если корневое сообщение с DTO однозначно классифицировано и пропатчило
-          // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
-          // для чужих обновляем только лёгкую сводку непрочитанных; для отложенной (`snoozed`),
-          // новой беседы, без DTO или при цитате без автора — рефетч списка (#1511).
-          const isRootWithDto =
-            Boolean(msgDto) &&
-            !(msgDto?.replyToId && !msgDto.reply?.author) &&
-            (payload.threadRootId === null || payload.threadRootId === undefined);
-          const cached = conversationId
-            ? cachedConversation(queryClient, conversationId)
-            : undefined;
           if (conversationId) {
-            const listed = cached !== undefined && inListCaches(queryClient, conversationId);
-            if (isRootWithDto && listed && !(!own && cached.snoozed)) {
-              if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
-            } else {
-              batcher.push(chatKeys.conversations(), 'list');
-            }
-            pushProjectMessageSent(batcher, queryClient, conversationId, cached);
+            dispatchSentConversationInvalidation({
+              batcher,
+              queryClient,
+              conversationId,
+              own,
+              threadRootId: typeof payload.threadRootId === 'string' ? payload.threadRootId : null,
+              msgDto,
+            });
           }
           // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
           // в беседе письма обновляем активный список (счётчик раздела не меняется).

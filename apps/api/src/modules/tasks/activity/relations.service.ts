@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сервис связей задач: список, add/remove под графовым локом и права (#1965, #1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   TASK_EVENTS,
@@ -14,14 +15,28 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  taskAccess,
+} from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { visibleTasksWhere } from '../access/task-visibility.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { loadVisibleTaskInTx, runRetryableTx } from '../time/task-timer-stop.helper.js';
+import { hydrateTaskRelations } from './relations-hydrate.helper.js';
 import { RelationsRepository } from './relations.repository.js';
 
 interface RosterRow {
@@ -54,6 +69,8 @@ export class RelationsService {
     private readonly query: TasksQueryService,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() private readonly projectRights?: TaskProjectRights,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   async list(user: AuthUser, taskId: string): Promise<Paginated<TaskRelation>> {
@@ -63,29 +80,16 @@ export class RelationsService {
       this.repo.listOutgoing(taskId, visible),
       this.repo.listIncoming(taskId, visible),
     ]);
-    return {
-      items: [
-        ...out.map((r) => ({
-          id: r.id,
-          kind: r.kind as TaskRelationKind,
-          task: r.toTask,
-          direction: 'out' as const,
-        })),
-        ...inc.map((r) => ({
-          id: r.id,
-          kind: r.kind as TaskRelationKind,
-          task: r.fromTask,
-          direction: 'in' as const,
-        })),
-      ],
-      nextCursor: null,
-    };
+    const items = await hydrateTaskRelations(out, inc, this.catalog, this.profiles);
+    return { items, nextCursor: null };
   }
 
   /**
-   * Добавление связи между двумя задачами: проверяет видимость и `canEdit`
-   * (с учётом руководства проекта) на обеих сторонах до и под `FOR UPDATE` в `id ASC`,
-   * запрещает циклы `blocks`/`precedes` и не эмитит события при дубле.
+   * Добавление связи между двумя задачами (#1965):
+   * - для перекрёстных ссылок (`relates`, `duplicates`) достаточно `canEdit` на текущей
+   *   задаче и видимости второй задачи (решение владельца 28.12.2026);
+   * - для ориентированных зависимостей (`blocks`, `precedes`) требуется `canEdit` на обеих
+   *   сторонах и проверяется ацикличность под `lockRelationsGraph`.
    */
   async add(
     user: AuthUser,
@@ -93,17 +97,17 @@ export class RelationsService {
     body: TaskRelationCreateBody,
   ): Promise<Paginated<TaskRelation>> {
     if (body.toTaskId === taskId) throw DomainException.conflict('Task cannot relate to itself');
-    const row = await this.query.visibleRow(user, taskId);
-    if (!(await this.canEditTask(user, row))) {
-      throw DomainException.forbidden('Relation change not allowed');
-    }
-    const other = await this.query.visibleRow(user, body.toTaskId);
-    if (!(await this.canEditTask(user, other))) {
-      throw DomainException.forbidden('Relation change not allowed');
-    }
+    const orderKind = isOrderRelationKind(body.kind);
     const viewer =
       typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
-    const orderKind = isOrderRelationKind(body.kind);
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
+    if (!(await this.canEditTask(user, row, undefined, viewer))) {
+      throw DomainException.forbidden('Relation change not allowed');
+    }
+    const other = await this.query.visibleRow(user, body.toTaskId, undefined, viewer);
+    if (orderKind && !(await this.canEditTask(user, other, undefined, viewer))) {
+      throw DomainException.forbidden('Relation change not allowed');
+    }
 
     await runRetryableTx(this.txRunner, async (tx) => {
       if (orderKind && typeof this.repo.lockRelationsGraph === 'function') {
@@ -120,7 +124,7 @@ export class RelationsService {
         viewer,
       );
       if (!freshRow) throw DomainException.notFound('Task not found');
-      if (!(await this.canEditTask(user, freshRow, tx))) {
+      if (!(await this.canEditTask(user, freshRow, tx, viewer))) {
         throw DomainException.forbidden('Relation change not allowed');
       }
       const freshOther = await loadVisibleTaskInTx(
@@ -131,7 +135,7 @@ export class RelationsService {
         viewer,
       );
       if (!freshOther) throw DomainException.notFound('Task not found');
-      if (!(await this.canEditTask(user, freshOther, tx))) {
+      if (orderKind && !(await this.canEditTask(user, freshOther, tx, viewer))) {
         throw DomainException.forbidden('Relation change not allowed');
       }
       if (orderKind && typeof this.repo.reachesByOrderKinds === 'function') {
@@ -146,8 +150,20 @@ export class RelationsService {
         createdBy: user.id,
       });
       if (!created) return;
-      await this.emit(tx, user.id, freshRow);
-      await this.emit(tx, user.id, freshOther);
+      await this.emit(tx, user.id, freshRow, {
+        action: 'added',
+        kind: body.kind,
+        direction: 'out',
+        relatedTaskId: freshOther.id,
+        relatedTaskNumber: freshOther.number,
+      });
+      await this.emit(tx, user.id, freshOther, {
+        action: 'added',
+        kind: body.kind,
+        direction: 'in',
+        relatedTaskId: freshRow.id,
+        relatedTaskNumber: freshRow.number,
+      });
     });
     return this.list(user, taskId);
   }
@@ -157,12 +173,12 @@ export class RelationsService {
    * и видимость живой второй стороны под `FOR UPDATE` (скрытая вторая сторона → 404).
    */
   async remove(user: AuthUser, taskId: string, relationId: string): Promise<void> {
-    const row = await this.query.visibleRow(user, taskId);
-    if (!(await this.canEditTask(user, row))) {
-      throw DomainException.forbidden('Relation change not allowed');
-    }
     const viewer =
       typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
+    if (!(await this.canEditTask(user, row, undefined, viewer))) {
+      throw DomainException.forbidden('Relation change not allowed');
+    }
 
     await runRetryableTx(this.txRunner, async (tx) => {
       if (typeof this.repo.findOfTask === 'function') {
@@ -180,7 +196,7 @@ export class RelationsService {
           viewer,
         );
         if (!freshRow) throw DomainException.notFound('Task not found');
-        if (!(await this.canEditTask(user, freshRow, tx))) {
+        if (!(await this.canEditTask(user, freshRow, tx, viewer))) {
           throw DomainException.forbidden('Relation change not allowed');
         }
         const otherLive = await this.tasksRepo.findLiveRoster(otherId, tx);
@@ -195,16 +211,42 @@ export class RelationsService {
           );
           if (!freshOther) throw DomainException.notFound('Relation not found');
         }
+        const kind = (found.kind ?? 'relates') as TaskRelationKind;
+        // Для ориентированных зависимостей (`blocks`/`precedes`) удаление требует `canEdit`
+        // на обеих живых сторонах — симметрично `add` (защита W3-23, #1965).
+        if (
+          freshOther &&
+          isOrderRelationKind(kind) &&
+          !(await this.canEditTask(user, freshOther, tx))
+        ) {
+          throw DomainException.forbidden('Relation change not allowed');
+        }
         const removed = await this.repo.removeOfTask(tx, relationId, taskId);
         if (!removed) throw DomainException.notFound('Relation not found');
-        await this.emit(tx, user.id, freshRow);
-        if (freshOther) await this.emit(tx, user.id, freshOther);
+        const isFrom = found.fromTaskId === taskId;
+        await this.emit(tx, user.id, freshRow, {
+          action: 'removed',
+          kind,
+          direction: isFrom ? 'out' : 'in',
+          relatedTaskId: otherId,
+          ...(freshOther ? { relatedTaskNumber: freshOther.number } : {}),
+        });
+        if (freshOther) {
+          await this.emit(tx, user.id, freshOther, {
+            action: 'removed',
+            kind,
+            direction: isFrom ? 'in' : 'out',
+            relatedTaskId: freshRow.id,
+            relatedTaskNumber: freshRow.number,
+          });
+        }
         return;
       }
 
       const removed = await this.repo.removeOfTask(tx, relationId, taskId);
       if (!removed) throw DomainException.notFound('Relation not found');
-      const otherId = removed.fromTaskId === taskId ? removed.toTaskId : removed.fromTaskId;
+      const isFrom = removed.fromTaskId === taskId;
+      const otherId = isFrom ? removed.toTaskId : removed.fromTaskId;
       const otherLive = await this.tasksRepo.findLiveRoster(otherId, tx);
       let visibleOther: RosterRow | null = null;
       if (otherLive) {
@@ -217,35 +259,79 @@ export class RelationsService {
         );
         if (!visibleOther) throw DomainException.notFound('Relation not found');
       }
-      await this.emit(tx, user.id, row);
-      if (visibleOther) await this.emit(tx, user.id, visibleOther);
+      const kind = (removed.kind ?? 'relates') as TaskRelationKind;
+      if (
+        visibleOther &&
+        isOrderRelationKind(kind) &&
+        !(await this.canEditTask(user, visibleOther, tx))
+      ) {
+        throw DomainException.forbidden('Relation change not allowed');
+      }
+      await this.emit(tx, user.id, row, {
+        action: 'removed',
+        kind,
+        direction: isFrom ? 'out' : 'in',
+        relatedTaskId: otherId,
+        ...(visibleOther ? { relatedTaskNumber: visibleOther.number } : {}),
+      });
+      if (visibleOther) {
+        await this.emit(tx, user.id, visibleOther, {
+          action: 'removed',
+          kind,
+          direction: isFrom ? 'in' : 'out',
+          relatedTaskId: row.id,
+          relatedTaskNumber: row.number,
+        });
+      }
     });
   }
 
-  /** Проверяет `canEdit` задачи с учётом прав руководства проекта (`TaskProjectRights`). */
+  /** Проверяет право менять связи задачи (с учётом `systemState`, `confidential`,
+   *  прав отдела и закрытого проекта): постановщик, ответственный, соисполнитель,
+   *  руководство проекта или `task.manage_any`; в закрытой задаче без прав — 403 (#1961). */
   private async canEditTask(
     user: AuthUser,
     row: {
       creatorId: string;
       assigneeId: string;
       projectId?: string | null;
+      systemState?: string;
+      confidential?: boolean;
+      typeId?: string | null;
       participants: readonly { userId: string; role: string }[];
     },
     tx?: TransactionClient,
+    viewer?: { departmentPeerIds?: readonly string[]; restrictedTypeIds?: readonly string[] },
   ): Promise<boolean> {
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId ?? null, tx)
       : baseRoles;
-    return taskAccess(roles, user.permissions).canEdit;
+    const opts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer, tx)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, opts);
+    return access.canEdit || access.canEditCustomFields;
   }
 
-  private async emit(tx: TransactionClient, actorId: string, row: RosterRow) {
+  private async emit(
+    tx: TransactionClient,
+    actorId: string,
+    row: RosterRow,
+    detail: {
+      action: 'added' | 'removed';
+      kind: TaskRelationKind;
+      direction: 'out' | 'in';
+      relatedTaskId: string;
+      relatedTaskNumber?: number;
+    },
+  ) {
     const audience = await filterActiveTaskAudience(this.projects, row, audienceIds(row), tx);
     return this.eventBus.emit(
       tx,
       TASK_EVENTS.RELATION_CHANGED,
-      { taskId: row.id, number: row.number, audience },
+      { taskId: row.id, number: row.number, audience, ...detail },
       { actorId, aggregateType: 'task', aggregateId: row.id },
     );
   }

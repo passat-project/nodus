@@ -40,6 +40,9 @@ export function ConversationListRow({
   const meId = useAuthStore((s) => s.user?.id);
   const active = conversation.id === activeId;
   const last = conversation.lastMessage;
+  // Актуальное время строки (#215, #1955): для канала с ответом в наблюдаемом треде
+  // и «Избранного» с закладкой совпадает с осью сортировки `lastActivityAt`.
+  const activityAt = conversation.lastActivityAt ?? last?.createdAt ?? null;
   // Галки «отправлено/прочитано» (#799, модель Telegram): только у СВОЕГО
   // последнего сообщения. Чужое последнее, удалённое, «Заметки» и черновик —
   // без галок; в одиночной беседе `membersCount === 1` вторая галка не горит.
@@ -138,10 +141,10 @@ export function ConversationListRow({
                 </EyeOff>
               ) : null}
             </span>
-            {last ? (
+            {activityAt ? (
               <span className="flex shrink-0 flex-row-reverse items-center gap-1 text-muted-foreground">
                 <span className="shrink-0 whitespace-nowrap font-mono text-label-sm tabular-nums">
-                  {formatListTimestamp(last.createdAt)}
+                  {formatListTimestamp(activityAt)}
                 </span>
                 {showTicks ? <ReadTicks read={read} /> : null}
               </span>

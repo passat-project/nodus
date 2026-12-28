@@ -3,9 +3,9 @@ import type {
   CustomFieldRef,
   CustomFieldValues,
   ExecuteTransitionBody,
-  TaskAccess,
   TaskResultFile,
   TransitionBlockReason,
+  TransitionWindowAccess,
   UserRef,
   WorkflowTransition,
 } from '@nodus/contracts';
@@ -105,7 +105,7 @@ export interface TransitionWindowContext {
     fileIds?: string[];
     files?: TaskResultFile[];
   } | null;
-  access: Pick<TaskAccess, 'canEdit' | 'canLogTime' | 'canCheck'>;
+  access: TransitionWindowAccess;
   /** Этап «Утверждение» и есть итог — блок сдачи сверху. */
   submission: WindowSubmission | null;
   scope: 'entity';

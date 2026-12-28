@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { filterWithLayoutFallback, type Role, type UserListItem } from '@nodus/contracts';
+import { filterSmartSearch, type Role, type UserListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../absences/absence-badge.js';
@@ -7,41 +7,34 @@ import { PersonAvatar } from '../person-avatar.js';
 import { UserDeactivatedBadge } from '../user-deactivated-badge.js';
 import type { RecentSubjectEntry } from './subject-recent.js';
 
-/** Поиск сотрудников по ФИО, должности или подразделению с автосменой раскладки. */
+/** Умный поиск сотрудников по ФИО, должности или подразделению (многословность, ё↔е, раскладка, #1964). */
 export function filterSubjectUsers(
   list: readonly UserListItem[],
   query: string,
 ): readonly UserListItem[] {
   if (!query) return list;
-  return filterWithLayoutFallback(
-    list,
-    query,
-    (u, needle) =>
-      u.displayName.toLowerCase().includes(needle) ||
-      (u.positionName?.toLowerCase().includes(needle) ?? false) ||
-      (u.departmentName?.toLowerCase().includes(needle) ?? false),
+  return filterSmartSearch(list, query, (u) =>
+    [u.displayName, u.positionName, u.departmentName].filter(Boolean).join(' '),
   );
 }
 
-/** Поиск активных подразделений по названию с автосменой раскладки. */
+/** Умный поиск активных подразделений по названию (#1964). */
 export function filterSubjectDepts<T extends { name: string; isActive?: boolean }>(
   list: readonly T[],
   query: string,
 ): readonly T[] {
   if (!query) return [];
-  return filterWithLayoutFallback(
+  return filterSmartSearch(
     list.filter((d) => d.isActive !== false),
     query,
-    (d, needle) => d.name.toLowerCase().includes(needle),
+    (d) => d.name,
   );
 }
 
-/** Поиск ролей по названию с автосменой раскладки. */
+/** Умный поиск ролей по названию (#1964). */
 export function filterSubjectRoles(list: readonly Role[], query: string): readonly Role[] {
   if (!query) return list;
-  return filterWithLayoutFallback(list, query, (r, needle) =>
-    r.name.toLowerCase().includes(needle),
-  );
+  return filterSmartSearch(list, query, (r) => r.name);
 }
 
 /** Отсекает уволенных сотрудников из локального списка «Недавние» (#1873). */

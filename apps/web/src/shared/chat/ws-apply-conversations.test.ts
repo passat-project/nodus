@@ -3,8 +3,10 @@ import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { chatKeys } from './chat-keys.js';
+import { markThreadUnwatched, resetDeletedMessagesState } from './deleted-messages-state.js';
 import {
   classifyUnreadBucket,
+  mergeStaleConversationRow,
   patchConversationLastMessage,
   patchConversationReadAt,
   readerRefFromCache,
@@ -177,5 +179,129 @@ describe('classifyUnreadBucket (#1431)', () => {
     expect(afterSent?.node.id).toBe(nodeId);
     expect(afterSent?.conversation.lastMessage?.seq).toBe(2);
     expect(afterSent?.conversation.unreadCount).toBe(1);
+  });
+
+  it('поднимает канал в списке при своём и наблюдаемом ответе в треде, а чужой ненаблюдаемый игнорирует (#1955)', () => {
+    const client = new QueryClient();
+    const convId = 'chan-1';
+    const me = { id: 'user-me', displayName: 'Я', avatarUrl: null };
+    const peer = { id: 'user-peer', displayName: 'Иванов Иван', avatarUrl: null };
+    const rootPost = {
+      id: 'post-1',
+      conversationId: convId,
+      seq: 1,
+      text: 'Старый пост',
+      kind: 'text',
+      threadRootId: null,
+      author: peer,
+      createdAt: '2026-12-10T10:00:00Z',
+      deletedAt: null,
+      editedAt: null,
+      readAt: null,
+      mentionedUserIds: [],
+      replyToId: null,
+      reply: null,
+    } as unknown as ChatMessage;
+    const channelConv = {
+      id: convId,
+      type: 'project_channel',
+      muted: false,
+      snoozed: false,
+      following: true,
+      myLastReadSeq: 1,
+      unreadCount: 0,
+      unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      lastActivityAt: '2026-12-10T10:00:00Z',
+      lastMessage: rootPost,
+      membersPreview: [me, peer],
+    } as unknown as ConversationListItem;
+    client.setQueryData(chatKeys.conversations(), { items: [channelConv], nextCursor: null });
+
+    // Чужой ответ в ненаблюдаемом треде не трогает список.
+    const foreignUnwatched = {
+      ...rootPost,
+      id: 'reply-unwatched',
+      seq: 2,
+      threadRootId: 'post-1',
+      text: 'Чужой спор',
+      author: peer,
+      createdAt: '2026-12-28T09:00:00Z',
+    } as unknown as ChatMessage;
+    expect(patchConversationLastMessage(client, convId, foreignUnwatched, 'user-me')).toBe(false);
+    expect(
+      client.getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())?.items[0]
+        ?.lastActivityAt,
+    ).toBe('2026-12-10T10:00:00Z');
+
+    // Свой ответ в треде сразу обновляет lastMessage и lastActivityAt.
+    const myReply = {
+      ...rootPost,
+      id: 'reply-mine',
+      seq: 3,
+      threadRootId: 'post-1',
+      text: 'Мой ответ в треде',
+      author: me,
+      createdAt: '2026-12-28T11:00:00Z',
+    } as unknown as ChatMessage;
+    expect(patchConversationLastMessage(client, convId, myReply, 'user-me')).toBe(true);
+    const afterOwn = client.getQueryData<{ items: ConversationListItem[] }>(
+      chatKeys.conversations(),
+    )?.items[0];
+    expect(afterOwn?.lastMessage?.id).toBe('reply-mine');
+    expect(afterOwn?.lastActivityAt).toBe('2026-12-28T11:00:00Z');
+
+    // Квитанция прочтения из того же треда обновляет галку своего ответа треда, а из ленты — нет.
+    patchConversationReadAt(
+      client,
+      { conversationId: convId, upToSeq: 3, readAt: '2026-12-28T11:01:00Z', threadRootId: null },
+      'user-me',
+    );
+    expect(
+      client.getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())?.items[0]
+        ?.lastMessage?.readAt,
+    ).toBeNull();
+    patchConversationReadAt(
+      client,
+      {
+        conversationId: convId,
+        upToSeq: 3,
+        readAt: '2026-12-28T11:02:00Z',
+        threadRootId: 'post-1',
+      },
+      'user-me',
+    );
+    expect(
+      client.getQueryData<{ items: ConversationListItem[] }>(chatKeys.conversations())?.items[0]
+        ?.lastMessage?.readAt,
+    ).toBe('2026-12-28T11:02:00Z');
+
+    // Чужой ответ в подтверждённо наблюдаемом треде обновляет lastMessage и unreadCount.
+    const watchedReply = {
+      ...rootPost,
+      id: 'reply-peer',
+      seq: 4,
+      threadRootId: 'post-1',
+      text: 'Ответил тебе',
+      author: peer,
+      createdAt: '2026-12-28T11:05:00Z',
+    } as unknown as ChatMessage;
+    expect(
+      patchConversationLastMessage(client, convId, watchedReply, 'user-me', {
+        watchedThread: true,
+      }),
+    ).toBe(true);
+    const afterPeer = client.getQueryData<{ items: ConversationListItem[] }>(
+      chatKeys.conversations(),
+    )?.items[0];
+    expect(afterPeer?.lastMessage?.id).toBe('reply-peer');
+    expect(afterPeer?.lastActivityAt).toBe('2026-12-28T11:05:00Z');
+    expect(afterPeer?.unreadCount).toBe(1);
+
+    // После снятия «Следить» mergeStaleConversationRow доверяет откату сервера к корневому посту.
+    markThreadUnwatched(convId, 'post-1');
+    const rolledBack = mergeStaleConversationRow(afterPeer, channelConv);
+    expect(rolledBack.lastMessage?.id).toBe('post-1');
+    expect(rolledBack.lastActivityAt).toBe('2026-12-10T10:00:00Z');
+    resetDeletedMessagesState();
   });
 });

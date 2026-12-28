@@ -1,5 +1,11 @@
 import type { CustomFieldRef, EffectiveSection, TransitionWindowFieldKey } from '@nodus/contracts';
-import { customFieldIdOfKey, formFieldWidth, isFormDecor, ui } from '@nodus/contracts';
+import {
+  canEditWindowField,
+  customFieldIdOfKey,
+  formFieldWidth,
+  isFormDecor,
+  ui,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { CustomFieldEditor } from '../../../custom-fields/value-editor.js';
@@ -57,7 +63,7 @@ export function FieldsSection({
   transitionName?: string;
 }) {
   const patch = (next: Partial<WindowFieldValues>) => setFields({ ...draft.fields, ...next });
-  const editable = !disabled && context.access.canEdit;
+  const canEditKey = (key: string) => !disabled && canEditWindowField(key, context.access);
   const hasFormula = (key: string) => Boolean(section.formulas?.[key]);
   const locked = new Set(lockKeys);
   const formulaBadge = (
@@ -104,14 +110,14 @@ export function FieldsSection({
                 <LetterFieldEditor
                   field={key}
                   value={draft.fields.letter}
-                  editable={editable}
+                  editable={canEditKey(key)}
                   onChange={(letter) => patch({ letter })}
                 />
               ) : (
                 <FieldEditor
                   field={key}
                   value={draft.fields}
-                  editable={editable}
+                  editable={canEditKey(key)}
                   onChange={patch}
                 />
               )}
@@ -141,7 +147,7 @@ export function FieldsSection({
               definition={definition}
               value={draft.fields.customFields[definition.id]}
               refs={context.customFieldRefs}
-              disabled={!editable}
+              disabled={!canEditKey(key)}
               variant="form"
               onCommit={(value, committedRefs) => {
                 if (committedRefs && committedRefs.length > 0) {

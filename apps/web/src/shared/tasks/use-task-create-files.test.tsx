@@ -139,6 +139,7 @@ describe('useTaskCreateFiles', () => {
     expect(ok).toBe(true);
     expect(result.current.createdTask).toEqual(task);
     expect(result.current.uploading).toBe(false);
+    expect(result.current.hadUploadFailure).toBe(false);
     expect(result.current.files.every((f) => f.status === 'done' && f.progress === 100)).toBe(true);
     expect(mockUploadTaskAttachment).toHaveBeenCalledWith(
       task.id,
@@ -168,6 +169,7 @@ describe('useTaskCreateFiles', () => {
 
     expect(firstAttempt).toBe(false);
     expect(result.current.createdTask).toEqual(task);
+    expect(result.current.hadUploadFailure).toBe(true);
     expect(result.current.files[0]?.status).toBe('done');
     expect(result.current.files[1]?.status).toBe('error');
     expect(result.current.files[1]?.error).toBeTruthy();
@@ -180,6 +182,7 @@ describe('useTaskCreateFiles', () => {
     });
 
     expect(secondAttempt).toBe(true);
+    expect(result.current.hadUploadFailure).toBe(false);
     expect(mockUploadTaskAttachment).toHaveBeenCalledTimes(3);
     expect(result.current.files[1]?.status).toBe('done');
   });

@@ -99,11 +99,12 @@ it('занятый ресурс не даёт применить перенос,
   await create(slotAt('2032-04-14', 600), { resources: [room] });
   const meeting = await create(slotAt('2032-04-12', 600), { resources: [room] });
   const apply = dialog(meeting, slotAt('2032-04-14', 600));
-  expect(await screen.findByText(t.resourceConflict)).toBeTruthy();
+  // Под нагрузкой test:coverage проверка конфликта ресурса через MSW может превысить 1000 мс (флаки-фикс, #1968).
+  expect(await screen.findByText(t.resourceConflict, {}, { timeout: 5000 })).toBeTruthy();
   expect(apply.disabled).toBe(true);
   const chip = screen.getByRole('button', { name: new RegExp(t.moveTime) });
   for (let step = 0; step < 4; step++) fireEvent.keyDown(chip, { key: 'ArrowRight' });
-  await waitFor(() => expect(apply.disabled).toBe(false));
+  await waitFor(() => expect(apply.disabled).toBe(false), { timeout: 5000 });
   expect(screen.queryByText(t.resourceConflict)).toBeNull();
   fireEvent.click(apply);
   await waitFor(() => expect(onClose).toHaveBeenCalled());

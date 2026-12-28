@@ -36,12 +36,15 @@ vi.mock('../../../shared/ui/people-picker.js', () => ({
   PeoplePicker: ({
     children,
     onToggle,
+    footer,
   }: {
     children: React.ReactNode;
     onToggle: (id: string, user?: { displayName: string }) => void;
+    footer?: React.ReactNode;
   }) => (
     <div>
       {children}
+      {footer}
       <button
         type="button"
         onClick={() => onToggle('u-ext', { displayName: 'Климович Александр Сергеевич' })}
@@ -75,7 +78,13 @@ const SECRET_TASK = {
   assignee: { id: 'u-old', displayName: 'Петров Пётр', avatarUrl: null },
   participants: [],
   observers: [],
-  access: { canEdit: true, canManageParticipants: true },
+  access: {
+    canEdit: true,
+    canEditCustomFields: true,
+    canDelegate: true,
+    delegateAsObserver: false,
+    canManageParticipants: true,
+  },
 } as unknown as TaskDetail;
 
 /** Unit-тесты подтверждения привлечения внешних в полях людей карточки задачи (#1794). */
@@ -117,6 +126,47 @@ describe('TaskPeopleField & TaskAssigneeField (#1794)', () => {
     expect(setAssigneeMock).toHaveBeenCalledWith({
       assigneeId: 'u-ext',
       userName: 'Климович Александр Сергеевич',
+    });
+  });
+
+  it('двойной клик по крестику удаления участника отправляет один DELETE и блокирует кнопку (#1968)', () => {
+    const taskWithParticipant = {
+      ...SECRET_TASK,
+      participants: [{ id: 'u-member', displayName: 'Иванова Анна', avatarUrl: null }],
+    } as unknown as TaskDetail;
+    let onSettled: (() => void) | undefined;
+    removeMock.mockImplementation((_vars: unknown, opts?: { onSettled?: () => void }) => {
+      onSettled = opts?.onSettled;
+    });
+
+    render(<TaskPeopleField task={taskWithParticipant} role="coexecutor" />);
+    const removeBtn = screen.getByRole('button', { name: `${ui.common.remove}: Иванова Анна` });
+    fireEvent.click(removeBtn);
+    fireEvent.click(removeBtn);
+
+    expect(removeMock).toHaveBeenCalledTimes(1);
+    expect(removeBtn).toHaveProperty('disabled', true);
+
+    onSettled?.();
+  });
+
+  it('TaskAssigneeField работает при canEdit=false, canDelegate=true и показывает подсказку делегирования (#1961)', () => {
+    const delegatedTask = {
+      ...SECRET_TASK,
+      project: null,
+      access: {
+        ...SECRET_TASK.access,
+        canEdit: false,
+        canDelegate: true,
+        delegateAsObserver: true,
+      },
+    } as unknown as TaskDetail;
+    render(<TaskAssigneeField task={delegatedTask} />);
+    expect(screen.getByText(ui.tasks.delegateObserverHint)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'pick-member' }));
+    expect(setAssigneeMock).toHaveBeenCalledWith({
+      assigneeId: 'u-member',
+      userName: 'Иванова Анна',
     });
   });
 });

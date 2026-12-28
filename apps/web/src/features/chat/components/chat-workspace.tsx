@@ -13,6 +13,7 @@ import { ChannelView } from '../../../shared/chat/channel-view.js';
 import { threadWithPanelFits } from '../../../shared/chat/channel-layout.js';
 import { ConversationPane } from '../../../shared/chat/conversation-pane.js';
 import { isNotesConversation } from '../../../shared/chat/conversations.js';
+import { useJumpStore } from '../../../shared/chat/jump-store.js';
 import { NotesPane } from '../../../shared/chat/notes-pane.js';
 import { NotesSourceWindow } from '../../../shared/chat/notes-source-window.js';
 import type { NotesSourceId } from '../../../shared/chat/notes-sources-pane.js';
@@ -68,9 +69,9 @@ export function ChatWorkspace({
   // Поиск — вид той же панели (#1846); смена беседы сбрасывает его.
   const panel = useChatSidePanel(conversation.id);
   // Вид правой панели поверх файлов — ОДНО взаимоисключающее состояние
-  // («участники» / поиск из хука / null = «О чате»): лупа, «N участников» и «i»
-  // переключают виды без возврата чужого вида после закрытия (#1839).
-  const [membersView, setMembersView] = useState(false);
+  // («участники» / «обсуждения» / поиск из хука / null = «О чате»): лупа,
+  // «Обсуждения», «N участников» и «i» переключают виды без возврата чужого вида (#1839, #1955).
+  const [extraView, setExtraView] = useState<'members' | 'threads' | null>(null);
   const [instantClose, setInstantClose] = useState(false);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   // Окно-источник «Избранного» (#211 Ф3): клик по источнику в панели —
@@ -82,11 +83,11 @@ export function ChatWorkspace({
     hostRef,
     (width) => width > 0 && threadWithPanelFits(width, CHAT_PANEL_W),
   );
-  const panelColumnOpen = panel.visible || membersView;
+  const panelColumnOpen = panel.visible || extraView !== null;
   // Смена беседы без ремаунта (карточка мессенджера подменяет верхнюю):
   // виды панели персональны беседе — сбрасываем.
   useEffect(() => {
-    setMembersView(false);
+    setExtraView(null);
     setInstantClose(false);
     setAddMembersOpen(false);
     setNotesSource(null);
@@ -110,23 +111,27 @@ export function ChatWorkspace({
     }
   }
 
-  function openPanelView(view: 'members' | 'search') {
+  function openPanelView(view: 'members' | 'search' | 'threads') {
+    if (view === 'threads' && extraView === 'threads') {
+      closeExtraView();
+      return;
+    }
     closeThreadIfPanelWontFit();
     setInstantClose(false);
     if (view === 'search') {
-      setMembersView(false);
+      setExtraView(null);
       panel.openSearch();
       return;
     }
     panel.backFromSearch();
-    setMembersView(true);
+    setExtraView(view);
   }
 
   function handleOpenThread(rootId: string) {
     // Панель → тред: если вместе не помещаются, панель закрывается мгновенно
     // (без промежуточного drill-кадра), тред открывается плавно.
     if (!isMobile && panelColumnOpen && hostFitsWithPanel === false) {
-      setMembersView(false);
+      setExtraView(null);
       panel.close();
       setInstantClose(true);
     } else {
@@ -135,10 +140,20 @@ export function ChatWorkspace({
     onOpenThread(rootId);
   }
 
-  function closeMembers() {
-    // Стрелка «назад»: под видом участников была открыта панель «О чате» —
-    // возвращаемся к файлам; иначе крестик сворачивает колонку целиком.
-    setMembersView(false);
+  /** Выбор обсуждения из правой панели «Обсуждения» (#1955): сразу закрывает панель,
+   *  открывает окно треда рядом с лентой и подматывает ленту к исходному посту. */
+  function handleSelectThreadFromPanel(rootId: string) {
+    setExtraView(null);
+    panel.close();
+    setInstantClose(true);
+    onOpenThread(rootId);
+    useJumpStore.getState().request(conversation.id, rootId, null);
+  }
+
+  function closeExtraView() {
+    // Стрелка «назад»: под видом участников/обсуждений была открыта панель
+    // «О чате» — возвращаемся к файлам; иначе крестик сворачивает колонку целиком.
+    setExtraView(null);
     setInstantClose(false);
     if (!panel.open) panel.close();
   }
@@ -147,7 +162,7 @@ export function ChatWorkspace({
     // Крестик панели: сворачивает колонку целиком из ЛЮБОГО вида (файлы,
     // поиск standalone) — правка раунда 4: раньше при открытой панели
     // вложений крестик не срабатывал вовсе.
-    setMembersView(false);
+    setExtraView(null);
     setInstantClose(false);
     panel.close();
   }
@@ -155,11 +170,11 @@ export function ChatWorkspace({
   function togglePanel() {
     // Тоггл — про панель «О чате»: из поиска возвращает к файлам (поверх
     // открытой панели — не сворачивая колонку, standalone — открывая файлы),
-    // из «Участников» — к файлам или сворачивает колонку. При открытии панели
-    // тред закрывается, если три колонки не помещаются.
+    // из «Участников»/«Обсуждений» — к файлам или сворачивает колонку. При открытии
+    // панели тред закрывается, если три колонки не помещаются.
     if (!panel.open) closeThreadIfPanelWontFit();
     setInstantClose(false);
-    setMembersView(false);
+    setExtraView(null);
     panel.toggle();
   }
 
@@ -171,6 +186,8 @@ export function ChatWorkspace({
         panelOpen={panel.open}
         onPanelToggle={togglePanel}
         onOpenSearch={() => openPanelView('search')}
+        onOpenThreads={() => openPanelView('threads')}
+        threadsActive={extraView === 'threads'}
         onOpenMembers={() => openPanelView('members')}
         onAddMembers={() => setAddMembersOpen(true)}
         onBackToList={onBackToList}
@@ -231,8 +248,10 @@ export function ChatWorkspace({
         open={panel.open}
         onClose={closePanelView}
         title={conversation.type === 'project_channel' ? ui.chat.aboutChannel : ui.chat.aboutChat}
-        view={membersView ? 'members' : panel.view}
-        onMembersClose={closeMembers}
+        view={extraView ?? panel.view}
+        onMembersClose={closeExtraView}
+        onThreadsClose={closeExtraView}
+        onSelectThread={handleSelectThreadFromPanel}
         onSearchBack={panel.backFromSearch}
         onOpenSearch={() => openPanelView('search')}
         instantClose={instantClose}

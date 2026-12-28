@@ -6,6 +6,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatMinutes } from '../../../shared/lib/format.js';
+import {
+  dispatchSmartTimerStart,
+  isTimerStartBlockedState,
+} from '../../../shared/tasks/timer-start-bridge.js';
 import { useActionBarCompact } from '../../../shared/ui/entity-card/action-bar-compact.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import {
@@ -23,6 +27,13 @@ import { useTaskTimePanel } from './time-panel/task-time-panel-context.js';
 function formatHms(totalSeconds: number): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(Math.floor(totalSeconds / 3600))}:${pad(Math.floor((totalSeconds % 3600) / 60))}:${pad(totalSeconds % 60)}`;
+}
+
+/** Обратный разбор «ЧЧ:ММ:СС» в секунды для синхронного отображения живых минут. */
+function parseHmsToSeconds(hms: string): number {
+  const parts = hms.split(':').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return 0;
+  return (parts[0] ?? 0) * 3600 + (parts[1] ?? 0) * 60 + (parts[2] ?? 0);
 }
 
 /** «ЧЧ:ММ:СС» идущего таймера (#1049): база — серверный `elapsedSeconds` на
@@ -66,13 +77,16 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
   }, [elapsed]);
   if (!task.access.canLogTime) return null;
   const busy = start.isPending || pause.isPending || resume.isPending || stop.isPending;
+  const startBlocked = !activeHere && isTimerStartBlockedState(task.stage?.systemState);
   const spent = formatMinutes(task.spentMinutes);
   const text = activeHere ? elapsed : spent;
   const mainLabel = runningHere
     ? ui.tasks.timer.pause
     : pausedHere
       ? ui.tasks.timer.resume
-      : ui.tasks.timer.start;
+      : startBlocked
+        ? ui.tasks.timer.onlyInWorkHint
+        : ui.tasks.timer.start;
 
   return (
     <span
@@ -84,21 +98,37 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
     >
       <button
         type="button"
+        disabled={startBlocked}
         aria-busy={busy || undefined}
         onClick={() => {
-          if (busy) return;
+          if (busy || startBlocked) return;
           if (runningHere) pause.mutate();
           else if (pausedHere) resume.mutate();
-          else start.mutate();
+          else if (
+            !dispatchSmartTimerStart({
+              id: task.id,
+              number: task.number,
+              title: task.title,
+              stageSystemState: task.stage?.systemState,
+            })
+          ) {
+            start.mutate();
+          }
         }}
-        title={compact ? `${mainLabel}: ${text}` : mainLabel}
+        title={
+          startBlocked
+            ? ui.tasks.timer.onlyInWorkHint
+            : compact
+              ? `${mainLabel}: ${text}`
+              : mainLabel
+        }
         aria-label={mainLabel}
         className={cn(
-          'inline-flex h-full items-center gap-2 border border-transparent text-sm font-medium outline-none transition-[color,background-color,border-color,box-shadow,padding,opacity,filter] duration-200 ease-out focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+          'inline-flex h-full items-center gap-2 border border-transparent text-sm font-medium outline-none transition-[color,background-color,border-color,box-shadow,padding,opacity,filter] duration-200 ease-out focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50',
           compact ? 'w-9 justify-center gap-0 px-0' : activeHere ? 'pr-2 pl-2' : 'px-2.5',
           activeHere
             ? 'rounded-l-md hover:brightness-110'
-            : 'rounded-md bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground',
+            : 'rounded-md bg-muted/50 text-muted-foreground hover:bg-accent hover:text-foreground disabled:hover:bg-muted/50 disabled:hover:text-muted-foreground',
         )}
       >
         <span className="relative block size-4 shrink-0">
@@ -165,17 +195,38 @@ function formatHoursMinutesMask(totalMinutes: number): string {
 
 /**
  * Поле «Затрачено»: всегда показывает полную маску `Ч ч ММ м` (`0 ч 00 м` при нуле —
- * честная точность в минутах и удобная широкая зона клика). Клик открывает парящую
- * карточку «Учёт времени» с FLIP-анимацией раскрытия из этого поля (#1374). Вне
- * `TaskCardDataPanel` (изолированный рендер в тестах) откатывается на компактный Popover.
+ * честная точность в минутах и удобная широкая зона клика). Если по задаче сейчас
+ * открыт (идёт или на паузе) таймер пользователя, его накопленные минуты сразу
+ * прибавляются к итогу (#1974). Клик открывает парящую карточку «Учёт времени»
+ * с FLIP-анимацией раскрытия из этого поля (#1374).
  */
 export function TaskSpentField({ task }: { task: TaskDetail }) {
   const panel = useTaskTimePanel();
   const [fallbackOpen, setFallbackOpen] = useState(false);
+  const { data: timer, dataUpdatedAt } = useRunningTimer();
+  const activeHere = timer?.task.id === task.id;
+  const pausedHere = activeHere && timer?.state === 'paused';
+  const elapsed = useElapsed(activeHere ? timer : undefined, dataUpdatedAt);
+  const liveAddedMinutes = activeHere && timer ? Math.round(parseHmsToSeconds(elapsed) / 60) : 0;
+  const displayedMinutes = task.spentMinutes + liveAddedMinutes;
 
   const sum = (
-    <span className="font-mono text-sm whitespace-nowrap tabular-nums">
-      {formatHoursMinutesMask(task.spentMinutes)}
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 font-mono text-sm whitespace-nowrap tabular-nums',
+        activeHere && (pausedHere ? 'text-warning' : 'text-success'),
+      )}
+    >
+      {activeHere ? (
+        <span
+          aria-hidden
+          className={cn(
+            'size-1.5 shrink-0 rounded-full',
+            pausedHere ? 'bg-warning' : 'timer-rec-dot bg-success',
+          )}
+        />
+      ) : null}
+      <span>{formatHoursMinutesMask(displayedMinutes)}</span>
     </span>
   );
   const triggerCls =
@@ -186,8 +237,12 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
       <button
         type="button"
         aria-label={ui.tasks.timeTitle}
-        aria-expanded={panel.open}
+        aria-expanded={panel.isExternal ? undefined : panel.open}
         onClick={(event) => {
+          if (panel.isExternal) {
+            panel.openFrom(null);
+            return;
+          }
           if (panel.open) panel.close();
           else panel.openFrom(event.currentTarget);
         }}

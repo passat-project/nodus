@@ -5,6 +5,7 @@ import { entityMentionsChatStrings } from './ru-chat-mentions.js';
 import { pollStrings } from './ru-chat-poll.js';
 import { projectSpaceChatStrings } from './ru-chat-project.js';
 import { systemMessageStrings } from './ru-chat-system.js';
+import { chatThreadsStrings } from './ru-chat-threads.js';
 import { voiceTranscriptStrings } from './ru-chat-voice.js';
 
 export const chatStrings = {
@@ -30,14 +31,7 @@ export const chatStrings = {
   /** Стрелка «вниз» ленты (раунд 4, модель Telegram): непрочитанные есть —
    *  прыжок к первому непрочитанному, нет — в конец. */
   scrollToUnread: 'К первому непрочитанному',
-  /** Стрелка навигации к ближайшему непрочитанному обсуждению канала (#1297). */
-  scrollToUnreadThread: 'К ближайшему непрочитанному обсуждению',
-  /** Кнопка наблюдения за трэдом в шапке окна треда (раунд 3: уведомления и
-   *  счётчик трэда — только наблюдателям; модель Bitrix24 «следить»). */
-  watchThread: 'Следить',
-  unwatchThread: 'Перестать следить',
-  /** Точка «есть новые» на счётчике ответов поста (aria). */
-  threadUnreadHint: 'Новые ответы',
+  ...chatThreadsStrings,
   /** Realtime (#104): несколько печатающих в обсуждении (с 2 и более). */
   typingThreadMany: 'печатают в обсуждении…',
   /** Печать в треде — индикатор шапки окна треда (раунд 3). */
@@ -169,18 +163,6 @@ export const chatStrings = {
   toTaskDescriptionHeader: 'Задача создана на основе сообщения:',
   toTaskSourceLink: 'Сообщение в чате:',
   markResultDone: 'Сообщение отмечено результатом задачи',
-  discussion: 'Обсуждение',
-  repliesOne: 'ответ',
-  repliesFew: 'ответа',
-  repliesMany: 'ответов',
-  /** Подпись точного числа непрочитанных сообщений в общей полосе `ThreadStrip` (#1761). */
-  newRepliesOne: 'новое',
-  newRepliesFew: 'новых',
-  newRepliesMany: 'новых',
-  toThread: 'Обсудить',
-  /** Тумблер треда в открытом состоянии: полоса поста ведёт ОБРАТНО к ленте
-   *  (вердикт владельца 25.11.2026, #1061). */
-  collapseThread: 'Свернуть',
   newPostPlaceholder: 'Написать в канал',
   replyPlaceholder: 'Ответить в обсуждении',
   backToFeed: 'К ленте',
@@ -226,6 +208,7 @@ export const chatStrings = {
   tabTaskChats: 'Задачи',
   taskChat: 'Чат задачи',
   readOnlyChat: 'Чат доступен только для чтения — вы решающий по шагу',
+  readOnlyTaskChat: 'Обсуждение доступно только для чтения',
   letterChat: 'Чат письма',
   openTask: 'Открыть задачу',
   openProject: 'Открыть проект',

@@ -9,6 +9,8 @@ import { PressRing } from '../press-ring.js';
 
 /** Время жизни шага подтверждения встроенной кнопки, мс. */
 const CONFIRM_TIMEOUT_MS = 4000;
+/** Защитная пауза после переключения в «Подтвердить?», отсекающая случайный двойной клик, мс (#1969). */
+const CONFIRM_GRACE_MS = 300;
 
 /**
  * Встроенная главная кнопка-действие на карточке канбана (#438):
@@ -40,6 +42,7 @@ export function BoardCardAction({
   const needsTwoStep = !primary.needsForm && !primary.blocked && primary.kind !== 'press';
   const [confirming, setConfirming] = useState(false);
   const groupRef = useRef<HTMLDivElement>(null);
+  const confirmArmedAtRef = useRef(0);
 
   // Сброс подтверждения при смене задачи/кнопки или старте выполнения.
   useEffect(() => {
@@ -77,6 +80,7 @@ export function BoardCardAction({
         data-card-primary-confirm=""
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
         className="mt-0.5 flex h-[1.8rem] w-full items-center gap-1"
       >
         <button
@@ -84,7 +88,12 @@ export function BoardCardAction({
           data-card-primary-action=""
           disabled={pending}
           title={primary.name}
-          onClick={() => {
+          onClick={(e) => {
+            // Защита от случайного двойного клика (#1969): второй клик двойного клика
+            // (`e.detail >= 2`) и слишком быстрый клик сразу после переключения в `confirming`
+            // не выполняют переход — пользователь должен увидеть «Подтвердить?» и нажать осознанно.
+            if (e.detail >= 2) return;
+            if (Date.now() - confirmArmedAtRef.current < CONFIRM_GRACE_MS) return;
             setConfirming(false);
             onRun();
           }}
@@ -163,9 +172,11 @@ export function BoardCardAction({
       disabled={pending}
       title={tooltipHint ? undefined : primary.name}
       onPointerDown={isSplit ? undefined : (e) => e.stopPropagation()}
+      onDoubleClick={isSplit ? undefined : (e) => e.stopPropagation()}
       onClick={(e) => {
         if (!isSplit) e.stopPropagation();
         if (needsTwoStep) {
+          confirmArmedAtRef.current = Date.now();
           setConfirming(true);
           return;
         }

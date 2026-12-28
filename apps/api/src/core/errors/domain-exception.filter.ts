@@ -71,6 +71,7 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.WORKFLOW_NUMBERING_NOT_CONFIGURED]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_PARENT_CYCLE]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_TIMER_STAGE_NOT_ACTIVE]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_TIME_DATE_IN_FUTURE]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Вложения задачи (#495): файл >200 МБ — 413; лимит 20 файлов и закрытая задача — 409.
   [ErrorCode.TASK_ATTACHMENT_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
@@ -307,6 +308,7 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.REGISTRY_APPEND_ONLY]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_PARENT_CLOSED]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_CLOSED_REPARENT]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: HttpStatus.CONFLICT,
   [ErrorCode.STAGE_FIELD_READ_ONLY]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Отчёты и BI-конструктор (#1466): отсутствие/нет доступа — 404 без оракула;

@@ -166,7 +166,7 @@ export function resolveToolbarChips<T>(params: {
 }
 
 const CHIP_CLASS =
-  'flex max-w-full min-w-0 shrink items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground';
+  'flex max-w-full shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground';
 const RESET_BTN_CLASS = 'shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground';
 
 /** Десктопная лента чипов активных фильтров внутри строки поиска `ListToolbar`. */
@@ -196,8 +196,8 @@ export function DesktopToolbarChips<T>({
   return (
     <div
       className={cn(
-        'flex max-w-[80%] min-w-0 shrink items-center gap-1 overflow-hidden',
-        compactWidth && 'max-w-[48%] overflow-x-auto [scrollbar-width:none]',
+        'flex max-w-[60%] min-w-0 shrink items-center gap-1 overflow-x-auto [scrollbar-width:none]',
+        compactWidth && 'max-w-[48%]',
       )}
     >
       {chips.named ? (

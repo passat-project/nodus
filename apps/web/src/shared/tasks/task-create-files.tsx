@@ -1,4 +1,4 @@
-import { Plus, RotateCw } from 'lucide-react';
+import { Loader2, Plus, RotateCw } from 'lucide-react';
 import { useRef } from 'react';
 import { TASK_ATTACHMENT_LIMITS, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -50,6 +50,7 @@ export function TaskCreateFilesStrip({
   files,
   inlineError,
   partialTaskCreated,
+  partialUploadFailed = false,
   uploading,
   embedded = false,
   onAddFiles,
@@ -60,8 +61,10 @@ export function TaskCreateFilesStrip({
   files: readonly PendingCreateFile[];
   /** Инлайн-ошибка выбора файла (>200 МБ или >20 файлов). */
   inlineError: string | null;
-  /** Задача уже создана, но часть файлов упала — показываем «Повторить» и «Открыть задачу». */
+  /** Задача уже создана; при активной загрузке — статус загрузки, при сбое — повтор или «Открыть задачу». */
   partialTaskCreated: boolean;
+  /** Был реальный сбой загрузки файлов после создания задачи (после удаления упавших файлов держим «Задача создана» + «Открыть задачу», #1969). */
+  partialUploadFailed?: boolean;
   uploading: boolean;
   /** true — рендерится внутри рамки редактора «Описание» снизу (тонкий верхний разделитель). */
   embedded?: boolean;
@@ -135,28 +138,44 @@ export function TaskCreateFilesStrip({
         </p>
       ) : null}
 
-      {partialTaskCreated ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs">
-          <span className="text-destructive">
-            {hasRetryable ? ui.tasks.files.partialCreateError : ui.tasks.files.openTask}
-          </span>
+      {partialTaskCreated && uploading ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-slot="task-create-files-uploading"
+          className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <Loader2 className="size-4 shrink-0 animate-spin text-primary" strokeWidth={1.75} />
+          <span>{ui.tasks.files.createdUploading}</span>
+        </div>
+      ) : partialTaskCreated && hasRetryable ? (
+        <div
+          role="alert"
+          data-slot="task-create-files-error"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2 text-xs"
+        >
+          <span className="text-danger">{ui.tasks.files.partialCreateError}</span>
           <div className="flex items-center gap-1.5">
-            {hasRetryable ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={uploading}
-                onClick={onRetryFailed}
-              >
-                <RotateCw className="size-4" strokeWidth={1.75} data-icon="inline-start" />
-                {ui.tasks.files.retry}
-              </Button>
-            ) : null}
+            <Button type="button" variant="ghost" size="sm" onClick={onRetryFailed}>
+              <RotateCw className="size-4" strokeWidth={1.75} data-icon="inline-start" />
+              {ui.tasks.files.retry}
+            </Button>
             <Button type="button" variant="secondary" size="sm" onClick={onOpenCreatedTask}>
               {ui.tasks.files.openTask}
             </Button>
           </div>
+        </div>
+      ) : partialTaskCreated && partialUploadFailed ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-slot="task-create-files-created"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <span>{ui.tasks.created}</span>
+          <Button type="button" variant="secondary" size="sm" onClick={onOpenCreatedTask}>
+            {ui.tasks.files.openTask}
+          </Button>
         </div>
       ) : null}
     </div>

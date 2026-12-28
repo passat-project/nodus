@@ -23,10 +23,12 @@ WebSocket-gateway портала (I1: отдельный процесс): Socket
   в Redis Stream `nodus:domain:events` (`DOMAIN_EVENTS_STREAM`; опрос хвоста `fanout_at IS NULL`, 50 мс — бюджет
   p95 доставки < 200 мс; метка ставится после XADD, поздно закоммиченное
   событие догоняет следующим тиком — аудит #123). Gateway — consumer group `nodus:gateway` (XREADGROUP
-  BLOCK), рассылает envelope **`{ type, payload, seq, ts, actorId? }`** (канон
+  BLOCK), рассылает envelope **`{ type, payload, seq, ts, actorId?, originTabId? }`** (канон
   api-conventions.md; seq = events.seq, глобальный порядок; actorId — автор
-  действия из `events.actor_id`, у системных событий его нет — клиент гасит им
-  эхо собственной мутации, #1051) по комнатам из
+  действия из `events.actor_id`, `originTabId` — идентификатор вкладки-инициатора
+  из `events.origin_tab_id`, #1967: клиент гасит эхо только текущей вкладки, не
+  глуша правки второй вкладки того же пользователя; у системных и обезличенных
+  broadcast-событий оба поля вырезаются) по комнатам из
   payload (`route-envelope.ts`). Группа создаётся на `$` — историю не ретранслируем: клиент,
   пропустивший события, ресинхронизируется рефечем (сервер — истина).
   **Потеря группы чтения лечится сама** (AUD-021): `NOGROUP` в цикле чтения
@@ -78,7 +80,7 @@ WebSocket-gateway портала (I1: отдельный процесс): Socket
 | клиент → сервер | `conv:leave`                          | `{conversationId}`                                                                                                                                                                                                                         |
 | клиент → сервер | `chat.typing`                         | `{conversationId, threadRootId?}` — троттл ~3 с на `(userId, conversationId)` + per-user rate-limit 20/10 с; рассылка: conv-комната + user-комнаты участников без автора (threadRootId — печать в трэде: ТОЛЬКО conv-комната, раунд 3)     |
 | клиент → сервер | `presence.activity`                   | `{active: boolean}` — сигнал активности/неактивности сокета (#772; антифлуд 20/10 с на пользователя по всем сокетам); клиент шлёт при connect, смене `presenceActive` и heartbeat раз в 60 с; порог `away` — 5 мин, фоновый `sweep` — 30 с |
-| сервер → клиент | `chat.*` (каталог api-conventions.md) | envelope `{type, payload, seq, ts, actorId?}`                                                                                                                                                                                              |
+| сервер → клиент | `chat.*` (каталог api-conventions.md) | envelope `{type, payload, seq, ts, actorId?, originTabId?}`                                                                                                                                                                                |
 | сервер → клиент | `chat.typing`                         | `{conversationId, userId, threadRootId?}` — кроме сокетов автора; threadRootId показывает шапка окна треда, списки бесед его игнорируют                                                                                                    |
 | сервер → клиент | `presence.snapshot`                   | `{entries: PresenceEntry[]}` — подключившемуся                                                                                                                                                                                             |
 | сервер → клиент | `presence.updated`                    | `PresenceEntry` — всем (комната `presence`)                                                                                                                                                                                                |

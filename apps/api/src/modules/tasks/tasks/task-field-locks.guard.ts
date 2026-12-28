@@ -5,6 +5,7 @@ import {
   ErrorCode,
   fieldLocksAfterChange,
   fieldLocksOf,
+  isTitleHidden,
   lockActorOf,
   lockDenialOf,
   type CreateTaskBody,
@@ -92,18 +93,23 @@ export function assertFieldLocks(
 }
 
 /**
- * Проверка полей «только чтение» на текущем статусе маршрута (#557, ADR-0037 п.4):
+ * Проверка полей «только чтение» на текущем статусе маршрута (#557, #1978, ADR-0037 п.4):
  * если патч фактически меняет поле из `readOnlyFields` стадии, операция
  * отклоняется с 422 `STAGE_FIELD_READ_ONLY` без возможности обхода с причиной.
+ * Поля из `writableKeys` (явно выведенные в окне кнопки перехода или действия)
+ * пропускаются — маршрут сам запрашивает их ввод в момент нажатия.
  */
 export function assertStageReadOnlyFields(
   readOnlyFields: readonly string[] | undefined,
   values: LockableValues,
   patch: LockablePatch,
+  writableKeys?: ReadonlySet<string>,
 ): void {
   if (!readOnlyFields || readOnlyFields.length === 0) return;
   const blockedSet = new Set(readOnlyFields);
-  const blocked = changedLockKeys(values, patch).filter((key) => blockedSet.has(key));
+  const blocked = changedLockKeys(values, patch).filter(
+    (key) => blockedSet.has(key) && !writableKeys?.has(key),
+  );
   if (blocked.length > 0) {
     throw new DomainException(
       ErrorCode.STAGE_FIELD_READ_ONLY,
@@ -115,9 +121,12 @@ export function assertStageReadOnlyFields(
 }
 
 /**
- * Проверка полей «только чтение» начальной стадии при создании задачи пользователем (`POST /tasks`, SEC-1):
- * если клиент передал значение поля из `initial.readOnlyFields` и оно не перекрыто скрытым пресетом
- * формы создания (`slot.preset !== null`), запрос отклоняется с 422 `STAGE_FIELD_READ_ONLY`.
+ * Проверка полей «только чтение» начальной стадии при создании задачи пользователем
+ * (`POST /tasks`, SEC-1, #1978): поля, явно включённые в активную форму создания
+ * (слоты `fields`, включая скрытые пресеты, открытый `title` и чип `planned`),
+ * разрешается заполнить один раз в момент создания — после создания они останутся
+ * «только чтение» на статусе. Попытка передать через API поле из `readOnlyFields`,
+ * отсутствующее в форме создания, отклоняется с 422 `STAGE_FIELD_READ_ONLY`.
  */
 export function assertInitialStageReadOnlyFields(
   readOnlyFields: readonly string[] | undefined,
@@ -125,15 +134,13 @@ export function assertInitialStageReadOnlyFields(
   form: CreationForm,
 ): void {
   if (!readOnlyFields || readOnlyFields.length === 0) return;
-  const presetKeys = new Set<string>(
-    creationSlots(form)
-      .filter((slot) => slot.preset !== null)
-      .map((slot) => slot.key),
-  );
+  const allowedFormKeys = new Set<string>(creationSlots(form).map((slot) => slot.key));
+  if (!isTitleHidden(form)) allowedFormKeys.add('title');
+  if (form.chips.includes('planned')) allowedFormKeys.add('plannedMinutes');
   const blockedSet = new Set(readOnlyFields);
   const blocked: string[] = [];
   const check = (key: string, present: boolean) => {
-    if (present && blockedSet.has(key) && !presetKeys.has(key)) blocked.push(key);
+    if (present && blockedSet.has(key) && !allowedFormKeys.has(key)) blocked.push(key);
   };
   check('title', Boolean(input.title?.trim()));
   check('description', Boolean(input.description?.trim()));
@@ -143,7 +150,7 @@ export function assertInitialStageReadOnlyFields(
   check('assignee', input.assigneeId !== undefined);
   check('project', input.projectId !== undefined && input.projectId !== null);
   // Ключ `node` отдельно не входит в `LOCKABLE_SYSTEM_KEYS` — привязка к папке защищается под `'project'`
-  // (и не ослабляется пресетом проекта, т.к. пресета папки в форме создания нет).
+  // (и не ослабляется слотом/пресетом проекта, т.к. отдельного слота папки в форме создания нет).
   if (input.nodeId !== undefined && input.nodeId !== null && blockedSet.has('project')) {
     if (!blocked.includes('project')) blocked.push('project');
   }
@@ -151,7 +158,7 @@ export function assertInitialStageReadOnlyFields(
   check('observers', Boolean(input.observerIds?.length));
   for (const [fieldId, val] of Object.entries(input.customFields ?? {})) {
     const key = customFieldKey(fieldId);
-    if (val !== undefined && val !== null && blockedSet.has(key) && !presetKeys.has(key)) {
+    if (val !== undefined && val !== null && blockedSet.has(key) && !allowedFormKeys.has(key)) {
       blocked.push(key);
     }
   }

@@ -1,7 +1,10 @@
 import { statesOfPhase, type ListTasksQuery } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import {
+  buildSmartSearchPrismaAnd,
+  parseTaskNumberQuery,
+} from '../../../core/search/smart-search-sql.js';
 
 /** Фильтры фида задач поверх видимости (роль смотрящего, колонка, проект, папка,
  *  ответственный, родитель, тип, просрочка, поиск по названию / «ПП-N»). Вынесено
@@ -50,14 +53,19 @@ export function buildTaskFeedFilters(
     and.push({ deadline: { lt: now }, systemState: { in: [...statesOfPhase('open')] } });
   }
   if (q.search) {
-    const n = Number(q.search.replace(/^ПП-/i, ''));
-    const needle = escapeLikePattern(q.search);
-    and.push({
-      OR: [
-        { title: { contains: needle, mode: 'insensitive' } },
-        ...(Number.isSafeInteger(n) && n > 0 && n <= 2_147_483_647 ? [{ number: n }] : []),
-      ],
-    });
+    const n = parseTaskNumberQuery(q.search);
+    const tokenConds = buildSmartSearchPrismaAnd<Prisma.TaskWhereInput>(q.search, (escaped) => ({
+      title: { contains: escaped, mode: 'insensitive' },
+    }));
+    const titleWhere: Prisma.TaskWhereInput | null =
+      tokenConds.length === 1 ? tokenConds[0]! : tokenConds.length > 1 ? { AND: tokenConds } : null;
+    if (titleWhere && n !== null) {
+      and.push({ OR: [titleWhere, { number: n }] });
+    } else if (titleWhere) {
+      and.push(titleWhere);
+    } else if (n !== null) {
+      and.push({ number: n });
+    }
   }
   return and;
 }

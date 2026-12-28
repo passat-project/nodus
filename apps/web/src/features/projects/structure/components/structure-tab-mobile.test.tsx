@@ -266,7 +266,7 @@ describe('StructureTab — мобильная ветка (< 768px)', () => {
     );
   });
 
-  it('0 папок и задачи с подзадачами на мобильном: показывает секцию «Без папки», поиск и FAB (#1738)', () => {
+  it('0 папок и задачи с подзадачами на мобильном: показывает секцию «Без папки», поиск и FAB (#1738)', async () => {
     const parentId = '21000000-0000-4000-8000-000000000010';
     const childId = '21000000-0000-4000-8000-000000000011';
     world.structure = { nodes: [], kinds: KINDS, customFieldRefs: [] };
@@ -286,7 +286,7 @@ describe('StructureTab — мобильная ветка (< 768px)', () => {
     expect(openCard).toHaveBeenCalledWith({ kind: 'task', id: childId });
 
     // Поиск и сброс работают, когда в проекте нет ни одной папки.
-    const searchInput = screen.getByLabelText(ui.common.search);
+    const searchInput = await screen.findByLabelText(ui.common.search);
     fireEvent.change(searchInput, { target: { value: 'нет-такой-задачи' } });
     expect(screen.getByText(ui.structure.searchEmpty)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.structure.searchReset }));

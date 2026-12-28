@@ -21,6 +21,7 @@ import { TaskCustomFields } from './task-custom-fields.js';
 import { TaskDescription } from './task-description.js';
 import { TaskFields } from './task-fields.js';
 import { TaskFilesBlock, useTaskFileUploader } from './task-files-block.js';
+import { TaskRelations } from './task-relations.js';
 import { TaskResultSection } from './task-result.js';
 import { TaskSubtasks } from './task-subtasks.js';
 import { TaskTimeFloatingCard } from './time-panel/task-time-floating-card.js';
@@ -40,9 +41,15 @@ type TaskCardDataPanelProps = {
   task: TaskDetail;
   layout: TaskCardLayoutView;
   onOpenSubtask: (id: string) => void;
+  /** Переход в связанную задачу заменой в карточке (с открытием вкладки «Связи» и «Назад», #1965). */
+  onOpenRelated?: (id: string) => void;
+  /** Обновление корня левой панели после смены/открепления родителя (#1965). */
+  onReparented?: () => void;
   /** Скрыты и подзадачи, и связи — переключателя навигатора нет (#432, Р7). */
   showBranch: boolean;
   branchOpen: boolean;
+  /** Фактически ли отрисована панель ветки (false при нехватке ширины, #1968). */
+  branchRendered?: boolean;
   onToggleBranch: () => void;
   /** Колбэк удаления вложения — закрывает открытую вкладку этого файла (#495). */
   onFileRemoved?: (fileId: string) => void;
@@ -52,6 +59,8 @@ type TaskCardDataPanelProps = {
   compact?: boolean;
   /** Обработчик перехода на вкладку чата задачи (для прыжка к сообщению-источнику итога, #1848). */
   onOpenChat?: () => void;
+  /** Обработчик перехода на вкладку «Таймер» в мобильной карточке (вместо десктопной парящей панели, #1967). */
+  onOpenTime?: () => void;
 };
 
 /**
@@ -65,13 +74,18 @@ export function TaskCardDataPanel(props: TaskCardDataPanelProps) {
 
 /** Оболочка провайдеров двух взаимоисключающих парящих панелей левой колонки. */
 function TaskCardDataPanelShell(props: TaskCardDataPanelProps) {
+  const isMobile = useIsMobile();
   const closeResultRef = useRef<() => void>(() => {});
   const closeTimeRef = useRef<() => void>(() => {});
   const handleTimeWillOpen = useCallback(() => closeResultRef.current(), []);
   const handleResultWillOpen = useCallback(() => closeTimeRef.current(), []);
 
   return (
-    <TaskTimePanelProvider onWillOpen={handleTimeWillOpen}>
+    <TaskTimePanelProvider
+      onWillOpen={handleTimeWillOpen}
+      onOpenOverride={isMobile ? props.onOpenTime : undefined}
+      disabled={isMobile && !props.onOpenTime}
+    >
       <TaskResultPanelProvider onWillOpen={handleResultWillOpen}>
         <TaskCardDataPanelBody
           {...props}
@@ -88,8 +102,11 @@ function TaskCardDataPanelBody({
   task,
   layout,
   onOpenSubtask,
+  onOpenRelated,
+  onReparented,
   showBranch,
   branchOpen,
+  branchRendered = branchOpen,
   onToggleBranch,
   onFileRemoved,
   actionBarRef,
@@ -129,10 +146,16 @@ function TaskCardDataPanelBody({
                 type="button"
                 onClick={onToggleBranch}
                 aria-label={ui.tasks.branch}
-                title={ui.tasks.branch}
+                aria-pressed={branchRendered}
+                title={branchOpen && !branchRendered ? ui.tasks.branchHidden : ui.tasks.branch}
+                data-branch-hidden={branchOpen && !branchRendered ? 'true' : undefined}
                 className={cn(
                   'rounded-lg p-1.5 transition-colors hover:bg-accent',
-                  branchOpen ? 'text-foreground' : 'text-muted-foreground',
+                  branchRendered
+                    ? 'text-foreground'
+                    : branchOpen
+                      ? 'text-warning'
+                      : 'text-muted-foreground',
                 )}
               >
                 <Waypoints className="size-4" strokeWidth={1.75} />
@@ -153,18 +176,26 @@ function TaskCardDataPanelBody({
           ) : null}
 
           {/* 2. Ключевые поля задачи */}
-          <TaskFields task={task} layout={layout} onOpenSubtask={onOpenSubtask} />
+          <TaskFields
+            task={task}
+            layout={layout}
+            onOpenSubtask={onOpenSubtask}
+            onReparented={onReparented}
+          />
 
           {/* 3. Итог задачи — сразу под базовым блоком ключевых полей (#1848) */}
           {layout.blockVisible('result') ? (
             <TaskResultSection task={task} onOpenChat={onOpenChat} />
           ) : null}
 
-          {/* 4. Детализация работы: атрибуты типа, чек-лист и подзадачи */}
+          {/* 4. Детализация работы: атрибуты типа, чек-лист, подзадачи и связанные задачи */}
           <TaskCustomFields task={task} />
           {layout.blockVisible('checklist') ? <TaskChecklist task={task} /> : null}
           {layout.blockVisible('subtasks') ? (
             <TaskSubtasks task={task} onOpen={onOpenSubtask} />
+          ) : null}
+          {layout.blockVisible('relations') ? (
+            <TaskRelations task={task} onOpen={onOpenRelated ?? onOpenSubtask} />
           ) : null}
         </CardDataColumn>
 

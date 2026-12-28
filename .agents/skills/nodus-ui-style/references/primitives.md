@@ -212,7 +212,7 @@ import { CountBadge } from '@nodus/ui/components/count-badge';
 
 ### optical-center — оптический центр текста (`@utility` в globals.css)
 
-`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены. Имя намеренно без префикса `text-`: `tailwind-merge` относит неизвестный `text-*` к цвету текста и выбрасывает утилиту при следующем `text-muted-foreground` (`docs/gotchas/frontend-layout.md`).
+`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены. **Не совмещать с `truncate` на одном элементе (#1978):** сжатие рамки до `cap..alphabetic` вместе с `overflow: hidden` срезает нижние выносные элементы (`р, у, д, ц, щ, ф`) и верхние диакритики (`Й, Ё`) — на обрезаемых строках значений (`MultiRefChips`, чипы фильтров, названия проектов) используй обычный `truncate` без `optical-center` (проверяется стражем `ui-standard.guard.test.ts`). Имя намеренно без префикса `text-`: `tailwind-merge` относит неизвестный `text-*` к цвету текста и выбрасывает утилиту при следующем `text-muted-foreground` (`docs/gotchas/frontend-layout.md`).
 
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 

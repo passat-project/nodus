@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { TaskDetail } from '@nodus/contracts';
@@ -38,7 +39,12 @@ const task = {
 
 describe('TaskSubtasks: rejected не считается выполненной (#430)', () => {
   it('счётчик готовых учитывает только success', () => {
-    render(<TaskSubtasks task={task} onOpen={() => undefined} />);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TaskSubtasks task={task} onOpen={() => undefined} />
+      </QueryClientProvider>,
+    );
 
     expect(screen.getByText('1/2')).toBeTruthy();
     expect(screen.getByText('Выполненная').className).toContain('line-through');

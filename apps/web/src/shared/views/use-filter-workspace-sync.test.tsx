@@ -175,4 +175,73 @@ describe('useFilterWorkspace sync без F5 (#1319)', () => {
     await waitFor(() => expect(result.current.activeViewId).toBe(VIEW_B.id));
     expect(result.current.filters.title).toBe('Бета');
   });
+
+  it('(г) при восстановлении activeViewId из URL (initialState) применяет колонки/ext вида на первом живом ответе (#1970)', async () => {
+    const viewWithColumns: SavedView = {
+      ...VIEW_A,
+      includeColumns: true,
+      columns: [{ field: 'title' }, { field: 'assignee' }],
+      sort: [{ field: 'title', dir: 'asc' }],
+    };
+    mocks.api.mockResolvedValue(makeWs({ views: [viewWithColumns, VIEW_B] }));
+
+    const columnsBridge = {
+      snapshotColumns: () => ['title'],
+      applyColumns: vi.fn(),
+    };
+    const extBridge = {
+      getExtSnapshot: () => ({ sort: [], totals: [], columns: [] }),
+      applyViewExt: vi.fn(),
+      resetExt: vi.fn(),
+    };
+
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () =>
+        useFilterWorkspace({
+          viewKey: 'tasks.list',
+          entity: 'task',
+          defs: DEFS,
+          columnsBridge,
+          extBridge,
+          initialState: {
+            hasFilterOverride: true,
+            activeViewId: viewWithColumns.id,
+            filters: { title: 'Альфа' },
+          },
+        }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(columnsBridge.applyColumns).toHaveBeenCalledWith(['title', 'assignee']),
+    );
+    expect(extBridge.applyViewExt).toHaveBeenCalledWith(viewWithColumns);
+    expect(result.current.activeViewId).toBe(viewWithColumns.id);
+    expect(result.current.filters.title).toBe('Альфа');
+  });
+
+  it('(д) при переносе activeViewId чужого viewKey (Список → Канбан) снимает activeViewId и сохраняет фильтры (#1970)', async () => {
+    // На новом представлении (напр. tasks.kanban) вида VIEW_A нет в workspace.views.
+    mocks.api.mockResolvedValue(makeWs({ viewKey: 'tasks.kanban', views: [VIEW_B] }));
+
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(
+      () =>
+        useFilterWorkspace({
+          viewKey: 'tasks.kanban',
+          entity: 'task',
+          defs: DEFS,
+          initialState: {
+            hasFilterOverride: true,
+            activeViewId: VIEW_A.id,
+            filters: { title: 'Альфа' },
+          },
+        }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.activeViewId).toBeNull());
+    expect(result.current.filters.title).toBe('Альфа');
+  });
 });

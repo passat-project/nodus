@@ -10,22 +10,14 @@ import {
   DEFAULT_HNSW_EF_SEARCH,
   DEFAULT_HNSW_MAX_SCAN_TUPLES,
 } from './chunks/search-chunks.repository.js';
+import { buildPrefixTsQueryParts } from './search-compound-tokens.js';
 import {
-  attachmentTrgmCandidatesSql,
-  hasLongWordForAttachmentTrgm,
-  mapAttachmentTrgmRows,
-  MAX_SCOPED_ATTACHMENT_FILES,
-  scopedAttachmentFileIdsSql,
-  type AttachmentTrgmCandidate,
-  type AttachmentTrgmRawRow,
-} from './search-query-attachments.sql.js';
-import {
-  baseFilter,
-  buildCountsSql,
-  buildPageSql,
-  type SearchSqlParams,
-} from './search-query.sql.js';
-import { buildTsqExpr } from './search-query-tsq.sql.js';
+  buildConversationSubstringCountSql,
+  buildConversationSubstringPageSql,
+  extractConversationSubstringTokens,
+} from './search-query-conversation-substring.sql.js';
+import { buildCountsSql, buildPageSql, type SearchSqlParams } from './search-query.sql.js';
+import { buildExactTsqExpr, buildTsqExpr } from './search-query-tsq.sql.js';
 import type { SearchDocKey, VectorCandidateChunk } from './search-rrf.js';
 import {
   buildSemanticDocsByKeysSql,
@@ -34,7 +26,10 @@ import {
   type SemanticDocRawRow,
   type VectorCandidateRawRow,
 } from './search-semantic.sql.js';
-
+import {
+  resolveScopedAttachmentFileIds,
+  runAttachmentTrgmFallback,
+} from './search-repository-attachments.helper.js';
 import {
   buildMentionSuggestionsSql,
   buildVisibleFileContextsSql,
@@ -42,7 +37,6 @@ import {
   type VisibleFileContextRow,
 } from './search-repository-queries.sql.js';
 import {
-  isPgStatementTimeout,
   isStatementTimeout,
   type SearchCountRow,
   type SearchResultPage,
@@ -58,22 +52,12 @@ export type {
   VisibleFileContextRow,
 };
 
-/** Источники проекции, поддерживающие постраничный индекс вложений (`file_text_pages`). */
-const ATTACHMENT_SEARCH_SOURCES: ReadonlySet<SearchSourceType> = new Set([
-  'letter',
-  'message',
-  'kb_page',
-  'file',
-]);
-
 /** Основной бюджет одного SQL-запроса в `SearchRepository.search()` (мс). */
 const SEARCH_STATEMENT_TIMEOUT_MS = 3_000;
-/** Короткий изолированный бюджет (SAVEPOINT) для мягкого OCR-триграммного fallback (#1774). */
-const ATTACHMENT_TRGM_TIMEOUT_MS = 700;
-/** Максимум слов запроса для глобального `pg_trgm` fallback по `file_text_pages` (1–2 слова — опечатки терминов/фамилий, #1774). */
-const ATTACHMENT_TRGM_MAX_WORDS_GLOBAL = 2;
-/** Максимум слов запроса для `pg_trgm` fallback внутри узкого скоупа (`conversationId`/`projectId`, #1774). */
-const ATTACHMENT_TRGM_MAX_WORDS_SCOPED = 4;
+/** Ограниченный бюджет запасного подстрокового поиска внутри одной беседы (мс, #1964). */
+const CONVERSATION_SUBSTRING_TIMEOUT_MS = 1_500;
+/** Порог FTS-совпадений, выше которого `fts_leg` ограничивает кандидатов до `LIMIT 3000` перед `ts_rank_cd` (#1695). */
+const FTS_CANDIDATE_CAP = 3_000;
 
 /**
  * Единственная точка доступа модуля search к `search_documents`/`search_queries`
@@ -101,12 +85,24 @@ export class SearchRepository {
     return row !== null;
   }
 
-  /** Есть ли в запросе значимые слова (`numnode`): стоп-словный запрос даёт
-   *  подсказку «уточните запрос», а не пустоту без объяснения; учитывает и
-   *  составные префиксы с `@`/точкой (например `a@in`, #1801). */
+  /** Есть ли в запросе значимые слова (`numnode`): учитывает стоп-префиксы длиной ≥ 3
+   *  (например, «раз» → «разработка») и составные префиксы с `@`/точкой (`a@in`, #1801, #1964). */
   async hasSearchTerms(q: string): Promise<boolean> {
     const rows = await this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
       SELECT numnode(${buildTsqExpr(q)})::int AS n
+    `);
+    return (rows[0]?.n ?? 0) > 0;
+  }
+
+  /**
+   * Есть ли в запросе хотя бы одно НЕ-стоп-словное (точное) слово или составной литерал (`a@in`, `a.puz`).
+   * Используется, чтобы отличать «так»/«раз» (одиночные стоп-слова) от значимых подстрок вроде «etrov»:
+   * для стоп-слов запрещён подстроковый fallback и при 0 результатах выдаётся `hint: 'stopwords'` (#1964).
+   */
+  async hasExactSearchTerms(q: string): Promise<boolean> {
+    if (buildPrefixTsQueryParts(q)?.literals) return true;
+    const rows = await this.prisma.$queryRaw<{ n: number }[]>(Prisma.sql`
+      SELECT numnode(${buildExactTsqExpr(q)})::int AS n
     `);
     return (rows[0]?.n ?? 0) > 0;
   }
@@ -119,35 +115,14 @@ export class SearchRepository {
           await tx.$executeRawUnsafe(
             `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT_MS}ms'`,
           );
-          // Единый порог `0.55` для `q <% doc.title` и `q <% ftp.text` (#1250, #1269): ловит реальные
-          // опечатки в словах (0.58–0.80), не пропуская случайный шум на общих суффиксах/годах (~0.45).
           await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.55`);
-          // NVMe/SSD-стоимость случайного чтения (#1281): предотвращает ложный `Seq Scan` с
-          // дорогим `word_similarity` по всем страницам `file_text_pages` вместо GIN-триграмм.
           await tx.$executeRawUnsafe(`SET LOCAL random_page_cost = 1.1`);
 
-          // Быстрый путь для узкого скоупа (`conversationId`/`projectId`, #1774): собираем `file_id`
-          // вложений из `search_documents` один раз, чтобы `file_text_pages` работал по `BitmapAnd`
-          // (`file_id = ANY($arr)`) либо пропускался за 0 мс при отсутствии вложений.
-          const hasScopedFilter = Boolean(params.conversationId || params.projectId);
-          const hasAnyAttachmentEnabled = params.enabledTypes.some((t) =>
-            ATTACHMENT_SEARCH_SOURCES.has(t),
-          );
-          let scopedAttachmentFileIds: readonly string[] | undefined;
-          if (hasScopedFilter && hasAnyAttachmentEnabled) {
-            const scopedRows = await tx.$queryRaw<{ file_id: string }[]>(
-              scopedAttachmentFileIdsSql(baseFilter(params)),
-            );
-            if (scopedRows.length <= MAX_SCOPED_ATTACHMENT_FILES) {
-              scopedAttachmentFileIds = scopedRows.map((row) => row.file_id);
-            }
-          }
+          const scopedAttachmentFileIds = await resolveScopedAttachmentFileIds(tx, params);
           const scopedParams: SearchSqlParams =
             scopedAttachmentFileIds !== undefined ? { ...params, scopedAttachmentFileIds } : params;
 
-          // Фаза 1 — без триграмм; порог `< 5` и запуск OCR-триграмм считаются строго по
-          // выбранным `params.types` (как и `trgm_leg` в `buildPageSql`), исключая рассинхрон
-          // `total: 0` при непустых `items` (#1264).
+          // Фаза 1 — без триграмм; пороги считаются строго по выбранным `params.types` (#1264).
           let counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(scopedParams, false));
           const selectedSet = new Set(params.types);
           const selectedCounts = counts.filter((row) => selectedSet.has(row.source_type));
@@ -157,64 +132,24 @@ export class SearchRepository {
             0,
           );
 
-          // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250, #1264, #1269, #1774):
-          // в глобальном поиске ограничен 1–2 словами (длинные фразы не греют GIN-триграммы на 387K+ страниц),
-          // в узком скоупе (`conversationId`/`projectId`) — до 4 слов; всегда изолирован SAVEPOINT
-          // с коротким таймаутом 700 мс, чтобы перегруз fallback не ронял основной поиск в 504.
-          const hasAttachmentSources = params.types.some((t) => ATTACHMENT_SEARCH_SOURCES.has(t));
-          const hasScopedAttachments =
-            scopedAttachmentFileIds === undefined || scopedAttachmentFileIds.length > 0;
           const queryWordCount = params.q.trim().split(/\s+/u).filter(Boolean).length;
-          const maxAttTrgmWords =
-            scopedAttachmentFileIds !== undefined
-              ? ATTACHMENT_TRGM_MAX_WORDS_SCOPED
-              : ATTACHMENT_TRGM_MAX_WORDS_GLOBAL;
-          let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
-          if (
-            hasAttachmentSources &&
-            hasScopedAttachments &&
-            ftsMatches < 5 &&
-            attFtsMatches === 0 &&
-            queryWordCount <= maxAttTrgmWords &&
-            hasLongWordForAttachmentTrgm(params.q)
-          ) {
-            await tx.$executeRawUnsafe(`SAVEPOINT att_trgm_sp`);
-            try {
-              await tx.$executeRawUnsafe(
-                `SET LOCAL statement_timeout = '${ATTACHMENT_TRGM_TIMEOUT_MS}ms'`,
-              );
-              const rawAttTrgm = await tx.$queryRaw<AttachmentTrgmRawRow[]>(
-                attachmentTrgmCandidatesSql(
-                  params.q,
-                  baseFilter(scopedParams, params.types),
-                  scopedAttachmentFileIds,
-                ),
-              );
-              await tx.$executeRawUnsafe(
-                `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT_MS}ms'`,
-              );
-              await tx.$executeRawUnsafe(`RELEASE SAVEPOINT att_trgm_sp`);
-              attachmentTrgmHits = mapAttachmentTrgmRows(rawAttTrgm, params.q);
-            } catch (trgmError) {
-              if (!isPgStatementTimeout(trgmError)) throw trgmError;
-              await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT att_trgm_sp`);
-              await tx.$executeRawUnsafe(`RELEASE SAVEPOINT att_trgm_sp`);
-              await tx.$executeRawUnsafe(
-                `SET LOCAL statement_timeout = '${SEARCH_STATEMENT_TIMEOUT_MS}ms'`,
-              );
-              this.logger?.warn(
-                { actorId: params.actorId, scoped: hasScopedFilter, wordCount: queryWordCount },
-                'Attachment trigram fallback timed out; continuing with primary search results',
-              );
-            }
-          }
+          const attachmentTrgmHits = await runAttachmentTrgmFallback(tx, {
+            params,
+            scopedParams,
+            scopedAttachmentFileIds,
+            ftsMatches,
+            attFtsMatches,
+            queryWordCount,
+            primaryTimeoutMs: SEARCH_STATEMENT_TIMEOUT_MS,
+            logger: this.logger,
+          });
 
           const includeTitleTrigram = ftsMatches < 5 && queryWordCount <= 4;
           const effectiveParams: SearchSqlParams = {
             ...scopedParams,
             ...(attachmentTrgmHits.length > 0 ? { attachmentTrgmHits } : {}),
-            // Синхронизируем включение `trgm_leg` с `buildCountsSql`, исключая рассинхрон `total` vs `items` (#1269).
             ...(!includeTitleTrigram ? { disableTitleTrigram: true } : {}),
+            ...(ftsMatches > FTS_CANDIDATE_CAP ? { capFtsCandidates: true } : {}),
           };
 
           if (includeTitleTrigram || attachmentTrgmHits.length > 0) {
@@ -240,6 +175,40 @@ export class SearchRepository {
         },
         // До 4 последовательных SQL-запросов по `statement_timeout = 3000ms` — таймаут транзакции выше дефолта 5 с (P2028, #1269).
         { timeout: 12_500 },
+      );
+    } catch (error) {
+      if (isStatementTimeout(error)) {
+        throw new DomainException(ErrorCode.SEARCH_TIMEOUT, 'Search timed out');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Запасной подстроковый поиск внутри одной беседы (`conversationId`, #1964),
+   * запускается только когда основной FTS вернул `0` совпадений для значимого запроса
+   * (например, середина email/логина `etrov` в `i.petrov@example.com` или кусок шифра).
+   */
+  async searchConversationSubstring(params: SearchSqlParams): Promise<SearchResultPage> {
+    if (!params.conversationId) return { rows: [], counts: [] };
+    const tokens = extractConversationSubstringTokens(params.q);
+    if (!tokens) return { rows: [], counts: [] };
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRawUnsafe(
+            `SET LOCAL statement_timeout = '${CONVERSATION_SUBSTRING_TIMEOUT_MS}ms'`,
+          );
+          const counts = await tx.$queryRaw<SearchCountRow[]>(
+            buildConversationSubstringCountSql(params, tokens),
+          );
+          if (counts.length === 0) return { rows: [], counts: [] };
+          const rows = await tx.$queryRaw<SearchResultRow[]>(
+            buildConversationSubstringPageSql(params, tokens),
+          );
+          return { rows, counts };
+        },
+        { timeout: 4_500 },
       );
     } catch (error) {
       if (isStatementTimeout(error)) {

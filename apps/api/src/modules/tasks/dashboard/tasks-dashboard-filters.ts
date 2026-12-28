@@ -120,11 +120,11 @@ function buildTimeEntriesOwnershipWhere(
 }
 
 /**
- * Фильтр закрытых записей `time_entries` (ручные + остановленные таймеры) с
- * учётом 4-уровневой RLS, календарных дат `@db.Date` в поясе компании и
- * прямых списаний без `task_id` (#1201, #1843).
+ * Общий конструктор фильтра `time_entries` с 4-уровневой RLS, календарными
+ * датами `@db.Date` в поясе компании и прямыми списаниями без `task_id` (#1201, #1843, #1974).
  */
-export function buildClosedTimeWhere(
+function buildTimeEntriesWhere(
+  mode: 'closed' | 'open',
   taskWhere: Prisma.TaskWhereInput,
   from: Date | null,
   to: Date,
@@ -180,15 +180,49 @@ export function buildClosedTimeWhere(
   }
 
   const ownership = access ? buildTimeEntriesOwnershipWhere(access) : null;
-  const andParts: Prisma.TimeEntryWhereInput[] = [
-    { OR: [{ method: 'manual' }, { endedAt: { not: null } }] },
-    entityBranch,
-  ];
+  const statusCond: Prisma.TimeEntryWhereInput =
+    mode === 'closed'
+      ? { OR: [{ method: 'manual' }, { endedAt: { not: null } }] }
+      : { method: 'timer', endedAt: null };
+  const andParts: Prisma.TimeEntryWhereInput[] = [statusCond, entityBranch];
   if (Object.keys(dateFilter).length > 0) andParts.push(dateFilter);
   if (Object.keys(userFilter).length > 0) andParts.push(userFilter);
   if (ownership) andParts.push(ownership);
 
   return { AND: andParts };
+}
+
+/**
+ * Фильтр закрытых записей `time_entries` (ручные + остановленные таймеры) с
+ * учётом 4-уровневой RLS, календарных дат `@db.Date` в поясе компании и
+ * прямых списаний без `task_id` (#1201, #1843).
+ */
+export function buildClosedTimeWhere(
+  taskWhere: Prisma.TaskWhereInput,
+  from: Date | null,
+  to: Date,
+  userId?: string,
+  deptUserIds?: readonly string[],
+  access?: TimeEntriesAccessScope,
+  opts?: { exclusiveEnd?: boolean; taskFiltersActive?: boolean; projectIdFilter?: string },
+): Prisma.TimeEntryWhereInput {
+  return buildTimeEntriesWhere('closed', taskWhere, from, to, userId, deptUserIds, access, opts);
+}
+
+/**
+ * Фильтр открытых (идущих и на паузе) таймеров `time_entries` поверх той же
+ * 4-уровневой RLS для живого расчёта эффективных минут на чтении (#1974).
+ */
+export function buildOpenTimeWhere(
+  taskWhere: Prisma.TaskWhereInput,
+  from: Date | null,
+  to: Date,
+  userId?: string,
+  deptUserIds?: readonly string[],
+  access?: TimeEntriesAccessScope,
+  opts?: { exclusiveEnd?: boolean; taskFiltersActive?: boolean; projectIdFilter?: string },
+): Prisma.TimeEntryWhereInput {
+  return buildTimeEntriesWhere('open', taskWhere, from, to, userId, deptUserIds, access, opts);
 }
 
 /**

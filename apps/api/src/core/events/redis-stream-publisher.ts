@@ -34,6 +34,8 @@ interface PendingEventRow {
   createdAt: Date;
   /** Автор действия (`events.actor_id`); null — системное событие. */
   actorId: string | null;
+  /** Идентификатор вкладки-инициатора (`events.origin_tab_id`, #1967). */
+  originTabId?: string | null;
   /** Момент завершения всех outbox-обработчиков (для проверки готовности ревокации, W1-07). */
   publishedAt?: Date | null;
 }
@@ -105,7 +107,8 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
       if (this.redis.status !== 'ready') return;
       const rows = await this.prisma.$queryRaw<PendingEventRow[]>(
         Prisma.sql`SELECT id, seq, type, payload, created_at AS "createdAt",
-                          actor_id AS "actorId", published_at AS "publishedAt"
+                          actor_id AS "actorId", origin_tab_id AS "originTabId",
+                          published_at AS "publishedAt"
                    FROM events
                    WHERE fanout_at IS NULL
                    ORDER BY seq ASC
@@ -124,6 +127,7 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
           seq: Number(row.seq),
           ts: row.createdAt.toISOString(),
           ...(row.actorId ? { actorId: row.actorId } : {}),
+          ...(row.originTabId ? { originTabId: row.originTabId } : {}),
         };
         pipeline.xadd(
           DOMAIN_EVENTS_STREAM,

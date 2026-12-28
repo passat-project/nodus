@@ -19,6 +19,7 @@ import {
   FilterNumberRangeEnhancedControl,
   FilterPersonControl,
 } from './filter-field-controls-extra.js';
+import { FilterSelectEnhancedControl } from './filter-select-enhanced-control.js';
 import {
   CompactOpSelect,
   dateToDay,
@@ -102,6 +103,23 @@ export function FilterFieldControl<T>({
 
   if (def.type === 'select' || def.type === 'person') {
     const isClosedSlice = def.id === CLOSED_SLICE_FIELD_ID;
+    // Расширенные списковые поля (кроме булевых, служебных и среза завершённых) поддерживают мультивыбор (#1962).
+    if (
+      def.type === 'select' &&
+      enhanced &&
+      !isClosedSlice &&
+      !def.simpleOnly &&
+      !def.booleanValue
+    ) {
+      return (
+        <FilterSelectEnhancedControl
+          def={def}
+          value={value}
+          onChange={onChange}
+          hideBtn={hideBtn}
+        />
+      );
+    }
     const cond = isFilterConditionValue(value) ? value : null;
     const strVal =
       cond && typeof cond.value === 'string'

@@ -19,16 +19,16 @@ import { InlineAddRow } from './inline-add-row.js';
  * вердикт «огромные широкие пункты»): галочка, текст, крестик удаления по
  * ховеру; прогресс — короткой линией у заголовка; добавление — строкой в
  * самом списке (Enter — следующий пункт, Esc — выйти), без поля-«кирпича».
- * Состав правит canEdit, отмечает canCheck (соисполнители тоже).
+ * Состав правит canEditChecklist, отмечает canCheck (ответственный и соисполнители, #1961).
  */
 export function TaskChecklist({ task }: { task: TaskDetail }) {
   const addItem = useAddChecklistItem(task.id);
   const toggleItem = useToggleChecklistItem(task.id);
   const deleteItem = useDeleteChecklistItem(task.id);
-  const { canEdit, canCheck } = task.access;
+  const { canEditChecklist, canCheck } = task.access;
   const total = task.checklistTotal;
 
-  if (total === 0 && !canEdit) return null;
+  if (total === 0 && !canEditChecklist) return null;
 
   return (
     <section className="mt-7">
@@ -58,9 +58,10 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
           return (
             <div
               key={item.id}
-              className="group/item -mx-2 flex min-h-8 items-center gap-2.5 rounded-md px-2 py-1 transition-colors hover:bg-accent/40"
+              className="group/item -mx-2 flex min-h-8 min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/40"
             >
               <Checkbox
+                className="mt-0.5 shrink-0"
                 checked={item.done}
                 disabled={!canCheck || pending}
                 aria-label={item.text}
@@ -71,19 +72,20 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
               />
               <span
                 className={cn(
-                  'min-w-0 flex-1 text-sm',
+                  // Перенос длинных неразрывных строк без наезда на кнопку удаления (#1968).
+                  'min-w-0 flex-1 text-sm leading-5 wrap-anywhere',
                   item.done && 'text-muted-foreground line-through',
                 )}
               >
                 {item.text}
               </span>
-              {canEdit && !pending ? (
+              {canEditChecklist && !pending ? (
                 <button
                   type="button"
                   onClick={() => deleteItem.mutate({ itemId: item.id })}
                   aria-label={ui.tasks.checklistDelete}
                   title={ui.tasks.checklistDelete}
-                  className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 hover:text-foreground focus-visible:opacity-100 max-md:opacity-100"
+                  className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 hover:text-foreground focus-visible:opacity-100 max-md:opacity-100"
                 >
                   <X className="size-3.5" strokeWidth={1.75} />
                 </button>
@@ -91,7 +93,7 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
             </div>
           );
         })}
-        {canEdit ? (
+        {canEditChecklist ? (
           <InlineAddRow
             label={ui.tasks.checklistAdd}
             icon={<Plus className="size-3.5" strokeWidth={1.75} />}

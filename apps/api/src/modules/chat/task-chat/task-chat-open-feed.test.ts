@@ -60,7 +60,7 @@ describe('TaskChatService.openForUser via project feed (#1794)', () => {
     expect(convId).toBe('conv-1');
   });
 
-  it('отказывает (404), если задача конфиденциальна, не публична или пользователь не в ростере проекта', async () => {
+  it('отказывает (404), если задача конфиденциальна или невидима; открывает не-участнику проекта при видимой задаче (#1961)', async () => {
     await expect(
       makeService({ confidential: true }).service.openForUser('t-1', {
         id: 'u-project-member',
@@ -68,19 +68,14 @@ describe('TaskChatService.openForUser via project feed (#1794)', () => {
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
 
-    await expect(
-      makeService({ isPublic: false }).service.openForUser('t-1', {
-        id: 'u-project-member',
-        permissions: [],
-      }),
-    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
-
+    // Открытая неконфиденциальная задача, видимая пользователю (например, админу или зрителю открытого проекта),
+    // открывается в тихом режиме read-only даже без членства в ростере проекта (#1961).
     await expect(
       makeService({ inProjectRoster: false }).service.openForUser('t-1', {
         id: 'u-project-member',
         permissions: [],
       }),
-    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    ).resolves.toBe('conv-1');
   });
 
   it('LIVE-01 (#1916): работает с реальным экземпляром класса-провайдера (методы на прототипе читают this.prisma)', async () => {

@@ -20,7 +20,75 @@ export function defaultTargetOf(
   );
 }
 
-/** Сводка публикации маршрута: «+2 статуса, −1 статус, 3 кнопки изменены». */
+/** Сводка изменений по правилам автоматизации: добавлено, удалено, вкл/выкл, изменено или порядок (#1966). */
+function ruleSummaryParts(baseline: WorkflowDraftDocument, next: WorkflowDraftDocument): string[] {
+  const prevRules = baseline.rules ?? [];
+  const nextRules = next.rules ?? [];
+  const prevById = new Map(prevRules.map((rule) => [rule.id, rule]));
+  const nextById = new Map(nextRules.map((rule) => [rule.id, rule]));
+
+  const added = nextRules.filter((rule) => !prevById.has(rule.id)).length;
+  const removed = prevRules.filter((rule) => !nextById.has(rule.id)).length;
+  let enabled = 0;
+  let disabled = 0;
+  let changed = 0;
+
+  for (const rule of nextRules) {
+    const before = prevById.get(rule.id);
+    if (!before || JSON.stringify(before) === JSON.stringify(rule)) continue;
+    // Отличаем чистое переключение тумблера от редактирования содержимого правила.
+    if (
+      before.enabled !== rule.enabled &&
+      JSON.stringify({ ...before, enabled: rule.enabled }) === JSON.stringify(rule)
+    ) {
+      if (rule.enabled) enabled += 1;
+      else disabled += 1;
+    } else {
+      changed += 1;
+    }
+  }
+
+  const parts: string[] = [];
+  if (added) parts.push(`+${added} ${pluralRu(added, ui.automation.statRules)}`);
+  if (removed) parts.push(`−${removed} ${pluralRu(removed, ui.automation.statRules)}`);
+  if (changed) parts.push(`${changed} ${pluralRu(changed, ui.automation.rulesChangedForms)}`);
+  if (enabled) parts.push(`${enabled} ${pluralRu(enabled, ui.automation.rulesEnabledForms)}`);
+  if (disabled) parts.push(`${disabled} ${pluralRu(disabled, ui.automation.rulesDisabledForms)}`);
+  if (
+    parts.length === 0 &&
+    prevRules.length === nextRules.length &&
+    prevRules.some((rule, index) => nextRules[index]?.id !== rule.id)
+  ) {
+    parts.push(ui.automation.publishRulesOrderChanged);
+  }
+  return parts;
+}
+
+/** Сводка изменений по действиям без смены статуса (#1966). */
+function actionSummaryParts(
+  baseline: WorkflowDraftDocument,
+  next: WorkflowDraftDocument,
+): string[] {
+  const prevActions = baseline.actions ?? [];
+  const nextActions = next.actions ?? [];
+  const prevById = new Map(prevActions.map((action) => [action.id, action]));
+  const nextById = new Map(nextActions.map((action) => [action.id, action]));
+
+  const added = nextActions.filter((action) => !prevById.has(action.id)).length;
+  const removed = prevActions.filter((action) => !nextById.has(action.id)).length;
+  const changed = nextActions.filter((action) => {
+    const before = prevById.get(action.id);
+    return before && JSON.stringify(before) !== JSON.stringify(action);
+  }).length;
+
+  const parts: string[] = [];
+  if (added) parts.push(`+${added} ${pluralRu(added, ui.automation.statActions)}`);
+  if (removed) parts.push(`−${removed} ${pluralRu(removed, ui.automation.statActions)}`);
+  if (changed) parts.push(`${changed} ${pluralRu(changed, ui.automation.actionsChangedForms)}`);
+  return parts;
+}
+
+/** Сводка публикации маршрута: «+2 статуса, −1 статус, 3 кнопки изменены, +1 правило». */
 export function publishSummary(
   baseline: WorkflowDraftDocument,
   next: WorkflowDraftDocument,
@@ -63,6 +131,8 @@ export function publishSummary(
       `${changedTransitions} ${pluralRu(changedTransitions, ui.automation.buttonsChangedForms)}`,
     );
   }
+  parts.push(...actionSummaryParts(baseline, next));
+  parts.push(...ruleSummaryParts(baseline, next));
   if (JSON.stringify(baseline.layout ?? null) !== JSON.stringify(next.layout ?? null)) {
     parts.push(ui.automation.publishLayoutChanged);
   }

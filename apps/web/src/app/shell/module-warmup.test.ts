@@ -15,8 +15,11 @@ import {
   type WarmupKey,
 } from './module-warmup.js';
 
-// Движок PDF в тесте не нужен: импорт подменён, грузится сама ветка `load('pdf')`.
+// Движок PDF и редактор в тесте не нужны: импорты подменены, проверяем сами ветки `load`.
 vi.mock('../../shared/files/pdf-viewer.js', () => ({ PdfViewer: () => null }));
+vi.mock('../../shared/rich-text/rich-text-editor.js', () => ({
+  preloadRichTextEditor: vi.fn(async () => undefined),
+}));
 // Данные «Задач» в кэш — импорт подменён: проверяем вызов, не сеть.
 vi.mock('../../features/tasks/api/tasks-board-prefetch.js', () => ({
   prefetchTasksBoard: vi.fn(async () => undefined),
@@ -76,7 +79,7 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
     useUiPrefsStore.getState().resetPersonal();
   });
 
-  it('план без личных настроек — модули рейки в системном порядке, последним движок PDF', () => {
+  it('план без личных настроек — модули рейки в системном порядке, затем редактор и PDF', () => {
     expect(warmupPlan()).toEqual([
       'home',
       'tasks',
@@ -86,6 +89,7 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
       'chat',
       'company',
       'automation',
+      'rich-text',
       'pdf',
     ]);
   });
@@ -108,6 +112,7 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
       'projects',
       'company',
       'automation',
+      'rich-text',
       'pdf',
     ]);
     // Выключенный фичефлагом модуль (например, tasks) не попадает в план прогрева.
@@ -195,6 +200,7 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
 
       expect(env.allowed()).toBe(true);
       await env.load('tasks');
+      await env.load('rich-text');
       await env.load('pdf');
       expect(tasks).toHaveBeenCalledTimes(1);
     } finally {

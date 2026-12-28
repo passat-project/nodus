@@ -4,9 +4,18 @@ import type {
   WorkflowTransition,
   WorkflowValidatorDto,
 } from '@nodus/contracts';
-import { canFixGateReason, customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
+import {
+  canEditWindowField,
+  canFixGateReason,
+  customFieldIdOfKey,
+  isCustomFieldValueFilled,
+} from '@nodus/contracts';
 
-import { timeEntryBody, timeEntryError } from '../../tasks/time-entry-fields.js';
+import {
+  timeEntryBody,
+  timeEntryError,
+  type TimeEntryError,
+} from '../../tasks/time-entry-fields.js';
 import { draftFileIds, draftMessageIds, type WindowDraft } from './use-window-draft.js';
 import type { TransitionWindowContext } from './window-context.js';
 
@@ -150,10 +159,14 @@ export function windowConditionLines({
           activeCustomFieldIds,
           serverMissingFields,
         );
+        const checkKeys = missing.length > 0 ? missing : validator.fields;
         return {
           validator,
           ok: missing.length === 0,
-          fixable: context.access.canEdit,
+          fixable:
+            checkKeys.length > 0
+              ? checkKeys.every((key) => canEditWindowField(key, context.access))
+              : context.access.canEdit,
           ...(reason ? { reason } : {}),
           missingFields: missing,
         };
@@ -227,7 +240,7 @@ export function timeSectionIssue(
   section: Extract<EffectiveSection, { kind: 'time' }>,
   draft: WindowDraft,
   spentMinutes: number,
-): 'format' | 'limit' | 'future' | null {
+): TimeEntryError | null {
   if (section.mode === 'if_empty' && spentMinutes > 0) return null;
   return timeEntryError(draft.time);
 }

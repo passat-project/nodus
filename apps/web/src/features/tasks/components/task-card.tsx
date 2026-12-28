@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorCode, errorMessages } from '@nodus/contracts';
 
 import { ApiError } from '../../../shared/api-client.js';
@@ -23,6 +23,7 @@ import { TaskCardDesktopBody } from './task-card-desktop-body.js';
 import { useTaskCardSourceTabs } from './task-card-side-tabs.js';
 import { TaskCardSkeleton } from './task-card-skeleton.js';
 import { MobileTaskCard } from './mobile-task-card.js';
+import { useTaskChatPanel } from './use-task-chat-panel.js';
 import { useMarkTaskViewed } from '../api/mark-task-viewed.js';
 // Побочный эффект: регистрация превью ссылки на задачу в чате (#645).
 import './task-link-preview.js';
@@ -81,7 +82,9 @@ export function TaskCard({ taskId }: { taskId: string }) {
     defaultActive: 'chat',
     requestedActive: tabs.active,
   });
-  const { state, panelOpen: aboutOpen } = cardTabs;
+  const { state } = cardTabs;
+  const chatActive = state.groups.some((group) => group.active === 'chat');
+  const taskPanel = useTaskChatPanel(taskId, conversation?.id ?? null, chatActive, cardTabs);
   const {
     actionBarRef,
     dataPref,
@@ -94,22 +97,25 @@ export function TaskCard({ taskId }: { taskId: string }) {
     userWidth: cardTabs.widths.data,
     paused: dataDragging,
   });
-  const [aboutMounted, setAboutMounted] = useState(aboutOpen);
-  // panelOpen может прийти с сервера/другого устройства уже после маунта:
-  // держим панель смонтированной, иначе solver резервирует пустую колонку.
+  const [aboutMounted, setAboutMounted] = useState(taskPanel.requested);
+  // panelOpen может прийти с сервера/другого устройства уже после маунта, а поиск
+  // открывается лупой поверх закрытой панели: держим колонку смонтированной.
   useEffect(() => {
-    if (aboutOpen) setAboutMounted(true);
-  }, [aboutOpen]);
-  const closeAbout = useCallback(() => cardTabs.setPanelOpen(false), [cardTabs]);
+    if (taskPanel.requested) setAboutMounted(true);
+  }, [taskPanel.requested]);
+  const closeAbout = taskPanel.close;
 
-  // Ветка — первая уступка: не влезает вместе с данными и чатом — временно
-  // скрыта (prefs не меняются), при расширении вернётся. Передаём в solver
-  // целевую ширину (не живой ResizeObserver), чтобы CSS-анимация выезда не
-  // вызывала покадровые пересчёты раскладки (#1266).
-  const branchRendered =
-    branchNav.branchOpen &&
-    rowWidth >= dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branch.branchW, rowWidth / 2);
-  const effectiveBranchW = branchRendered ? branch.branchW : 0;
+  // Ветка — первая уступка: при нехватке ширины сжимаем левую колонку до `minWidth`
+  // (`floor`, включает компактный режим нижнего бара) и саму ветку до `CARD_TAB_WIDTH.branchW`,
+  // чтобы на 1024×768 ветка реально открывалась; если даже так не влезает — временно
+  // скрыта и в полосе вкладок показывается подсказка (#1266, #1968).
+  const minBranchW = Math.min(branch.branchW, CARD_TAB_WIDTH.branchW);
+  const availableForBranch = rowWidth - minWidth - CARD_TAB_WIDTH.chatMin;
+  const branchRendered = branchNav.branchOpen && availableForBranch >= minBranchW;
+  const effectiveBranchW = branchRendered
+    ? Math.min(branch.branchW, Math.max(minBranchW, Math.floor(rowWidth / 2)), availableForBranch)
+    : 0;
+  const effectiveDataMin = branchRendered ? minWidth : dataMin;
 
   const solved = useMemo(
     () =>
@@ -117,8 +123,8 @@ export function TaskCard({ taskId }: { taskId: string }) {
         rowWidth: Math.max(0, rowWidth - effectiveBranchW),
         dataEnabled: true,
         dataPref,
-        dataMin,
-        panelOpen: aboutOpen,
+        dataMin: effectiveDataMin,
+        panelOpen: taskPanel.requested,
         panelW: ABOUT_W,
         groups: state.groups.map((group, index) => ({
           id: group.id,
@@ -127,18 +133,18 @@ export function TaskCard({ taskId }: { taskId: string }) {
         })),
       }),
     [
-      aboutOpen,
+      taskPanel.requested,
       cardTabs.widths.groups,
-      dataMin,
       dataPref,
       effectiveBranchW,
+      effectiveDataMin,
       rowWidth,
       state.groups,
     ],
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
-    dataMin,
+    minWidth,
     rowWidth - effectiveBranchW - (solved.panelRendered ? ABOUT_W : 0) - 280,
   );
 
@@ -172,6 +178,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
         canBack={branchNav.history.length > 0}
         onNavigateInCard={branchNav.navigateInCard}
         onNavigateBack={branchNav.navigateBack}
+        onResetRoot={branchNav.resetRoot}
         tabHost={tabHost}
         sourceTabs={sourceTabs}
         relatedTasks={relatedTasks ?? []}
@@ -203,7 +210,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
           <CardBranchSlot
             branchRef={branchRef}
             open={branchRendered}
-            width={branch.branchW}
+            width={branchRendered ? effectiveBranchW : branch.branchW}
             dragging={branch.dragging}
             mounted={branchNav.branchMounted}
             animate={animateWidth}
@@ -211,9 +218,13 @@ export function TaskCard({ taskId }: { taskId: string }) {
             <TaskBranchDrawer
               rootId={branchNav.rootId}
               currentId={taskId}
+              currentTask={task && task.id === taskId && !isNotFound ? task : undefined}
               canBack={branchNav.history.length > 0}
+              activeTab={branchNav.activeTab}
+              onTabChange={branchNav.setActiveTab}
               onBack={branchNav.navigateBack}
               onNavigate={branchNav.navigateInCard}
+              onResetRoot={branchNav.resetRoot}
               onClose={branchNav.closeBranch}
             />
           </CardBranchSlot>
@@ -245,7 +256,9 @@ export function TaskCard({ taskId }: { taskId: string }) {
                 branch.onDividerDown(event, { floor: 280, widthFor: (w) => w })
               }
               onBranchDividerReset={branch.onDividerReset}
-              onNavigateInCard={branchNav.navigateInCard}
+              onNavigateInCard={(id) => branchNav.navigateInCard(id, { tab: 'subtasks' })}
+              onOpenRelated={(id) => branchNav.navigateInCard(id, { tab: 'relations' })}
+              onReparented={() => branchNav.resetRoot(taskId)}
               onToggleBranch={branchNav.toggleBranch}
               onDataWidthCommit={cardTabs.setDataWidth}
               onDataWidthReset={() => cardTabs.setDataWidth(undefined)}
@@ -255,7 +268,10 @@ export function TaskCard({ taskId }: { taskId: string }) {
               relatedTasks={relatedTasks ?? []}
               tabs={tabs}
               conversation={conversation}
-              aboutOpen={aboutOpen}
+              aboutOpen={taskPanel.aboutOpen}
+              searchOpen={taskPanel.searchOpen}
+              panelRequested={taskPanel.requested}
+              panelView={taskPanel.view}
               aboutMounted={aboutMounted}
               aboutWidth={ABOUT_W}
               aboutRendered={solved.panelRendered}
@@ -271,8 +287,13 @@ export function TaskCard({ taskId }: { taskId: string }) {
               onRemoveCustomTab={cardTabs.removeCustomTab}
               onToggleAbout={() => {
                 setAboutMounted(true);
-                cardTabs.setPanelOpen(!cardTabs.panelOpen);
+                taskPanel.toggleAbout();
               }}
+              onOpenSearch={() => {
+                setAboutMounted(true);
+                taskPanel.openSearch();
+              }}
+              onSearchBack={taskPanel.backFromSearch}
               onCloseAbout={closeAbout}
               openChat={openChat}
             />

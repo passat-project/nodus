@@ -17,7 +17,8 @@
   `type_default` / `registry`). Уровень `company` создаётся/меняется/удаляется строго с ролью
   `SystemRole.ADMIN` (проверка через `ROLE_MEMBERSHIP_READER.effectiveRoles`) и виден всем
   сотрудникам портала. Колонка `view_key` добавлена миграцией `20261231100000_universal_filters_core`,
-  а `filterTree` и `includeColumns` хранятся внутри JSONB-колонки `config_json`.
+  а `filterTree`, `includeColumns` и опциональный `taskScope` (`'mine' | 'all'`, #1962) хранятся
+  внутри JSONB-колонки `config_json`.
 - `filter-defaults.service.ts` — таблицы `user_filter_prefs` (личные видимые поля `visible_fields_json`,
   закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` и эпохи `pinned_epoch`/`fields_epoch`)
   и `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,
@@ -32,7 +33,8 @@
   `department` с подотделами, `department_head`, `role`) и `ROLE_MEMBERSHIP_READER` без циклов DI.
 - `list-export.service.ts` + `list-export.helper.ts` + `views-export.queue/worker.ts` — потоковая
   CSV-выгрузка «как на экране» во временный файл на диске (контроль `csvMaxRows` и лимита размера,
-  поддержка `filterTree` и `viewId`): до `LIST_VIEW_LIMITS.csvSyncRows` (1000) строк — файл
+  поддержка `filterTree`, `viewId` и опционального `search` 1..128 символов — как синхронно, так и
+  в фоновой очереди через `__search`, #1970): до `LIST_VIEW_LIMITS.csvSyncRows` (1000) строк — файл
   сразу, больше — BullMQ-очередь `views-export` (4xx-ошибки завершаются без ретраев).
 - `list-export-source.port.ts` — реализации источников в модулях `tasks`, `correspondence`,
   `projects` (`folder`), `registries`.

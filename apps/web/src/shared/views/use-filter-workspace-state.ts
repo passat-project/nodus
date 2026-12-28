@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- состояние рабочего пространства фильтров: effectivePin, эпохи дефолтов, откат колонок и URL-переопределение (#1319, #1970) */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BUILTIN_TASK_RECENT_14D_ID,
@@ -18,6 +19,22 @@ import { isActiveFilter, type FilterState } from './list-filters.js';
 import type { FilterColumnsBridge, FilterExtBridge } from './use-filter-workspace.js';
 import type { FilterPreset } from './use-list-toolbar.js';
 
+/** Начальное состояние фильтров, восстановленное из URL (переключение видов / F5, #1970). */
+export interface InitialFilterWorkspaceState {
+  /** Текстовый поисковый запрос из URL. */
+  query?: string;
+  /** Признак явного переопределения фильтров из URL (не даёт `effectivePin` затереть их при старте). */
+  hasFilterOverride?: boolean;
+  /** Быстрые фильтры из URL. */
+  filters?: FilterState;
+  /** Идентификатор встроенного пресета из URL. */
+  activeBuiltinId?: string | null;
+  /** Идентификатор сохранённого вида из URL. */
+  activeViewId?: string | null;
+  /** Сложное дерево условий из URL. */
+  advancedTree?: FilterGroup | null;
+}
+
 /**
  * Внутренний хук локального состояния фильтров рабочего пространства (#1319):
  * хранит активные фильтры/вид/дерево, синхронизируется с `effectivePin` по эпохам
@@ -34,6 +51,7 @@ export function useFilterWorkspaceState({
   reverseKeyMap,
   columnsBridge,
   extBridge,
+  initialState,
 }: {
   viewKey: string;
   scopeKey?: string;
@@ -45,22 +63,34 @@ export function useFilterWorkspaceState({
   reverseKeyMap?: Readonly<Record<string, string>>;
   columnsBridge?: FilterColumnsBridge;
   extBridge?: FilterExtBridge;
+  initialState?: InitialFilterWorkspaceState;
 }) {
   const effectiveScopeKey = scopeKey ?? viewKey;
+  const hasInitialOverride = Boolean(initialState?.hasFilterOverride);
   const [renderedScopeKey, setRenderedScopeKey] = useState(effectiveScopeKey);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => initialState?.query ?? '');
   const [filters, setFiltersState] = useState<FilterState>(() =>
-    computeInitialFilterState(cachedInitial, viewKey, builtinPresets, reverseKeyMap),
+    hasInitialOverride
+      ? { ...(initialState?.filters ?? {}) }
+      : computeInitialFilterState(cachedInitial, viewKey, builtinPresets, reverseKeyMap),
   );
-  const [advancedTree, setAdvancedTree] = useState<FilterGroup | null>(null);
+  const [advancedTree, setAdvancedTree] = useState<FilterGroup | null>(() =>
+    hasInitialOverride ? (initialState?.advancedTree ?? null) : null,
+  );
   const [activeViewId, setActiveViewId] = useState<string | null>(() =>
-    cachedInitial?.effectivePin?.kind === 'view' ? cachedInitial.effectivePin.viewId : null,
+    hasInitialOverride
+      ? (initialState?.activeViewId ?? null)
+      : cachedInitial?.effectivePin?.kind === 'view'
+        ? cachedInitial.effectivePin.viewId
+        : null,
   );
   const [activeBuiltinId, setActiveBuiltinId] = useState<string | null>(() => {
+    if (hasInitialOverride) return initialState?.activeBuiltinId ?? null;
     if (cachedInitial?.effectivePin?.kind === 'builtin')
       return cachedInitial.effectivePin.builtinId;
     return !cachedInitial ? systemBuiltinDefaultForViewKey(viewKey) : null;
   });
+  const [isUserTouched, setIsUserTouched] = useState(hasInitialOverride);
 
   // Синхронный сброс состояния при смене `scopeKey` во время рендера (#1925):
   // исключает промежуточные запросы со старым `filterTree` от прошлого типа/поверхности
@@ -82,6 +112,7 @@ export function useFilterWorkspaceState({
           ? systemBuiltinDefaultForViewKey(viewKey)
           : null,
     );
+    setIsUserTouched(false);
   }
 
   /** Снапшот исходных колонок и привязанная функция отката того скоупа, где он был снят. */
@@ -94,7 +125,7 @@ export function useFilterWorkspaceState({
   /** `scopeKey`, для которого уже прошла первичная синхронизация с живым ответом сервера (`dataUpdatedAt > 0`). */
   const serverSyncedScopeRef = useRef<string | null>(null);
   /** Признак того, что пользователь вручную менял фильтры до прихода живого ответа сервера. */
-  const userTouchedRef = useRef(false);
+  const userTouchedRef = useRef(hasInitialOverride);
   /** Предыдущий живой ответ сервера для детекта удаления вида только при обновлении `workspace`. */
   const lastLiveWorkspaceRef = useRef<FilterWorkspaceResponse | null>(null);
   const prevScopeKeyRef = useRef(effectiveScopeKey);
@@ -185,6 +216,7 @@ export function useFilterWorkspaceState({
   const applySavedView = useCallback(
     (v: SavedView) => {
       userTouchedRef.current = true;
+      setIsUserTouched(true);
       applySavedViewInternal(v);
     },
     [applySavedViewInternal],
@@ -192,12 +224,14 @@ export function useFilterWorkspaceState({
   const applyBuiltin = useCallback(
     (id: string) => {
       userTouchedRef.current = true;
+      setIsUserTouched(true);
       applyBuiltinInternal(id);
     },
     [applyBuiltinInternal],
   );
   const resetAll = useCallback(() => {
     userTouchedRef.current = true;
+    setIsUserTouched(true);
     resetAllInternal();
   }, [resetAllInternal]);
 
@@ -260,8 +294,10 @@ export function useFilterWorkspaceState({
     if (serverSyncedScopeRef.current !== effectiveScopeKey || isNewAdminEpoch) {
       serverSyncedScopeRef.current = effectiveScopeKey;
       lastDefaultsEpochRef.current = currentEpoch;
-      if (!userTouchedRef.current || isNewAdminEpoch) syncPin(true);
-      return;
+      if (!userTouchedRef.current || isNewAdminEpoch) {
+        syncPin(true);
+        return;
+      }
     }
 
     if (!activeViewId) return;
@@ -269,16 +305,22 @@ export function useFilterWorkspaceState({
     if (!activeView) {
       if (workspaceChanged && appliedViewSigRef.current?.id === activeViewId)
         resetAllInternal(true);
+      else if (!appliedViewSigRef.current)
+        // Вид перенесён из URL другого представления (напр. Список → Канбан): снимаем ссылку, но оставляем условия (#1970).
+        setActiveViewId(null);
       return;
     }
     const nextSig = savedViewContentSig(activeView);
-    if (
-      appliedViewSigRef.current &&
+    if (!appliedViewSigRef.current) {
+      // Первое обнаружение вида после восстановления `activeViewId` из URL:
+      // применяем его колонки/ext-настройки и фиксируем подпись (#1970).
+      applySavedViewInternal(activeView);
+    } else if (
       appliedViewSigRef.current.id === activeView.id &&
       appliedViewSigRef.current.sig !== nextSig
     ) {
       applySavedViewInternal(activeView);
-    } else if (!appliedViewSigRef.current || appliedViewSigRef.current.id !== activeView.id) {
+    } else if (appliedViewSigRef.current.id !== activeView.id) {
       appliedViewSigRef.current = { id: activeView.id, sig: nextSig };
     }
   }, [
@@ -299,6 +341,7 @@ export function useFilterWorkspaceState({
   const setFilter = useCallback(
     (id: string, value: FilterState[string]) => {
       userTouchedRef.current = true;
+      setIsUserTouched(true);
       restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
       setActiveViewId(null);
@@ -320,6 +363,7 @@ export function useFilterWorkspaceState({
   const setFilters = useCallback(
     (state: FilterState) => {
       userTouchedRef.current = true;
+      setIsUserTouched(true);
       restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
       setActiveViewId(null);
@@ -334,6 +378,7 @@ export function useFilterWorkspaceState({
   const applyAdvancedTree = useCallback(
     (tree: FilterGroup | null) => {
       userTouchedRef.current = true;
+      setIsUserTouched(true);
       restoreBaseColumnsIfNeeded();
       appliedViewSigRef.current = null;
       setActiveViewId(null);
@@ -352,6 +397,7 @@ export function useFilterWorkspaceState({
     setActiveViewId,
     activeBuiltinId,
     setActiveBuiltinId,
+    isUserTouched,
     restoreBaseColumnsIfNeeded,
     applySavedView,
     applyBuiltin,

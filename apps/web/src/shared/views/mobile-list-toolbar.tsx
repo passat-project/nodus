@@ -22,6 +22,8 @@ const LazyMobileFilterSheet = lazy(() =>
 export interface MobileListToolbarProps<T> {
   searchAssist?: ListSearchAssist;
   searchPlaceholder?: string;
+  /** Максимальная длина поискового запроса (#1970). */
+  searchMaxLength?: number;
   /** Состояние поиска и фильтров. */
   toolbar: ListToolbarState;
   /** Реестр полей фильтра. */
@@ -66,6 +68,7 @@ export interface MobileListToolbarProps<T> {
 export function MobileListToolbar<T>({
   searchAssist,
   searchPlaceholder,
+  searchMaxLength,
   toolbar,
   defs,
   activeDefs,
@@ -138,6 +141,7 @@ export function MobileListToolbar<T>({
                 }}
                 placeholder={searchAssist ? searchPlaceholder : ui.common.search}
                 aria-label={searchAssist ? searchPlaceholder : ui.common.search}
+                maxLength={searchMaxLength}
                 className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
               />
               {toolbar.query ? (

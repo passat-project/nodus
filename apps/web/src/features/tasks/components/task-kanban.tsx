@@ -1,11 +1,7 @@
+/* eslint-disable nodus-internal/max-lines-warn -- доска канбана задач: системные/маршрутные колонки, DnD и пустые состояния (#438, #1970) */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import {
-  typeViewerOf,
-  type FilterGroup,
-  type TaskListItem,
-  type TaskListMode,
-} from '@nodus/contracts';
+import { type FilterGroup, type TaskListItem, type TaskListMode } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -20,6 +16,7 @@ import {
   type MergedKanbanColumn,
 } from '../../../shared/lib/board/merged-columns.js';
 import { useCommentsTouchedAt } from '../../../shared/tasks/comments-live.js';
+import { useQuickCreateStages } from '../../../shared/tasks/quick-create-stages.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { BoardParentHighlightProvider } from '../../../shared/ui/board/board-parent-highlight.js';
 import { BoardScroller } from '../../../shared/ui/board/board-scroller.js';
@@ -70,6 +67,8 @@ export function TaskKanban({
   serverFilter,
   onCreate,
   onShowAllMine,
+  hasActiveFilters = false,
+  onResetFilters,
   search,
 }: {
   /** Ключ поверхности видимости полей карточки (`tasks.kanban` или `tasks.kanban.type.<uuid>`, #1925). */
@@ -87,6 +86,10 @@ export function TaskKanban({
   };
   onCreate?: () => void;
   onShowAllMine?: () => void;
+  /** Сужена ли выборка поиском, фильтром, ролью или типом (#1970). */
+  hasActiveFilters?: boolean;
+  /** Сброс поиска, фильтров, роли и типа (#1970). */
+  onResetFilters?: () => void;
   /** Серверный поиск (#956): уже debounced; сужает фиды колонок на сервере. */
   search?: string;
 }) {
@@ -234,16 +237,18 @@ export function TaskKanban({
     [openCard],
   );
 
+  // Достижимые для быстрого `+` стадии выбранного типа (#1689, #1969).
+  const quickCreateStages = useQuickCreateStages(processTypes, display?.typeId);
+
   if (!display) return <KanbanSkeleton className="pt-0" columns={4} />;
 
   const dndDisabled = display.isAllTypes || filtering || transitioning || actions.hasActiveOverlay;
-  /** Быстрое создание `+` в колонке доступно только для создаваемых вручную типов (#1689). */
-  const selectedType = (processTypes ?? []).find((t) => t.id === display.typeId);
-  const canQuickCreate = Boolean(selectedType?.creatable && typeViewerOf(selectedType).canCreate);
   const hasAnyCard =
     display.columns.length > 0 &&
     display.columns.some((s) => s.count + (countDelta[s.id] ?? 0) > 0);
-  const empty = !filtering && !hasAnyCard;
+  const filteredEmpty =
+    (hasActiveFilters || filtering) && currentSynced && visibleItems.length === 0;
+  const empty = filteredEmpty || (!hasActiveFilters && !filtering && !hasAnyCard);
 
   return (
     <DndContext
@@ -254,11 +259,16 @@ export function TaskKanban({
       {...board.dndHandlers}
     >
       {empty ? (
-        <div className="pointer-events-none absolute inset-x-0 top-1/4 z-10 flex justify-center px-6">
+        <div
+          data-tasks-empty-overlay=""
+          className="pointer-events-none absolute inset-x-0 top-1/4 z-10 flex justify-center px-6"
+        >
           <TasksEmpty
             mode={display.mode}
+            filtered={filteredEmpty}
             onCreate={onCreate}
             onShowAllMine={onShowAllMine}
+            onResetFilters={onResetFilters}
             className="pointer-events-auto"
           />
         </div>
@@ -281,6 +291,10 @@ export function TaskKanban({
                   return tb - ta;
                 });
             const totalCount = stage.count + (countDelta[stage.id] ?? 0);
+            const singleStageId = stage.stageIds.length === 1 ? stage.stageIds[0] : undefined;
+            const canQuickCreateColumn = Boolean(
+              singleStageId && quickCreateStages?.has(singleStageId),
+            );
             return (
               <TaskKanbanColumn
                 key={stage.id}
@@ -294,17 +308,17 @@ export function TaskKanban({
                 dropDisabled={Boolean(allowedDropColumns && !allowedDropColumns.has(stage.id))}
                 dndDisabled={dndDisabled}
                 isAllTypes={display.isAllTypes}
-                canQuickCreate={canQuickCreate}
+                canQuickCreate={canQuickCreateColumn}
                 numberById={board.numberById}
                 isVisible={isVisible}
                 fields={fields}
                 busyTaskId={actions.busyTaskId}
                 onRunPrimaryAction={(t) => void actions.runPrimaryAction(t)}
                 onRunSecondaryAction={(t, item) => void actions.runSecondaryAction(t, item)}
-                onQuickCreate={(singleStageId, title) =>
+                onQuickCreate={(stageId, title) =>
                   quick.run({
                     title,
-                    stageId: singleStageId,
+                    stageId,
                     ...(display.typeId ? { typeId: display.typeId } : {}),
                     onCreated: (task) => {
                       const colKey = display.axis.keyOf(task) ?? stage.id;

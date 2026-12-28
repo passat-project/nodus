@@ -38,7 +38,17 @@ import {
 } from './task-timer-stop.helper.js';
 import { TimeEntriesRepository } from './time-entries.repository.js';
 import { assertWorkDateNotInFuture, collectEditedEntryIds } from './time-history.js';
-import { elapsedSecondsOf, isRunningTimer, segmentSeconds, timerMinutesOf } from './timer-math.js';
+import {
+  buildDeletedTimeMeta,
+  elapsedSecondsOf,
+  isRunningTimer,
+  loadTodayTimerMeta,
+  mapTimeEntryRowsToDtos,
+  segmentSeconds,
+  timerMinutesOf,
+  type TimeEntryRow,
+} from './timer-math.js';
+import { assertTimerStageAllowed } from './timer-stage-policy.js';
 
 export { elapsedSecondsOf, isRunningTimer, segmentSeconds, timerMinutesOf };
 
@@ -47,21 +57,6 @@ const cursorSchema = z.object({
   t: z.iso.datetime(),
   id: z.uuid(),
 });
-
-type EntryRow = {
-  id: string;
-  taskId: string | null;
-  userId: string;
-  minutes: number;
-  date: Date;
-  method: string;
-  startedAt: Date | null;
-  endedAt: Date | null;
-  pausedAt: Date | null;
-  accumulatedSeconds: number;
-  comment: string | null;
-  createdAt: Date;
-};
 
 type StopRunningResult = 'none' | 'stopped' | 'stopped_hidden';
 
@@ -146,7 +141,7 @@ export class TimeService {
     actorId: string,
     task: { id: string; projectId: string | null },
     body: TimeEntryCreateBody,
-  ): Promise<EntryRow> {
+  ): Promise<TimeEntryRow> {
     assertWorkDateNotInFuture(body.date);
     const comment = body.comment?.trim() ? body.comment.trim() : null;
     const created = await this.repo.createManual(tx, {
@@ -179,7 +174,7 @@ export class TimeService {
         entry.taskId,
         entryId,
         -entry.minutes,
-        this.deletedMeta(entry),
+        buildDeletedTimeMeta(entry),
       );
     }
   }
@@ -226,7 +221,14 @@ export class TimeService {
           { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
         );
       }
-      await this.logged(tx, user.id, taskId, entryId, -current.minutes, this.deletedMeta(current));
+      await this.logged(
+        tx,
+        user.id,
+        taskId,
+        entryId,
+        -current.minutes,
+        buildDeletedTimeMeta(current),
+      );
     });
   }
 
@@ -240,16 +242,22 @@ export class TimeService {
       () => false,
     );
     if (!visible) return null;
-    return buildRunningTimerDto({
-      id: entry.id,
-      startedAt: entry.startedAt,
-      pausedAt: entry.pausedAt,
-      accumulatedSeconds: entry.accumulatedSeconds,
-      task: entry.task,
-    });
+    const now = new Date();
+    const today = await loadTodayTimerMeta(this.repo, user.id, entry.date, now);
+    return buildRunningTimerDto(
+      {
+        id: entry.id,
+        startedAt: entry.startedAt,
+        pausedAt: entry.pausedAt,
+        accumulatedSeconds: entry.accumulatedSeconds,
+        task: entry.task,
+      },
+      now,
+      today,
+    );
   }
 
-  /** Старт таймера: блокирует прежнюю и целевую задачи в `id ASC`, гасит старый и собирает DTO в tx. */
+  /** Старт таймера: блокирует прежнюю и целевую задачи в `id ASC`, проверяет права и стадию, гасит старый и собирает DTO в tx. */
   async start(user: AuthUser, taskId: string): Promise<RunningTimer> {
     await this.assertCanLog(user, taskId);
     const viewer = await this.resolveViewer(user);
@@ -260,18 +268,22 @@ export class TimeService {
       if (typeof this.repo.lockTask === 'function') {
         for (const id of lockIds) await this.repo.lockTask(tx, id);
       }
-      await this.stopRunning(tx, user.id, user, viewer, new Set(lockIds));
+      // Проверяем целевую задачу ДО остановки прежнего таймера, чтобы отказ (403/404/409)
+      // не сбрасывал текущий активный таймер пользователя (#1974).
       const fresh = await loadVisibleTaskInTx(tx, this.visDeps(), user, taskId, viewer);
       if (!fresh) throw DomainException.notFound('Task not found');
       if (!taskAccess(actorRoles(fresh, user.id), user.permissions).canLogTime) {
         throw DomainException.forbidden('Time logging not allowed');
       }
+      await assertTimerStageAllowed(tx, fresh);
+      await this.stopRunning(tx, user.id, user, viewer, new Set(lockIds));
       const now = new Date();
+      const entryDate = new Date(`${companyDate(now)}T00:00:00Z`);
       const entry = await this.repo.createTimer(tx, {
         taskId,
         projectId: fresh.projectId,
         userId: user.id,
-        date: new Date(`${companyDate(now)}T00:00:00Z`),
+        date: entryDate,
         startedAt: now,
       });
       await this.eventBus.emit(
@@ -280,6 +292,7 @@ export class TimeService {
         { taskId, number: fresh.number, audience: [user.id], entryId: entry.id, userId: user.id },
         { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
       );
+      const today = await loadTodayTimerMeta(this.repo, user.id, entry.date ?? entryDate, now, tx);
       return buildRunningTimerDto(
         {
           id: entry.id,
@@ -289,6 +302,7 @@ export class TimeService {
           task: { id: fresh.id, number: fresh.number, title: fresh.title },
         },
         now,
+        today,
       );
     });
   }
@@ -306,32 +320,35 @@ export class TimeService {
 
   /** Пауза таймера (#1049): сериализация `tasks → userTimer`, проверка видимости в tx и ABA-сверка. */
   async pause(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
-    const viewer = await this.resolveViewer(user, true);
-    const result = await runRetryableTx(this.txRunner, (tx) =>
-      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'pause', {
-        user,
-        visDeps: this.visDeps(),
-        viewer,
-      }),
-    );
-    if (!result)
-      throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-    return { timer: buildRunningTimerDto(result.entry), changed: result.changed };
+    return this.togglePause(user, 'pause');
   }
 
   /** Продолжение таймера (#1049): сериализация `tasks → userTimer`, проверка видимости в tx и ABA-сверка. */
   async resume(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
+    return this.togglePause(user, 'resume');
+  }
+
+  /** Общий путь паузы/возобновления с подгрузкой дневного итога в той же tx (#1974). */
+  private async togglePause(
+    user: AuthUser,
+    mode: 'pause' | 'resume',
+  ): Promise<{ timer: RunningTimer; changed: boolean }> {
     const viewer = await this.resolveViewer(user, true);
-    const result = await runRetryableTx(this.txRunner, (tx) =>
-      toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, 'resume', {
+    const result = await runRetryableTx(this.txRunner, async (tx) => {
+      const toggled = await toggleUserTimerPauseInTx(tx, this.repo, this.eventBus, user.id, mode, {
         user,
         visDeps: this.visDeps(),
         viewer,
-      }),
-    );
-    if (!result)
+      });
+      if (!toggled) return null;
+      const now = new Date();
+      const today = await loadTodayTimerMeta(this.repo, user.id, toggled.entry.date, now, tx);
+      return { timer: buildRunningTimerDto(toggled.entry, now, today), changed: toggled.changed };
+    });
+    if (!result) {
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
-    return { timer: buildRunningTimerDto(result.entry), changed: result.changed };
+    }
+    return result;
   }
 
   /** Остановка открытого таймера пользователя со строгим порядком `tasks → userTimer → time_entries`. */
@@ -440,23 +457,6 @@ export class TimeService {
     return !active.includes(userId);
   }
 
-  private deletedMeta(entry: {
-    date?: Date | null;
-    comment?: string | null;
-    method: string;
-    minutes: number;
-    userId: string;
-  }) {
-    return {
-      deleted: true,
-      ...(entry.date ? { date: entry.date.toISOString().slice(0, 10) } : {}),
-      comment: entry.comment ?? null,
-      method: (entry.method === 'timer' ? 'timer' : 'manual') as 'timer' | 'manual',
-      entryMinutes: entry.minutes,
-      entryUserId: entry.userId,
-    };
-  }
-
   private visDeps() {
     return { tasks: this.tasks, query: this.query, projects: this.projects };
   }
@@ -512,26 +512,12 @@ export class TimeService {
   }
 
   private async toDtos(
-    rows: EntryRow[],
+    rows: TimeEntryRow[],
     editedIds: ReadonlySet<string> = new Set(),
   ): Promise<TimeEntry[]> {
     const refs = new Map(
       (await this.profiles.findRefs([...new Set(rows.map((r) => r.userId))])).map((r) => [r.id, r]),
     );
-    return rows.map((r) => ({
-      id: r.id,
-      taskId: r.taskId,
-      user: refs.get(r.userId) ?? { id: r.userId, displayName: '—', avatarUrl: null },
-      minutes: r.minutes,
-      date: r.date.toISOString().slice(0, 10),
-      method: r.method as TimeEntry['method'],
-      startedAt: r.startedAt?.toISOString() ?? null,
-      endedAt: r.endedAt?.toISOString() ?? null,
-      pausedAt: r.pausedAt?.toISOString() ?? null,
-      accumulatedSeconds: r.accumulatedSeconds,
-      comment: r.comment,
-      edited: editedIds.has(r.id),
-      createdAt: r.createdAt.toISOString(),
-    }));
+    return mapTimeEntryRowsToDtos(rows, refs, editedIds);
   }
 }

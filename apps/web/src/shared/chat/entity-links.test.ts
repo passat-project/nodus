@@ -53,4 +53,16 @@ describe('parseEntityLinks: ссылки на сущности в тексте �
       { kind: 'text', value: ', срочно' },
     ]);
   });
+
+  it('URL-кодированный deep-link из адресной строки (?cards=task%3A...) распознаётся (#1961)', () => {
+    const other = '30000000-0000-4000-8000-000000000005';
+    const segments = parseEntityLinks(
+      `глянь https://nodus.by/tasks?cards=project%3A${other}%2Ctask%3A${ID}&view=list`,
+    );
+    expect(segments).toEqual([
+      { kind: 'text', value: 'глянь ' },
+      { kind: 'entity', entity: 'project', id: other },
+      { kind: 'entity', entity: 'task', id: ID },
+    ]);
+  });
 });

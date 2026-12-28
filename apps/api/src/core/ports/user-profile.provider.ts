@@ -3,8 +3,8 @@ import type { UserRef } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { IMMUTABLE_MEDIA_BUCKET_SECONDS, SignedUrlService } from '../crypto/signed-url.service.js';
-import { escapeLikePattern } from '../database/like-pattern.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { buildSmartSearchSql } from '../search/smart-search-sql.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import { nextBirthday } from '../time/next-birthday.js';
 import type { UserProfileReader, UserExportProfile } from './user-profile.port.js';
@@ -76,31 +76,30 @@ export class UserProfileProvider implements UserProfileReader {
     }));
   }
 
+  /** Умный многословный поиск активных сотрудников по ФИО (любой порядок слов + ё↔е, #1964). */
   async searchByDisplayName(query: string, limit: number): Promise<UserRef[]> {
-    const rows = await this.prisma.user.findMany({
-      // ФИО ищется подстрокой: `%`/`_` из запроса — литералы, а не wildcard
-      // (F1, #952), иначе «100%» находил бы всё подряд.
-      where: {
-        displayName: { contains: escapeLikePattern(query), mode: 'insensitive' },
-        status: 'active',
-      },
-      select: userRefSelect,
-      take: limit,
-      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
-    });
+    const predicate = buildSmartSearchSql(query, [{ expr: Prisma.sql`display_name` }]);
+    const rows = await this.prisma.$queryRaw<UserRefRow[]>(Prisma.sql`
+      SELECT id::text AS id, display_name AS "displayName", avatar_file_id AS "avatarFileId", status
+      FROM users
+      WHERE status = 'active'
+        AND ${predicate}
+      ORDER BY last_name ASC, first_name ASC, id ASC
+      LIMIT ${limit}::int
+    `);
     return rows.map((row) => this.toRef(row));
   }
 
-  /** Подстрочный поиск по отображаемому имени среди всех статусов (вкл. уволенных, #1686). */
+  /** Умный многословный поиск сотрудников всех статусов (вкл. уволенных, #1686, #1964). */
   async searchAllByDisplayName(query: string, limit: number): Promise<UserRef[]> {
-    const rows = await this.prisma.user.findMany({
-      where: {
-        displayName: { contains: escapeLikePattern(query), mode: 'insensitive' },
-      },
-      select: userRefSelect,
-      take: limit,
-      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
-    });
+    const predicate = buildSmartSearchSql(query, [{ expr: Prisma.sql`display_name` }]);
+    const rows = await this.prisma.$queryRaw<UserRefRow[]>(Prisma.sql`
+      SELECT id::text AS id, display_name AS "displayName", avatar_file_id AS "avatarFileId", status
+      FROM users
+      WHERE ${predicate}
+      ORDER BY last_name ASC, first_name ASC, id ASC
+      LIMIT ${limit}::int
+    `);
     return rows.map((row) => this.toRef(row));
   }
 

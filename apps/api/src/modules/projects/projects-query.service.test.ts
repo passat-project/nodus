@@ -235,4 +235,89 @@ describe('ProjectsQueryService.list — fallback раскладки (#1807)', ()
     expect(direct.items).toEqual([expect.objectContaining({ id: ID })]);
     expect(repo.findPage).toHaveBeenCalledTimes(1);
   });
+
+  it('сохраняет микросекунды updated_at в keyset-курсоре между страницами (#1951)', async () => {
+    const ID2 = '00000000-0000-4000-8000-000000000002';
+    const MICRO_TS = '2026-12-22T16:16:23.667941Z';
+    const jsTruncatedDate = new Date('2026-12-22T16:16:23.667Z');
+
+    const repo = {
+      participantProjectIds: vi.fn().mockResolvedValue([]),
+      findPageWithPins: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            { id: ID, updatedAt: jsTruncatedDate },
+            { id: ID2, updatedAt: jsTruncatedDate },
+          ],
+          pinnedAtMap: new Map<string, string>(),
+          updatedAtIsoMap: new Map<string, string>([
+            [ID, MICRO_TS],
+            [ID2, MICRO_TS],
+          ]),
+        })
+        .mockResolvedValueOnce({
+          rows: [{ id: ID2, updatedAt: jsTruncatedDate }],
+          pinnedAtMap: new Map<string, string>(),
+          updatedAtIsoMap: new Map<string, string>([[ID2, MICRO_TS]]),
+        }),
+    };
+    const participantsRepo = { rowsOfProjects: vi.fn().mockResolvedValue([]) };
+    const mapper = {
+      toListItems: vi.fn(async (items: { row: { id: string } }[]) =>
+        items.map((i) => ({ id: i.row.id })),
+      ),
+    };
+    const pinsRepo = {};
+    const service = new ProjectsQueryService(
+      repo as never,
+      participantsRepo as never,
+      {} as never,
+      mapper as never,
+      {} as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      pinsRepo as never,
+    );
+
+    const page1 = await service.list(user(ACTOR), {
+      limit: 1,
+      scope: 'all',
+      archived: 'exclude',
+    });
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toBeTruthy();
+
+    // Декодированный курсор должен содержать полные 6 знаков микросекунд и проходить повторный вызов.
+    const page2 = await service.list(user(ACTOR), {
+      limit: 1,
+      scope: 'all',
+      archived: 'exclude',
+      cursor: page1.nextCursor!,
+    });
+    expect(page2.items).toEqual([expect.objectContaining({ id: ID2 })]);
+    expect(repo.findPageWithPins).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      { kind: 'activity', at: MICRO_TS, id: ID, pinnedAt: null },
+      1,
+    );
+
+    // Сверхдлинная дробная часть (>6 знаков) отклоняется схемой курсора до обращения к БД.
+    const badCursor = Buffer.from(
+      JSON.stringify({ at: `2026-12-22T16:16:23.${'9'.repeat(150)}Z`, id: ID, pinnedAt: null }),
+    ).toString('base64url');
+    await expect(
+      service.list(user(ACTOR), {
+        limit: 1,
+        scope: 'all',
+        archived: 'exclude',
+        cursor: badCursor,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
 });

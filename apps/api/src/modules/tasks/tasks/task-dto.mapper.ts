@@ -63,6 +63,7 @@ const UNKNOWN_STAGE = (id: string): CatalogStage => ({
   archivedAt: null,
 });
 
+/** Преобразует стадию из каталога процессов в DTO `TaskStage` (включая метаданные массовых переходов, #1970). */
 export function stageDto(s: {
   id: string;
   name: string;
@@ -70,6 +71,8 @@ export function stageDto(s: {
   systemState: string;
   color: string;
   outcome?: string | null;
+  bulkDirectFromStageIds?: string[];
+  bulkFormOnlyFromStageIds?: string[];
 }): TaskStage {
   return {
     id: s.id,
@@ -78,6 +81,12 @@ export function stageDto(s: {
     systemState: s.systemState as TaskSystemState,
     color: s.color as StageColor,
     ...(s.outcome ? { outcome: s.outcome as StageOutcome } : {}),
+    ...(s.bulkDirectFromStageIds !== undefined
+      ? { bulkDirectFromStageIds: s.bulkDirectFromStageIds }
+      : {}),
+    ...(s.bulkFormOnlyFromStageIds !== undefined
+      ? { bulkFormOnlyFromStageIds: s.bulkFormOnlyFromStageIds }
+      : {}),
   };
 }
 

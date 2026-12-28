@@ -24,6 +24,10 @@ export interface CatalogStage {
   resultIssued?: boolean;
   /** Поля «только чтение» на этом статусе (#557). */
   readOnlyFields?: string[];
+  /** Стадии того же маршрута с переходом без обязательного окна (для массовой смены статуса, #1970). */
+  bulkDirectFromStageIds?: string[];
+  /** Стадии того же маршрута, откуда ведут только переходы с обязательным окном (#1970). */
+  bulkFormOnlyFromStageIds?: string[];
   isInitial: boolean;
   archivedAt: Date | null;
 }
@@ -117,7 +121,7 @@ export interface ProcessCatalogReader {
    *  проекта и `task.view_all` закрыты); `allowedRestrictedTypeIds` — типы в
    *  режиме `restricted`, где у пользователя есть выбранная роль или права
    *  администратора (видит все неконфиденциальные задачи типа). */
-  taskVisibilityScope?(userId: string): Promise<TaskTypeVisibilityScope>;
+  taskVisibilityScope?(userId: string, tx?: TransactionClient): Promise<TaskTypeVisibilityScope>;
 
   /** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437):
    *  используется фоновыми агрегатами формул без актора, чтобы приватные задачи

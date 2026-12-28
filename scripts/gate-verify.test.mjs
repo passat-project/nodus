@@ -6,6 +6,7 @@ import {
   formatStampMarkdown,
   isOnlyLegacyMaxLinesWarnings,
   parseLiveStackRunning,
+  requiresFullCoverage,
   validateGateStamp,
 } from './lib/gate-verify.mjs';
 
@@ -59,6 +60,7 @@ test('правки глобальных конфигов, пакетных ко�
     'pnpm-lock.yaml',
     'tsconfig.base.json',
     'packages/contracts/src/tasks/task.schema.ts',
+    'packages/contracts/src/i18n/plural.ts',
     'packages/formula-engine/src/evaluate.ts',
     'packages/ui/src/components/button.tsx',
     'apps/web/vite.config.ts',
@@ -67,16 +69,41 @@ test('правки глобальных конфигов, пакетных ко�
     'apps/api/package.json',
   ];
   for (const file of cases) {
+    assert.equal(requiresFullCoverage(file), true, `requiresFullCoverage для ${file}`);
     const plan = buildGatePlan([file]);
     const cov = plan.steps.find((s) => s.id === 'test:coverage');
     assert.ok(cov, `ожидался шаг test:coverage для ${file}`);
     assert.equal(cov.cmd, 'pnpm', `${file} должен эскалировать в полный turbo test:coverage`);
     assert.ok(cov.args.includes('test:coverage'), `${file}: turbo test:coverage`);
+    assert.equal(cov.requiresSlot, true, `${file}: полный прогон должен занимать слот очереди`);
   }
   const diffCov = buildGatePlan(['apps/web/src/features/tasks/task-card.tsx']).steps.find(
     (s) => s.id === 'diff-coverage',
   );
   assert.ok(diffCov.args.includes('--unit-only'));
+});
+
+test('модули переводов i18n и их тесты в packages/contracts не эскалируют в полный turbo test:coverage (#1986)', () => {
+  const dictFiles = [
+    'packages/contracts/src/i18n/ru.ts',
+    'packages/contracts/src/i18n/ru.test.ts',
+    'packages/contracts/src/i18n/ru-tasks.ts',
+    'packages/contracts/src/i18n/ru-absences.test.ts',
+    'packages/contracts/src/i18n/ru-new-module-2.ts',
+  ];
+  for (const file of dictFiles) {
+    assert.equal(requiresFullCoverage(file), false, file);
+  }
+  const mixedPlan = buildGatePlan([
+    'packages/contracts/src/i18n/ru-tasks.ts',
+    'apps/web/src/features/tasks/task-card.tsx',
+  ]);
+  const cov = mixedPlan.steps.find((s) => s.id === 'test:coverage');
+  assert.equal(cov.cmd, 'node');
+  assert.ok(cov.args.includes('scripts/scoped-coverage.mjs'));
+  assert.ok(cov.args.includes('--filter=@nodus/contracts'));
+  assert.ok(cov.args.includes('--filter=@nodus/web'));
+  assert.equal(cov.requiresSlot, undefined);
 });
 
 test('isOnlyLegacyMaxLinesWarnings пропускает только легаси max-lines-warn из base без полного pnpm lint', () => {

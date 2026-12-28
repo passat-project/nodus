@@ -182,6 +182,21 @@ export class WorkflowRepository {
     });
   }
 
+  /** Живые переходы маршрута без `workflow_actions` для расчёта массовой доступности стадий (#1970). */
+  async findTransitionsForBulk(workflowId: string, tx?: TransactionClient) {
+    const rows = await (tx ?? this.prisma).workflowTransition.findMany({
+      where: { workflowId, archivedAt: null },
+      select: { id: true, fromStageId: true, toStageId: true, form: true, rules: true },
+    });
+    return rows.map((t) => ({
+      id: t.id,
+      fromStageId: t.fromStageId,
+      toStageId: t.toStageId,
+      form: parseForm(t.form),
+      rules: parseRules(t.rules),
+    }));
+  }
+
   /** Живые стадии набора маршрутов одним запросом (#435: флаги предикатов
    *  списков — по всем живым типам категории). */
   findStagesOfWorkflows(workflowIds: readonly string[], tx?: TransactionClient) {

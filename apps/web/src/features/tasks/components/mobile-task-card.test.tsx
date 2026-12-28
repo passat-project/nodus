@@ -8,17 +8,30 @@ import type { MobileTaskCardProps } from './mobile-task-card.js';
 import { MobileTaskCard } from './mobile-task-card.js';
 
 vi.mock('./task-card-data-panel.js', () => ({
-  TaskCardDataPanel: () => {
+  TaskCardDataPanel: ({ onOpenTime }: { onOpenTime?: () => void }) => {
     const host = useViewerHost();
     return (
-      <button
-        type="button"
-        onClick={() =>
-          host.open({ fileId: 'f1', name: 'doc.pdf', mime: 'application/pdf', size: 10, url: null })
-        }
-      >
-        open-file
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            host.open({
+              fileId: 'f1',
+              name: 'doc.pdf',
+              mime: 'application/pdf',
+              size: 10,
+              url: null,
+            })
+          }
+        >
+          open-file
+        </button>
+        {onOpenTime ? (
+          <button type="button" onClick={onOpenTime}>
+            open-time
+          </button>
+        ) : null}
+      </>
     );
   },
 }));
@@ -31,6 +44,15 @@ vi.mock('./task-about-drawer.js', () => ({
   ),
 }));
 vi.mock('./task-discussion.js', () => ({ TaskDiscussion: () => <div data-testid="chat" /> }));
+vi.mock('../../../shared/chat/chat-search-panel.js', () => ({
+  ChatSearchPanel: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="mobile-task-chat-search">
+      <button type="button" onClick={onClose}>
+        close-search
+      </button>
+    </div>
+  ),
+}));
 vi.mock('./mobile-task-timer.js', () => ({ MobileTaskTimer: () => <div data-testid="timer" /> }));
 vi.mock('../../../shared/card-tabs/card-source-tab-body.js', () => ({
   CardSourceTabBody: ({ tab }: { tab: { id: string } }) => <div data-testid={`source-${tab.id}`} />,
@@ -114,5 +136,29 @@ describe('MobileTaskCard', () => {
     expect(screen.queryByRole('tab', { name: ui.mobile.card.taskTabTimer })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: ui.tasks.branchRelations }));
     expect(screen.getByTestId('branch')).toBeTruthy();
+  });
+
+  it('показывает кнопку-лупу на вкладке «Чат» и открывает полноэкранный поиск (#1964)', () => {
+    render(
+      <MobileTaskCard
+        {...makeProps({
+          conversation: { id: 'conv-1', unreadCount: 0 } as never,
+        })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: ui.chat.searchMessages })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabChat }));
+    const searchBtn = screen.getByRole('button', { name: ui.chat.searchMessages });
+    fireEvent.click(searchBtn);
+    expect(screen.getByTestId('mobile-task-chat-search')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'close-search' }));
+    expect(screen.queryByTestId('mobile-task-chat-search')).toBeNull();
+  });
+
+  it('клик по «Затрачено времени» на вкладке «Задача» переключает мобильную карточку на вкладку «Таймер» (#1967)', () => {
+    render(<MobileTaskCard {...makeProps()} />);
+    expect(screen.queryByTestId('timer')).toBeNull();
+    fireEvent.click(screen.getByText('open-time'));
+    expect(screen.getByTestId('timer')).toBeTruthy();
   });
 });

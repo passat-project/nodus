@@ -26,6 +26,8 @@ export function useTaskCreateFiles() {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [createdTask, setCreatedTask] = useState<TaskListItem | null>(null);
   const [uploading, setUploading] = useState(false);
+  /** Фиксирует факт сбоя загрузки после создания задачи — чтобы после удаления упавших файлов показать спокойный баннер «Задача создана» + «Открыть задачу» без мигания на 100% успехе (#1969). */
+  const [hadUploadFailure, setHadUploadFailure] = useState(false);
 
   const filesRef = useRef<PendingCreateFile[]>(files);
   filesRef.current = files;
@@ -85,6 +87,7 @@ export function useTaskCreateFiles() {
     setInlineError(null);
     setCreatedTask(null);
     setUploading(false);
+    setHadUploadFailure(false);
   }, []);
 
   /** Загружает ожидающие/упавшие файлы в уже созданную задачу; возвращает true при 100% успехе. */
@@ -102,6 +105,7 @@ export function useTaskCreateFiles() {
       setUploading(true);
       setCreatedTask(task);
       setInlineError(null);
+      setHadUploadFailure(false);
 
       let failedCount = 0;
       let uploadedCount = 0;
@@ -178,6 +182,7 @@ export function useTaskCreateFiles() {
         invalidateKanbanColumnsHolding(queryClient, [task.id], task.stage);
       }
       if (mountedRef.current && !controller.signal.aborted) {
+        if (failedCount > 0) setHadUploadFailure(true);
         setUploading(false);
       }
       return !controller.signal.aborted && failedCount === 0;
@@ -190,6 +195,7 @@ export function useTaskCreateFiles() {
     inlineError,
     createdTask,
     uploading,
+    hadUploadFailure,
     addFiles,
     removeFile,
     reset,

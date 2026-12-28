@@ -5,19 +5,27 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem, Paginated } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { useActiveConversation, useConversationLookup } from './chat-queries.js';
 
 /**
- * #225: deep-link на беседу за пределами первой страницы списка — поиск по
- * страницам scope=all (по 100), а не «Выберите беседу». Потолок — 5 страниц;
- * при уже загруженной беседе запрос не уходит.
+ * #225, #1961: deep-link на беседу за пределами первой страницы списка — поиск по
+ * страницам scope=all (по 100), а при отсутствии в списке — fallback
+ * `GET /chat/conversations/:id` (тихий чат видимой задачи / «Лента» проекта).
  */
 
 vi.mock('../api-client.js', () => ({
   api: vi.fn(),
-  ApiError: class ApiError extends Error {},
+  ApiError: class ApiError extends Error {
+    constructor(
+      public readonly code: string,
+      message: string,
+      public readonly status: number,
+    ) {
+      super(message);
+    }
+  },
 }));
 
 const conv = (id: string): ConversationListItem =>
@@ -44,41 +52,45 @@ function renderLookup(
   });
 }
 
-describe('useConversationLookup (#225)', () => {
+describe('useConversationLookup (#225, #1961)', () => {
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  it('находит беседу на второй странице списка', async () => {
-    vi.mocked(api)
-      .mockResolvedValueOnce(page([conv('a')], 'c1'))
-      .mockResolvedValueOnce(page([conv('target')], null));
+  it('находит беседу за один прямой O(1)-запрос GET /chat/conversations/:id без пагинации списка', async () => {
+    vi.mocked(api).mockResolvedValueOnce(conv('target'));
     const { result } = renderLookup('target');
 
     await waitFor(() => expect(result.current.data?.id).toBe('target'));
-    expect(vi.mocked(api).mock.calls[0]?.[0]).toBe('/chat/conversations?limit=100');
-    expect(vi.mocked(api).mock.calls[1]?.[0]).toBe('/chat/conversations?limit=100&cursor=c1');
+    expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/chat/conversations/target');
   });
 
-  it('беседы нет ни на одной странице — null', async () => {
-    vi.mocked(api).mockResolvedValueOnce(page([conv('a')], null));
+  it('прямой GET отдаёт 404 или 400 — null', async () => {
+    vi.mocked(api).mockRejectedValueOnce(new ApiError('NOT_FOUND', 'Not found', 404));
     const { result } = renderLookup('target');
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toBeNull();
+    expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/chat/conversations/target');
   });
 
-  it('потолок — 5 страниц, дальше не листает', async () => {
-    vi.mocked(api).mockResolvedValue(page([conv('a')], 'c'));
-    const { result } = renderLookup('target');
+  it('тихий чат задачи (readOnly) резолвится через GET /chat/conversations/:id и не дописывается в список «моих» (#1961)', async () => {
+    const quiet = { ...conv('target'), type: 'task' as const, readOnly: true, canJoin: true };
+    vi.mocked(api).mockResolvedValueOnce(quiet);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatKeys.conversations(), page([conv('a')], null));
+    const { result } = renderLookup('target', true, client);
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toBeNull();
-    expect(vi.mocked(api)).toHaveBeenCalledTimes(5);
+    await waitFor(() => expect(result.current.data?.id).toBe('target'));
+    expect(result.current.data?.readOnly).toBe(true);
+    const list = client.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
+    expect(list?.items.map((c) => c.id)).toEqual(['a']);
   });
 
-  it('найденная беседа дописывается в первую страницу списка', async () => {
-    vi.mocked(api).mockResolvedValueOnce(page([conv('target')], null));
+  it('найденная «своя» беседа дописывается в первую страницу списка', async () => {
+    vi.mocked(api).mockResolvedValueOnce(conv('target'));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(chatKeys.conversations(), page([conv('a')], 'c1'));
     const { result } = renderLookup('target', true, client);
@@ -133,14 +145,14 @@ describe('useActiveConversation (#225)', () => {
     expect(api).not.toHaveBeenCalled();
   });
 
-  it('беседа за пределами загруженного — находится поиском по страницам', async () => {
-    vi.mocked(api).mockResolvedValueOnce(page([conv('target')], null));
+  it('беседа за пределами загруженного — находится прямым запросом GET /:id', async () => {
+    vi.mocked(api).mockResolvedValueOnce(conv('target'));
     const { result } = renderActive('target', [], []);
     await waitFor(() => expect(result.current?.id).toBe('target'));
   });
 
-  it('после первого поиска повторный скан не запускается', async () => {
-    vi.mocked(api).mockResolvedValueOnce(page([conv('target')], null));
+  it('после первого поиска повторный запрос не запускается', async () => {
+    vi.mocked(api).mockResolvedValueOnce(conv('target'));
     let loaded: ConversationListItem[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, rerender } = renderHook(
@@ -153,7 +165,7 @@ describe('useActiveConversation (#225)', () => {
     loaded = [conv('target')];
     rerender();
     // Рефеч списка снова потерял строку: без терминальности гейт false→true
-    // запустил бы повторный скан страниц.
+    // запустил бы повторный запрос.
     client.setQueryData(chatKeys.conversations(), page([conv('a')], 'c1'));
     loaded = [];
     rerender();
@@ -163,9 +175,7 @@ describe('useActiveConversation (#225)', () => {
   });
 
   it('смена id без ремаунта запускает поиск заново', async () => {
-    vi.mocked(api)
-      .mockResolvedValueOnce(page([conv('target')], null))
-      .mockResolvedValueOnce(page([conv('other')], null));
+    vi.mocked(api).mockResolvedValueOnce(conv('target')).mockResolvedValueOnce(conv('other'));
     let id = 'target';
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, rerender } = renderHook(() => useActiveConversation(id, [], [], true), {
@@ -180,9 +190,7 @@ describe('useActiveConversation (#225)', () => {
   });
 
   it('после выпадения результата из кэша поиск повторяется', async () => {
-    vi.mocked(api)
-      .mockResolvedValueOnce(page([conv('target')], null))
-      .mockResolvedValueOnce(page([conv('target')], null));
+    vi.mocked(api).mockResolvedValueOnce(conv('target')).mockResolvedValueOnce(conv('target'));
     const { result, client, rerender } = renderActive('target', [], []);
     await waitFor(() => expect(result.current?.id).toBe('target'));
 
@@ -192,7 +200,7 @@ describe('useActiveConversation (#225)', () => {
   });
 
   it('строка поиска возвращается в список после его рефеча', async () => {
-    vi.mocked(api).mockResolvedValueOnce(page([conv('target')], null));
+    vi.mocked(api).mockResolvedValueOnce(conv('target'));
     let loaded: ConversationListItem[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result, rerender } = renderHook(

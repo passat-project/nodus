@@ -115,4 +115,31 @@ describe('RunningTimerChip: состояния (#1049)', () => {
     expect(stopMutate).toHaveBeenCalledTimes(1);
     expect(pauseMutate).not.toHaveBeenCalled();
   });
+
+  it('показывает сводку «Сегодня Ч:ММ» с учётом закрытых записей дня и активного таймера (#1974)', () => {
+    runningTimerHook.mockReturnValue({
+      data: {
+        ...timerOf('running'),
+        todayClosedMinutes: 180, // 3:00 закрытых + 1:02 активного = 4:02
+        startedToday: true,
+      },
+      dataUpdatedAt: Date.now(),
+    });
+    render(<RunningTimerChip />);
+    const todayEl = screen.getByText('4:02').closest('[data-timer-today]');
+    expect(todayEl).toBeTruthy();
+  });
+
+  it('если таймер запущен вчера (startedToday: false), в «Сегодня» не добавляет его минуты (#1974)', () => {
+    runningTimerHook.mockReturnValue({
+      data: {
+        ...timerOf('paused'),
+        todayClosedMinutes: 90,
+        startedToday: false,
+      },
+      dataUpdatedAt: Date.now(),
+    });
+    render(<RunningTimerChip />);
+    expect(screen.getByText('1:30')).toBeTruthy();
+  });
 });

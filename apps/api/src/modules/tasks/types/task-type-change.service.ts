@@ -15,7 +15,12 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  taskAccess,
+} from '../access/task-access.js';
 import { invalidateAllTaskDecidersCaches, TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskHoldersService } from '../holders/task-holders.service.js';
@@ -78,12 +83,18 @@ export class TaskTypeChangeService {
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
-    const row = await this.query.visibleRow(user, taskId);
+    const viewer =
+      typeof this.query.viewer === 'function' ? await this.query.viewer(user) : undefined;
+    const row = await this.query.visibleRow(user, taskId, undefined, viewer);
     const baseRoles = actorRoles(row, user.id);
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
-    const access = taskAccess(roles, user.permissions);
+    const preOpts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, preOpts);
     if (!access.canEdit) throw DomainException.forbidden('Task edit not allowed');
     // У закрытой задачи, задачи с выданным результатом или замороженными полями тип зафиксирован (#557).
     await checkTaskTypeChangeAllowed(this.catalog, taskId, row);
@@ -132,7 +143,11 @@ export class TaskTypeChangeService {
             tx,
           )
         : actorRoles(task, user.id);
-      if (!taskAccess(freshRoles, user.permissions).canEdit) {
+      const freshOpts =
+        typeof this.projectRights?.accessOptions === 'function'
+          ? await this.projectRights.accessOptions(user, task, viewer, tx)
+          : buildTaskAccessOptions(task, viewer);
+      if (!taskAccess(freshRoles, user.permissions, freshOpts).canEdit) {
         throw DomainException.forbidden('Task edit not allowed');
       }
       await checkTaskTypeChangeAllowed(this.catalog, taskId, task, tx);

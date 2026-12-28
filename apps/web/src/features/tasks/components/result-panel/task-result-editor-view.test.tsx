@@ -88,10 +88,10 @@ describe('TaskResultEditorView (#1848)', () => {
       </QueryClientProvider>,
     );
 
-    // Ждём загрузки ленивого редактора и появления кнопок тулбара.
+    // Ждём загрузки ленивого редактора и появления кнопок тулбара (запас 15с под нагрузкой V8-coverage).
     await waitFor(
       () => expect(screen.getByRole('button', { name: ui.tasks.resultAttachFiles })).toBeTruthy(),
-      { timeout: 6000 },
+      { timeout: 15_000 },
     );
     expect(screen.getByRole('button', { name: ui.tasks.resultMentionUser })).toBeTruthy();
     expect(screen.getByText(/отчёт/)).toBeTruthy();

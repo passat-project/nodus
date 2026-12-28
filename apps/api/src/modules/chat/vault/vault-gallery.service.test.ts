@@ -189,6 +189,16 @@ describe('VaultGalleryService (#1465)', () => {
     expect(allowed.canForward).toBe(false);
 
     taskChat.isDecider.mockResolvedValue(false);
+    taskChat.canView.mockResolvedValue(true);
+    taskChat.confidentialTaskIds.mockResolvedValue(new Set());
+    const quietViewer = await service.list({ id: userId, permissions: ['task.view_all'] }, convId, {
+      kind: 'media',
+      scope: 'all',
+      limit: 30,
+    });
+    expect(quietViewer.canForward).toBe(false);
+
+    taskChat.canView.mockResolvedValue(false);
     await expect(
       service.list({ id: userId, permissions: [] }, convId, {
         kind: 'media',

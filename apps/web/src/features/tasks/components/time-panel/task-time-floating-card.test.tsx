@@ -221,4 +221,17 @@ describe('TaskTimeFloatingCard: парящая карточка, редакти�
       ),
     );
   });
+
+  it('в мобильном внешнем режиме (onOpenOverride) кнопка «Затрачено» не ставит aria-expanded и переводит в колбэк (#1967)', () => {
+    const onOpenTime = vi.fn();
+    render(
+      <TaskTimePanelProvider onOpenOverride={onOpenTime}>
+        <TaskSpentField task={task} />
+      </TaskTimePanelProvider>,
+    );
+    const button = screen.getByRole('button', { name: ui.tasks.timeTitle });
+    expect(button.getAttribute('aria-expanded')).toBeNull();
+    fireEvent.click(button);
+    expect(onOpenTime).toHaveBeenCalledTimes(1);
+  });
 });

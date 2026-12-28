@@ -3,9 +3,15 @@ import { useState, type FormEvent } from 'react';
 import type { RunningTimer, TimeEntry, TimeEntryUpdateBody } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { formatDuration } from '../../../../shared/lib/minutes.js';
+import {
+  formatClockHms,
+  openEntryElapsedSeconds,
+  useLiveElapsedSeconds,
+} from '../../../../shared/tasks/task-timer-live.js';
 import {
   createTimeEntryDraft,
   TimeEntryFields,
@@ -19,10 +25,10 @@ import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { UserDeactivatedBadge } from '../../../../shared/ui/user-deactivated-badge.js';
 import { formatWorkDateFull } from './time-history-view.js';
 
-/** Открытая запись таймера стоит на паузе? (#1049) */
+/** Открытая запись таймера стоит на паузе? (#1049, #1974) */
 function isEntryPaused(entry: TimeEntry, timer: RunningTimer | null | undefined): boolean {
-  if (entry.pausedAt != null) return true;
-  return timer?.entryId === entry.id && timer.state === 'paused';
+  if (timer?.entryId === entry.id) return timer.state === 'paused';
+  return entry.pausedAt != null;
 }
 
 /**
@@ -35,6 +41,7 @@ function isEntryPaused(entry: TimeEntry, timer: RunningTimer | null | undefined)
 export function TimeEntryRow({
   entry,
   timer,
+  timerUpdatedAt = 0,
   canModify,
   isUpdating,
   isDeleting,
@@ -44,6 +51,7 @@ export function TimeEntryRow({
 }: {
   entry: TimeEntry;
   timer: RunningTimer | null | undefined;
+  timerUpdatedAt?: number;
   /** Сотрудник — автор записи или админ (`task.manage_any`). */
   canModify: boolean;
   isUpdating: boolean;
@@ -60,6 +68,18 @@ export function TimeEntryRow({
   const [submitAttempted, setSubmitAttempted] = useState(false);
 
   const isLiveTimer = entry.method === 'timer' && entry.endedAt === null;
+  const isOwnLiveTimer = isLiveTimer && timer?.entryId === entry.id;
+  const ownElapsedSec = useLiveElapsedSeconds(isOwnLiveTimer ? timer : null, timerUpdatedAt);
+  const livePaused = isLiveTimer && isEntryPaused(entry, timer);
+  const liveDurationText = (() => {
+    if (!isLiveTimer) {
+      return formatDuration(entry.minutes, ui.tasks.hoursShort, ui.tasks.minutesShort);
+    }
+    if (isOwnLiveTimer) {
+      return formatClockHms(ownElapsedSec);
+    }
+    return formatClockHms(openEntryElapsedSeconds(entry, Date.now()));
+  })();
 
   function openEdit() {
     setDraft(
@@ -92,8 +112,9 @@ export function TimeEntryRow({
   }
 
   if (editing) {
+    const errKind = timeEntryError(draft);
     const err =
-      submitAttempted || timeEntryError(draft) === 'limit' || timeEntryError(draft) === 'future'
+      submitAttempted || errKind === 'limit' || errKind === 'future' || errKind === 'comment'
         ? timeEntryErrorMessage(draft)
         : null;
     return (
@@ -138,8 +159,13 @@ export function TimeEntryRow({
         <span className="font-mono text-label-sm whitespace-nowrap text-muted-foreground tabular-nums">
           {formatWorkDateFull(entry.date)}
         </span>
-        <span className="font-mono text-label-sm font-semibold whitespace-nowrap tabular-nums">
-          {formatDuration(entry.minutes, ui.tasks.hoursShort, ui.tasks.minutesShort)}
+        <span
+          className={cn(
+            'font-mono text-label-sm font-semibold whitespace-nowrap tabular-nums',
+            isLiveTimer && (livePaused ? 'text-warning' : 'text-success'),
+          )}
+        >
+          {liveDurationText}
         </span>
         <div className="col-span-3 row-start-2 flex min-w-0 items-center gap-1.5 @min-[500px]:col-span-1 @min-[500px]:col-start-3 @min-[500px]:row-start-1">
           <PersonAvatar

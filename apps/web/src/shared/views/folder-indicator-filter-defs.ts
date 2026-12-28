@@ -139,6 +139,7 @@ export function makeFolderIndicatorFilterDefs(
         result.push({
           ...base,
           type: 'select',
+          booleanValue: true,
           options: [
             { value: 'true', label: ui.nodeKinds.indicators.yes },
             { value: 'false', label: ui.nodeKinds.indicators.no },

@@ -65,6 +65,8 @@ export function ConversationBar({
   panelOpen,
   onPanelToggle,
   onOpenSearch,
+  onOpenThreads,
+  threadsActive = false,
   onOpenMembers,
   onAddMembers,
   onBackToList,
@@ -74,6 +76,9 @@ export function ConversationBar({
   onPanelToggle: () => void;
   /** Лупа: раскрыть правую панель в режиме поиска (модель Битрикс24). */
   onOpenSearch: () => void;
+  /** Кнопка «Обсуждения» в шапке канала (#1955): список тредов по свежести. */
+  onOpenThreads?: () => void;
+  threadsActive?: boolean;
   onOpenMembers: () => void;
   onAddMembers: () => void;
   /** Мобильный возврат из открытой беседы к списку бесед (#1283). */
@@ -99,19 +104,12 @@ export function ConversationBar({
   const [titleDraft, setTitleDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  function pickAvatarFile() {
-    fileInputRef.current?.click();
-  }
-
   function onAvatarPicked(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
     const issue = validateAvatarFile(file);
-    if (issue) {
-      toast.error(avatarIssueMessage(issue));
-      return;
-    }
+    if (issue) return void toast.error(avatarIssueMessage(issue));
     setAvatar.mutate({ conversationId: conversation.id, file });
   }
 
@@ -123,8 +121,7 @@ export function ConversationBar({
   function commitTitle() {
     const next = titleDraft.trim();
     setEditingTitle(false);
-    if (!next || next === conversation.title) return;
-    rename.mutate({ id: conversation.id, title: next });
+    if (next && next !== conversation.title) rename.mutate({ id: conversation.id, title: next });
   }
 
   const typingLabel = buildTypingLabel(typing, { conversation, meId });
@@ -154,7 +151,7 @@ export function ConversationBar({
       <ContextMenuTrigger asChild>
         <button
           type="button"
-          onClick={pickAvatarFile}
+          onClick={() => fileInputRef.current?.click()}
           title={conversation.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
           aria-label={conversation.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
           className="group relative size-9 shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-port"
@@ -171,7 +168,7 @@ export function ConversationBar({
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem onClick={pickAvatarFile}>
+        <ContextMenuItem onClick={() => fileInputRef.current?.click()}>
           {conversation.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
         </ContextMenuItem>
         {conversation.avatarUrl ? (
@@ -345,6 +342,9 @@ export function ConversationBar({
         onOpenLinkedCard={linkedCard ? () => openCard(linkedCard.ref) : undefined}
         showAddMembers={showMembersControls && canAddMembers(conversation)}
         onAddMembers={onAddMembers}
+        showThreads={conversation.type === 'project_channel'}
+        threadsActive={threadsActive}
+        onOpenThreads={onOpenThreads}
         onOpenSearch={onOpenSearch}
         panelOpen={panelOpen}
         onPanelToggle={onPanelToggle}

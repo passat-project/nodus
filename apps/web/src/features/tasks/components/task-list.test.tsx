@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { Paginated, TaskListItem } from '@nodus/contracts';
+import { ui, type Paginated, type TaskListItem } from '@nodus/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TaskList } from './task-list.js';
@@ -162,5 +162,78 @@ describe('TaskList: клавиши ведущей ячейки (#843)', () => {
     fireEvent.keyDown(checkbox, { key: 'Enter' });
     fireEvent.keyDown(checkbox, { key: ' ' });
     expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TaskList: мобильное состояние ошибки и пустого списка (#1970)', () => {
+  /** Включает мобильный вьюпорт через `window.matchMedia` для проверки ветки `MobileTaskCardList`. */
+  function enableMobileViewport() {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      media: '(max-width: 767.98px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }));
+  }
+
+  it('показывает экран ошибки с кнопкой «Повторить» на мобильном при сбое загрузки', async () => {
+    enableMobileViewport();
+    let tasksCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/custom-fields/definitions')) return jsonResponse([]);
+        if (url.includes('/tasks/stages')) return jsonResponse([STAGE]);
+        if (url.includes('/directory/users')) return jsonResponse({ items: [], nextCursor: null });
+        tasksCalls += 1;
+        if (tasksCalls === 1) return new Response('Server error', { status: 500 });
+        return jsonResponse({ items: TASKS, nextCursor: null } satisfies Paginated<TaskListItem>);
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<TaskList />, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => expect(screen.getByText(ui.common.loadError)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    await waitFor(() => expect(screen.getByText('Вторая')).toBeTruthy());
+  });
+
+  it('показывает онбординг на мобильном при пустом списке и дефолтном closedSlice: "14"', async () => {
+    enableMobileViewport();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/custom-fields/definitions')) return jsonResponse([]);
+        if (url.includes('/tasks/stages')) return jsonResponse([STAGE]);
+        if (url.includes('/directory/users')) return jsonResponse({ items: [], nextCursor: null });
+        return jsonResponse({ items: [], nextCursor: null } satisfies Paginated<TaskListItem>);
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <TaskList
+        hasActiveFilters={false}
+        onCreate={vi.fn()}
+        filter={{ defs: [], state: { closedSlice: '14' }, query: '' }}
+      />,
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    await waitFor(() => expect(screen.getByText(ui.tasks.boardEmptyTitle)).toBeTruthy());
+    expect(screen.queryByText(ui.filters.notFound)).toBeNull();
   });
 });

@@ -61,6 +61,10 @@ function BoardRoleAvatar({
   const suffix = isViewer ? ` ${ui.tasks.youSuffix}` : '';
   const hint = `${roleLabel}: ${person.displayName}${suffix}`;
   const sizeClass = sizePx === 18 ? 'size-[18px]' : 'size-[20px]';
+  const fallbackClass =
+    sizePx === 18
+      ? 'text-[8px] leading-none tracking-tight'
+      : 'text-[9px] leading-none tracking-tight';
 
   return (
     <BoardNonStickyTooltip label={hint}>
@@ -71,6 +75,7 @@ function BoardRoleAvatar({
           decorative
           title=""
           className={cn(sizeClass, 'ring-1 ring-border')}
+          fallbackClass={fallbackClass}
         />
       </span>
     </BoardNonStickyTooltip>
@@ -187,6 +192,7 @@ export function BoardCardPeopleCluster({
                 decorative
                 title=""
                 className="size-[20px] ring-1 ring-border"
+                fallbackClass="text-[9px] leading-none tracking-tight"
               />
               <span
                 aria-hidden
@@ -269,6 +275,7 @@ export function BoardCardPeopleCluster({
               decorative
               title=""
               className="size-[18px] shrink-0 ring-[1.5px] ring-surface-raised"
+              fallbackClass="text-[8px] leading-none tracking-tight"
             />
             {obsHidden > 0 ? <CenteredPlusCount count={obsHidden} /> : null}
           </span>

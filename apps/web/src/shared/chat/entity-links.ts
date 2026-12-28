@@ -50,7 +50,17 @@ export function parseEntityTokens(text: string): EntityTokenSegment[] {
       // Отделяем хвостовую пунктуацию, чтобы «см. https://...?cards=task:..., ок» сохраняло запятую.
       const cleanRaw = matched.replace(TRAILING_PUNCT_RE, '');
       const cardsIdx = cleanRaw.indexOf('cards=');
-      const cards = cardsIdx === -1 ? '' : cleanRaw.slice(cardsIdx + 'cards='.length);
+      let cards = cardsIdx === -1 ? '' : cleanRaw.slice(cardsIdx + 'cards='.length);
+      // Декодируем `%3A`/`%2C` из адресной строки («скрепка сверху» в десктопе/браузере, #1961).
+      const ampIdx = cards.indexOf('&');
+      if (ampIdx !== -1) cards = cards.slice(0, ampIdx);
+      const hashIdx = cards.indexOf('#');
+      if (hashIdx !== -1) cards = cards.slice(0, hashIdx);
+      try {
+        cards = decodeURIComponent(cards);
+      } catch {
+        // Некорректная %-последовательность — парсим как есть.
+      }
       const refs = [...cards.matchAll(CARD_REF_RE)];
       if (refs.length === 0) {
         segments.push({ kind: 'text', value: cleanRaw });

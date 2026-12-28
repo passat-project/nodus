@@ -66,6 +66,7 @@ export const filtersStrings = {
     saveFilterPlaceholder: 'Название фильтра',
     includeColumnsLabel: 'Запомнить также колонки и сортировку',
     includeCardFieldsLabel: 'Запомнить также поля карточек',
+    includeForeignTasksLabel: 'Включая задачи без моего участия',
     forAllEmployeesLabel: 'Для всех сотрудников',
     setAsDefaultForAllLabel: 'Сделать фильтром по умолчанию для всех',
     columnsBadgeTooltip: 'За этим фильтром закреплён свой набор колонок',

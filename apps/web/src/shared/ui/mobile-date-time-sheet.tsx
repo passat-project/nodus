@@ -70,6 +70,8 @@ export interface MobileDateTimeSheetProps {
   showQuickOptions?: boolean;
   /** Подпись кнопки очистки (если нужно очищать внутри шторки). */
   clearLabel?: string;
+  /** Показывать кнопку очистки даже при `value === null` (массовое снятие срока, #1970). */
+  alwaysShowClear?: boolean;
   /** Сдвиг месяца. */
   onShiftMonth: (delta: number) => void;
   /** Сдвиг блока лет. */
@@ -109,6 +111,7 @@ export function MobileDateTimeSheet({
   maxDate,
   showQuickOptions = true,
   clearLabel,
+  alwaysShowClear = false,
   onShiftMonth,
   onShiftYearBlock,
   onPickYear,
@@ -119,11 +122,11 @@ export function MobileDateTimeSheet({
   const currentMinute = timeStr.slice(3, 5);
 
   const footer =
-    clearLabel && value ? (
+    clearLabel && (value || alwaysShowClear) ? (
       <Button
         type="button"
-        variant="outline"
-        className="h-11 w-full gap-2"
+        variant="ghost"
+        className="h-11 w-full gap-2 text-muted-foreground hover:text-foreground"
         onClick={() => {
           onClear();
           onOpenChange(false);

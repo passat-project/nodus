@@ -144,6 +144,26 @@ describe('resolveApplyDefaultsTarget (#1744)', () => {
       resolveApplyDefaultsTarget({
         workspace: makeWs(),
         draft: {
+          editingViewId: COMPANY_VIEW.id,
+          editingBuiltin: null,
+          name: 'С чужими',
+          includeColumns: false,
+          taskScope: 'all',
+          tree: TREE_A,
+        },
+      }),
+    ).toEqual({
+      kind: 'draft',
+      suggestedName: 'С чужими',
+      tree: TREE_A,
+      includeColumns: false,
+      taskScope: 'all',
+    });
+
+    expect(
+      resolveApplyDefaultsTarget({
+        workspace: makeWs(),
+        draft: {
           editingViewId: null,
           editingBuiltin: null,
           name: '',

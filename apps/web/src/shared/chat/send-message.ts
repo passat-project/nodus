@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { usersListKey } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
@@ -291,10 +292,12 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         }
         return { ...old, items };
       });
-      // Синхронно обновляем lastMessage в списке бесед (#1403), чтобы
-      // пришедшая сразу после отправки квитанция chat.message_read нашла актуальный seq.
-      if (confirmed.threadRootId === null) {
-        patchConversationLastMessage(queryClient, conversationId, confirmed);
+      // Синхронно обновляем lastMessage в списке бесед (#1403, #1955) для корней и
+      // своих ответов в тредах каналов, чтобы канал сразу поднимался вверх и
+      // пришедшая квитанция chat.message_read нашла актуальный seq.
+      patchConversationLastMessage(queryClient, conversationId, confirmed, user?.id ?? null);
+      if (confirmed.threadRootId !== null) {
+        void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
       }
       // Подсказка приглашения упомянутых не-участников в наблюдатели (#440).
       if (draftScope && server.mentionInvite && server.mentionInvite.users.length > 0) {

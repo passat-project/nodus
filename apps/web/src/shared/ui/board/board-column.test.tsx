@@ -129,4 +129,59 @@ describe('BoardColumn: Esc в быстром добавлении (#843)', () =>
     // Инлайн-редактор погасил Esc — доска под ним событие не получает.
     expect(onKeyDown).not.toHaveBeenCalled();
   });
+
+  it('при ошибке быстрого создания (onCreate возвращает false) сохраняет текст, ставит maxLength и не шлёт повтор на blur (#1969)', async () => {
+    const onCreate = vi
+      .fn<(stageId: string, title: string) => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    render(
+      <DndContext>
+        <BoardColumn
+          stage={{ id: 's1', name: 'Ожидает', color: 'neutral' }}
+          count={0}
+          cardIds={[]}
+          hasNext={false}
+          loadingMore={false}
+          onLoadMore={() => undefined}
+          quickAdd={{
+            placeholder: 'Название',
+            addButtonLabel: 'Добавить',
+            maxLength: 200,
+            onCreate,
+          }}
+          emptyLabel="Нет задач"
+          dropLabel="Отпустите здесь"
+        >
+          {null}
+        </BoardColumn>
+      </DndContext>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
+    const input = screen.getByPlaceholderText('Название') as HTMLInputElement;
+    expect(input.maxLength).toBe(200);
+
+    fireEvent.change(input, { target: { value: 'Черновик задачи' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await vi.waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
+    // Текст не потерян, инпут остаётся открытым для исправления.
+    expect(input.value).toBe('Черновик задачи');
+
+    // Потеря фокуса сразу после ошибки без правки не зацикливает повторный запрос.
+    fireEvent.blur(input);
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('Черновик задачи');
+
+    // После правки и повторного Enter — успешное создание закрывает и очищает инпут.
+    fireEvent.change(input, { target: { value: 'Исправленный черновик' } });
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await vi.waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(screen.queryByPlaceholderText('Название')).toBeNull());
+  });
 });

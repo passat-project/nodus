@@ -125,6 +125,32 @@ export function filterActiveTaskAudience(
   ]);
 }
 
+/**
+ * Проверяет доступ актёра к структуре папок закрытого проекта (#1794, #1965):
+ * для закрытого проекта отсекает облачный ИИ и требует членства в проекте либо
+ * `PROJECT_VIEW_SECRET`, возвращая единый 403/422 независимо от `nodeId` (без оракула).
+ */
+export async function assertSecretProjectFolderAccess(
+  projects: ProjectReader,
+  user: AuthUser,
+  projectId: string,
+  tx?: TransactionClient,
+): Promise<void> {
+  const visibility = await projects.visibilityOf(projectId, tx);
+  if (visibility !== 'secret') return;
+  if (AiPrivacyContext.shouldExcludeConfidential()) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
+      projectId,
+    });
+  }
+  if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+    const members = await projects.usersWithRoles(projectId, ALL_PROJECT_ROLES, tx);
+    if (!members.includes(user.id)) {
+      throw DomainException.forbidden('Only project members can change task folder');
+    }
+  }
+}
+
 /** Проверяет права актёра на изменение ответственного, проекта или `nodeId` задачи
  *  в закрытом проекте (#1794): исключает оракул состава при смене `assigneeId`,
  *  проверяет всех участников (включая наблюдателей) при переносе и запрещает
@@ -178,20 +204,7 @@ export async function assertTaskProjectEditGuards(
       // Снятие узла (`nodeId: null`) разрешено в архивном проекте (#467),
       // но для закрытого проекта проверяем членство независимо от `current.nodeId`
       // (без булева оракула `200`/`403` для внешнего участника) и отсекаем облачный ИИ (#1794).
-      const visibility = await projects.visibilityOf(targetProjectId, tx);
-      if (visibility === 'secret') {
-        if (AiPrivacyContext.shouldExcludeConfidential()) {
-          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
-            projectId: targetProjectId,
-          });
-        }
-        if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
-          const members = await projects.usersWithRoles(targetProjectId, ALL_PROJECT_ROLES, tx);
-          if (!members.includes(user.id)) {
-            throw DomainException.forbidden('Only project members can change task folder');
-          }
-        }
-      }
+      await assertSecretProjectFolderAccess(projects, user, targetProjectId, tx);
     } else {
       await projects.assertTaskProjectVisible(user, targetProjectId, tx);
     }

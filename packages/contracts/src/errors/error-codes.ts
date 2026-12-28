@@ -92,6 +92,8 @@ export const ErrorCode = {
   TASK_PARENT_CYCLE: 'TASK_PARENT_CYCLE',
   /** Остановка таймера, который не идёт (старт нового сам останавливает старый). */
   TASK_TIMER_NOT_RUNNING: 'TASK_TIMER_NOT_RUNNING',
+  /** Запуск или возобновление живого таймера в задаче вне статуса «В работе» (409; #1974). */
+  TASK_TIMER_STAGE_NOT_ACTIVE: 'TASK_TIMER_STAGE_NOT_ACTIVE',
   /** Дата трудозатрат позже сегодняшнего дня компании (422; #1374). */
   TASK_TIME_DATE_IN_FUTURE: 'TASK_TIME_DATE_IN_FUTURE',
   /** Файл задачи превышает предел 200 МиБ (413; #495). */
@@ -469,8 +471,10 @@ export const ErrorCode = {
   REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
   /** Реестр работает в режиме «только добавление»: удаление строк запрещено (409; #557). */
   REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
-  /** Нельзя добавить подзадачу к закрытой задаче (409; #557). */
+  /** Нельзя добавить подзадачу или открепить её от закрытой родительской задачи (409; #557, #1965). */
   TASK_PARENT_CLOSED: 'TASK_PARENT_CLOSED',
+  /** Нельзя изменить или снять родителя у закрытой задачи (409; #1965). */
+  TASK_CLOSED_REPARENT: 'TASK_CLOSED_REPARENT',
   /** Нельзя сменить тип закрытой задачи (409; #557). */
   TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
   /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */

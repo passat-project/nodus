@@ -94,13 +94,20 @@ export interface ConversationListCursor {
   rank?: number;
 }
 
-/** Активность беседы (#215) — единое выражение для выдачи, ORDER BY и keyset-курсора. */
+/** Активность беседы (#215, #1955) — единое выражение для выдачи, ORDER BY и keyset-курсора:
+ *  - «Избранное»: GREATEST(last_message_at, последняя закладка);
+ *  - каналы (`project_channel`): GREATEST(last_message_at, `wt.created_at` — последний живой
+ *    несистемный ответ в наблюдаемых тредах, вычисляемый один раз в `WATCHED_THREAD_LAST_LATERAL`);
+ *  - остальные беседы: `c.last_message_at`. */
 export const ACTIVITY_EXPR = (userId: string): Prisma.Sql => Prisma.sql`
-  CASE WHEN c.type = 'direct' AND c.user_min = c.user_max AND c.user_min = ${userId}::uuid
-    THEN GREATEST(
-      c.last_message_at,
-      (SELECT max(f.created_at) FROM favorites f WHERE f.user_id = ${userId}::uuid)
-    )
+  CASE
+    WHEN c.type = 'direct' AND c.user_min = c.user_max AND c.user_min = ${userId}::uuid
+      THEN GREATEST(
+        c.last_message_at,
+        (SELECT max(f.created_at) FROM favorites f WHERE f.user_id = ${userId}::uuid)
+      )
+    WHEN c.type = 'project_channel'
+      THEN GREATEST(c.last_message_at, wt.created_at)
     ELSE c.last_message_at
   END`;
 
@@ -234,105 +241,61 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     lm.edited_at AS lm_edited_at, lm.edit_notified_at AS lm_edit_notified_at, lm.deleted_at AS lm_deleted_at, lm.created_at AS lm_created_at
 `;
 
-const LAST_MESSAGE_JOIN = Prisma.sql`
+/** Единый `LATERAL` последнего живого несистемного ответа в наблюдаемых тредах канала (#1955):
+ *  вычисляется ровно один раз на канал по partial-индексу `(conversation_id, thread_root_id, seq DESC)`
+ *  и переиспользуется в `ACTIVITY_EXPR` (SELECT/WHERE/ORDER BY) и `LAST_MESSAGE_JOIN`. */
+const WATCHED_THREAD_LAST_LATERAL = (userId: string): Prisma.Sql => Prisma.sql`
   LEFT JOIN LATERAL (
-    SELECT m.* FROM messages m
-    WHERE m.conversation_id = c.id AND m.thread_root_id IS NULL AND NOT m.obliterated
-    ORDER BY m.seq DESC
+    SELECT tr.*
+    FROM thread_participants tp
+    JOIN messages root ON root.id = tp.thread_root_id AND root.conversation_id = c.id
+    JOIN LATERAL (
+      SELECT r.* FROM messages r
+      WHERE r.conversation_id = c.id
+        AND r.thread_root_id = tp.thread_root_id
+        AND r.kind <> 'system'
+        AND r.deleted_at IS NULL
+        AND NOT r.obliterated
+      ORDER BY r.seq DESC
+      LIMIT 1
+    ) tr ON true
+    WHERE c.type = 'project_channel' AND tp.user_id = ${userId}::uuid
+    ORDER BY tr.seq DESC
     LIMIT 1
-  ) lm ON true
-`;
+  ) wt ON true`;
 
-/**
- * Исключает из обычного списка (и сводки непрочитанных) личные чаты 1-на-1
- * с уволенными сотрудниками (#1686, модель Mattermost/Битрикс24).
- * «Избранное» (`user_min = user_max`) и поиск по имени не затрагиваются.
- */
-export function buildExcludeDirectDeactivatedSql(
-  userId: string,
-  deactivatedUserIds: readonly string[],
-): Prisma.Sql | null {
-  if (deactivatedUserIds.length === 0) return null;
-  const ids = [...deactivatedUserIds];
-  return Prisma.sql`NOT (
-    c.type = 'direct'
-    AND c.user_min <> c.user_max
-    AND (
-      (c.user_min = ${userId}::uuid AND c.user_max = ANY(${ids}::uuid[]))
-      OR (c.user_max = ${userId}::uuid AND c.user_min = ANY(${ids}::uuid[]))
-    )
-  )`;
-}
-
-/** SQL-фрагменты поиска бесед (#956, #1196, #1686): разделение на прямые совпадения и по участию. */
-export function buildConversationSearchSql(
-  userId: string,
-  opts: {
-    searchTitle: string;
-    /** Только активные сотрудники (для поиска групповых бесед по участию). */
-    searchUserIds?: string[];
-    /** Все сотрудники включая уволенных (для поиска существующих `direct`-чатов). */
-    searchDirectUserIds?: string[];
-    searchTaskIds?: string[];
-    searchLetterIds?: string[];
-    /** Запрос совпал с названием «Избранное» (#1800): искать свою беседу с собой. */
-    searchNotes?: boolean;
-  },
-): {
-  where: Prisma.Sql;
-  extraSelect: Prisma.Sql;
-  rankExpr: Prisma.Sql;
-} {
-  const like = `%${opts.searchTitle}%`;
-  const searchUserIds = opts.searchUserIds ?? [];
-  const searchDirectUserIds = opts.searchDirectUserIds ?? searchUserIds;
-  const searchTaskIds = opts.searchTaskIds ?? [];
-  const searchLetterIds = opts.searchLetterIds ?? [];
-  const directParts: Prisma.Sql[] = [Prisma.sql`c.title ILIKE ${like}`];
-  // «Избранное» (direct с собой, #171): title в БД NULL, название отображается из i18n (#1800).
-  if (opts.searchNotes) {
-    directParts.push(
-      Prisma.sql`(c.type = 'direct' AND c.user_min = ${userId}::uuid AND c.user_max = ${userId}::uuid)`,
-    );
-  }
-  if (searchDirectUserIds.length > 0) {
-    directParts.push(Prisma.sql`(
-      c.type = 'direct'
-      AND EXISTS (
-        SELECT 1 FROM conversation_members sm
-        WHERE sm.conversation_id = c.id
-          AND sm.user_id = ANY(${searchDirectUserIds}::uuid[])
-          AND (sm.user_id <> ${userId}::uuid OR c.user_min = c.user_max)
-      )
-    )`);
-  }
-  if (searchTaskIds.length > 0) {
-    directParts.push(Prisma.sql`c.task_id = ANY(${searchTaskIds}::uuid[])`);
-  }
-  if (searchLetterIds.length > 0) {
-    directParts.push(Prisma.sql`c.letter_id = ANY(${searchLetterIds}::uuid[])`);
-  }
-  const directMatchExpr = Prisma.sql`(${Prisma.join(directParts, ' OR ')})`;
-  const memberMatchExpr =
-    searchUserIds.length > 0
-      ? Prisma.sql`(
-          c.type <> 'direct'
-          AND EXISTS (
-            SELECT 1 FROM conversation_members sm
-            WHERE sm.conversation_id = c.id
-              AND sm.user_id <> ${userId}::uuid
-              AND sm.user_id = ANY(${searchUserIds}::uuid[])
+/** Последнее видимое сообщение строки списка (#1955): для обычных бесед — последний
+ *  небесследно-удалённый корень; для каналов (`project_channel`) при наличии членства —
+ *  более свежее по `seq` между последним постом ленты и уже вычисленным `wt`. */
+const LAST_MESSAGE_JOIN = (includeWatchedThreads = true): Prisma.Sql =>
+  includeWatchedThreads
+    ? Prisma.sql`
+      LEFT JOIN LATERAL (
+        SELECT cand.* FROM (
+          (
+            SELECT m.* FROM messages m
+            WHERE m.conversation_id = c.id AND m.thread_root_id IS NULL AND NOT m.obliterated
+            ORDER BY m.seq DESC
+            LIMIT 1
           )
-        )`
-      : null;
-  return {
-    where: memberMatchExpr
-      ? Prisma.sql`(${directMatchExpr} OR ${memberMatchExpr})`
-      : directMatchExpr,
-    extraSelect: Prisma.sql`, CASE WHEN ${directMatchExpr} THEN 'direct' ELSE 'member' END AS search_match`,
-    rankExpr: Prisma.sql`(CASE WHEN ${directMatchExpr} THEN 0 ELSE 1 END)`,
-  };
-}
+          UNION ALL
+          SELECT wt.* WHERE wt.id IS NOT NULL
+        ) cand
+        ORDER BY cand.seq DESC
+        LIMIT 1
+      ) lm ON true`
+    : Prisma.sql`
+      LEFT JOIN LATERAL (
+        SELECT m.* FROM messages m
+        WHERE m.conversation_id = c.id AND m.thread_root_id IS NULL AND NOT m.obliterated
+        ORDER BY m.seq DESC
+        LIMIT 1
+      ) lm ON true`;
+
+export {
+  buildConversationSearchSql,
+  buildExcludeDirectDeactivatedSql,
+} from './conversations-list-search.sql.js';
 
 export const LIST_SELECT = (userId: string, extraSelect: Prisma.Sql = Prisma.empty): Prisma.Sql =>
   Prisma.sql`
@@ -340,8 +303,9 @@ export const LIST_SELECT = (userId: string, extraSelect: Prisma.Sql = Prisma.emp
   FROM conversation_members cm
   JOIN conversations c ON c.id = cm.conversation_id
   LEFT JOIN conversation_drafts d ON d.conversation_id = c.id AND d.user_id = ${userId}::uuid
+  ${WATCHED_THREAD_LAST_LATERAL(userId)}
   ${UNREAD_BUCKETS_LATERAL(userId)}
-  ${LAST_MESSAGE_JOIN}
+  ${LAST_MESSAGE_JOIN(true)}
 `;
 
 /** Строка беседы для читателя без членства (#433, #456, #1511): без непрочитанных, черновика и закрепления. */
@@ -357,6 +321,7 @@ export const LIST_SELECT_AS_READER = (userId: string, conversationId: string): P
   ) cm
   JOIN conversations c ON c.id = ${conversationId}::uuid
   LEFT JOIN conversation_drafts d ON false
+  CROSS JOIN (SELECT NULL::timestamptz AS created_at) wt
   CROSS JOIN (SELECT 0::int AS unread_urgent, 0::int AS unread_important, 0::int AS unread_normal, 0::int AS unread_quiet) ub
-  ${LAST_MESSAGE_JOIN}
+  ${LAST_MESSAGE_JOIN(false)}
 `;

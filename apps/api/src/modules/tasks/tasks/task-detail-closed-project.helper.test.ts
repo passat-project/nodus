@@ -12,10 +12,15 @@ const USER: AuthUser = {
 
 const BASE_ACCESS: TaskAccess = {
   canEdit: true,
+  canEditCustomFields: true,
+  canDelegate: true,
+  delegateAsObserver: false,
   canDelete: false,
   canManageParticipants: true,
   canLogTime: true,
+  canEditChecklist: true,
   canCheck: true,
+  canCreateSubtask: true,
   canUploadAttachments: true,
   canDeleteAnyAttachment: false,
 };

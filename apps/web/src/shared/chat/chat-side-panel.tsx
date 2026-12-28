@@ -1,12 +1,11 @@
-import { ArrowLeft, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ChatSearchPanel } from './chat-search-panel.js';
+import { ChatSidePanelHeader } from './chat-side-panel-header.js';
+import { ChannelThreadsPanel } from './channel-threads-panel.js';
 import { isNotesConversation } from './conversations.js';
 import { ConversationMembersPanel } from './conversation-members.js';
 import { backlinkTargetFromConversation, type BacklinkTarget } from './backlinks-api.js';
@@ -80,6 +79,8 @@ export function ChatSidePanel({
   instantClose = false,
   view = 'files',
   onMembersClose,
+  onThreadsClose,
+  onSelectThread,
   onSearchBack,
   onOpenSearch,
   onAddMembers,
@@ -107,14 +108,16 @@ export function ChatSidePanel({
   /** Мгновенное закрытие при переключении «панель → тред» (без transition
    *  ширины, чтобы колонка канала не проходила через drill-кадр). */
   instantClose?: boolean;
-  /** Вид колонки (#186 + поиск 04.10): файлы/ссылки («О чате»), участники —
-   *  панель участников стоит РОВНО ПОВЕРХ тоггл-панели (та же колонка 1:1),
-   *  поиск — лупа в шапке беседы раскрывает ту же панель с поисковой
-   *  строкой и топ-выдачей (модель Битрикс24, вердикт владельца 04.10). */
-  view?: 'files' | 'members' | 'search';
+  /** Вид колонки (#186, #1955): файлы/ссылки («О чате»), участники,
+   *  обсуждения канала (`threads`) или поиск — взаимоисключающие режимы. */
+  view?: 'files' | 'members' | 'search' | 'threads';
   /** Выход из вида участников: назад к файлам (если панель была открыта)
    *  или свернуть колонку — решает хост. */
   onMembersClose?: () => void;
+  /** Выход из вида «Обсуждения» канала (#1955). */
+  onThreadsClose?: () => void;
+  /** Выбор треда из панели «Обсуждения» канала (#1955). */
+  onSelectThread?: (threadRootId: string) => void;
   /** Выход из вида поиска «назад» — к панели вложений (колонка открыта). */
   onSearchBack?: () => void;
   onOpenSearch?: () => void;
@@ -199,6 +202,7 @@ export function ChatSidePanel({
       else if (favoritesOpen) setFavoritesOpen(false);
       else if (backlinksOpen) setBacklinksOpen(false);
       else if (view === 'members') (onMembersClose ?? onClose)();
+      else if (view === 'threads') (onThreadsClose ?? onClose)();
       else if (view === 'search') (open && onSearchBack ? onSearchBack : onClose)();
       else onClose();
     };
@@ -212,6 +216,7 @@ export function ChatSidePanel({
     view,
     open,
     onMembersClose,
+    onThreadsClose,
     onSearchBack,
     onClose,
   ]);
@@ -252,46 +257,27 @@ export function ChatSidePanel({
             Вид поиска (04.10, раунд 4): строки НЕТ — шапку рисует сам поиск
             (крестик/«назад» + строка-пилюля, реф Битрикс24). */}
         {view !== 'search' ? (
-          <div
-            className={cn(
-              'flex shrink-0 items-center gap-2 border-b border-border px-3',
-              headerClass,
-            )}
-          >
-            {view === 'members' ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="shrink-0 hover:bg-accent"
-                onClick={onMembersClose ?? onClose}
-                aria-label={open ? ui.chat.membersBack : ui.common.close}
-                title={open ? ui.chat.membersBack : ui.common.close}
-              >
-                {open ? <ArrowLeft /> : <X />}
-              </Button>
-            ) : null}
-            <NodeLabel
-              label={
-                view === 'members' ? ui.chat.membersPanelTitle : isNotes ? ui.chat.notes : title
-              }
-            />
-            {view !== 'members' ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="ml-auto shrink-0 hover:bg-accent"
-                onClick={onClose}
-                aria-label={ui.common.close}
-              >
-                <X />
-              </Button>
-            ) : null}
-          </div>
+          <ChatSidePanelHeader
+            view={view}
+            open={open}
+            isNotes={isNotes}
+            title={title}
+            headerClass={headerClass}
+            onClose={onClose}
+            onMembersClose={onMembersClose}
+            onThreadsClose={onThreadsClose}
+          />
         ) : null}
         {view === 'members' && conversation ? (
           <ConversationMembersPanel
             conversation={conversation}
             onAddMembers={onAddMembers ?? (() => {})}
+          />
+        ) : view === 'threads' && conversationId ? (
+          <ChannelThreadsPanel
+            conversationId={conversationId}
+            active={columnOpen && view === 'threads'}
+            onSelectThread={onSelectThread ?? (() => {})}
           />
         ) : (
           <>

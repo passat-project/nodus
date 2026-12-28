@@ -15,6 +15,8 @@ export interface NavTabDef {
   /** Собственный путь вкладки (например, `/company/kb`); по умолчанию — `module.to`. */
   to?: string;
   search: Record<string, string>;
+  /** Ключи search-параметров, сохраняемые при переключении вкладки внутри раздела (#1970). */
+  preserveSearchKeys?: readonly string[];
   /** Вкладка-сплит (например, «База знаний» внутри «Компании»): ось контура во всю ширину. */
   splitWindow?: boolean;
   permission?: Permission;

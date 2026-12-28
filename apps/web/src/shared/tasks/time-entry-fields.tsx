@@ -1,129 +1,34 @@
 import { Calendar } from 'lucide-react';
-import type { ClipboardEvent, ReactNode } from 'react';
-import { ui } from '@nodus/contracts';
+import { useState, type ClipboardEvent, type ReactNode } from 'react';
+import {
+  companyDate,
+  DEFAULT_COMPANY_TIMEZONE,
+  TIME_ENTRY_COMMENT_MAX,
+  ui,
+} from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { MAX_TIME_ENTRY_MINUTES } from '../lib/minutes.js';
+import { useAuthStore } from '../auth-store.js';
 import { formatDateRu, localDateStr, parseIsoDate } from '../ui/date-time-grid.js';
 import { DateTimePicker } from '../ui/date-time-picker.js';
+import type { TimeEntryDraft } from './time-entry-model.js';
 
-/** Черновик ручной записи времени (парящая карточка «Учёт времени», окно перехода, мобильный; #1374). */
-export interface TimeEntryDraft {
-  /** Часы (строка цифр 0–24). */
-  hours: string;
-  /** Минуты (строка цифр 0–59). */
-  minutes: string;
-  /** Комментарий к трудозатратам. */
-  comment: string;
-  /** Календарная дата работы `YYYY-MM-DD`; пустая строка означает «сегодня». */
-  date: string;
-}
+export {
+  createTimeEntryDraft,
+  EMPTY_TIME_ENTRY,
+  resolveCompanyTimeZone,
+  resolveDraftDate,
+  timeEntryBody,
+  timeEntryError,
+  timeEntryErrorMessage,
+  timeEntryHasInput,
+  type TimeEntryDraft,
+  type TimeEntryError,
+} from './time-entry-model.js';
 
-/** Пустой черновик ручной записи времени (дата — сегодня по умолчанию). */
-export const EMPTY_TIME_ENTRY: TimeEntryDraft = {
-  hours: '',
-  minutes: '',
-  comment: '',
-  date: '',
-};
-
-/** Создаёт черновик для редактирования или предзаполнения записи времени (#1374). */
-export function createTimeEntryDraft(initial?: {
-  minutes?: number;
-  date?: string;
-  comment?: string | null;
-}): TimeEntryDraft {
-  if (!initial) return { ...EMPTY_TIME_ENTRY };
-  const total = initial.minutes ?? 0;
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return {
-    hours: h > 0 ? String(h) : '',
-    minutes: m > 0 ? String(m) : '',
-    comment: initial.comment ?? '',
-    date: initial.date ?? '',
-  };
-}
-
-/** Есть ли непустой ввод в часах или минутах. */
-export function timeEntryHasInput(draft: TimeEntryDraft): boolean {
-  return draft.hours.trim().length > 0 || draft.minutes.trim().length > 0;
-}
-
-/** Разбирает часы и минуты черновика в минуты `1..1440` либо причину отказа. */
-function parseDraftMinutes(
-  draft: TimeEntryDraft,
-): { ok: true; minutes: number } | { ok: false; reason: 'empty' | 'format' | 'limit' } {
-  const rawH = draft.hours.trim();
-  const rawM = draft.minutes.trim();
-  if (!rawH && !rawM) return { ok: false, reason: 'empty' };
-  if ((rawH && !/^\d+$/.test(rawH)) || (rawM && !/^\d+$/.test(rawM))) {
-    return { ok: false, reason: 'format' };
-  }
-  const h = rawH ? Number(rawH) : 0;
-  const m = rawM ? Number(rawM) : 0;
-  if (!Number.isInteger(h) || !Number.isInteger(m) || m > 59) {
-    return { ok: false, reason: 'format' };
-  }
-  const total = h * 60 + m;
-  if (total < 1) return { ok: false, reason: 'format' };
-  if (total > MAX_TIME_ENTRY_MINUTES) return { ok: false, reason: 'limit' };
-  return { ok: true, minutes: total };
-}
-
-/** Возвращает фактическую дату черновика (`YYYY-MM-DD`, пустая → сегодня). */
-export function resolveDraftDate(draft: TimeEntryDraft, now: Date = new Date()): string {
-  return draft.date.trim() || localDateStr(now);
-}
-
-/** Тело записи времени из черновика: минуты 1..1440 и дата ISO (не в будущем). */
-export function timeEntryBody(
-  draft: TimeEntryDraft,
-  now: Date = new Date(),
-): { minutes: number; date: string; comment?: string } | null {
-  const parsed = parseDraftMinutes(draft);
-  if (!parsed.ok) return null;
-  const today = localDateStr(now);
-  const date = resolveDraftDate(draft, now);
-  if (!parseIsoDate(date) || date > today) return null;
-  return {
-    minutes: parsed.minutes,
-    date,
-    ...(draft.comment.trim() ? { comment: draft.comment.trim() } : {}),
-  };
-}
-
-/**
- * Причина, по которой непустой ввод не станет записью времени (#866, #1374):
- * `format` — неверные числа/минуты > 59, `limit` — больше 24 часов,
- * `future` — дата позже сегодня, `null` — пусто или валидно.
- */
-export function timeEntryError(
-  draft: TimeEntryDraft,
-  now: Date = new Date(),
-): 'format' | 'limit' | 'future' | null {
-  const today = localDateStr(now);
-  const date = resolveDraftDate(draft, now);
-  if (!parseIsoDate(date)) return 'format';
-  if (date > today) return 'future';
-  if (!timeEntryHasInput(draft)) return null;
-  const parsed = parseDraftMinutes(draft);
-  if (parsed.ok) return null;
-  return parsed.reason === 'limit' ? 'limit' : 'format';
-}
-
-/** Пользовательское сообщение об ошибке для непустого ввода или будущей даты (#1374). */
-export function timeEntryErrorMessage(
-  draft: TimeEntryDraft,
-  now: Date = new Date(),
-): string | null {
-  const err = timeEntryError(draft, now);
-  if (!err) return null;
-  if (err === 'future') return ui.tasks.timeFutureDate;
-  if (err === 'limit') return ui.tasks.minutesOverLimit;
-  return ui.tasks.timeInvalidHoursMinutes;
-}
+/** Порог длины комментария, с которого показываем компактный счётчик символов. */
+const COMMENT_COUNTER_THRESHOLD = 450;
 
 /** Оставляет в числовом поле только цифры (до 2 знаков). */
 function sanitizeDigits(raw: string): string {
@@ -131,10 +36,10 @@ function sanitizeDigits(raw: string): string {
 }
 
 /**
- * Поля ручной записи времени (#380, #1374):
- * календарь с сегодняшней датой по умолчанию (`maxDate = сегодня`),
+ * Поля ручной записи времени (#380, #1374, #1967):
+ * календарь с сегодняшней датой по часовому поясу компании (`maxDate = companyDate(now)`),
  * два чистых числовых поля «Часы» (`ч`) и «Минуты» (`м`) без лишних попапов,
- * поле комментария и опциональная кнопка действия справа (`layout="inline"`).
+ * поле комментария (лимит 500 символов + инлайн-подсказка) и опциональная кнопка действия справа.
  */
 export function TimeEntryFields({
   value,
@@ -149,16 +54,38 @@ export function TimeEntryFields({
   onChange: (next: TimeEntryDraft) => void;
   disabled?: boolean;
   autoFocus?: boolean;
-  /** Причина, по которой непустой ввод не станет записью (i18n-строка). */
+  /** Причина, по которой ввод не станет записью (i18n-строка). */
   error?: string | null;
   /** `inline` — одна строка с комментарием и кнопкой (парящая карточка); `stacked` — две строки. */
   layout?: 'inline' | 'stacked';
   /** Опциональная кнопка отправки справа в той же строке (для `layout="inline"`). */
   action?: ReactNode;
 }) {
-  const todayIso = localDateStr(new Date());
+  const companyTimezone = useAuthStore(
+    (s) => s.user?.companyTimezone?.trim() || DEFAULT_COMPANY_TIMEZONE,
+  );
+  // Дата «сегодня» и верхняя граница календаря считаются строго в часовом поясе компании (#1967).
+  const todayIso = companyDate(new Date(), companyTimezone);
   const effectiveDateIso = value.date || todayIso;
-  const selectedDate = parseIsoDate(effectiveDateIso) ?? new Date();
+  const selectedDate = parseIsoDate(effectiveDateIso) ?? parseIsoDate(todayIso) ?? new Date();
+  const [commentLimitHit, setCommentLimitHit] = useState(false);
+  // Сбрасываем индикатор превышения лимита при программной очистке/изменении комментария (напр. после сабмита, #1967).
+  const [prevComment, setPrevComment] = useState(value.comment);
+  if (prevComment !== value.comment) {
+    setPrevComment(value.comment);
+    if (commentLimitHit && value.comment.length < TIME_ENTRY_COMMENT_MAX) {
+      setCommentLimitHit(false);
+    }
+  }
+
+  const isDateError = error === ui.tasks.timeFutureDate;
+  const isCommentError =
+    error === ui.tasks.timeCommentTooLong || value.comment.trim().length > TIME_ENTRY_COMMENT_MAX;
+  const isDurationError = Boolean(error && !isDateError && !isCommentError);
+  const showCommentLimitHint =
+    !isCommentError && (commentLimitHit || value.comment.length >= TIME_ENTRY_COMMENT_MAX);
+  const showCommentCounter =
+    !isCommentError && !showCommentLimitHint && value.comment.length >= COMMENT_COUNTER_THRESHOLD;
 
   /** Поддержка вставки `1:30` / `2:15` прямо в поле часов. */
   function handleHoursPaste(event: ClipboardEvent<HTMLInputElement>) {
@@ -171,6 +98,18 @@ export function TimeEntryFields({
       hours: sanitizeDigits(match[1] ?? ''),
       minutes: sanitizeDigits(match[2] ?? ''),
     });
+  }
+
+  /** Фиксирует попытку вставить комментарий длиннее лимита (500 символов) для показа подсказки у поля. */
+  function handleCommentPaste(event: ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData.getData('text');
+    const target = event.currentTarget;
+    const selStart = target.selectionStart ?? value.comment.length;
+    const selEnd = target.selectionEnd ?? value.comment.length;
+    const nextLength = value.comment.length - (selEnd - selStart) + pasted.length;
+    if (nextLength > TIME_ENTRY_COMMENT_MAX) {
+      setCommentLimitHit(true);
+    }
   }
 
   const dateControl = (
@@ -189,7 +128,7 @@ export function TimeEntryFields({
         aria-label={ui.tasks.timeDateLabel}
         className={cn(
           'inline-flex h-8 w-[6.5rem] shrink-0 items-center gap-1.5 rounded-lg border border-input bg-transparent px-2 font-mono text-label-sm tabular-nums transition-colors hover:bg-accent/40 disabled:opacity-50',
-          error === ui.tasks.timeFutureDate && 'border-danger',
+          isDateError && 'border-danger',
         )}
       >
         <Calendar className="size-[0.8rem] shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -210,10 +149,10 @@ export function TimeEntryFields({
         onChange={(e) => onChange({ ...value, hours: sanitizeDigits(e.target.value) })}
         placeholder="0"
         aria-label={ui.tasks.timeHoursLabel}
-        aria-invalid={error ? true : undefined}
+        aria-invalid={isDurationError ? true : undefined}
         className={cn(
           'h-8 pr-5 pl-2 font-mono text-sm tabular-nums',
-          error && error !== ui.tasks.timeFutureDate && 'border-danger',
+          isDurationError && 'border-danger',
         )}
       />
       <span
@@ -235,10 +174,10 @@ export function TimeEntryFields({
         onChange={(e) => onChange({ ...value, minutes: sanitizeDigits(e.target.value) })}
         placeholder="00"
         aria-label={ui.tasks.timeMinutesLabel}
-        aria-invalid={error ? true : undefined}
+        aria-invalid={isDurationError ? true : undefined}
         className={cn(
           'h-8 pr-5 pl-2 font-mono text-sm tabular-nums',
-          error && error !== ui.tasks.timeFutureDate && 'border-danger',
+          isDurationError && 'border-danger',
         )}
       />
       <span
@@ -254,11 +193,46 @@ export function TimeEntryFields({
     <Input
       value={value.comment}
       disabled={disabled}
-      onChange={(e) => onChange({ ...value, comment: e.target.value })}
+      maxLength={TIME_ENTRY_COMMENT_MAX}
+      onPaste={handleCommentPaste}
+      onChange={(e) => {
+        const nextComment = e.target.value;
+        if (commentLimitHit && nextComment.length < TIME_ENTRY_COMMENT_MAX) {
+          setCommentLimitHit(false);
+        }
+        onChange({ ...value, comment: nextComment });
+      }}
       placeholder={ui.tasks.timeComment}
       aria-label={ui.tasks.timeComment}
-      className={cn('h-8 text-sm', layout === 'inline' && 'min-w-[8rem] flex-1')}
+      aria-invalid={isCommentError ? true : undefined}
+      className={cn(
+        'h-8 text-sm',
+        layout === 'inline' && 'min-w-[8rem] flex-1',
+        isCommentError && 'border-danger',
+      )}
     />
+  );
+
+  const commentHintLine = showCommentLimitHint ? (
+    <p className="text-xs text-muted-foreground" role="status">
+      <span className="font-mono tabular-nums">
+        {value.comment.length}/{TIME_ENTRY_COMMENT_MAX}
+      </span>
+      {' · '}
+      {ui.tasks.timeCommentTooLong}
+    </p>
+  ) : showCommentCounter ? (
+    <p className="font-mono text-xs text-muted-foreground tabular-nums">
+      {value.comment.length}/{TIME_ENTRY_COMMENT_MAX}
+    </p>
+  ) : null;
+
+  const feedbackLine = error ? (
+    <p className="text-xs text-danger" role="alert">
+      {error}
+    </p>
+  ) : (
+    commentHintLine
   );
 
   if (layout === 'inline') {
@@ -271,11 +245,7 @@ export function TimeEntryFields({
           {commentControl}
           {action}
         </div>
-        {error ? (
-          <p className="text-xs text-danger" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {feedbackLine}
       </div>
     );
   }
@@ -288,13 +258,22 @@ export function TimeEntryFields({
           {hoursControl}
           {minutesControl}
         </div>
-        {error ? (
+        {error && !isCommentError ? (
           <p className="text-xs text-danger" role="alert">
             {error}
           </p>
         ) : null}
       </div>
-      {commentControl}
+      <div className="flex flex-col gap-1">
+        {commentControl}
+        {isCommentError ? (
+          <p className="text-xs text-danger" role="alert">
+            {error ?? ui.tasks.timeCommentTooLong}
+          </p>
+        ) : (
+          commentHintLine
+        )}
+      </div>
     </div>
   );
 }

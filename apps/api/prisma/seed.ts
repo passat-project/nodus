@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый атомарный сид ролей/структуры/пользователей (#1961): разнос по модулям усложнил бы порядок зависимостей */
 /**
  * > 355 строк — осознанное превышение ориентира I5: единый атомарный сид
  * > (роли → должности → отделы → люди → канал) читается как один сценарий;
@@ -97,14 +98,36 @@ async function main(): Promise<void> {
   const headRole = await ensureRole({
     code: 'head',
     name: 'Руководитель',
-    description: 'Руководитель подразделения: постановка и назначение задач',
-    permissions: ['directory.read', 'task.create', 'task.assign', 'absence.manage_subordinates'],
+    description: 'Руководитель подразделения: постановка, контроль отдела и назначение задач',
+    permissions: [
+      'directory.read',
+      'project.create',
+      'task.create',
+      'task.view_department',
+      'task.assign',
+      'task.assignee_participants',
+      'task.assignee_checklist',
+      'task.creator_edit_closed',
+      'task.creator_delete',
+      'task.export',
+      'absence.manage_subordinates',
+    ],
   });
   const employeeRole = await ensureRole({
     code: 'employee',
     name: 'Сотрудник',
     description: 'Базовая роль: чтение справочника, работа с задачами',
-    permissions: ['directory.read', 'task.create'],
+    permissions: [
+      'directory.read',
+      'project.create',
+      'task.create',
+      'task.assign',
+      'task.assignee_participants',
+      'task.assignee_checklist',
+      'task.creator_edit_closed',
+      'task.creator_delete',
+      'task.export',
+    ],
   });
   for (const spec of EXTRA_SYSTEM_ROLES) {
     await ensureRole({ ...spec, permissions: [...spec.permissions], syncPermissions: true });

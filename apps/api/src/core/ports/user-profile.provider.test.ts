@@ -100,22 +100,26 @@ describe('UserProfileProvider.findRefs: TTL аватара (#1325)', () => {
 });
 
 describe('UserProfileProvider — методы уволенных сотрудников (#1686)', () => {
-  it('searchAllByDisplayName ищет без фильтра status (вкл. уволенных)', async () => {
-    const findMany = vi.fn(async () => [
-      { id: 'u-fired', displayName: 'Иванов П.', avatarFileId: null, status: 'deactivated' },
-    ]);
-    const provider = new UserProfileProvider({ user: { findMany } } as never, {} as never);
+  it('searchAllByDisplayName ищет без фильтра status (вкл. уволенных) с поддержкой многословности и ё↔е (#1964)', async () => {
+    const $queryRaw = vi.fn(async (...args: unknown[]) => {
+      expect(args.length).toBe(1);
+      return [
+        { id: 'u-fired', displayName: 'Семёнов Пётр', avatarFileId: null, status: 'deactivated' },
+      ];
+    });
+    const provider = new UserProfileProvider({ $queryRaw } as never, {} as never);
 
-    const refs = await provider.searchAllByDisplayName('Иванов', 10);
+    const refs = await provider.searchAllByDisplayName('Пётр Семенов', 10);
     expect(refs).toEqual([
-      { id: 'u-fired', displayName: 'Иванов П.', avatarUrl: null, status: 'deactivated' },
+      { id: 'u-fired', displayName: 'Семёнов Пётр', avatarUrl: null, status: 'deactivated' },
     ]);
-    expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { displayName: { contains: 'Иванов', mode: 'insensitive' } },
-        take: 10,
-      }),
-    );
+    expect($queryRaw).toHaveBeenCalledTimes(1);
+    const sqlArg = $queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
+    expect(sqlArg.sql).not.toContain("status = 'active'");
+    expect(sqlArg.sql).toContain("replace(lower(COALESCE(display_name, '')), 'ё', 'е') LIKE");
+    expect(sqlArg.values).toContain('%петр%');
+    expect(sqlArg.values).toContain('%семенов%');
+    expect(sqlArg.values).toContain(10);
   });
 
   it('findDeactivatedUserIds возвращает только status=deactivated и пропускает пустой вход', async () => {
