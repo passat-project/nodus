@@ -1,6 +1,5 @@
 import { useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
 
 import type {
   OpenLetterEvent,
@@ -12,8 +11,7 @@ import type {
 import { useChatPrefs } from '../chat/chat-prefs.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { chatConversationUrl } from '../chat/messenger-nav.js';
-import { requestMessageJump } from '../chat/jump-store.js';
-import { openOrFocusTab } from '../lib/tab-bridge.js';
+import { openConversationFromPush, openExternalPortalUrl } from '../lib/tab-bridge.js';
 import {
   bindDesktopShellEvents,
   desktopSetSuppressPopupsOnBusy,
@@ -21,18 +19,11 @@ import {
 } from './desktop-bridge.js';
 import { sendPopupReply } from './popup-reply.js';
 
-/** Префикс вкладки модуля — первый сегмент пути (`/tasks/123` → `/tasks`). */
-export function moduleTabPrefix(url: string): string {
-  const first = url.split('?')[0]?.split('/')[1];
-  return first ? `/${first}` : '/';
-}
-
 /**
- * Хост моста оболочки (монтируется в app-shell рядом с useUnreadTitle):
- * слушает события «оболочка → веб» и сигналит готовность (shellReady —
- * оболочка доставляет отложенный deep link только после него). Открытие
- * письма из попапа (#618) — колбэк app-слоя (стек карточек): shared не
- * импортирует app (направление слоёв).
+ * Хост моста оболочки (монтируется в `DesktopWorkspaceShell` / `AppShell`):
+ * слушает события «оболочка → веб» и сигналит готовность. По В2/В3 (#1992)
+ * клик по пушу сообщения и внешние ссылки `nodus://open` НЕ создают лишних
+ * вкладок — делегируются в `openConversationFromPush` / `openExternalPortalUrl`.
  */
 export function useDesktopBridge(handlers: {
   /** Клик по попапу карточки (письмо/задача/проект, #618, #1416). */
@@ -45,43 +36,32 @@ export function useDesktopBridge(handlers: {
   onOpenProject?: (payload: OpenProjectEvent) => void;
 }): void {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
 
   const openConversation = useCallback(
-    // Вкладки браузерного типа (#1038): своя /chat-вкладка активируется,
-    // нет — открывается новая (мост-порт openOrFocusTab). Роутер ведёт МОСТ:
-    // navigate по адресу — контроллер запишет переход в активную вкладку.
-    // Трэд в событии (попап об ответе в трэде, #300) — окном трэда через
-    // deep-link `?thread=`. Сообщение-причина (#1072) — прыжок к нему:
-    // лента/тред докрутят и подсветят; пока сообщение за сгибом, квитанция
-    // чтения не уходила и счётчик висел. Вкладка по типу беседы сразу в
-    // адресе (#1062): попап оболочки и `nodus://chat/<id>` не оставляют
-    // пользователя на «Чатах» с пустым левым списком. Тип неизвестен
-    // (беседы нет в кэше) — страница выведет его сама после deep-link-поиска.
+    // По В2 (#1992) новая вкладка не создаётся: если этот чат уже открыт на
+    // какой-то вкладке — переключаемся на неё; иначе открываем слайдером поверх
+    // текущей вкладки (или переключаем чат, если активная вкладка уже `/chat*`).
     (conversationId: string, threadRootId?: string | null, messageId?: string | null) => {
       const conversation = cachedConversation(queryClient, conversationId);
       const url = chatConversationUrl(conversationId, {
         type: conversation?.type,
         threadRootId,
       });
-      openOrFocusTab(url, '/chat');
-      void navigate({ href: url });
-      if (messageId) requestMessageJump(conversationId, messageId, threadRootId ?? null);
+      openConversationFromPush({
+        conversationId,
+        url,
+        threadRootId: threadRootId ?? null,
+        messageId: messageId ?? null,
+      });
     },
-    [navigate, queryClient],
+    [queryClient],
   );
 
-  // Ссылка на портал из другой программы (#1126, `nodus://open?url=…`):
-  // адрес пришёл маршрутом (оболочка свернула origin), ведёт роутер — во
-  // вкладку своего модуля (нет — новая), `?cards=` в адресе раскрывает стек
-  // карточек сам (источник истины стека — URL, ADR-0009).
-  const openUrl = useCallback(
-    ({ url }: OpenUrlEvent) => {
-      openOrFocusTab(url, moduleTabPrefix(url));
-      void navigate({ href: url });
-    },
-    [navigate],
-  );
+  // По В3 (#1992) внешняя ссылка `nodus://open?url=…` открывается в текущей
+  // активной вкладке (карточка — поверх неё, раздел — в ней), не плодя вкладок.
+  const openUrl = useCallback(({ url }: OpenUrlEvent) => {
+    openExternalPortalUrl(url);
+  }, []);
 
   const { onOpenCard, onOpenLetter, onOpenTask, onOpenProject } = handlers;
   const suppressPopupsOnScreenBusy = useChatPrefs((s) => s.suppressPopupsOnScreenBusy);

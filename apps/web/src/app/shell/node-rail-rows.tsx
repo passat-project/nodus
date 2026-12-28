@@ -15,6 +15,10 @@ import { cn } from '@nodus/ui/lib/utils';
 import type { NavModuleDef } from './nav-registry.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  navigateActiveTab,
+} from '../../shared/lib/active-tab-router.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
 
@@ -66,10 +70,27 @@ export function RailRowLink({
   const showPriority = railUnread !== undefined && hasAnyUnread(railUnread);
   const showLegacyBadge = !hasUnreadModel && badge !== undefined && badge > 0;
   const isUrgent = (railUnread?.urgent ?? 0) > 0;
+  const inShell = isDesktopShell();
   const link = (
     <Link
       to={m.to}
       data-rail-urgent={isUrgent ? 'true' : undefined}
+      onClick={(event) => {
+        // В десктопе левый клик без модификаторов ведёт АКТИВНУЮ вкладку,
+        // сохраняя нативный `href` для среднего клика, Ctrl/Shift+ЛКМ и ПКМ (#1992).
+        if (
+          inShell &&
+          hasActiveTabRouterAdapter() &&
+          event.button === 0 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey
+        ) {
+          event.preventDefault();
+          navigateActiveTab({ to: m.to });
+        }
+      }}
       className={cn(
         'relative flex h-8 items-center overflow-hidden rounded-md text-sm font-normal',
         'transition-[color,gap,padding,background-color] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
@@ -130,7 +151,6 @@ export function RailRowLink({
   // «Открыть ссылку» уводит в системный браузер) на фоновую вкладку портала —
   // паритет с подвкладками топбара (#1038, #1821). В браузере остаётся
   // штатное контекстное меню.
-  const inShell = isDesktopShell();
   const trigger = inShell ? <ContextMenuTrigger asChild>{link}</ContextMenuTrigger> : link;
   const row = collapsed ? (
     <Tooltip>

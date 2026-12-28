@@ -58,6 +58,7 @@ export const desktopStrings = {
   panelBack: 'Назад',
   panelForward: 'Вперёд',
   panelReload: 'Обновить страницу',
+  panelReloadTab: 'Обновить вкладку',
   panelCopyAddress: 'Копировать адрес',
   panelDownloads: 'Загрузки',
   panelAppMenu: 'Приложение',
@@ -103,6 +104,17 @@ export const desktopStrings = {
   tabMore: 'Ещё вкладки',
   tabStripLabel: 'Вкладки портала',
   chatTabTitle: 'Чат·{name}',
+  /** Подтверждение закрытия/перезагрузки вкладки с несохранёнными правками и экран ошибки вкладки (#1992). */
+  tabCloseDirtyTitle: 'Закрыть вкладку без сохранения?',
+  tabCloseDirtyBody: 'На вкладке есть несохранённые изменения — при закрытии они будут потеряны.',
+  tabCloseDirtyDiscard: 'Закрыть без сохранения',
+  tabReloadDirtyTitle: 'Обновить вкладку без сохранения?',
+  tabReloadDirtyBody:
+    'На вкладке есть несохранённые изменения — при обновлении они будут потеряны.',
+  tabReloadDirtyDiscard: 'Обновить без сохранения',
+  tabErrorTitle: 'Не удалось открыть вкладку',
+  tabErrorHint: 'Попробуйте обновить вкладку или вернуться на главную.',
+  tabReloadAction: 'Обновить вкладку',
   /** Плашка таймера (#1049): размер и переход к задаче; пауза/стоп — ui.tasks.timer. */
   timerExpand: 'Развернуть',
   timerCollapse: 'Свернуть',

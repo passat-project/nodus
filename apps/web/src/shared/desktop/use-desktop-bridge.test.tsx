@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
         onOpenConversation: (event: {
           conversationId: string;
           threadRootId?: string | null;
+          messageId?: string | null;
         }) => void;
         onOpenLetter: (event: { letterId: string }) => void;
         onOpenTask: (event: { taskId: string }) => void;
@@ -17,8 +18,8 @@ const h = vi.hoisted(() => ({
         onOpenUrl: (event: { url: string }) => void;
       }
     | undefined,
-  openOrFocusTab: vi.fn(),
-  navigate: vi.fn(),
+  openConversationFromPush: vi.fn(),
+  openExternalPortalUrl: vi.fn(),
 }));
 
 vi.mock('./desktop-bridge.js', () => ({
@@ -32,34 +33,43 @@ vi.mock('./desktop-bridge.js', () => ({
 vi.mock('../chat/chat-queries.js', () => ({
   cachedConversation: () => ({ id: 'c-task', type: 'task' }),
 }));
-vi.mock('../lib/tab-bridge.js', () => ({ openOrFocusTab: h.openOrFocusTab }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => h.navigate }));
+vi.mock('../lib/tab-bridge.js', () => ({
+  openConversationFromPush: h.openConversationFromPush,
+  openExternalPortalUrl: h.openExternalPortalUrl,
+}));
 
-import { moduleTabPrefix, useDesktopBridge } from './use-desktop-bridge.js';
+import { useDesktopBridge } from './use-desktop-bridge.js';
 
 afterEach(() => {
-  h.openOrFocusTab.mockReset();
-  h.navigate.mockReset();
+  h.openConversationFromPush.mockReset();
+  h.openExternalPortalUrl.mockReset();
   h.handlers = undefined;
 });
 
-describe('useDesktopBridge — попап оболочки (#1062)', () => {
-  it('адрес несёт вкладку задачи и тред, вкладка модуля активируется', () => {
+describe('useDesktopBridge — попап оболочки и отмена плодилки вкладок (В2/В3 #1992)', () => {
+  it('клик по пушу чата передаёт собранный url, threadRootId и messageId в openConversationFromPush', () => {
     const client = new QueryClient();
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client }, children);
     renderHook(() => useDesktopBridge({ onOpenLetter: vi.fn() }), { wrapper });
 
-    act(() => h.handlers!.onOpenConversation({ conversationId: 'c-task', threadRootId: 't-1' }));
+    act(() =>
+      h.handlers!.onOpenConversation({
+        conversationId: 'c-task',
+        threadRootId: 't-1',
+        messageId: 'm-9',
+      }),
+    );
 
-    const url = '/chat/c-task?tab=projects&thread=t-1';
-    expect(h.openOrFocusTab).toHaveBeenCalledWith(url, '/chat');
-    expect(h.navigate).toHaveBeenCalledWith({ href: url });
+    expect(h.openConversationFromPush).toHaveBeenCalledExactlyOnceWith({
+      conversationId: 'c-task',
+      url: '/chat/c-task?tab=projects&thread=t-1',
+      threadRootId: 't-1',
+      messageId: 'm-9',
+    });
   });
-});
 
-describe('useDesktopBridge — адрес портала из nodus://open (#1126)', () => {
-  it('адрес ведёт роутер во вкладку своего модуля; ?cards= остаётся в адресе', () => {
+  it('внешняя ссылка nodus://open (включая /tasks?cards=…) уходит в openExternalPortalUrl без создания новой вкладки', () => {
     const client = new QueryClient();
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client }, children);
@@ -69,13 +79,7 @@ describe('useDesktopBridge — адрес портала из nodus://open (#112
       '/tasks/00000000-0000-4000-8000-0000000000a1?cards=letter:00000000-0000-4000-8000-0000000000e1';
     act(() => h.handlers!.onOpenUrl({ url }));
 
-    expect(h.openOrFocusTab).toHaveBeenCalledExactlyOnceWith(url, '/tasks');
-    expect(h.navigate).toHaveBeenCalledExactlyOnceWith({ href: url });
-  });
-
-  it('префикс вкладки — первый сегмент пути (корень — сам корень)', () => {
-    expect(moduleTabPrefix('/projects/abc?tab=1')).toBe('/projects');
-    expect(moduleTabPrefix('/')).toBe('/');
+    expect(h.openExternalPortalUrl).toHaveBeenCalledExactlyOnceWith(url);
   });
 
   it('клики по попапам письма, задачи и проекта вызывают колбэки и onOpenCard (#1416)', () => {

@@ -1,5 +1,14 @@
 import { useCallback, useMemo } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  openActiveTabCard,
+  openActiveTabCards,
+  replaceTopActiveTabCard,
+  useActiveTabLocation,
+} from '../../shared/lib/active-tab-router.js';
+import { BROWSER_TAB_ID, useTabId } from '../../shared/lib/tab-context.js';
 import { isMobileViewport } from '../../shared/lib/use-mobile.js';
 
 import { cardStackSearch, parseCardStack, sameCard, type CardRef } from './card-stack.js';
@@ -7,24 +16,38 @@ import { stripExitGuardFlags } from './mobile-history-stack.js';
 import { useShellStore } from './shell-store.js';
 import type { SourceRect } from './slider-panel.js';
 
+/** Признак глобального компонента десктоп-оболочки (смонтирован вне `TabShellPane`). */
+function useIsDesktopGlobalScope(): boolean {
+  const tabId = useTabId();
+  return isDesktopShell() && tabId === BROWSER_TAB_ID && hasActiveTabRouterAdapter();
+}
+
 /** Стек карточек из URL (search `?cards=`): порядок массива = порядок наслоения
- *  (последний — верхний). Единственный источник истины — ADR-0009.
- *  select по `s.cards` (#1431): смена чужих search-параметров (?tab=, ?box=, ?view=)
- *  не перерисовывает AppShell, RightRail и CardStackHost. */
+ *  (последний — верхний). Внутри `TabShellPane` читает per-tab роутер; в глобальных
+ *  компонентах `DesktopWorkspaceShell` (`RightRail`, `AssistantPanel`) — `active-tab-router`. */
 export function useCardStack(): CardRef[] {
+  const useGlobalActiveTab = useIsDesktopGlobalScope();
+  const activeTabLoc = useActiveTabLocation();
   const cards = useSearch({ strict: false, select: (s) => s.cards });
   const occ = useSearch({ strict: false, select: (s) => s.occ });
-  return useMemo(() => parseCardStack(cards, occ), [cards, occ]);
+  const effCards = useGlobalActiveTab ? activeTabLoc.search.cards : cards;
+  const effOcc = useGlobalActiveTab ? activeTabLoc.search.occ : occ;
+  return useMemo(() => parseCardStack(effCards, effOcc), [effCards, effOcc]);
 }
 
 /** Открыть карточку ПОВЕРХ стека (push + запись в истории: «назад» браузера
  *  закрывает верхнюю). rect источника — для shared-element раскрытия; повторный
  *  клик по уже верхней карточке не дублирует её. */
 export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
+  const useGlobalActiveTab = useIsDesktopGlobalScope();
   const navigate = useNavigate();
   const setLastSource = useShellStore((s) => s.setLastSource);
   return useCallback(
     (ref: CardRef, sourceRect?: SourceRect) => {
+      if (useGlobalActiveTab) {
+        openActiveTabCard(ref, sourceRect);
+        return;
+      }
       // Если поверх закрывающейся карточки C1 сразу открывается C2, сбрасываем `cardClosing`,
       // чтобы C1 немедленно получила `dormant=true` и отменила анимацию закрытия (W16-03).
       useShellStore.getState().setCardClosing(false);
@@ -45,19 +68,21 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
         },
       });
     },
-    [navigate, setLastSource],
+    [navigate, setLastSource, useGlobalActiveTab],
   );
 }
 
-/** Открыть НАБОР карточек поверх стека за один переход (deep-link `?cards=…`):
- *  повтор верхней не дублируется; для одиночной ссылки эквивалент
- *  `useOpenCard`, для стека «письмо,задача» — оба уровня одной записью
- *  истории (закрытие по одному, как при живом открытии). */
+/** Открыть НАБОР карточек поверх стека за один переход (deep-link `?cards=…`). */
 export function useOpenCards(): (refs: readonly CardRef[]) => void {
+  const useGlobalActiveTab = useIsDesktopGlobalScope();
   const navigate = useNavigate();
   return useCallback(
     (refs: readonly CardRef[]) => {
       if (refs.length === 0) return;
+      if (useGlobalActiveTab) {
+        openActiveTabCards(refs);
+        return;
+      }
       // Сбрасываем `cardClosing`, чтобы закрывающаяся карточка ниже сразу ушла в `dormant` (W16-03).
       useShellStore.getState().setCardClosing(false);
       void navigate({
@@ -79,19 +104,20 @@ export function useOpenCards(): (refs: readonly CardRef[]) => void {
         },
       });
     },
-    [navigate],
+    [navigate, useGlobalActiveTab],
   );
 }
 
-/** Заменить ВЕРХНЮЮ карточку стека БЕЗ новой записи истории и без ремаунта
- *  панели — режим «Навигация» левой панели ветки (ClickUp-навигатор): клики
- *  по связанным задачам (панель, поля «Подзадачи»/«Связи») меняют содержимое
- *  той же карточки, стек не растёт — один Escape закрывает всю сессию.
- *  Внешние переходы (ссылка из чата, поиск) — через useOpenCard (поверх). */
+/** Заменить ВЕРХНЮЮ карточку стека БЕЗ новой записи истории и без ремаунта панели. */
 export function useReplaceTopCard(): (ref: CardRef) => void {
+  const useGlobalActiveTab = useIsDesktopGlobalScope();
   const navigate = useNavigate();
   return useCallback(
     (ref: CardRef) => {
+      if (useGlobalActiveTab) {
+        replaceTopActiveTabCard(ref);
+        return;
+      }
       void navigate({
         to: '.',
         replace: true,
@@ -105,7 +131,7 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
         },
       });
     },
-    [navigate],
+    [navigate, useGlobalActiveTab],
   );
 }
 

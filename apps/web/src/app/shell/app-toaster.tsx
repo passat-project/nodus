@@ -40,7 +40,7 @@ function MobileToastFilter() {
  */
 export function AppToaster({ theme, isMobile }: AppToasterProps) {
   if (!isMobile) {
-    return <Toaster richColors theme={theme} />;
+    return <Toaster richColors theme={theme} style={{ zIndex: 95 }} />;
   }
 
   return (
@@ -49,6 +49,7 @@ export function AppToaster({ theme, isMobile }: AppToasterProps) {
       <Toaster
         richColors
         theme={theme}
+        style={{ zIndex: 95 }}
         position="top-center"
         visibleToasts={1}
         duration={3000}

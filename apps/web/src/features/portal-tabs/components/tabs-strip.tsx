@@ -12,6 +12,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { navModuleForPath } from '../../../app/shell/nav-registry.js';
+import { requestClosePortalTab } from '../../../shared/lib/tab-bridge.js';
 import { usePortalTabsStore, type PortalTab } from '../model/tabs-store.js';
 import { useTabsOverflow } from './use-tabs-overflow.js';
 
@@ -94,7 +95,7 @@ function TabButton({
               event.preventDefault();
               usePortalTabsStore.getState().switchTab(tab.id);
             }
-            if (event.key === 'Delete') usePortalTabsStore.getState().closeTab(tab.id);
+            if (event.key === 'Delete') requestClosePortalTab(tab.id);
           }}
           // Средний клик закрывает (preventDefault на mousedown — без автоскролла).
           onMouseDown={(event) => {
@@ -103,7 +104,7 @@ function TabButton({
           onAuxClick={(event) => {
             if (event.button === 1) {
               event.preventDefault();
-              usePortalTabsStore.getState().closeTab(tab.id);
+              requestClosePortalTab(tab.id);
             }
           }}
           className={cn(
@@ -135,7 +136,7 @@ function TabButton({
               )}
               onClick={(event) => {
                 event.stopPropagation();
-                usePortalTabsStore.getState().closeTab(tab.id);
+                requestClosePortalTab(tab.id);
               }}
               onMouseDown={(event) => event.stopPropagation()}
             >
@@ -154,7 +155,7 @@ function TabButton({
           {tab.pinned ? ui.desktop.tabUnpin : ui.desktop.tabPin}
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem onClick={() => usePortalTabsStore.getState().closeTab(tab.id)}>
+        <ContextMenuItem onClick={() => requestClosePortalTab(tab.id)}>
           <X className="size-4" strokeWidth={1.75} />
           {ui.common.closeTab}
         </ContextMenuItem>

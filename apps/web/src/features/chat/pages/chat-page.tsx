@@ -19,6 +19,7 @@ import {
 import { isMobileViewport, useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MessengerBody, type ChatTab } from '../components/messenger-body.js';
 import { setPortalTabTitle } from '../../../shared/lib/tab-bridge.js';
+import { useTabId } from '../../../shared/lib/tab-context.js';
 import { ui } from '@nodus/contracts';
 
 /** Search адреса беседы, выбранной из списка/поиска: тред прошлой беседы
@@ -124,15 +125,16 @@ export function ChatPage() {
   // unmount случается только при уходе с маршрута беседы, а активной тогда
   // остаётся вкладка этой беседы или вкладка БЕЗ заголовка (свой ставит лишь
   // чат, а его вкладка осталась бы смонтированной — unmount не случился бы).
+  const tabId = useTabId();
   const meId = useAuthStore((s) => s.user?.id);
   const tabTitle = conversation
     ? ui.desktop.chatTabTitle.replace('{name}', conversationTitle(conversation, meId))
     : undefined;
   useEffect(() => {
     if (!isDesktopShell()) return;
-    setPortalTabTitle(tabTitle);
-    return () => setPortalTabTitle(undefined);
-  }, [tabTitle]);
+    setPortalTabTitle(tabId, tabTitle);
+    return () => setPortalTabTitle(tabId, undefined);
+  }, [tabId, tabTitle]);
 
   /** Очищает унаследованные флаги прошлых слоёв мессенджера перед пушем новой записи. */
   const cleanChatLayerState = <T extends object>(prev: T | undefined | null) => {

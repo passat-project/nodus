@@ -14,7 +14,6 @@ import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 
 vi.mock('../../shared/lib/tab-bridge.js', () => ({
   openInNewTab: vi.fn(),
-  openOrFocusTab: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({

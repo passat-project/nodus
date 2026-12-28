@@ -3,18 +3,24 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { registerTabBridge } from '../../../shared/lib/tab-bridge.js';
 import { usePortalTabsStore } from '../model/tabs-store.js';
 import { TabsStrip } from './tabs-strip.js';
 
-/**
- * Полоса вкладок (#1038) — минимальный рендер: активная выделена, закреплённая
- * без заголовка и без ✕, ✕ закрывает, средний клик закрывает, «+» открывает
- * новую. DnD-переупорядочивание — юнит-тестами стора (moveTab).
- */
+let unregisterBridge: (() => void) | null = null;
 
 beforeEach(() => {
   window.localStorage.clear();
-  usePortalTabsStore.getState().settlePendingNavigation();
+  unregisterBridge = registerTabBridge({
+    openInNewTab: (url, opts) => {
+      usePortalTabsStore.getState().openTab(url, opts);
+    },
+    openConversationFromPush: () => {},
+    openExternalPortalUrl: () => {},
+    setTabTitle: (tabId, title) => usePortalTabsStore.getState().setTabTitle(tabId, title),
+    requestCloseTab: (tabId) => usePortalTabsStore.getState().closeTab(tabId),
+    requestReloadActiveTab: () => {},
+  });
   usePortalTabsStore.setState({
     tabs: [
       { id: 'pin', url: '/home', pinned: true },
@@ -27,14 +33,25 @@ beforeEach(() => {
       a: { entries: ['/tasks?view=kanban'], index: 0 },
       b: { entries: ['/letters'], index: 0 },
     },
-    navSeq: 0,
+    mountedIds: ['a'],
+    lastActiveAt: { a: 1000 },
+    reloadNonce: {},
   });
 });
 
 afterEach(() => {
   cleanup();
+  unregisterBridge?.();
+  unregisterBridge = null;
   window.localStorage.clear();
-  usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
+  usePortalTabsStore.setState({
+    tabs: [],
+    activeId: null,
+    histories: {},
+    mountedIds: [],
+    lastActiveAt: {},
+    reloadNonce: {},
+  });
 });
 
 describe('TabsStrip (#1038)', () => {
@@ -59,7 +76,6 @@ describe('TabsStrip (#1038)', () => {
     const state = usePortalTabsStore.getState();
     expect(state.tabs.map((t) => t.id)).toEqual(['pin', 'b']);
     expect(state.activeId).toBe('pin'); // сосед слева
-    expect(state.navSeq).toBe(1); // намерение навигации для контроллера
   });
 
   it('средний клик закрывает вкладку', () => {
@@ -81,12 +97,12 @@ describe('TabsStrip (#1038)', () => {
     expect(state.activeId).toBe(state.tabs.at(-1)?.id);
   });
 
-  it('клик по вкладке — switchTab (намерение навигации)', () => {
+  it('клик по вкладке — switchTab и монтирует вкладку', () => {
     const { getByText } = render(<TabsStrip />);
     fireEvent.click(getByText('Чат·Иван'));
     const state = usePortalTabsStore.getState();
     expect(state.activeId).toBe('b');
-    expect(state.navSeq).toBe(1);
+    expect(state.mountedIds).toContain('b');
   });
 });
 

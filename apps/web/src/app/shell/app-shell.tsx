@@ -6,7 +6,6 @@ import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantHotkey } from '../../features/assistant/components/assistant-entry.js';
-import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
 import {
   registerCardBridge,
@@ -16,11 +15,8 @@ import {
 } from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { useIsMobile } from '../../shared/lib/use-mobile.js';
-import { syncExistingWebPush } from '../../shared/lib/web-push.js';
 import { MobileChatLayout } from '../../shared/chat/chat-layout.js';
 import { useVisualViewportKeyboard } from '../../shared/lib/use-visual-viewport-keyboard.js';
-import { startAttentionTracking } from '../../shared/attention/attention-store.js';
-import { startModalLayerTracking } from '../../shared/attention/modal-layers.js';
 import { stageMessengerNavigation, stageMessengerThread } from '../../shared/chat/messenger-nav.js';
 import { ChatDialogHosts } from '../../shared/chat/dialog-hosts.js';
 import { TaskCreateHost } from '../../shared/tasks/task-create-host.js';
@@ -55,7 +51,6 @@ import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
 import { EdgeScrollbar } from './edge-scrollbar.js';
 import { LiveGraph } from './live-graph.js';
-import { startLayoutJitterLogger } from './layout-jitter-logger.js';
 import { NodeRail } from './node-rail.js';
 import { MobileBottomNav } from './mobile-bottom-nav.js';
 import { MobileTopBar } from './mobile-top-bar.js';
@@ -66,20 +61,18 @@ import { useMobileTabSwipes } from './mobile-tab-swipes.js';
 import { useMobileSheetGestures } from './mobile-sheet-gestures.js';
 import { useMobileAssistantHistory } from './mobile-assistant-history.js';
 import { PwaInstallBanner, PwaIosInstallSheet } from './pwa-install-ui.js';
-import { startModuleWarmup } from './module-warmup.js';
 import { EDGE_W_COLLAPSED, RightRail } from './right-rail.js';
 import { useRailHidden } from './rail-visibility.js';
 import { ShellPanel } from './shell-panel.js';
 import { useShellStore } from './shell-store.js';
 import { TopBar } from './top-bar.js';
+import {
+  useAppShellSessionEffects,
+  useRegisterBrowserActiveTabAdapter,
+} from './use-browser-shell-adapter.js';
 import { useCardStack, useOpenCard, useOpenCards, useReplaceTopCard } from './use-card-stack.js';
 import { useLinkInterception } from './use-link-interception.js';
 import { useSearchShortcut } from './use-search-shortcut.js';
-import { startSearchSession } from '../../features/search/model/search-session.js';
-import { startNotificationsSession } from '../../features/notifications/model/notifications-session.js';
-import { startChatDraftsSession } from '../../shared/chat/chat-drafts-session.js';
-import { startPreferencesSync } from '../../shared/preferences/ui-prefs-sync.js';
-import { startViewsSession } from '../../shared/views/views-session.js';
 
 function ShellFallback() {
   return (
@@ -148,45 +141,7 @@ export function AppShell() {
   useAbsenceStatusSync();
   // «Что нового» (#386): после обновления прода панель выезжает сама один раз.
   useWhatsNewAutoOpen();
-  // Диагностика «карточка дёргается» (#132 р.11): только ?wsdebug=1 — кадровые
-  // логи [jitter] смещений ключевых контейнеров (см. layout-jitter-logger).
-  useEffect(() => {
-    const stopJitter = startLayoutJitterLogger();
-    // Модель внимания (#770, ADR-0038): видимость/фокус окна и ввод —
-    // единый источник для квитанций прочтения, попапов и догона ленты.
-    const stopAttention = startAttentionTracking();
-    // Модальные слои (#809): просмотрщик/окна Radix перекрывают поверхность —
-    // реестр даёт гейтам прочтения и попапов признак «накрыто».
-    const stopModalLayers = startModalLayerTracking();
-    // Личные настройки (#745): GET после входа + debounce PUT изменений;
-    // при смене пользователя стор перечитывает свой localStorage-ключ.
-    const stopPreferences = startPreferencesSync();
-    // Черновики чата — на пользователя (AUD-005): вход читает ключ вошедшего,
-    // выход не оставляет текст предыдущего сотрудника в памяти вкладки.
-    startChatDraftsSession();
-    // Настройка колонок списков — тоже на пользователя (#876, AUD-005):
-    // чужой вид не применяется, повторный вход возвращает свой.
-    startViewsSession();
-    // Строка и фильтры поиска — на пользователя (#952, AUD-005): вышедший
-    // сотрудник не оставляет свой запрос следующему в этой вкладке.
-    startSearchSession();
-    // Личные будила уведомлений (тосты, сводная, карточка) — на пользователя
-    // (AUD-005): следующий вошедший не видит превью чужих сообщений.
-    startNotificationsSession();
-    // Чанки остальных разделов и движок PDF — в свободное время (#1051):
-    // следующий клик по разделу не ждёт загрузки.
-    void startModuleWarmup();
-    // Тихая пересинхронизация Web Push подписки, если разрешение уже выдано (#1283).
-    void syncExistingWebPush();
-    // #1032: всё, что навешивает слушатели/циклы, снимается при размонтировании
-    // (иначе rAF-логгер и подписки живут после сноса дерева).
-    return () => {
-      stopJitter();
-      stopAttention();
-      stopModalLayers();
-      stopPreferences();
-    };
-  }, []);
+  useAppShellSessionEffects();
   // (N) Nodus в заголовке вкладки (#124): сигнал фоновой вкладке.
   useUnreadTitle();
   // Мост десктоп-оболочки (#254, #618, #1416): попапы, deep link, видимость трея.
@@ -201,10 +156,7 @@ export function AppShell() {
   // Панель безрамочного окна (ADR-0055, #1038): браузерный верх оболочки —
   // первая строка окна над всей мягкой рамой; в браузере каркас без неё.
   const inShell = isDesktopShell();
-  // Вкладки браузерного типа (#1038 фаза C): единственная точка монтажа
-  // контроллера (seeding/restore, применение намерений, запись навигаций).
-  // Внутри гард isDesktopShell(): в браузере подписок нет, стор не активен.
-  useTabsController();
+  useRegisterBrowserActiveTabAdapter({ cardStack, openCard, openCards, replaceTopCard });
 
   // Мост shared→стек карточек (порт-адаптер, card-bridge.ts): shared-слой
   // открывает карточки, не импортируя каркас (направление слоёв, аудит #45).

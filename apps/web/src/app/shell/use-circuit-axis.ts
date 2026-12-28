@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useRouterState } from '@tanstack/react-router';
 
+import { usePortalTabsStore } from '../../features/portal-tabs/model/tabs-store.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  useActiveTabLocation,
+} from '../../shared/lib/active-tab-router.js';
 import { parseCardStack } from './card-stack.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
 import { useShellStore } from './shell-store.js';
@@ -23,7 +29,11 @@ const CARD_SETTLE_MS = 480;
  * сразу; пока карточка раскрывается, ось держится на шелле.
  */
 export function useCircuitAxisY(): number | null {
-  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const activeTabLoc = useActiveTabLocation();
+  const routeSearchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const activeTabId = usePortalTabsStore((s) => s.activeId);
+  const useDesktopAdapter = isDesktopShell() && hasActiveTabRouterAdapter();
+  const searchStr = useDesktopAdapter ? activeTabLoc.searchStr : routeSearchStr;
   const cardClosing = useShellStore((s) => s.cardClosing);
   const topKind = parseCardStack(new URLSearchParams(searchStr).get('cards')).at(-1)?.kind;
   const cardMode = topKind === 'messenger' && !cardClosing;
@@ -33,9 +43,13 @@ export function useCircuitAxisY(): number | null {
 
   useLayoutEffect(() => {
     const measure = () => {
-      const el = document.querySelector<HTMLElement>(
-        cardMode ? '[data-card-topbar]' : '[data-topbar]',
-      );
+      // В десктопе ищем шапку строго внутри активной вкладки (скрытые вкладки в `<Activity>` дают нулевой rect).
+      const activeScope =
+        useDesktopAdapter && activeTabId
+          ? document.querySelector<HTMLElement>(`[data-tab-pane="${CSS.escape(activeTabId)}"]`)
+          : null;
+      const root: ParentNode = activeScope ?? document;
+      const el = root.querySelector<HTMLElement>(cardMode ? '[data-card-topbar]' : '[data-topbar]');
       setAxisY(el ? el.getBoundingClientRect().bottom : null);
     };
     let settle = 0;
@@ -63,7 +77,7 @@ export function useCircuitAxisY(): number | null {
       ro.disconnect();
       window.removeEventListener(CIRCUIT_REMEASURE, onRemeasure);
     };
-  }, [cardMode]);
+  }, [cardMode, useDesktopAdapter, activeTabId]);
 
   return axisY;
 }

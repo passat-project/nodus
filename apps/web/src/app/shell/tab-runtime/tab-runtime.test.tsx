@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+import { RouterProvider } from '@tanstack/react-router';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
+
+// Лёгкие заглушки страниц для быстрого прогона без загрузки чанков всех модулей.
+vi.mock('../../page-imports.js', () => {
+  const Stub = () => null;
+  const loader = () => Promise.resolve({ default: Stub });
+  return {
+    PAGE_IMPORTS: {
+      login: loader,
+      forgotPassword: loader,
+      inviteAccept: loader,
+      passwordReset: loader,
+      home: loader,
+      menu: loader,
+      tasks: loader,
+      letters: loader,
+      crm: loader,
+      projects: loader,
+      calendar: loader,
+      chat: loader,
+      company: loader,
+      reports: loader,
+      automation: loader,
+      settings: loader,
+    },
+    preloadPage: () => Promise.resolve(),
+  };
+});
+
+import {
+  canBack,
+  canForward,
+  usePortalTabsStore,
+} from '../../../features/portal-tabs/model/tabs-store.js';
+import { useJumpStore } from '../../../shared/chat/jump-store.js';
+import {
+  backActiveTab,
+  forwardActiveTab,
+  getActiveTabHref,
+  registerActiveTabRouterAdapter,
+} from '../../../shared/lib/active-tab-router.js';
+import { TabContextProvider } from '../../../shared/lib/tab-context.js';
+import { clearAllTabDirtyAndDispose, setTabDirty } from '../../../shared/lib/tab-dirty-registry.js';
+import {
+  clearAllTabRouters,
+  createDesktopActiveTabAdapter,
+  getOrCreateTabRouter,
+  openConversationFromPush,
+  openExternalPortalUrl,
+  registerDirtyConfirmHandler,
+  requestCloseTab,
+  requestReloadActiveTab,
+  type DirtyTabConfirmRequest,
+} from './desktop-tabs-runtime.js';
+import { TabErrorScreen } from './tab-screens.js';
+
+function DummyFrame() {
+  return null;
+}
+
+let unsubAdapter: (() => void) | null = null;
+let unsubConfirm: (() => void) | null = null;
+const confirmCalls: DirtyTabConfirmRequest[] = [];
+
+beforeEach(() => {
+  window.localStorage.clear();
+  clearAllTabRouters();
+  clearAllTabDirtyAndDispose();
+  useJumpStore.setState({ target: null });
+  confirmCalls.length = 0;
+  usePortalTabsStore.setState({
+    tabs: [
+      { id: 't1', url: '/tasks?view=kanban', pinned: false },
+      { id: 't2', url: '/tasks?view=list&cards=letter:l-1', pinned: false },
+    ],
+    activeId: 't1',
+    histories: {
+      t1: { entries: ['/tasks?view=kanban'], index: 0 },
+      t2: { entries: ['/tasks?view=list&cards=letter:l-1'], index: 0 },
+    },
+    mountedIds: ['t1'],
+    lastActiveAt: { t1: 1000 },
+    reloadNonce: {},
+  });
+  unsubAdapter = registerActiveTabRouterAdapter(createDesktopActiveTabAdapter(DummyFrame));
+  unsubConfirm = registerDirtyConfirmHandler((req) => confirmCalls.push(req));
+});
+
+afterEach(() => {
+  cleanup();
+  unsubConfirm?.();
+  unsubAdapter?.();
+  clearAllTabRouters();
+  clearAllTabDirtyAndDispose();
+  useJumpStore.setState({ target: null });
+});
+
+describe('DesktopTabsRuntime: изоляция роутеров, история ◀ ▶ и пуши В2/В3 (#1992)', () => {
+  it('две вкладки одного модуля имеют независимые MemoryRouter, search-фильтры и историю ◀ ▶', async () => {
+    const r1 = getOrCreateTabRouter('t1', DummyFrame);
+    const r2 = getOrCreateTabRouter('t2', DummyFrame);
+    expect(r1).not.toBe(r2);
+
+    render(
+      <>
+        <RouterProvider router={r1} />
+        <RouterProvider router={r2} />
+      </>,
+    );
+
+    await r1.navigate({ href: '/letters' } as never);
+    await waitFor(() => {
+      expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 't1')?.url).toBe('/letters');
+    });
+    expect(
+      decodeURIComponent(usePortalTabsStore.getState().tabs.find((t) => t.id === 't2')?.url ?? ''),
+    ).toBe('/tasks?view=list&cards=letter:l-1');
+    expect(canBack(usePortalTabsStore.getState(), 't1')).toBe(true);
+    expect(canBack(usePortalTabsStore.getState(), 't2')).toBe(false);
+
+    // Шаг «Назад» и «Вперёд» по активной вкладке через active-tab-router.
+    backActiveTab();
+    await waitFor(() => {
+      expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 't1')?.url).toBe(
+        '/tasks?view=kanban',
+      );
+    });
+    expect(canForward(usePortalTabsStore.getState(), 't1')).toBe(true);
+
+    forwardActiveTab();
+    await waitFor(() => {
+      expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 't1')?.url).toBe('/letters');
+    });
+  });
+
+  it('В2: пуш чата фокусирует существующую (даже спящую!) вкладку этого чата без создания новой', () => {
+    const chatTabId = usePortalTabsStore.getState().openTab('/chat/conv-42', { focus: false });
+    expect(usePortalTabsStore.getState().mountedIds).not.toContain(chatTabId);
+    const countBefore = usePortalTabsStore.getState().tabs.length;
+
+    const messageUuid = '00000000-0000-4000-8000-000000000009';
+    openConversationFromPush({
+      conversationId: 'conv-42',
+      url: '/chat/conv-42?thread=th-7',
+      threadRootId: 'th-7',
+      messageId: messageUuid,
+    });
+
+    const state = usePortalTabsStore.getState();
+    expect(state.tabs).toHaveLength(countBefore);
+    expect(state.activeId).toBe(chatTabId);
+    expect(state.mountedIds).toContain(chatTabId);
+    expect(state.tabs.find((t) => t.id === chatTabId)?.url).toBe('/chat/conv-42?thread=th-7');
+    expect(useJumpStore.getState().target).toMatchObject({
+      conversationId: 'conv-42',
+      messageId: messageUuid,
+      threadRootId: 'th-7',
+    });
+  });
+
+  it('В2: если чат не открыт на вкладках и активная не /chat* — открывает слайдер messenger поверх текущей', async () => {
+    const r1 = getOrCreateTabRouter('t1', DummyFrame);
+    render(<RouterProvider router={r1} />);
+    await r1.load();
+
+    const convId = '00000000-0000-4000-8000-000000000099';
+    const countBefore = usePortalTabsStore.getState().tabs.length;
+    openConversationFromPush({
+      conversationId: convId,
+      url: `/chat/${convId}`,
+      threadRootId: null,
+      messageId: '00000000-0000-4000-8000-000000000001',
+    });
+
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(countBefore);
+    expect(usePortalTabsStore.getState().activeId).toBe('t1');
+    await waitFor(() => {
+      expect(decodeURIComponent(getActiveTabHref())).toContain(`cards=messenger:${convId}`);
+    });
+  });
+
+  it('В3: nodus://open с /?cards=... открывает карточку поверх текущей вкладки, а /letters?cards=... навигирует текущую', async () => {
+    const r1 = getOrCreateTabRouter('t1', DummyFrame);
+    render(<RouterProvider router={r1} />);
+    await r1.load();
+
+    const taskId = '00000000-0000-4000-8000-000000000007';
+    const letterId = '00000000-0000-4000-8000-000000000002';
+    const countBefore = usePortalTabsStore.getState().tabs.length;
+
+    openExternalPortalUrl(`/?cards=task:${taskId}`);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(countBefore);
+    await waitFor(() => {
+      expect(getActiveTabHref()).toContain('/tasks');
+      expect(decodeURIComponent(getActiveTabHref())).toContain(`task:${taskId}`);
+    });
+
+    openExternalPortalUrl(`/letters?cards=letter:${letterId}`);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(countBefore);
+    await waitFor(() => {
+      expect(getActiveTabHref()).toContain('/letters');
+      expect(decodeURIComponent(getActiveTabHref())).toContain(`letter:${letterId}`);
+    });
+  });
+
+  it('requestCloseTab и requestReloadActiveTab на dirty-вкладке запрашивают подтверждение и фокусируют вкладку', () => {
+    setTabDirty('t2', 'kb-editor', true);
+
+    requestCloseTab('t2');
+    expect(usePortalTabsStore.getState().activeId).toBe('t2');
+    expect(confirmCalls).toEqual([{ mode: 'close', tabId: 't2' }]);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(2);
+
+    requestReloadActiveTab();
+    expect(confirmCalls).toEqual([
+      { mode: 'close', tabId: 't2' },
+      { mode: 'reload', tabId: 't2' },
+    ]);
+  });
+
+  it('TabErrorScreen показывает кнопку «Обновить вкладку» и увеличивает reloadNonce своей вкладки', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      render(
+        <TabContextProvider tabId="t1" isActive>
+          <TabErrorScreen error={new Error('boom')} />
+        </TabContextProvider>,
+      );
+      screen.getByRole('button', { name: ui.desktop.tabReloadAction }).click();
+      expect(usePortalTabsStore.getState().reloadNonce['t1']).toBe(1);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+});

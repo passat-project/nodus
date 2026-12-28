@@ -171,7 +171,7 @@ export function AssistantPanel() {
           : cn(
               'slider-shadow absolute right-0 bottom-0 z-[60] overflow-hidden rounded-tl-2xl rounded-bl-2xl rounded-br-2xl border border-(--assistant-edge) bg-card',
               !dragging && DRAWER_OVERLAY_TRANSITION,
-              open ? 'visible' : 'pointer-events-none invisible w-0',
+              open ? 'pointer-events-auto visible' : 'pointer-events-none invisible w-0',
             ),
       )}
       style={isMobile ? undefined : { width: open ? effWidth : 0, top }}

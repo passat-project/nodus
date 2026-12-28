@@ -2,6 +2,10 @@ import { useCallback } from 'react';
 import { useRouter } from '@tanstack/react-router';
 import type { SearchFileHit } from '@nodus/contracts';
 
+import {
+  hasActiveTabRouterAdapter,
+  navigateActiveTab,
+} from '../../../shared/lib/active-tab-router.js';
 import { openCardViaBridge, replaceTopMessengerCard } from '../../../shared/lib/card-bridge.js';
 import {
   stageMessengerConversation,
@@ -57,9 +61,12 @@ export function useOpenFileSource(closeOnPick = true) {
         case 'letter':
           openCardViaBridge({ kind: 'letter', id: contextId });
           return;
-        case 'kb_page':
-          void router?.navigate({ to: '/company/kb/pages/$pageId', params: { pageId: contextId } });
+        case 'kb_page': {
+          const navOptions = { to: '/company/kb/pages/$pageId', params: { pageId: contextId } };
+          if (hasActiveTabRouterAdapter()) navigateActiveTab(navOptions);
+          else void router?.navigate(navOptions);
           return;
+        }
         case 'message': {
           if (!conversationId) return;
           const rootId = threadRootId ?? null;

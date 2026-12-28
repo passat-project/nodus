@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import { LayoutGrid, Lock, Redo2, Undo2 } from 'lucide-react';
 import { ControlButton } from '@xyflow/react';
 import { useBlocker } from '@tanstack/react-router';
@@ -7,8 +6,6 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { cn } from '@nodus/ui/lib/utils';
-
-import { notifyNavigationGuardDecision } from '../../../../shared/lib/tab-bridge.js';
 
 /** Составные части редактора маршрута (#378): плавающие баннеры черновика
  *  (поверх холста сверху или поверх формы создания снизу — без сдвига раскладки)
@@ -297,40 +294,13 @@ export function NavigationGuard({ dirty }: { dirty: boolean }) {
     shouldBlockFn: ({ current, next }) => dirty && !isCardsOnlyChange(current, next),
     withResolver: true,
   });
-  const unresolvedRef = useRef(false);
-  useEffect(() => {
-    if (blocker.status === 'blocked') {
-      unresolvedRef.current = true;
-      notifyNavigationGuardDecision('blocked');
-    } else {
-      unresolvedRef.current = false;
-    }
-  }, [blocker.status]);
-  // Размонтирование в состоянии blocked без решения (например, уход карточки
-  // или смена маршрута) не должно оставлять снимок намерения вкладок висеть
-  // до следующего случайного NavigationGuard (#1544).
-  useEffect(
-    () => () => {
-      if (!unresolvedRef.current) return;
-      unresolvedRef.current = false;
-      notifyNavigationGuardDecision('cancel');
-    },
-    [],
-  );
   return (
     <UnsavedDialog
       open={blocker.status === 'blocked'}
       onCancel={() => {
-        unresolvedRef.current = false;
         blocker.reset?.();
-        notifyNavigationGuardDecision('cancel');
       }}
       onDiscard={() => {
-        unresolvedRef.current = false;
-        // Сначала применяем отложенный переход во вкладках, затем отпускаем
-        // роутер: onResolved может прийти синхронно/раньше и не должен
-        // зафиксировать новый адрес в старой вкладке (#1544).
-        notifyNavigationGuardDecision('proceed');
         blocker.proceed?.();
       }}
     />
