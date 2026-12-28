@@ -137,7 +137,11 @@ export function useFeedPositionMemory({
   const userScrolledAwayRef = useRef(false);
   // Локальная память точного положения скролла для мгновенного восстановления
   // при возврате вкладки из React `<Activity mode="hidden">` (Р7 #1992).
-  const activityScrollRef = useRef<{ scrollTop: number; atBottom: boolean } | null>(null);
+  const activityScrollRef = useRef<{
+    scrollTop: number;
+    atBottom: boolean;
+    userScrolledAway: boolean;
+  } | null>(null);
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -149,7 +153,7 @@ export function useFeedPositionMemory({
       viewport.scrollTop = saved.atBottom
         ? Math.max(0, viewport.scrollHeight - viewport.clientHeight)
         : saved.scrollTop;
-      userScrolledAwayRef.current = !saved.atBottom;
+      userScrolledAwayRef.current = saved.userScrolledAway;
       return;
     }
     userScrolledAwayRef.current = ignoreInitialOffset ? false : !isAtBottom(viewport);
@@ -190,10 +194,11 @@ export function useFeedPositionMemory({
   useLayoutEffect(
     () => () => {
       const viewport = viewportRef.current;
-      if (viewport && viewport.clientHeight > 0) {
+      if (latest.current.enabled && viewport && viewport.clientHeight > 0) {
         activityScrollRef.current = {
           scrollTop: viewport.scrollTop,
           atBottom: isAtBottom(viewport),
+          userScrolledAway: userScrolledAwayRef.current,
         };
       }
       saveRef.current();

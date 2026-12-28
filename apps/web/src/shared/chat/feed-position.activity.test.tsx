@@ -162,25 +162,36 @@ describe('Р7 (#1992): независимый скролл чата в React <Ac
     expect(vp2!.scrollTop).toBe(140);
   });
 
-  it('measureBlocks пропускает элементы с height <= 0 (display: none скрытой вкладки)', () => {
-    const elVisible = document.createElement('div');
-    elVisible.getBoundingClientRect = () => ({ height: 80 }) as DOMRect;
-    const elHidden = document.createElement('div');
-    elHidden.getBoundingClientRect = () => ({ height: 0 }) as DOMRect;
-
+  it('measureBlocks не затирает память высот нулями при display: none скрытой вкладки', () => {
+    const el1 = document.createElement('div');
+    el1.getBoundingClientRect = () => ({ width: 400, height: 80 }) as DOMRect;
+    const el2 = document.createElement('div');
+    el2.getBoundingClientRect = () => ({ width: 400, height: 100 }) as DOMRect;
     const blockEls = new Map<string, HTMLElement>([
-      ['b1', elVisible],
-      ['b2', elHidden],
+      ['b1', el1],
+      ['b2', el2],
     ]);
 
-    const res = measureBlocks(
+    const visibleRes = measureBlocks(
       'conv:zero-test',
       { keys: ['b1', 'b2'], range: { start: 0, end: 2 } },
       blockEls,
       60,
       0,
     );
-    // Средняя высота считается только по ненулевому блоку (80), скрытый 0 не искажает оценку.
-    expect(res.estimate).toBe(80);
+    expect(visibleRes.estimate).toBe(90);
+
+    // Скрываем вкладку (`display: none` — у всех блоков высота 0): прежние измерения и оценка сохраняются.
+    el1.getBoundingClientRect = () => ({ width: 0, height: 0 }) as DOMRect;
+    el2.getBoundingClientRect = () => ({ width: 0, height: 0 }) as DOMRect;
+    const hiddenRes = measureBlocks(
+      'conv:zero-test',
+      { keys: ['b1', 'b2'], range: { start: 0, end: 2 } },
+      blockEls,
+      visibleRes.estimate,
+      0,
+    );
+    expect(hiddenRes.estimate).toBe(90);
+    expect(hiddenRes.offsets[1]).toBe(80);
   });
 });

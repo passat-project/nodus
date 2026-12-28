@@ -212,8 +212,11 @@ export function VideoPlayerView({
       role="dialog"
       aria-modal="true"
       aria-label={name}
-      style={{ top: topOffset }}
-      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[80] flex flex-col bg-neutral-900/80"
+      style={topOffset > 0 ? { top: topOffset } : undefined}
+      className={cn(
+        'pointer-events-auto fixed z-[80] flex flex-col bg-neutral-900/80',
+        topOffset > 0 ? 'inset-x-0 bottom-0' : 'inset-0',
+      )}
       // Задник закрывает; клики по кадру, шапке, панели и табличке — нет.
       onClick={onClose}
       onMouseMove={poke}
