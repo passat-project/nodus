@@ -4,7 +4,7 @@ import { isQuietUnreadSystemBlock, type RealtimeEnvelope } from '@nodus/contract
 import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
-import { conversationRowKeys, inListCaches } from '../chat/conversation-rows.js';
+import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { pruneRemovedReader } from '../chat/ws-apply-conversations.js';
 import {
@@ -29,10 +29,10 @@ import {
 import { flushViewsWorkspaceEntityKey } from './views-invalidation.js';
 import {
   dispatchChatMetaInvalidation,
-  pushProjectMessageSent,
   pushVaultInvalidation,
 } from './socket-invalidation-chat-meta.js';
 import {
+  dispatchSentConversationInvalidation,
   pushConversationCreated,
   pushConversationLifecycle,
   pushMessageBodyInvalidation,
@@ -158,7 +158,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
                 text?: string;
                 attachments?: unknown[];
                 replyToId?: string | null;
-                reply?: { author?: unknown } | null;
+                reply?: { author?: { id?: string } | null } | null;
+                mentionedUserIds?: readonly string[] | null;
                 forwardedFrom?: unknown;
               }
             | undefined;
@@ -191,6 +192,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // беседы в карточке перечитывает чужое сообщение (моё непрочитанным
           // не считается).
           push(batcher, conversationId, 'states');
+          if (
+            conversationId &&
+            payload.threadRootId !== null &&
+            payload.threadRootId !== undefined
+          ) {
+            batcher.push(chatKeys.channelThreads(conversationId), 'list');
+          }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
           // Витрина #211 (PERF-14): одиночную витрину обновляем точечно; проектную — только при наличии вложений/ссылок.
@@ -199,25 +207,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             (Array.isArray(msgDto.attachments) && msgDto.attachments.length > 0) ||
             (typeof msgDto.text === 'string' && /https?:\/\//i.test(msgDto.text));
           pushVault(batcher, conversationId, mayTouchVault);
-          // #1431: если корневое сообщение с DTO однозначно классифицировано и пропатчило
-          // известную беседу в кэше, не устраиваем шторм GET /chat/conversations на 170 человек —
-          // для чужих обновляем только лёгкую сводку непрочитанных; для отложенной (`snoozed`),
-          // новой беседы, без DTO или при цитате без автора — рефетч списка (#1511).
-          const isRootWithDto =
-            Boolean(msgDto) &&
-            !(msgDto?.replyToId && !msgDto.reply?.author) &&
-            (payload.threadRootId === null || payload.threadRootId === undefined);
-          const cached = conversationId
-            ? cachedConversation(queryClient, conversationId)
-            : undefined;
           if (conversationId) {
-            const listed = cached !== undefined && inListCaches(queryClient, conversationId);
-            if (isRootWithDto && listed && !(!own && cached.snoozed)) {
-              if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
-            } else {
-              batcher.push(chatKeys.conversations(), 'list');
-            }
-            pushProjectMessageSent(batcher, queryClient, conversationId, cached);
+            dispatchSentConversationInvalidation({
+              batcher,
+              queryClient,
+              conversationId,
+              own,
+              threadRootId: typeof payload.threadRootId === 'string' ? payload.threadRootId : null,
+              msgDto,
+            });
           }
           // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
           // в беседе письма обновляем активный список (счётчик раздела не меняется).

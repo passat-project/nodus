@@ -12,6 +12,7 @@ import {
 import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { invalidateNow } from '../api/task-invalidate.js';
 import { syncOwnRead } from '../socket/read-sync.js';
 import { resetLocalTypingThrottle, subscribeLocalTyping } from '../socket/typing-emitter.js';
 import { wsDebugLog } from '../socket/ws-debug.js';
@@ -129,10 +130,11 @@ function useReadReceiptScheduler(
           })
           .then(() => {
             if (threadRootId) {
-              // Точка «есть новые» на посте гасится квитанцией трэда.
+              // Точка «есть новые» на посте и бейдж в панели «Обсуждения» гасятся квитанцией треда (#1955).
               void queryClient.invalidateQueries({
                 queryKey: chatKeys.threadStates(conversationId),
               });
+              void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
             }
             if (isDomainMocked('chat')) {
               // МОК-симуляция собеседника (аудит #45): в моках нет WS/поллинга —

@@ -50,13 +50,14 @@ export function invalidateProjectSpaceAll(queryClient: QueryClient, spaceId: str
   }
 }
 
-/** Единая инвалидация после локальной мутации беседы (сообщения, опросы, управление, #1585). */
+/** Единая инвалидация после локальной мутации беседы (сообщения, опросы, управление, #1585, #1955). */
 export function invalidateChatConversationMutation(
   queryClient: QueryClient,
   conversationId: string,
 ): void {
   invalidateConversationLists(queryClient);
   void invalidateNow(queryClient, chatKeys.conversation(conversationId));
+  void invalidateNow(queryClient, chatKeys.channelThreads(conversationId));
   for (const key of conversationRowKeys(queryClient, conversationId)) {
     void invalidateNow(queryClient, key);
   }
@@ -81,6 +82,7 @@ export function conversationMembershipKeys(
     chatKeys.messages(conversationId),
     chatKeys.pins(conversationId),
     chatKeys.threadStates(conversationId),
+    chatKeys.channelThreads(conversationId),
     chatKeys.members(conversationId),
     chatKeys.conversation(conversationId),
     ...conversationRowKeys(queryClient, conversationId),

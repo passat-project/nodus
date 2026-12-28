@@ -1,18 +1,25 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { NO_PROJECT_SPACE_ID } from '@nodus/contracts';
+import {
+  NO_PROJECT_SPACE_ID,
+  type ChatMessage,
+  type Paginated,
+  type ThreadStateList,
+} from '@nodus/contracts';
 
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import {
   conversationRowKeys,
   emptyProjectNodeKeys,
+  inListCaches,
   targetProjectSpaces,
 } from '../chat/conversation-rows.js';
 import { applyWsMessageDeleted, handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { bumpCommentsOnce } from '../tasks/comments-live.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
-import { pushVaultInvalidation } from './socket-invalidation-chat-meta.js';
+import { pushProjectMessageSent, pushVaultInvalidation } from './socket-invalidation-chat-meta.js';
 
 /** Типы бесед, относящиеся к пространствам проектов / «Без проекта» (исключает `direct` и `group`, #1585). */
 const PROJECT_SPACE_CONVERSATION_TYPES = new Set([
@@ -143,6 +150,7 @@ export function pushMessageBodyInvalidation(
   if (!skipFeed && conversationId) {
     batcher.push(chatKeys.messages(conversationId), 'feed');
     batcher.push(chatKeys.conversations(), 'list');
+    batcher.push(chatKeys.channelThreads(conversationId), 'list');
   }
   pushVaultInvalidation(batcher, queryClient, conversationId, true, true);
   batcher.push(favoriteKeys.all, 'feed');
@@ -171,6 +179,7 @@ export function pushPollOrThreadInvalidation(
   batcher.push(chatKeys.messages(conversationId), 'feed');
   if (eventType === 'chat.thread_created') {
     batcher.push(chatKeys.threadStates(conversationId), 'feed');
+    batcher.push(chatKeys.channelThreads(conversationId), 'list');
     for (const key of conversationRowKeys(queryClient, conversationId)) {
       batcher.push(key, 'list');
     }
@@ -183,4 +192,75 @@ export function pushPollOrThreadInvalidation(
     batcher.push(chatKeys.conversations(), 'list');
     pushProjectSpaceTargets(batcher, queryClient, { conversationId, tier: 'list' });
   }
+}
+
+/**
+ * Точечно решает, какие списки бесед/проектов инвалидировать при `chat.message_sent` (#1431, #1955):
+ * - корневое сообщение с полным DTO в известной незаснузленной беседе → только `unreadSummary`;
+ * - ответ в треде канала (`project_channel`) при наличии `threadStates` в кэше:
+ *   - свой ответ или наблюдаемый тред уже пропатчены локально в `applySentMessage` → только `unreadSummary` (+ проект);
+ *   - подтверждённо ненаблюдаемый чужой ответ без `@упоминания`/реплая на чужой пост → пропускаем
+ *     инвалидацию списков бесед и проектов, убирая шторм рефетчей по ~170 участникам общего канала;
+ * - иначе безопасный fallback: `chatKeys.conversations()` + `pushProjectMessageSent`.
+ */
+export function dispatchSentConversationInvalidation(opts: {
+  batcher: EchoAwareBatcher;
+  queryClient: QueryClient;
+  conversationId: string;
+  own: boolean;
+  threadRootId: string | null;
+  msgDto?: {
+    replyToId?: string | null;
+    reply?: { author?: { id?: string } | null } | null;
+    mentionedUserIds?: readonly string[] | null;
+  };
+}): void {
+  const { batcher, queryClient, conversationId, own, threadRootId, msgDto } = opts;
+  const cached = cachedConversation(queryClient, conversationId);
+  const listed = cached !== undefined && inListCaches(queryClient, conversationId);
+  const hasFullDto = Boolean(msgDto) && !(msgDto?.replyToId && !msgDto.reply?.author);
+
+  if (threadRootId === null) {
+    if (hasFullDto && listed && !(!own && cached.snoozed)) {
+      if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
+    } else {
+      batcher.push(chatKeys.conversations(), 'list');
+    }
+    pushProjectMessageSent(batcher, queryClient, conversationId, cached);
+    return;
+  }
+
+  if (hasFullDto && listed && cached.type === 'project_channel' && !(!own && cached.snoozed)) {
+    if (own) {
+      pushProjectMessageSent(batcher, queryClient, conversationId, cached);
+      return;
+    }
+    const states = queryClient.getQueryData<ThreadStateList>(chatKeys.threadStates(conversationId));
+    if (states !== undefined) {
+      const watched = states.items.some((s) => s.threadRootId === threadRootId && s.watched);
+      if (watched) {
+        batcher.push(chatKeys.unreadSummary(), 'list');
+        pushProjectMessageSent(batcher, queryClient, conversationId, cached);
+        return;
+      }
+      const meId = useAuthStore.getState().user?.id ?? null;
+      const mentions = Array.isArray(msgDto?.mentionedUserIds) ? msgDto.mentionedUserIds : [];
+      const mentionsOrRepliesMe =
+        meId !== null &&
+        (mentions.includes(meId) ||
+          mentions.includes('all') ||
+          (msgDto?.replyToId != null && msgDto.reply?.author?.id === meId));
+      const rootMsg = queryClient
+        .getQueryData<Paginated<ChatMessage>>(chatKeys.messages(conversationId))
+        ?.items.find((m) => m.id === threadRootId);
+      // Если пост-корень есть в кэше и он не мой, и меня не упоминали/не реплаили —
+      // сервер точно не добавил меня в `thread_participants`, списки бесед и проектов не меняются.
+      if (!mentionsOrRepliesMe && rootMsg !== undefined && rootMsg.author.id !== meId) {
+        return;
+      }
+    }
+  }
+
+  batcher.push(chatKeys.conversations(), 'list');
+  pushProjectMessageSent(batcher, queryClient, conversationId, cached);
 }

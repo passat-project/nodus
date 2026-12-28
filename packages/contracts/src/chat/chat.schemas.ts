@@ -333,10 +333,9 @@ export const conversationListItemSchema = z.object({
   /** Скрытые уволенные (только owner/admin/core.admin, #1686). */
   deactivatedMembersCount: z.number().int().min(0).optional(),
   lastMessage: messageSchema.nullable(),
-  /** Момент активности для сортировки списка (ISO): сообщения ИЛИ новая
-   *  звезда в «Избранном» (GREATEST(last_message_at, последняя закладка) —
-   *  звезда поднимает чат наверх, как новое сообщение, #215); null —
-   *  активности не было. Превью остаётся lastMessage. */
+  /** Момент активности для сортировки списка (ISO): корневые сообщения,
+   *  новая звезда в «Избранном» (#215) или последний живой ответ в
+   *  наблюдаемом треде канала (#1955); null — активности не было. */
   lastActivityAt: z.string().nullable(),
   unreadCount: z.number().int().min(0),
   /** Раскладка непрочитанного по уровням важности (#456, В1). */

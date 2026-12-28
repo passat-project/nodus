@@ -107,6 +107,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/conversations/:id/messages': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/messages/lookup': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/pins': CHAT_MEMBERSHIP,
+  'GET /chat/conversations/:id/threads': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/threads/state': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/attachments': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/attachments/counts': CHAT_MEMBERSHIP,

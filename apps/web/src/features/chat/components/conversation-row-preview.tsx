@@ -9,6 +9,7 @@ import {
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { InlineEntityText } from '../../../shared/chat/message-text.js';
 import { buildTypingLabel } from '../../../shared/chat/typing-label.js';
+import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 
 /** Подписи превью вложений в списке бесед по типу файла. */
@@ -103,6 +104,14 @@ export function ConversationRowPreview({
           blockPreviewFallback(last) ||
           attachFallback;
   if (singleLine && !text) return null;
+  // Ответ из наблюдаемого треда канала (#1955): помечаем префиксом «Обсуждение · Имя:»
+  // в единой грамматике со списком проектов (`project-list.tsx`).
+  const isThreadReply = last !== null && last.threadRootId !== null && last.deletedAt === null;
+  const threadAuthor = isThreadReply
+    ? last.author.id === meId
+      ? ui.chat.readByYou
+      : withoutPatronymic(last.author.displayName)
+    : null;
   return (
     <span
       className={
@@ -111,6 +120,11 @@ export function ConversationRowPreview({
           : 'line-clamp-2 h-[2.7em] break-words text-[13px] leading-[1.35] text-muted-foreground md:h-[2.8em] md:text-xs md:leading-[1.4]'
       }
     >
+      {threadAuthor ? (
+        <span className="text-foreground/75">
+          {ui.chat.discussion} · {threadAuthor}:{' '}
+        </span>
+      ) : null}
       <InlineEntityText text={text} passive />
     </span>
   );

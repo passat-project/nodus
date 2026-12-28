@@ -22,7 +22,7 @@ import { MessageActionsController } from './messages/message-actions.controller.
 import { MessageActionsService } from './messages/message-actions.service.js';
 import { MessagePinsService } from './messages/message-pins.service.js';
 import { MessageReactionsService } from './messages/message-reactions.service.js';
-import { ThreadWatchService } from './messages/thread-watch.service.js';
+import { CHAT_THREAD_PROVIDERS } from './messages/thread.providers.js';
 import { MessageDtoMapper } from './messages/message-dto.mapper.js';
 import { MessagePinsRepository } from './messages/message-pins.repository.js';
 import { MessagesController } from './messages/messages.controller.js';
@@ -35,8 +35,6 @@ import { MessagesDeleteService } from './messages/messages-delete.service.js';
 import { MessagesService } from './messages/messages.service.js';
 import { MessageSearchSourceProvider } from './search/message-search-source.provider.js';
 import { ChatDashboardProvider } from './dashboard/chat-dashboard.provider.js';
-import { ThreadParticipantsRepository } from './messages/thread-participants.repository.js';
-import { ThreadReadsRepository } from './messages/thread-reads.repository.js';
 import { ThumbnailQueue } from './messages/thumbnail.queue.js';
 import { ThumbnailService } from './messages/thumbnail.service.js';
 import { ThumbnailWorker } from './messages/thumbnail.worker.js';
@@ -224,14 +222,12 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     MessagesLifecycleRepository,
     MessagesReadStateRepository,
     MessagesReactionsRepository,
-    ThreadParticipantsRepository,
-    ThreadReadsRepository,
+    ...CHAT_THREAD_PROVIDERS,
     MessagesService,
     MessagesDeleteService,
     MessageActionsService,
     MessagePinsService,
     MessageReactionsService,
-    ThreadWatchService,
     MessagePinsRepository,
     AttachmentsRepository,
     AttachmentsService,

@@ -192,7 +192,9 @@ model Message {
   /// - `messages_conversation_id_edited_at_partial_idx` (conversation_id, edited_at DESC)
   ///   WHERE edited_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1431);
   /// - `messages_conversation_id_edit_notified_at_partial_idx` (conversation_id, edit_notified_at DESC)
-  ///   WHERE edit_notified_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1624).
+  ///   WHERE edit_notified_at IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1624);
+  /// - `messages_conv_thread_root_seq_alive_idx` (conversation_id, thread_root_id, seq DESC)
+  ///   WHERE thread_root_id IS NOT NULL AND deleted_at IS NULL AND NOT obliterated (#1955).
   @@map("messages")
 }
 

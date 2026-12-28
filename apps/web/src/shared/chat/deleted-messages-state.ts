@@ -31,11 +31,43 @@ const pendingDeletes = new Map<string, number>();
 /** Недавно удалённые сообщения: messageId → метка истечения TTL (performance.now). */
 const recentlyDeleted = new Map<string, number>();
 
+/** Недавно отписанные треды (`conversationId:rootId` → TTL, #1955): защищает от
+ *  заморозки устаревшего ответа в `mergeStaleConversationRow` после снятия «Следить». */
+const recentlyUnwatchedThreads = new Map<string, number>();
+
+const UNWATCHED_TTL_MS = 15_000;
+
 /** Очищает истёкшие записи `recentlyDeleted`, чтобы карта не росла без границ. */
 function pruneDeleted(now: number): void {
   for (const [id, expiresAt] of recentlyDeleted) {
     if (expiresAt <= now) recentlyDeleted.delete(id);
   }
+}
+
+/** Помечает тред как только что отписанный, чтобы свежий ответ сервера откатил `lastMessage`. */
+export function markThreadUnwatched(conversationId: string, threadRootId: string): void {
+  const now = performance.now();
+  for (const [key, expiresAt] of recentlyUnwatchedThreads) {
+    if (expiresAt <= now) recentlyUnwatchedThreads.delete(key);
+  }
+  recentlyUnwatchedThreads.set(`${conversationId}:${threadRootId}`, now + UNWATCHED_TTL_MS);
+}
+
+/** Снимает пометку отписки (при новом ответе или повторной подписке на тред). */
+export function clearThreadUnwatched(conversationId: string, threadRootId: string): void {
+  recentlyUnwatchedThreads.delete(`${conversationId}:${threadRootId}`);
+}
+
+/** Проверяет, был ли тред недавно отписан текущим пользователем (#1955). */
+export function isThreadRecentlyUnwatched(conversationId: string, threadRootId: string): boolean {
+  const key = `${conversationId}:${threadRootId}`;
+  const expiresAt = recentlyUnwatchedThreads.get(key);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= performance.now()) {
+    recentlyUnwatchedThreads.delete(key);
+    return false;
+  }
+  return true;
 }
 
 /** Регистрирует id сообщений, удаление которых стартовало и ещё идёт на сервере. */
@@ -284,6 +316,7 @@ export function keepRolledBackLastMessage<
 export function resetDeletedMessagesState(): void {
   pendingDeletes.clear();
   recentlyDeleted.clear();
+  recentlyUnwatchedThreads.clear();
 }
 
 registerSessionReset(resetDeletedMessagesState);

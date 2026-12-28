@@ -7,15 +7,13 @@ import {
   type Paginated,
 } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import {
   cachedConversation,
   conversationRowKeys,
-  extractSingleRow,
   isProjectConversationsKey,
 } from './conversation-rows.js';
-import { isMessageDeleted, keepRolledBackLastMessage } from './deleted-messages-state.js';
+import { clearThreadUnwatched, isMessageDeleted } from './deleted-messages-state.js';
 import { isSystemLogKind } from './system-log-collapse.js';
 
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
@@ -131,8 +129,9 @@ export function patchConversationReadAtBatch(
     }
     let earliest: string | null = null;
     const lastEditNotifiedAt = last.editNotifiedAt ?? null;
+    const lastThreadId = last.threadRootId ?? null;
     for (const p of payloads) {
-      if ((p.threadRootId ?? null) !== null) continue;
+      if ((p.threadRootId ?? null) !== lastThreadId) continue;
       if (last.seq > p.upToSeq) continue;
       // Тихая правка не отбрасывает квитанцию прочтения последнего сообщения (#1624).
       if (lastEditNotifiedAt !== null && p.readAt < lastEditNotifiedAt) continue;
@@ -179,18 +178,29 @@ export function classifyUnreadBucket(
   return 'quiet';
 }
 
-/** Синхронный патч lastMessage и счётчика непрочитанных в кэшах списка бесед (#1403, #1431):
+/** Синхронный патч lastMessage и счётчика непрочитанных в кэшах списка бесед (#1403, #1431, #1955):
  *  устраняет массовый рефетч GET /chat/conversations на каждое сообщение в общий чат.
+ *  Для ответов в тредах каналов (`threadRootId !== null`) патчит только свой ответ либо
+ *  подтверждённо наблюдаемый тред (`opts.watchedThread === true`).
  *  Возвращает true, если беседа найдена в кэше и классификация бакета однозначна. */
 export function patchConversationLastMessage(
   queryClient: QueryClient,
   conversationId: string,
   message: ChatMessage,
   meId: string | null = null,
+  opts: { watchedThread?: boolean } = {},
 ): boolean {
-  if (message.threadRootId !== null || isMessageDeleted(message.id)) return false;
+  if (isMessageDeleted(message.id)) return false;
+  const isThreadReply = message.threadRootId !== null;
+  const isOwnThreadReply = isThreadReply && meId !== null && message.author.id === meId;
+  if (isThreadReply && !isOwnThreadReply && !opts.watchedThread) return false;
+  if (isThreadReply && message.kind === 'system') return false;
+  if (isThreadReply && message.threadRootId) {
+    clearThreadUnwatched(conversationId, message.threadRootId);
+  }
   let exactBucket = true;
   const found = updateConversationCaches(queryClient, conversationId, (conversation) => {
+    if (isThreadReply && conversation.type !== 'project_channel') return conversation;
     const last = conversation.lastMessage;
     if (last !== null && last.seq > message.seq) return conversation;
     if (last !== null && last.seq === message.seq) {
@@ -226,7 +236,7 @@ export function patchConversationLastMessage(
       meId !== null &&
       message.author.id !== meId &&
       !conversation.snoozed &&
-      message.seq > conversation.myLastReadSeq &&
+      (isThreadReply || message.seq > conversation.myLastReadSeq) &&
       (last === null || message.seq > last.seq);
     if (!isForeignNew) {
       return { ...conversation, lastMessage: message, lastActivityAt };
@@ -252,92 +262,6 @@ export function patchConversationLastMessage(
   return found && exactBucket;
 }
 
-/**
- * Защита одной строки беседы от перезатирания более свежего `lastMessage` / `readAt`
- * устаревшим HTTP-ответом (#1403, #1525, #1880).
- */
-export function mergeStaleConversationRow(
-  cached: ConversationListItem | undefined,
-  row: ConversationListItem,
-): ConversationListItem {
-  const rolledBack = keepRolledBackLastMessage(cached, row);
-  if (rolledBack) return rolledBack;
-  if (!cached?.lastMessage || isMessageDeleted(cached.lastMessage.id)) return row;
-  const cachedLast = cached.lastMessage;
-  const incomingLast = row.lastMessage;
-  if (!incomingLast || cachedLast.seq > incomingLast.seq) {
-    const lastActivityAt =
-      cached.lastActivityAt !== null &&
-      (row.lastActivityAt === null || cached.lastActivityAt > row.lastActivityAt)
-        ? cached.lastActivityAt
-        : row.lastActivityAt;
-    return { ...row, lastMessage: cachedLast, lastActivityAt };
-  }
-  if (
-    cachedLast.seq === incomingLast.seq &&
-    cachedLast.readAt !== null &&
-    incomingLast.readAt === null &&
-    incomingLast.deletedAt === null &&
-    (cachedLast.editNotifiedAt ?? null) === (incomingLast.editNotifiedAt ?? null) &&
-    // Если число участников уменьшилось (исключили единственного прочитавшего),
-    // доверяем серверному null и не замораживаем устаревшую двойную галку (#1516).
-    row.membersCount >= cached.membersCount
-  ) {
-    return { ...row, lastMessage: { ...incomingLast, readAt: cachedLast.readAt } };
-  }
-  return row;
-}
-
-/** Защита от перезатирания более свежего lastMessage / readAt устаревшим
- *  HTTP-ответом списка бесед (#1403): если за время полёта запроса кэш
- *  получил более новый seq или WS-квитанцию прочтения, сохраняем их.
- *  Если закэшированное сообщение недавно удалено (#1525) — доверяем серверу
- *  и пропускаем откат `lastMessage` на предыдущее сообщение или `null`. */
-export function mergeStaleConversationPage(
-  queryClient: QueryClient,
-  queryKey: readonly unknown[],
-  incoming: Paginated<ConversationListItem>,
-): Paginated<ConversationListItem> {
-  const cachedById = collectCachedConversations(queryClient, queryKey);
-  if (cachedById.size === 0) return incoming;
-  const items = incoming.items.map((row) => mergeStaleConversationRow(cachedById.get(row.id), row));
-  return items.some((item, i) => item !== incoming.items[i]) ? { ...incoming, items } : incoming;
-}
-
-/** Защита одиночного запроса беседы (`by-task`, `by-letter`, `by-project`, `byProjectNode`, `:id`, `direct`)
- *  от отката более свежего `lastMessage` / `readAt` из кэша (#1880). */
-export function mergeStaleConversationItem(
-  queryClient: QueryClient,
-  queryKey: readonly unknown[],
-  incoming: ConversationListItem,
-): ConversationListItem {
-  const direct = extractSingleRow(queryClient.getQueryData(queryKey));
-  const cached = direct ?? cachedConversation(queryClient, incoming.id);
-  return mergeStaleConversationRow(cached, incoming);
-}
-
-/** Сбор уже закэшированных строк бесед для сравнения свежести при рефетче. */
-function collectCachedConversations(
-  queryClient: QueryClient,
-  queryKey: readonly unknown[],
-): Map<string, ConversationListItem> {
-  const byId = new Map<string, ConversationListItem>();
-  const addItems = (items: readonly ConversationListItem[] | undefined) => {
-    for (const item of items ?? []) byId.set(item.id, item);
-  };
-  const direct = queryClient.getQueryData<
-    Paginated<ConversationListItem> | InfiniteData<Paginated<ConversationListItem>>
-  >(queryKey);
-  if (direct && 'pages' in direct) {
-    for (const page of direct.pages) addItems(page.items);
-  } else if (direct && 'items' in direct) {
-    addItems(direct.items);
-  }
-  const base = queryClient.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
-  addItems(base?.items);
-  return byId;
-}
-
 /** Поиск UserRef читателя/реагировавшего в закэшированных списках бесед (#124, #1403, #1516). */
 export function readerRefFromCache(
   queryClient: QueryClient,
@@ -351,13 +275,9 @@ export function readerRefFromCache(
 }
 
 export { applyReadToMessage, patchMessagesReadBy, pruneRemovedReader } from './ws-apply-read-by.js';
-
-/** Загрузка страницы списка бесед с защитой от гонки рефетча (#1403). */
-export async function fetchSafeConversationPage(
-  queryClient: QueryClient,
-  queryKey: readonly unknown[],
-  url: string,
-): Promise<Paginated<ConversationListItem>> {
-  const page = await api<Paginated<ConversationListItem>>(url);
-  return mergeStaleConversationPage(queryClient, queryKey, page);
-}
+export {
+  fetchSafeConversationPage,
+  mergeStaleConversationItem,
+  mergeStaleConversationPage,
+  mergeStaleConversationRow,
+} from './ws-apply-conversations-merge.js';

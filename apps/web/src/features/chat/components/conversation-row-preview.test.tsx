@@ -218,4 +218,29 @@ describe('ConversationRowPreview (#733)', () => {
       screen.getByText(`Иванов Иван ${ui.chat.andConjunction} Петров Пётр ${ui.chat.typingMany}`),
     ).toBeTruthy();
   });
+
+  it('показывает префикс «Обсуждение · Имя:» и «Обсуждение · Вы:» для ответа в треде канала (#1955)', () => {
+    useAuthStore.setState({
+      user: { id: 'u-me', displayName: 'Климович Александр', permissions: [] } as never,
+    });
+    const peerReply = makeMessage({
+      threadRootId: 'root-1',
+      author: { id: 'u2', displayName: 'Иванов Иван Сергеевич', avatarUrl: null },
+      text: 'Согласен, давай в 15:00',
+    });
+    const { container, rerender } = render(
+      <ConversationRowPreview conversation={makeConversation(peerReply)} />,
+    );
+    expect(container.textContent).toContain(`${ui.chat.discussion} · Иванов Иван:`);
+    expect(container.textContent).toContain('Согласен, давай в 15:00');
+
+    const myReply = makeMessage({
+      threadRootId: 'root-1',
+      author: { id: 'u-me', displayName: 'Климович Александр', avatarUrl: null },
+      text: 'Ок, перенесу на июль',
+    });
+    rerender(<ConversationRowPreview conversation={makeConversation(myReply)} />);
+    expect(container.textContent).toContain(`${ui.chat.discussion} · ${ui.chat.readByYou}:`);
+    expect(container.textContent).toContain('Ок, перенесу на июль');
+  });
 });
