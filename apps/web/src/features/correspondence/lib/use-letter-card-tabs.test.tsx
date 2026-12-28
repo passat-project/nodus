@@ -83,4 +83,33 @@ describe('useLetterCardTabs (#637)', () => {
     act(() => screen.getByRole('button', { name: 'close-extra' }).click());
     expect(screen.getByTestId('tabs').textContent).not.toContain('file:att-extra');
   });
+
+  it('синхронно сбрасывает вкладки при смене письма (#1887)', () => {
+    const client = new QueryClient();
+    const second = {
+      ...LETTER,
+      id: 'l-2',
+      attachments: [{ id: 'att-other', name: 'other.pdf', mime: 'application/pdf' }],
+      body: { kind: 'none' },
+      defaultTabs: [],
+    } as unknown as LetterDetail;
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <Probe />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole('button', { name: 'open-extra' }).click());
+    expect(screen.getByTestId('tabs').textContent).toContain('file:att-extra');
+    expect(screen.getByTestId('file').textContent).toBe('att-extra');
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <Probe letter={second} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('tabs').textContent).not.toContain('att-extra');
+    expect(screen.getByTestId('tabs').textContent).not.toContain('file:');
+    expect(screen.getByTestId('active').textContent).not.toContain('file:');
+    expect(screen.getByTestId('file').textContent).not.toBe('att-extra');
+  });
 });

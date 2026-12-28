@@ -1,31 +1,18 @@
 import { useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { useCloseCard } from '../../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../../shared/api/read-entity-notifications.js';
 import { useLetterConversation } from '../../../../shared/chat/chat-queries.js';
-import { ChatSidePanel } from '../../../../shared/chat/chat-side-panel.js';
-import {
-  CardBranchSlot,
-  CardBranchSplitter,
-} from '../../../../shared/ui/entity-card/card-branch-slot.js';
-import { CardDataSplitter } from '../../../../shared/ui/entity-card/card-data-splitter.js';
-import { CardLayoutButton } from '../../../../shared/ui/entity-card/card-layout-button.js';
-import { PANEL_HIDDEN_HINT } from '../../../../shared/ui/entity-card/card-width-hint.js';
+import { CardBranchSlot } from '../../../../shared/ui/entity-card/card-branch-slot.js';
 import {
   CARD_TAB_WIDTH,
   solveCardWidths,
 } from '../../../../shared/ui/entity-card/card-tabs-width.js';
 import { useCardActionBarWidth } from '../../../../shared/ui/entity-card/use-action-bar-width.js';
-import {
-  mergeAllGroups,
-  splitActiveTab,
-} from '../../../../shared/ui/entity-card/card-tabs-actions.js';
 import { usePanelExpanded } from '../../../../shared/lib/panel-expanded.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
-import { DRAWER_WIDTH_TRANSITION } from '../../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../../shared/ui/use-element-width.js';
 import { useDeleteSpamLetter, useJoinLetter } from '../../api/letters-mutations.js';
 import { useMarkLetterViewed } from '../../api/mark-letter-viewed.js';
@@ -35,10 +22,10 @@ import { useLetterBranch } from '../../lib/use-letter-branch.js';
 import { useLetterBranchWidth } from '../../lib/use-letter-branch-width.js';
 import { useLetterCardTabs } from '../../lib/use-letter-card-tabs.js';
 import { useLetterChatPanel } from './use-letter-chat-panel.js';
-import { LetterCardDataPane, LetterCardDialogs } from './letter-card-data-pane.js';
+import { LetterCardDialogs } from './letter-card-data-pane.js';
+import { LetterCardDesktopBody } from './letter-card-desktop-body.js';
 import { LetterCardSkeleton } from './letter-card-skeleton.js';
 import { LetterRelationsDrawer } from './letter-relations-drawer.js';
-import { LetterSideTabs } from './letter-side-tabs.js';
 import { MobileLetterCard } from './mobile-letter-card.js';
 // Побочный эффект: превью ссылок на письма в чате (link-previews); карточка —
 // eager-импорт стека, поэтому реестр заполнен на старте.
@@ -153,25 +140,25 @@ export function LetterCard({ letterId }: { letterId: string }) {
 
   useCloseAfterRegistration(letter, letterId, closeCard);
 
-  if (!letter && error instanceof ApiError && error.status === 404) {
-    return (
-      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-        {ui.letters.card.notFound}
-      </div>
-    );
-  }
-  if (isLoading || !letter || !prunedTabs) {
-    return <LetterCardSkeleton dataW={dataW} />;
-  }
-
+  const isNotFound = !letter && error instanceof ApiError && error.status === 404;
   const onJoin = () => join.mutate(undefined, { onSuccess: activateChat });
   const onConfirmSpam = () => {
     setSpamOpen(false);
     closeCard();
-    deleteSpam.mutate(letter.id);
+    if (letter) deleteSpam.mutate(letter.id);
   };
 
   if (isMobile) {
+    if (isNotFound) {
+      return (
+        <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+          {ui.letters.card.notFound}
+        </div>
+      );
+    }
+    if (isLoading || !letter || !prunedTabs) {
+      return <LetterCardSkeleton dataW={dataW} />;
+    }
     return (
       <>
         <MobileLetterCard
@@ -200,6 +187,10 @@ export function LetterCard({ letterId }: { letterId: string }) {
   return (
     <div className="flex h-full min-w-0 flex-col">
       <div ref={rowRef} className="relative flex min-h-0 min-w-0 flex-1">
+        {/* Левая панель ветки всегда смонтирована на десктопе (#1887): при
+            переходах по связанным письмам через replaceTopCard она остаётся
+            открытой и хранит историю «Назад», даже пока новое письмо грузится
+            или вернуло 404; правая часть перемонтируется по key={letter.id}. */}
         <CardBranchSlot
           branchRef={branchRef}
           open={branchRendered}
@@ -211,7 +202,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
           <LetterRelationsDrawer
             rootId={branch.rootId}
             currentId={letterId}
-            canManage={letter.canManageRelations}
+            canManage={letter?.canManageRelations ?? false}
             canBack={branch.canBack}
             onBack={branch.back}
             onNavigate={branch.navigate}
@@ -219,110 +210,73 @@ export function LetterCard({ letterId }: { letterId: string }) {
           />
         </CardBranchSlot>
 
-        <div
-          ref={dataRef}
-          className={cn(
-            '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
-            !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
-          )}
-          style={{ width: dataW, minWidth }}
-        >
-          {branchRendered ? (
-            <CardBranchSplitter
-              onPointerDown={(event) =>
-                branchWidth.onDividerDown(event, { floor: 280, widthFor: (w) => w })
-              }
-              onDoubleClick={branchWidth.onDividerReset}
-            />
-          ) : null}
-          <LetterCardDataPane
-            key={letter.id}
+        {isNotFound ? (
+          <div className="flex h-full min-w-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+            {ui.letters.card.notFound}
+          </div>
+        ) : isLoading || !letter || !prunedTabs ? (
+          <div className="h-full min-w-0 flex-1">
+            <LetterCardSkeleton dataW={dataW} />
+          </div>
+        ) : (
+          <LetterCardDesktopBody
             letter={letter}
+            prunedTabs={prunedTabs}
             branchOpen={branch.open}
-            onToggleBranch={branch.toggle}
-            activeFileId={activeFileId}
-            onOpenAttachment={openAttachment}
-            actionBarRef={actionBarRef}
-            compact={actionBarCompact}
-            onInvite={() => setInviteOpen(true)}
-            onDeleteSpam={() => setSpamOpen(true)}
-          />
-          <CardDataSplitter
+            branchRendered={branchRendered}
             dataRef={dataRef}
             dataW={dataW}
-            min={minWidth}
-            max={dataMax}
-            onCommit={cardTabs.setDataWidth}
-            onReset={() => cardTabs.setDataWidth(undefined)}
-            onDraggingChange={setDataDragging}
-          />
-        </div>
-
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <LetterSideTabs
-            key={letter.id}
-            letter={letter}
-            host={tabHost}
+            minWidth={minWidth}
+            dataMax={dataMax}
+            dataDragging={dataDragging}
+            animateWidth={animateWidth}
+            actionBarRef={actionBarRef}
+            actionBarCompact={actionBarCompact}
+            activeFileId={activeFileId}
+            onOpenAttachment={openAttachment}
+            onInvite={() => setInviteOpen(true)}
+            onDeleteSpam={() => setSpamOpen(true)}
+            onToggleBranch={branch.toggle}
+            onBranchDividerDown={(event) =>
+              branchWidth.onDividerDown(event, { floor: 280, widthFor: (w) => w })
+            }
+            onBranchDividerReset={branchWidth.onDividerReset}
+            onDataWidthCommit={cardTabs.setDataWidth}
+            onDataWidthReset={() => cardTabs.setDataWidth(undefined)}
+            onDataDraggingChange={setDataDragging}
+            chatPanel={panel}
+            panelRequested={panelRequested}
+            panelRendered={solved.panelRendered}
+            tabHost={tabHost}
             sourceTabs={sourceTabs}
-            tabs={prunedTabs}
             joining={join.isPending}
-            {...panel.sideTabsProps}
+            onJoin={onJoin}
+            conversation={conversation}
             state={state}
             groupW={solved.groupW}
             collapsedGroupId={solved.collapsedGroupId}
             onStateChange={cardTabs.setState}
             onSplitTab={cardTabs.splitIntoTwo}
             onGroupWidthsChange={cardTabs.setGroupWidths}
-            groupMin={(group) =>
-              group.tabs.includes('chat')
-                ? solved.panelRendered
-                  ? CARD_TAB_WIDTH.chatMinWithPanel
-                  : CARD_TAB_WIDTH.chatMin
-                : CARD_TAB_WIDTH.groupMin
-            }
-            onActivate={onActivateTab}
-            onClose={onCloseFile}
+            onActivateTab={onActivateTab}
+            onCloseFile={onCloseFile}
             onAddCustomTab={cardTabs.addCustomTab}
             onRemoveCustomTab={cardTabs.removeCustomTab}
-            canHideTab={() => false}
-            onJoin={onJoin}
-            hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
-            layoutButton={
-              <CardLayoutButton
-                groupCount={state.groups.length}
-                onSplit={() =>
-                  cardTabs.splitIntoTwo(
-                    splitActiveTab(state),
-                    solved.groupW.reduce((sum, width) => sum + width, 0),
-                  )
-                }
-                onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-              />
-            }
           />
-        </div>
-
-        {conversation ? (
-          <ChatSidePanel
-            conversationId={conversation.id}
-            conversation={conversation}
-            {...panel.sidePanelProps(solved.panelRendered)}
-            title={ui.chat.aboutChat}
-            headerClass="h-10"
-            widthPx={CARD_TAB_WIDTH.panelW}
-          />
-        ) : null}
+        )}
       </div>
 
-      <LetterCardDialogs
-        key={letter.id}
-        letterId={letter.id}
-        spamOpen={spamOpen}
-        onSpamOpenChange={setSpamOpen}
-        onConfirmSpam={onConfirmSpam}
-        inviteOpen={inviteOpen}
-        onInviteOpenChange={setInviteOpen}
-      />
+      {letter ? (
+        <LetterCardDialogs
+          key={letter.id}
+          letterId={letter.id}
+          spamOpen={spamOpen}
+          onSpamOpenChange={setSpamOpen}
+          onConfirmSpam={onConfirmSpam}
+          inviteOpen={inviteOpen}
+          onInviteOpenChange={setInviteOpen}
+        />
+      ) : null}
     </div>
   );
 }
