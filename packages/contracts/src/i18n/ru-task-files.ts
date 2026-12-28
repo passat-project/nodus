@@ -31,6 +31,7 @@ export const taskFilesStrings = {
   uploadError: 'Не удалось загрузить файл',
   removeError: 'Не удалось удалить файл — вернули его на место',
   partialCreateError: 'Задача создана, но часть файлов не загрузилась',
+  createdUploading: 'Задача создана, загружаем файлы…',
   uploading: 'Загружаем…',
   /** Полоса вкладки ONLYOFFICE в правой зоне карточки. */
   editDocument: 'Редактировать',

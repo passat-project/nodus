@@ -71,35 +71,82 @@ const primary = (extra: Partial<NonNullable<TaskListItem['primaryAction']>> = {}
 
 describe('BoardTaskCard: встроенная кнопка-действие и бейдж статуса (#438)', () => {
   it('мгновенная кнопка требует двухшагового подтверждения и не открывает карточку', () => {
-    const onOpen = vi.fn();
-    const onRunPrimaryAction = vi.fn();
-    const task = taskOf({ primaryAction: primary() });
-    render(
-      <TooltipProvider>
-        <BoardTaskCard
-          task={task}
-          isVisible={() => true}
-          onOpen={onOpen}
-          onRunPrimaryAction={onRunPrimaryAction}
-        />
-      </TooltipProvider>,
-    );
+    vi.useFakeTimers();
+    try {
+      const onOpen = vi.fn();
+      const onRunPrimaryAction = vi.fn();
+      const task = taskOf({ primaryAction: primary() });
+      render(
+        <TooltipProvider>
+          <BoardTaskCard
+            task={task}
+            isVisible={() => true}
+            onOpen={onOpen}
+            onRunPrimaryAction={onRunPrimaryAction}
+          />
+        </TooltipProvider>,
+      );
 
-    // Первый клик переводит кнопку в режим подтверждения, действие ещё не вызвано.
-    fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }));
-    expect(onRunPrimaryAction).not.toHaveBeenCalled();
-    expect(onOpen).not.toHaveBeenCalled();
+      // Первый клик переводит кнопку в режим подтверждения, действие ещё не вызвано.
+      fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }), { detail: 1 });
+      expect(onRunPrimaryAction).not.toHaveBeenCalled();
+      expect(onOpen).not.toHaveBeenCalled();
 
-    // Кнопка отмены возвращает исходное состояние.
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.cancelAction }));
-    expect(screen.getByRole('button', { name: 'Взять в работу' })).toBeTruthy();
+      // Кнопка отмены возвращает исходное состояние.
+      fireEvent.click(screen.getByRole('button', { name: ui.tasks.cancelAction }));
+      expect(screen.getByRole('button', { name: 'Взять в работу' })).toBeTruthy();
 
-    // Второй цикл: первый клик → подтверждение «Подтвердить?» выполняет переход.
-    fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }));
-    fireEvent.click(screen.getByRole('button', { name: ui.tasks.confirmAction }));
-    expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
-    expect(onRunPrimaryAction).toHaveBeenCalledWith(task);
-    expect(onOpen).not.toHaveBeenCalled();
+      // Второй цикл: первый клик → пауза grace-period → осознанное «Подтвердить?» выполняет переход.
+      fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }), { detail: 1 });
+      vi.advanceTimersByTime(350);
+      fireEvent.click(screen.getByRole('button', { name: ui.tasks.confirmAction }), { detail: 1 });
+      expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
+      expect(onRunPrimaryAction).toHaveBeenCalledWith(task);
+      expect(onOpen).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('двойной клик по мгновенной кнопке останавливается на «Подтвердить?» и не выполняет переход (#1969)', () => {
+    vi.useFakeTimers();
+    try {
+      const onOpen = vi.fn();
+      const onRunPrimaryAction = vi.fn();
+      const task = taskOf({ primaryAction: primary() });
+      render(
+        <TooltipProvider>
+          <BoardTaskCard
+            task={task}
+            isVisible={() => true}
+            onOpen={onOpen}
+            onRunPrimaryAction={onRunPrimaryAction}
+          />
+        </TooltipProvider>,
+      );
+
+      // Первый клик двойного клика переводит кнопку в режим подтверждения.
+      fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }), { detail: 1 });
+      const confirmBtn = screen.getByRole('button', { name: ui.tasks.confirmAction });
+      // Второй клик двойного клика (сразу и с detail: 2) игнорируется.
+      vi.advanceTimersByTime(60);
+      fireEvent.click(confirmBtn, { detail: 2 });
+      expect(onRunPrimaryAction).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: ui.tasks.confirmAction })).toBeTruthy();
+
+      // Даже одиночный клик в пределах grace-period (< 300 мс) не срабатывает.
+      vi.advanceTimersByTime(100);
+      fireEvent.click(confirmBtn, { detail: 1 });
+      expect(onRunPrimaryAction).not.toHaveBeenCalled();
+
+      // После grace-period осознанный клик выполняет переход ровно 1 раз.
+      vi.advanceTimersByTime(200);
+      fireEvent.click(confirmBtn, { detail: 1 });
+      expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
+      expect(onOpen).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('кнопка с окном перехода (needsForm) срабатывает с 1 клика; showStageBadge показывает статус', () => {

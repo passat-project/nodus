@@ -54,7 +54,13 @@ export function useTaskCreateWindowState({
   const companyToday = companyDate(new Date(), companyTimezone);
   const canManage = useCanManageWorkflows();
   const create = useCreateTask();
-  const { data: creatable, isLoading } = useCreatableProcessTypes();
+  const {
+    data: creatable,
+    isLoading,
+    isFetching: typesFetching,
+    isError: typesQueryError,
+    refetch: refetchTypes,
+  } = useCreatableProcessTypes();
   const { data: definitions } = useCustomFieldDefinitions('task');
   const initial = useMemo(() => emptyDraft(prefill ?? {}), [prefill]);
   const [draft, setDraft] = useState<TaskCreateDraft>(initial);
@@ -158,7 +164,13 @@ export function useTaskCreateWindowState({
       setPageIndex(0);
     }
   }
-  const typesLoading = !preview && isLoading;
+  // Фоновая ошибка refetch при уже закэшированных типах не должна сносить открытую форму (#1969).
+  const typesError = !preview && typesQueryError && creatable === undefined;
+  // При повторной попытке после ошибки TanStack Query держит `isPending=false`, но `isFetching=true` (#1969).
+  const typesLoading = !preview && (isLoading || (typesError && typesFetching));
+  const retryTypes = () => {
+    void refetchTypes();
+  };
   const formLoading = typesLoading || resolved.isLoading;
   const { formulaProjectId, structureMatchesProject, shownStructure } =
     resolveEffectiveProjectContext(form, projectId, structure);
@@ -266,6 +278,8 @@ export function useTaskCreateWindowState({
     resolved,
     form,
     typesLoading,
+    typesError,
+    retryTypes,
     formLoading,
     shownStructure,
     fieldDefs,

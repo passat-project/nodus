@@ -7,6 +7,7 @@ import { FormStepperHeader } from '../forms/form-stepper.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
 import { TaskCreateActions } from './task-create-actions.js';
 import { TaskCreateDialogBody } from './task-create-dialog-body.js';
+import { TaskCreateBodyAlerts } from './task-create-dialog-parts.js';
 import { withChecklist, type TaskCreatePrefill } from './task-create-draft.js';
 import { handleCreateDialogEscape, type TaskCreatePreview } from './task-create-window-model.js';
 import { useTaskCreateWindowState } from './use-task-create-window-state.js';
@@ -47,6 +48,8 @@ export function TaskCreateWindow({
     resolved,
     form,
     typesLoading,
+    typesError,
+    retryTypes,
     formLoading,
     shownStructure,
     fieldDefs,
@@ -76,6 +79,7 @@ export function TaskCreateWindow({
   const canSubmitDisabled =
     !canSubmit ||
     formLoading ||
+    typesError ||
     resolved.isError ||
     createPending ||
     createFiles.uploading ||
@@ -136,6 +140,8 @@ export function TaskCreateWindow({
               preview={preview}
               dirty={dirty}
               typesLoading={typesLoading}
+              typesError={typesError}
+              onRetryTypes={retryTypes}
               formLoading={formLoading}
               resolveError={resolved.isError}
               onRetryResolve={resolved.retry}
@@ -152,11 +158,6 @@ export function TaskCreateWindow({
               shownInvalidKeys={shownInvalidKeys}
               companyToday={companyToday}
               structure={shownStructure}
-              failure={failure}
-              notice={guards.notice}
-              pastDateKeys={pastDateKeys}
-              missingCount={missingCount}
-              missingText={missingText}
               trackingRef={trackingRef}
               editDraft={guards.editDraft}
               setInvalidKeys={setInvalidKeys}
@@ -166,6 +167,14 @@ export function TaskCreateWindow({
               requestClose={requestClose}
               onLeave={onClose}
               {...fileBodyProps}
+            />
+
+            <TaskCreateBodyAlerts
+              failure={failure}
+              notice={guards.notice}
+              pastDateKeys={pastDateKeys}
+              missingCount={missingCount}
+              missingText={missingText}
             />
 
             <TaskCreateActions

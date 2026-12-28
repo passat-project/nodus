@@ -43,6 +43,9 @@ export const taskCreateStrings = {
   secretMembersAdding: 'Добавляем…',
   /** Ошибки окна. */
   submitFailed: 'Не удалось создать задачу — проверьте поля и повторите',
+  titleTooLong: 'Название не должно превышать 200 символов',
+  typesLoadError: 'Не удалось загрузить типы задач',
+  typesLoadRetry: 'Повторить',
   columnWindowRequired:
     'Колонка требует окно перехода — создайте задачу и выполните действие в карточке',
   presetInvalid:

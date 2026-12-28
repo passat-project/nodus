@@ -1,6 +1,6 @@
 import { AlertTriangle, FolderOpen, Plus } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
-import { isCompletedState, ui } from '@nodus/contracts';
+import { TASK_TITLE_MAX_LENGTH, isCompletedState, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -104,14 +104,14 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
           <InlineAddRow
             label={ui.tasks.subtaskAdd}
             icon={<Plus className="size-3.5" strokeWidth={1.75} />}
-            maxLength={200}
-            onAdd={(title) =>
-              quick.run({
+            maxLength={TASK_TITLE_MAX_LENGTH}
+            onAdd={(title) => {
+              void quick.run({
                 title,
                 parentId: task.id,
                 contextLabel: `${ui.taskCreate.contextSubtask} № ${task.number}`,
-              })
-            }
+              });
+            }}
           />
         ) : null}
         {showClosedFolderLink && task.project && task.nodeRef ? (

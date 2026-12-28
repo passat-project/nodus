@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreationForm } from '@nodus/contracts';
-import { ErrorCode, ui } from '@nodus/contracts';
+import { ErrorCode, TASK_TITLE_MAX_LENGTH, ui } from '@nodus/contracts';
 
 import { ApiError } from '../api-client.js';
 
@@ -30,6 +30,13 @@ const h = vi.hoisted(() => {
   return {
     prefill: { values: {} as Record<string, unknown>, version: 0 },
     type,
+    typesQuery: {
+      data: [type] as unknown[] | undefined,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    },
     create: { mutate: vi.fn() },
     addMembers: { mutate: vi.fn() },
     project: {
@@ -42,8 +49,8 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('../api/process-types-api.js', () => ({
-  useCreatableProcessTypes: () => ({ data: [h.type], isLoading: false }),
-  defaultTaskType: () => h.type,
+  useCreatableProcessTypes: () => h.typesQuery,
+  defaultTaskType: (types: readonly unknown[] | undefined) => types?.[0],
 }));
 vi.mock('../api/task-create.js', () => ({
   useCreateTask: () => ({ isPending: false, mutate: h.create.mutate }),
@@ -244,5 +251,94 @@ describe('TaskCreateWindow — секретный проект (#674)', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByTestId('project-picker').textContent).toBe('p-1');
+  });
+});
+
+describe('TaskCreateWindow — валидация названия, закреплённая ошибка и сбой загрузки типов (#1969)', () => {
+  beforeEach(() => {
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    h.prefill = { values: {}, version: 0 };
+    h.create.mutate.mockReset();
+    h.typesQuery.data = [h.type];
+    h.typesQuery.isLoading = false;
+    h.typesQuery.isFetching = false;
+    h.typesQuery.isError = false;
+    h.typesQuery.refetch.mockReset();
+  });
+  afterEach(() => {
+    h.typesQuery.data = [h.type];
+    h.typesQuery.isError = false;
+    h.typesQuery.isLoading = false;
+    h.typesQuery.isFetching = false;
+    cleanup();
+  });
+
+  it('ограничивает поле названия 200 символами и блокирует отправку при длинном префилле', () => {
+    const longTitle = 'Б'.repeat(TASK_TITLE_MAX_LENGTH + 10);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskCreateWindow open prefill={{ title: longTitle }} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const input = screen.getByLabelText(ui.taskCreate.titlePlaceholder) as HTMLInputElement;
+    expect(input.maxLength).toBe(TASK_TITLE_MAX_LENGTH);
+    expect(screen.getByText(ui.taskCreate.titleTooLong)).toBeTruthy();
+    const submit = screen.getByRole('button', { name: ui.common.create }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+  });
+
+  it('рендерит ошибку создания в закреплённом блоке вне прокручиваемого тела формы', () => {
+    h.create.mutate.mockImplementationOnce(
+      (_body: unknown, opts: { onError?: (error: unknown) => void }) =>
+        opts.onError?.(new Error('network')),
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskCreateWindow open prefill={{}} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(ui.taskCreate.titlePlaceholder), {
+      target: { value: 'Тест ошибки' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
+
+    const scrollBody = document.querySelector('[data-mobile-form-body]') as HTMLElement;
+    const alertsBox = document.querySelector('[data-task-create-alerts]') as HTMLElement;
+    expect(alertsBox).toBeTruthy();
+    expect(scrollBody.contains(alertsBox)).toBe(false);
+    expect(alertsBox.textContent).toContain(ui.taskCreate.submitFailed);
+  });
+
+  it('при ошибке загрузки типов (500) показывает ошибку и рабочую кнопку «Повторить» вместо «Нет доступных типов»', () => {
+    h.typesQuery.data = undefined;
+    h.typesQuery.isError = true;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskCreateWindow open prefill={{}} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText(ui.taskCreate.noTypes)).toBeNull();
+    expect(screen.getByText(ui.taskCreate.typesLoadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.taskCreate.typesLoadRetry }));
+    expect(h.typesQuery.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('фоновая ошибка refetch при уже закэшированных типах не сносит открытую форму создания (#1969)', async () => {
+    h.typesQuery.data = [h.type];
+    h.typesQuery.isError = true;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskCreateWindow open prefill={{}} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText(ui.taskCreate.typesLoadError)).toBeNull();
+    expect(await screen.findByLabelText('Описание')).toBeTruthy();
   });
 });
