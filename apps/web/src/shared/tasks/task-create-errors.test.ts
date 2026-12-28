@@ -34,6 +34,15 @@ describe('createFailureOf', () => {
     expect(failure.refetchTypes).toBe(false);
   });
 
+  it('422 «поле закрыто на статусе» — точный текст, подсветка полей и перечитка типов (#1978)', () => {
+    const failure = createFailureOf(
+      apiError(ErrorCode.STAGE_FIELD_READ_ONLY, { fields: ['cf.duration-1'] }),
+    );
+    expect(failure.message).toBe(errorMessages[ErrorCode.STAGE_FIELD_READ_ONLY]);
+    expect([...failure.invalidKeys]).toEqual(['cf.duration-1']);
+    expect(failure.refetchTypes).toBe(true);
+  });
+
   it('422 атрибута — подсветка поля `cf.<id>`', () => {
     const failure = createFailureOf(
       apiError(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, { issues: [{ fieldId: 'abc' }] }),

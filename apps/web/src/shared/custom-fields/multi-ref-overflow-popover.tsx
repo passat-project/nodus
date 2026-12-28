@@ -183,7 +183,7 @@ export function MultiRefOverflowPopover({
                     ) : null}
                     <span
                       className={cn(
-                        'min-w-0 flex-1 truncate text-xs optical-center',
+                        'min-w-0 flex-1 truncate text-xs',
                         (!ref || ref.name === null) && 'text-muted-foreground',
                       )}
                       title={name}

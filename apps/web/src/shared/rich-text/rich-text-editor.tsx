@@ -1,5 +1,4 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
 export interface RichTextEditorProps {
@@ -28,10 +27,53 @@ export interface RichTextEditorProps {
   className?: string;
 }
 
+/** Загружает ленивый чанк Tiptap-редактора (кешируется модульной системой браузера). */
+function loadRichTextEditor() {
+  return import('./rich-text-editor-impl.js').then((m) => ({ default: m.RichTextEditorImpl }));
+}
+
 /** Ленивая загрузка Tiptap-редактора (#1431): снимает ProseMirror/Tiptap со стартового чанка. */
-const LazyRichTextEditor = lazy(() =>
-  import('./rich-text-editor-impl.js').then((m) => ({ default: m.RichTextEditorImpl })),
-);
+const LazyRichTextEditor = lazy(loadRichTextEditor);
+
+/** Прогрев чанка редактора по наведению/фокусу на кнопку создания (#1978):
+ *  к моменту клика Tiptap уже в памяти, и панель инструментов появляется в первый же кадр. */
+export function preloadRichTextEditor(): void {
+  void loadRichTextEditor();
+}
+
+/** Статичный 1-в-1 по геометрии fallback редактора на время загрузки чанка (#1978):
+ *  повторяет высоту полосы тулбара (`border-b + py-1 + h-7`), отступы/типографику
+ *  области ввода (`px-3 py-2.5 text-[15px] leading-[1.55]`), плейсхолдер и `footer`,
+ *  чтобы диалог создания не прыгал по высоте (`Δh = 0px`). */
+export function RichTextEditorFallback({
+  value,
+  placeholder,
+  minHeightClass = 'min-h-[7rem]',
+  footer,
+  className,
+}: Pick<RichTextEditorProps, 'value' | 'placeholder' | 'minHeightClass' | 'footer' | 'className'>) {
+  const hasValue = Boolean(value);
+  return (
+    <div
+      data-slot="rich-text-fallback"
+      className={cn('overflow-hidden rounded-lg border border-input bg-transparent', className)}
+    >
+      <div className="flex min-w-0 flex-nowrap items-center gap-0.5 border-b border-border bg-muted/40 px-2 py-1">
+        <span className="h-7 w-full" aria-hidden />
+      </div>
+      <div className="max-h-[40vh] overflow-y-auto">
+        <div className={cn('px-3 py-2.5 text-[15px] leading-[1.55]', minHeightClass)}>
+          {hasValue ? (
+            <span className="whitespace-pre-wrap text-foreground">{value}</span>
+          ) : (
+            <span className="text-muted-foreground/70">{placeholder || '\u00A0'}</span>
+          )}
+        </div>
+      </div>
+      {footer}
+    </div>
+  );
+}
 
 /**
  * Готовый визуальный редактор расширенного Markdown для карточек и диалогов
@@ -42,12 +84,12 @@ export function RichTextEditor(props: RichTextEditorProps) {
   return (
     <Suspense
       fallback={
-        <Skeleton
-          className={cn(
-            'w-full rounded-lg border border-input',
-            props.minHeightClass ?? 'min-h-[7rem]',
-            props.className,
-          )}
+        <RichTextEditorFallback
+          value={props.value}
+          placeholder={props.placeholder}
+          minHeightClass={props.minHeightClass}
+          footer={props.footer}
+          className={props.className}
         />
       }
     >

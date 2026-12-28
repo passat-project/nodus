@@ -148,12 +148,18 @@ export class TaskFieldsWriter {
       throw DomainException.notFound('Task not found');
     }
     const beforeLockValues = lockValuesOf(before);
-    // Поля «только чтение» текущего статуса (#557, ADR-0037 п.4): ручная
-    // правка заблокированных статусом полей запрещена (422 STAGE_FIELD_READ_ONLY).
-    // Системная запись шагом маршрута (`stepWrite`) и формулами (`formulaWrite`) допустима.
+    // Поля «только чтение» текущего статуса (#557, #1978, ADR-0037 п.4): ручная
+    // правка заблокированных статусом полей в карточке запрещена (422 STAGE_FIELD_READ_ONLY).
+    // Исключения: системная запись шагом маршрута (`stepWrite`), формулы (`formulaWrite`)
+    // и поля, явно выведенные в окне кнопки перехода/действия (`writableKeys`).
     if (!opts.formulaWrite && !opts.stepWrite && typeof this.catalog.stagesByIds === 'function') {
       const [currentStage] = await this.catalog.stagesByIds([before.stageId], tx);
-      assertStageReadOnlyFields(currentStage?.readOnlyFields, beforeLockValues, patch);
+      assertStageReadOnlyFields(
+        currentStage?.readOnlyFields,
+        beforeLockValues,
+        patch,
+        opts.writableKeys,
+      );
     }
     const lockResult = opts.formulaWrite
       ? null

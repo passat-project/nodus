@@ -193,6 +193,7 @@ export interface StartBranchCreateHarness {
 export function setupStartBranchCreateHarness(opts: {
   type: ProcessType;
   evaluateBatch: NonNullable<FormulaCells['evaluateBatch']>;
+  stages?: readonly CatalogStage[];
 }): StartBranchCreateHarness {
   const createdRecords: Array<Record<string, unknown>> = [];
   const emitted: Array<{ event: string; payload: Record<string, unknown> }> = [];
@@ -252,7 +253,7 @@ export function setupStartBranchCreateHarness(opts: {
   } as unknown as FormulaCells;
   const catalog = {
     resolveType: vi.fn(async () => opts.type),
-    liveStages: vi.fn(async () => START_BRANCH_STAGES),
+    liveStages: vi.fn(async () => opts.stages ?? START_BRANCH_STAGES),
     typeById: vi.fn(async () => opts.type),
   } as unknown as ProcessCatalogReader;
   const logger = { setContext: vi.fn(), warn: vi.fn() };

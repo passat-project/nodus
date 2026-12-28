@@ -110,7 +110,7 @@ export function GlobalFilterChip({
     >
       <Filter className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       <span className="optical-center whitespace-nowrap text-muted-foreground">{filterLabel}:</span>
-      <span className="optical-center max-w-[160px] truncate font-medium">{chipValueLabel}</span>
+      <span className="max-w-[160px] truncate font-medium">{chipValueLabel}</span>
       <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
     </button>
   );

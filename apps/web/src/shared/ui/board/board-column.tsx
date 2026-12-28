@@ -170,9 +170,7 @@ export function BoardColumn({
           {total !== undefined && total !== count ? `${count} ${ui.common.of} ${total}` : count}
         </span>
         {headerHint ? (
-          <span className="truncate text-[11px] text-muted-foreground/70 optical-center">
-            · {headerHint}
-          </span>
+          <span className="truncate text-[11px] text-muted-foreground/70">· {headerHint}</span>
         ) : null}
         {quickAdd ? (
           <button

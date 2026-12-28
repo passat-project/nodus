@@ -59,9 +59,10 @@ const type = {
   creationForm: { fields: [], chips: [] },
 } as unknown as ProcessType;
 
-function setup(fieldLocks: FieldLocks = LOCKS) {
+function setup(fieldLocks: FieldLocks = LOCKS, stageReadOnlyFields: string[] = []) {
   const task = {
     ...ROW,
+    stageId: 'st-1',
     creatorId: ALICE,
     title: 'Т',
     description: 'Старое',
@@ -88,7 +89,10 @@ function setup(fieldLocks: FieldLocks = LOCKS) {
       changes: [{ fieldId: FIELD, from: null, to: 'значение' }],
     })),
   };
-  const catalog = { typeById: vi.fn(async () => type) };
+  const catalog = {
+    typeById: vi.fn(async () => type),
+    stagesByIds: vi.fn(async () => [{ id: 'st-1', readOnlyFields: stageReadOnlyFields }]),
+  };
   const formulaCells = { lockedFieldIds: vi.fn(async () => new Set<string>()) };
   const projects = {
     assertNodeAllowed: vi.fn(async () => void 0),
@@ -212,5 +216,21 @@ describe('TaskFieldsWriter: замок записи (#496, Р4)', () => {
       repo.updateFields.mock.calls[0] as unknown as [unknown, string, { fieldLocks?: FieldLocks }]
     )[2]!;
     expect(data.fieldLocks).toBeUndefined();
+  });
+
+  it('readOnlyFields статуса (#1978): ручная правка даёт 422, окно кнопки с writableKeys проходит', async () => {
+    const { writer, repo } = setup({}, ['deadline']);
+    await expect(apply(writer, { deadline: '2026-12-01T00:00:00.000Z' })).rejects.toMatchObject({
+      code: ErrorCode.STAGE_FIELD_READ_ONLY,
+      details: { fields: ['deadline'] },
+    });
+    expect(repo.updateFields).not.toHaveBeenCalled();
+
+    await apply(
+      writer,
+      { deadline: '2026-12-01T00:00:00.000Z' },
+      { writableKeys: new Set(['deadline']) },
+    );
+    expect(repo.updateFields).toHaveBeenCalledTimes(1);
   });
 });

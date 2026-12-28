@@ -29,7 +29,7 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
       assertStageReadOnlyFields([fieldKey], current, { title: 'Новое имя' }),
     ).not.toThrow();
 
-    // Попытка изменить заблокированный файл — 422 STAGE_FIELD_READ_ONLY с `details.fields`.
+    // Попытка изменить заблокированный файл вручную (без writableKeys) — 422 STAGE_FIELD_READ_ONLY.
     expect(() =>
       assertStageReadOnlyFields([fieldKey], current, {
         customFields: { '55700000-0000-4000-8000-000000000001': '\\\\srv\\b.pdf' },
@@ -39,6 +39,35 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
         code: ErrorCode.STAGE_FIELD_READ_ONLY,
         httpStatus: 422,
         details: { fields: [fieldKey] },
+      }),
+    );
+
+    // Поле, явно выведенное в окне кнопки перехода/действия (`writableKeys`), проходит (#1978).
+    expect(() =>
+      assertStageReadOnlyFields(
+        [fieldKey],
+        current,
+        { customFields: { '55700000-0000-4000-8000-000000000001': '\\\\srv\\b.pdf' } },
+        new Set([fieldKey]),
+      ),
+    ).not.toThrow();
+
+    // Но чужое readOnly-поле, не входящее в `writableKeys`, всё равно отклоняется 422.
+    expect(() =>
+      assertStageReadOnlyFields(
+        [fieldKey, 'deadline'],
+        current,
+        {
+          customFields: { '55700000-0000-4000-8000-000000000001': '\\\\srv\\b.pdf' },
+          deadline: '2026-12-31T12:00:00.000Z',
+        },
+        new Set([fieldKey]),
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        httpStatus: 422,
+        details: { fields: ['deadline'] },
       }),
     );
   });
@@ -109,10 +138,11 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
     });
   });
 
-  it('assertInitialStageReadOnlyFields блокирует передачу readOnlyFields при POST /tasks, но пропускает пресеты (SEC-1)', () => {
+  it('assertInitialStageReadOnlyFields блокирует поля вне формы (SEC-1), но пропускает поля и пресеты активной формы создания (#1978)', () => {
     const fieldId = '55700000-0000-4000-8000-000000000002';
     const fieldKey = `cf.${fieldId}` as const;
     const emptyForm = creationFormSchema.parse({ fields: [], chips: [] });
+    // Поля нет в форме создания — 422 STAGE_FIELD_READ_ONLY (обход UI через API запрещён).
     expect(() =>
       assertInitialStageReadOnlyFields(
         [fieldKey],
@@ -126,10 +156,11 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
         details: { fields: [fieldKey] },
       }),
     );
-    // Без передачи запрещённого поля или при скрытом пресете формы — проходит.
+    // Без передачи запрещённого поля — проходит.
     expect(() =>
       assertInitialStageReadOnlyFields([fieldKey], { title: 'Задание' }, emptyForm),
     ).not.toThrow();
+    // Скрытый пресет формы — проходит.
     expect(() =>
       assertInitialStageReadOnlyFields(
         [fieldKey],
@@ -140,6 +171,53 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
         }),
       ),
     ).not.toThrow();
+    // Явно выведенный видимый слот формы (например, ветка старта «Неполная ставка» → «На подтверждении») — проходит (#1978).
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        [fieldKey],
+        { title: 'Переработка', customFields: { [fieldId]: 180 } },
+        creationFormSchema.parse({
+          fields: [{ key: fieldKey, label: 'Трудозатраты', required: true, preset: null }],
+          chips: [],
+        }),
+      ),
+    ).not.toThrow();
+    // Чип `planned` разрешает `plannedMinutes` при создании, а без чипа — 422.
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        ['plannedMinutes'],
+        { title: 'Задание', plannedMinutes: 60 },
+        creationFormSchema.parse({ fields: [], chips: ['planned'] }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        ['plannedMinutes'],
+        { title: 'Задание', plannedMinutes: 60 },
+        emptyForm,
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        details: { fields: ['plannedMinutes'] },
+      }),
+    );
+    // Открытое название разрешено при создании; при `hideTitle: true` ручной `title` отклоняется 422.
+    expect(() =>
+      assertInitialStageReadOnlyFields(['title'], { title: 'Задание' }, emptyForm),
+    ).not.toThrow();
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        ['title'],
+        { title: 'Подмена' },
+        creationFormSchema.parse({ fields: [], chips: [], hideTitle: true }),
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        details: { fields: ['title'] },
+      }),
+    );
     // При блокировке `'project'` передача `nodeId` отклоняется даже при пресете `'project'`.
     expect(() =>
       assertInitialStageReadOnlyFields(

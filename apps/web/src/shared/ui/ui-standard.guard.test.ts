@@ -157,6 +157,46 @@ describe('UI-стандарт #1195 — автостражи', () => {
       ),
     ).toEqual([]);
   });
+
+  it(
+    'вертикальная обрезка текста (#1978): optical-center запрещён рядом с truncate на одном элементе',
+    { timeout: 30_000 },
+    () => {
+      const files = [
+        ...walk(
+          join(ROOT, 'apps/web/src'),
+          (path) => /\.tsx$/.test(path) && !/\.test\.tsx$/.test(path),
+        ),
+        ...walk(
+          join(ROOT, 'packages/ui/src'),
+          (path) => /\.tsx$/.test(path) && !/\.test\.tsx$/.test(path),
+        ),
+      ];
+      const bad: string[] = [];
+      for (const file of files) {
+        for (const line of opticalCenterTruncateOffenders(readFileSync(file, 'utf8'))) {
+          bad.push(`${relative(ROOT, file)}:${line}`);
+        }
+      }
+      expect(bad).toEqual([]);
+    },
+  );
+
+  it('страж optical-center + truncate ловит однострочные и многострочные className', () => {
+    expect(
+      opticalCenterTruncateOffenders('<span className="min-w-0 truncate optical-center">x</span>'),
+    ).toEqual([1]);
+    expect(
+      opticalCenterTruncateOffenders(
+        "<span\n  className={cn('min-w-0 truncate',\n    'optical-center')}\n>x</span>",
+      ),
+    ).toEqual([2]);
+    expect(
+      opticalCenterTruncateOffenders(
+        '<span className="optical-center">1</span><span className="truncate">Длинный текст</span>',
+      ),
+    ).toEqual([]);
+  });
 });
 
 /** Открывающие теги `<PopoverContent>`: фигурные скобки, строки и JSX-комментарии
@@ -233,6 +273,50 @@ function themeColorTokens(css: string): Set<string> {
     }
   }
   return declared;
+}
+
+/** Номера строк, где в одном JSX-атрибуте `className` совмещены `optical-center`
+ *  (`text-box-trim: trim-both; cap alphabetic`) и `truncate` (`overflow: hidden`):
+ *  браузер физически срезает нижние выносные хвосты букв (р/у/д/ф) и верх Й/Ё (#1978). */
+function opticalCenterTruncateOffenders(source: string): number[] {
+  const offenders: number[] = [];
+  for (const match of source.matchAll(/\bclassName\s*=\s*/g)) {
+    const start = match.index + match[0].length;
+    const opener = source[start];
+    let end = start;
+    if (opener === '"' || opener === "'") {
+      end = source.indexOf(opener, start + 1);
+      if (end === -1) continue;
+    } else if (opener === '{') {
+      let depth = 0;
+      let quote: string | null = null;
+      for (let i = start; i < source.length; i += 1) {
+        const ch = source[i];
+        if (quote) {
+          if (ch === '\\') i += 1;
+          else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+        else if (ch === '{') depth += 1;
+        else if (ch === '}' && --depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    } else continue;
+    const expr = source
+      .slice(start, end + 1)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    if (
+      /(?<![-\w])optical-center(?![-\w])/.test(expr) &&
+      /(?<![-\w])truncate(?![-\w])/.test(expr)
+    ) {
+      offenders.push(source.slice(0, match.index).split('\n').length);
+    }
+  }
+  return offenders;
 }
 
 /** Номера строк с троеточием в `*Placeholder`/`search*`-ключах i18n. */
