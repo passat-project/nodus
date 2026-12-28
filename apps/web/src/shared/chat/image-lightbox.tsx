@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 import { createPortal } from 'react-dom';
 import type { GalleryMediaItem, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useImageZoom } from '../files/use-image-zoom.js';
@@ -56,6 +57,8 @@ export function ImageLightbox({
   onGoToMessage,
   onForward,
 }: ImageLightboxProps) {
+  // Контейнер порталов текущей вкладки/области (фоллбэк на document.body вне провайдера).
+  const portalContainer = usePortalContainer();
   const boxRef = useRef<HTMLDivElement>(null);
   const total = items ? items.length : (images?.length ?? 0);
   const currentItem = items ? items[index] : undefined;
@@ -234,6 +237,6 @@ export function ImageLightbox({
         </div>
       ) : null}
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

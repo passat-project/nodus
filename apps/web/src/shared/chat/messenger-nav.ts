@@ -1,11 +1,12 @@
+import { getActiveTabIdForStores } from '../lib/tab-scoped-store.js';
+import { BROWSER_TAB_ID } from '../lib/tab-context.js';
+import { onTabDispose } from '../lib/tab-dirty-registry.js';
+import { registerSessionReset } from '../session-reset.js';
+
 /**
- * Отложенный тред для подмены мессенджер-карточки (вердикт 25.09, п.4):
- * замена содержимого верхней карточки `messenger:<id>` идёт через стек
- * (`?cards=`), который несёт только id беседы. Если переход должен открыть
- * ещё и тред (клик по пересланному из треда канала, клик по уведомлению о
- * трэде — #300), тред «пристаивается» здесь — живая карточка потребляет его
- * по подписке, новая — на маунте, подмена id — синхронно в рендере.
- * Модуль-level состояние: потребление одноразовое.
+ * Отложенные переходы мессенджер-карточки (вердикт 25.09, #300, #719, #1264, #1992):
+ * все буферы скоупируются по `tabId` (в браузере `'browser'`), чтобы переход по пушу
+ * или пересылке в одной вкладке не перехватывался мессенджер-карточкой в другой вкладке.
  */
 
 interface StagedThread {
@@ -13,66 +14,88 @@ interface StagedThread {
   threadRootId: string | null;
 }
 
-let staged: StagedThread | null = null;
-const listeners = new Set<() => void>();
-
-export function stageMessengerThread(conversationId: string, threadRootId: string | null): void {
-  staged = { conversationId, threadRootId };
-  for (const fn of listeners) fn();
-}
-
-/**
- * Тред для беседы, если он пристоен к ней; забирает порцию одноразово:
- * - `undefined` — пристойки для этой беседы нет;
- * - `null` — явный сброс треда обратно в основную ленту (#1264);
- * - `string` — открыть указанный тред.
- */
-export function takeMessengerThread(conversationId: string): string | null | undefined {
-  if (!staged || staged.conversationId !== conversationId) return undefined;
-  const threadRootId = staged.threadRootId;
-  staged = null;
-  return threadRootId;
-}
-
-/**
- * Подписка на пристойку треда (#300): живая карточка мессенджера открывает
- * или сбрасывает тред сразу — включая случай «клик по уведомлению/поиску,
- * когда карточка той же беседы уже верхняя» (`openCard`/`replaceTopCard` там no-op).
- */
-export function subscribeMessengerThread(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-
-/**
- * Принудительная навигация уже открытой верхней карточки мессенджера (#1264):
- * если пользователь переключил беседу ВНУТРИ слайдера (`?cards=messenger:C1`,
- * но локальный state уже `C2`), `replaceTopCard({ id: C1 })` окажется no-op.
- * Активный `MessengerEntry` подписан на этот канал и гарантированно переходит
- * в целевую беседу с нужным `threadRootId` (включая `null`).
- */
 export interface MessengerNavigationTarget {
   conversationId: string;
   threadRootId: string | null;
 }
 
-let stagedNavigation: MessengerNavigationTarget | null = null;
+interface TabMessengerStaging {
+  thread: StagedThread | null;
+  navigation: MessengerNavigationTarget | null;
+  conversations: Set<string>;
+}
+
+const stagingByTab = new Map<string, TabMessengerStaging>();
+const listeners = new Set<() => void>();
 const navigationListeners = new Set<() => void>();
+const conversationListeners = new Set<() => void>();
+
+function resolveTabKey(tabId?: string): string {
+  return tabId ?? getActiveTabIdForStores() ?? BROWSER_TAB_ID;
+}
+
+function getStaging(tabKey: string): TabMessengerStaging {
+  let bucket = stagingByTab.get(tabKey);
+  if (!bucket) {
+    bucket = { thread: null, navigation: null, conversations: new Set() };
+    stagingByTab.set(tabKey, bucket);
+    if (tabKey !== BROWSER_TAB_ID) {
+      onTabDispose(tabKey, () => {
+        stagingByTab.delete(tabKey);
+      });
+    }
+  }
+  return bucket;
+}
+
+registerSessionReset(() => {
+  stagingByTab.clear();
+});
+
+export function stageMessengerThread(
+  conversationId: string,
+  threadRootId: string | null,
+  tabId?: string,
+): void {
+  getStaging(resolveTabKey(tabId)).thread = { conversationId, threadRootId };
+  for (const fn of listeners) fn();
+}
+
+/**
+ * Тред для беседы, если он пристоен к ней в этой вкладке; забирает порцию одноразово.
+ */
+export function takeMessengerThread(
+  conversationId: string,
+  tabId?: string,
+): string | null | undefined {
+  const bucket = stagingByTab.get(resolveTabKey(tabId));
+  if (!bucket?.thread || bucket.thread.conversationId !== conversationId) return undefined;
+  const threadRootId = bucket.thread.threadRootId;
+  bucket.thread = null;
+  return threadRootId;
+}
+
+export function subscribeMessengerThread(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
 
 /** Запланировать переключение живой карточки мессенджера на беседу и тред (вкл. `null`). */
 export function stageMessengerNavigation(
   conversationId: string,
   threadRootId: string | null,
+  tabId?: string,
 ): void {
-  stagedNavigation = { conversationId, threadRootId };
+  getStaging(resolveTabKey(tabId)).navigation = { conversationId, threadRootId };
   for (const fn of navigationListeners) fn();
 }
 
 /** Забрать отложенную навигацию живой карточки мессенджера (одноразово); `null` — цели нет. */
-export function takeMessengerNavigation(): MessengerNavigationTarget | null {
-  if (!stagedNavigation) return null;
-  const target = stagedNavigation;
-  stagedNavigation = null;
+export function takeMessengerNavigation(tabId?: string): MessengerNavigationTarget | null {
+  const bucket = stagingByTab.get(resolveTabKey(tabId));
+  if (!bucket?.navigation) return null;
+  const target = bucket.navigation;
+  bucket.navigation = null;
   return target;
 }
 
@@ -82,30 +105,17 @@ export function subscribeMessengerNavigation(fn: () => void): () => void {
   return () => navigationListeners.delete(fn);
 }
 
-/**
- * Пристойка «беседа открыта ВНЕШНИМ источником» (уведомление, #719):
- * карточка выбирает вкладку по типу беседы, а не оставляет «Чаты» — чат
- * задачи/письма в списке «Чатов» отсутствует, и беседа выглядела потерянной.
- * Тип беседы уведомление не несёт — он известен только после разрешения самой
- * беседы в теле мессенджера, поэтому пристойка хранит лишь id.
- */
-const stagedConversations = new Set<string>();
-const conversationListeners = new Set<() => void>();
-
-export function stageMessengerConversation(conversationId: string): void {
-  // Множество, а не слот: несколько уведомлений подряд не должны затирать
-  // пристойку друг друга (каждая карточка забирает свою беседу).
-  stagedConversations.add(conversationId);
+export function stageMessengerConversation(conversationId: string, tabId?: string): void {
+  getStaging(resolveTabKey(tabId)).conversations.add(conversationId);
   for (const fn of conversationListeners) fn();
 }
 
 /** Забрать пристойку беседы (одноразово): true — открытие внешнее. */
-export function takeMessengerConversation(conversationId: string): boolean {
-  return stagedConversations.delete(conversationId);
+export function takeMessengerConversation(conversationId: string, tabId?: string): boolean {
+  const bucket = stagingByTab.get(resolveTabKey(tabId));
+  return bucket ? bucket.conversations.delete(conversationId) : false;
 }
 
-/** Подписка живой карточки: уведомление той же беседы при открытой карточке
- *  тоже переключает вкладку (openCard в этом случае — no-op). */
 export function subscribeMessengerConversation(fn: () => void): () => void {
   conversationListeners.add(fn);
   return () => conversationListeners.delete(fn);

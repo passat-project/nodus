@@ -1,13 +1,14 @@
 import { createPortal } from 'react-dom';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { CardTabDragVisual, CardTabInsertMarker } from './use-card-tab-drag.js';
 
 /**
  * Слой chrome перетаскивания вкладки (#746): призрак вкладки и линия вставки.
- * Портал в `body`, потому что `fixed` внутри карточки считается от
- * трансформированной секции слайдера (origin карточки) и клипается её
- * `overflow-hidden`: линия у края уезжала за карточку. В `body` координаты
+ * Портал в контейнер области или `body`, потому что `fixed` внутри карточки
+ * считается от трансформированной секции слайдера (origin карточки) и клипается
+ * её `overflow-hidden`: линия у края уезжала за карточку. Внешние координаты
  * drag-геометрии = координаты вьюпорта; z-[60] — над слайдерами (50) и ниже
  * порталов/тостов (70), лестница z канона не ломается.
  */
@@ -18,6 +19,8 @@ export function CardTabDndLayer({
   marker: CardTabInsertMarker | null;
   visual: CardTabDragVisual | null;
 }) {
+  // Контейнер порталов текущей области вызываем до раннего return (Rules of Hooks).
+  const portalContainer = usePortalContainer();
   if (!marker && !visual) return null;
   return createPortal(
     <>
@@ -51,6 +54,6 @@ export function CardTabDndLayer({
         </div>
       ) : null}
     </>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

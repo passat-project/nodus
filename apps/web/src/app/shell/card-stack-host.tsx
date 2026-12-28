@@ -34,7 +34,7 @@ import {
 import { TypeCardEntry } from './card-type-entry.js';
 import { SliderPanel, type SourceRect } from './slider-panel.js';
 import { TaskCardEntry } from './task-card-entry.js';
-import { useShellStore } from './shell-store.js';
+import { useCardMotionStore } from './card-motion-store.js';
 import { useCardStack, useCloseCardAt } from './use-card-stack.js';
 
 /**
@@ -257,9 +257,9 @@ function CardStackEntry({
   top: boolean;
   onClose: () => void;
 }) {
-  const [source] = useState(() => useShellStore.getState().lastSource ?? undefined);
+  const [source] = useState(() => useCardMotionStore.getState().lastSource ?? undefined);
   useEffect(() => {
-    useShellStore.getState().setLastSource(null);
+    useCardMotionStore.getState().setLastSource(null);
   }, []);
 
   switch (cardRef.kind) {
@@ -329,7 +329,7 @@ export function CardStackHost() {
   // карточек; пробуждение — на один шаг глубже (`cardClosing`): верхняя
   // начала закрываться → нижняя отрисовывается в окне гашения контента
   // (CONTENT_FADE_MS) ДО схлопывания верхней — «провала» на фон нет.
-  const cardClosing = useShellStore((s) => s.cardClosing);
+  const cardClosing = useCardMotionStore((s) => s.cardClosing);
   const revealFrom = stack.length - 1 - (cardClosing ? 1 : 0);
   return stack.map((cardRef, index) => (
     // index+kind в ключе (без id): одна сущность может встречаться в стеке

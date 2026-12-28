@@ -5,9 +5,14 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { OverlayScope } from '@nodus/ui/lib/overlay-scope';
 import { PortalContainerProvider } from '@nodus/ui/lib/portal-container';
 
+import { ProjectCreateHost } from '../../../features/projects/components/project-create-host.js';
 import type { PortalTab } from '../../../features/portal-tabs/model/tabs-store.js';
+import { ChatDialogHosts } from '../../../shared/chat/dialog-hosts.js';
+import { NumberConfirmHost } from '../../../shared/custom-fields/number-confirm.js';
 import { SurfaceVisibilityProvider } from '../../../shared/lib/surface-visibility.js';
 import { TabContextProvider, useIsTabActive, useTabId } from '../../../shared/lib/tab-context.js';
+import { TaskCreateHost } from '../../../shared/tasks/task-create-host.js';
+import { TypeSettingsHost } from '../../type-settings-host.js';
 import { CardStackHost } from '../card-stack-host.js';
 import { TopBar } from '../top-bar.js';
 import { useCardStack } from '../use-card-stack.js';
@@ -55,8 +60,13 @@ export function TabShellFrame() {
           </SurfaceVisibilityProvider>
         </div>
       </div>
-      {/* Изолированный стек карточек `?cards=` этой вкладки (ADR-0009, Р1). */}
+      {/* Изолированный стек карточек `?cards=` и 5 per-tab диалог-хостов вкладки (Р1, Р3 #1992). */}
       <CardStackHost />
+      <ChatDialogHosts />
+      <TaskCreateHost />
+      <TypeSettingsHost />
+      <ProjectCreateHost />
+      <NumberConfirmHost />
     </div>
   );
 }

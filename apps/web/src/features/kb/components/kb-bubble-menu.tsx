@@ -11,6 +11,7 @@ import {
   Underline,
 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { RichTextColorPopover } from '../../../shared/rich-text/rich-text-color-popover.js';
@@ -56,6 +57,8 @@ function computeBubblePosition(editor: Editor): BubblePosition | null {
  * Не требует дополнительных пакетов Tiptap и соблюдает токены темы «Инструмент».
  */
 export function KbBubbleMenu({ editor }: { editor: Editor }) {
+  // Контейнер порталов текущей области вызываем до раннего return (Rules of Hooks).
+  const portalContainer = usePortalContainer();
   const pos = computeBubblePosition(editor);
   if (!pos) return null;
 
@@ -163,5 +166,7 @@ export function KbBubbleMenu({ editor }: { editor: Editor }) {
     </div>
   );
 
-  return typeof document !== 'undefined' ? createPortal(panel, document.body) : panel;
+  return typeof document !== 'undefined'
+    ? createPortal(panel, portalContainer ?? document.body)
+    : panel;
 }

@@ -4,7 +4,10 @@ import { Download, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { shellPanelHeight } from '../desktop/desktop-bridge.js';
 
 import { VideoControlBar, HALL_CONTROL_CLASS } from './video-control-bar.js';
 import { handleVideoSeekKey, seekVideoByJLKey, seekVideoByKey } from './video-seek-keys.js';
@@ -200,13 +203,17 @@ export function VideoPlayerView({
     return clearHide;
   }, [poke, clearHide, url]);
 
+  const portalContainer = usePortalContainer();
+  const topOffset = shellPanelHeight();
+
   return createPortal(
     <div
       data-slot="dialog-content"
       role="dialog"
       aria-modal="true"
       aria-label={name}
-      className="fixed inset-0 z-[80] flex flex-col bg-neutral-900/80"
+      style={{ top: topOffset }}
+      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[80] flex flex-col bg-neutral-900/80"
       // Задник закрывает; клики по кадру, шапке, панели и табличке — нет.
       onClick={onClose}
       onMouseMove={poke}
@@ -308,6 +315,6 @@ export function VideoPlayerView({
         )}
       </div>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

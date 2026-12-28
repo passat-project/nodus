@@ -89,12 +89,20 @@ function activeModuleTo(pathname: string): string {
   return navModuleForPath(pathname)?.to ?? pathname;
 }
 
+/** Активный корень вкладки десктопа (если смонтирован), иначе весь `document` (Р13 #1992). */
+function activeTabDomRoot(): ParentNode {
+  return (
+    document.querySelector<HTMLElement>('[data-tab-pane]:not([data-tab-hidden="true"])') ?? document
+  );
+}
+
 /** Измерение контура из живого DOM. Возвращает null, если каркас не смонтирован.
  *  `cardMode` — вершина стека карточек: полноэкранная карточка мессенджера
  *  (шина шелла под ней невидима — измеряется контур самой карточки). */
 export function measureCircuit(pathname = '/', cardMode = false): CircuitGeometry | null {
   if (cardMode) return measureCardCircuit(pathname);
-  const header = document.querySelector<HTMLElement>('[data-topbar]');
+  const scope = activeTabDomRoot();
+  const header = scope.querySelector<HTMLElement>('[data-topbar]');
   if (!header) return null;
   const headerRect = header.getBoundingClientRect();
   const axisY = headerRect.bottom;
@@ -126,7 +134,7 @@ export function measureCircuit(pathname = '/', cardMode = false): CircuitGeometr
   // коллеги) живёт ЗА пределами рамы в правом периметре (план R4/R5) — связь
   // не пересекает зону аватарок; раскрытие полосы (кнопка-шевроны) сужает
   // раму, и ось идёт за её краем покадрово.
-  const frameEl = document.querySelector<HTMLElement>('[data-soft-frame]');
+  const frameEl = scope.querySelector<HTMLElement>('[data-soft-frame]');
   const frameRect = frameEl?.getBoundingClientRect();
   const lastY = modules.length ? Math.max(...modules.map((m) => m.port.y)) : axisY;
   // Схлопнутая рейка: стык — правый край узла бокового шва (точка 5px);
@@ -173,7 +181,8 @@ export function measureCircuit(pathname = '/', cardMode = false): CircuitGeometr
  * null, пока хедер карточки не смонтирован.
  */
 function measureCardCircuit(pathname: string): CircuitGeometry | null {
-  const header = document.querySelector<HTMLElement>('[data-card-topbar]');
+  const scope = activeTabDomRoot();
+  const header = scope.querySelector<HTMLElement>('[data-card-topbar]');
   const card = header?.closest<HTMLElement>('[role="dialog"]');
   if (!header || !card) return null;
   const headerRect = header.getBoundingClientRect();

@@ -7,9 +7,9 @@ import {
   hasActiveTabRouterAdapter,
   useActiveTabLocation,
 } from '../../shared/lib/active-tab-router.js';
+import { useCardMotionStore } from './card-motion-store.js';
 import { parseCardStack } from './card-stack.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
-import { useShellStore } from './shell-store.js';
 
 /** Отсрочка замера в режиме карточки — та же, что у контура (CARD_SETTLE_MS):
  *  FLIP-раскрытие трансформирует хедер, rect переходный. */
@@ -34,7 +34,7 @@ export function useCircuitAxisY(): number | null {
   const activeTabId = usePortalTabsStore((s) => s.activeId);
   const useDesktopAdapter = isDesktopShell() && hasActiveTabRouterAdapter();
   const searchStr = useDesktopAdapter ? activeTabLoc.searchStr : routeSearchStr;
-  const cardClosing = useShellStore((s) => s.cardClosing);
+  const cardClosing = useCardMotionStore((s) => s.cardClosing);
   const topKind = parseCardStack(new URLSearchParams(searchStr).get('cards')).at(-1)?.kind;
   const cardMode = topKind === 'messenger' && !cardClosing;
   const [axisY, setAxisY] = useState<number | null>(null);

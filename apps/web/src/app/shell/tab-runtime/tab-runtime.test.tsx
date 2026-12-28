@@ -155,7 +155,7 @@ describe('DesktopTabsRuntime: изоляция роутеров, история 
     expect(state.activeId).toBe(chatTabId);
     expect(state.mountedIds).toContain(chatTabId);
     expect(state.tabs.find((t) => t.id === chatTabId)?.url).toBe('/chat/conv-42?thread=th-7');
-    expect(useJumpStore.getState().target).toMatchObject({
+    expect(useJumpStore.forTab(chatTabId).getState().target).toMatchObject({
       conversationId: 'conv-42',
       messageId: messageUuid,
       threadRootId: 'th-7',

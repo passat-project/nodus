@@ -1,12 +1,11 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 
 /**
- * Прыжок к сообщению + вспышка (A2/A3/A7, #87): единый механизм для клика
- * по цитате, пин-бару и «Переслано от» (#1560). Запрос живёт в сторе — источник
- * (цитата в пузыре, пин-бар, панель, «Переслано от», другая беседа) и
- * исполнитель (лента целевой беседы через use-jump-responder) развязаны;
- * кросс-беседный прыжок переживает навигацию (target хранится до consume;
- * ttl — защита от протухших).
+ * Прыжок к сообщению + вспышка (A2/A3/A7, #87, #1992): в десктопе изолированы по
+ * вкладкам через `createTabScopedStore`, чтобы прыжок в одной вкладке чата не
+ * сдвигал ленту того же чата в другой вкладке.
  */
 
 export interface JumpTarget {
@@ -18,8 +17,7 @@ export interface JumpTarget {
   requestedAt: number;
 }
 
-/** Протухший запрос (беседа так и не открылась) — игнорируется. 20 с (#307):
- *  прыжок в глубокую историю успевает догрузить страницы бэкфиллом. */
+/** Протухший запрос (беседа так и не открылась) — игнорируется. 20 с (#307). */
 export const JUMP_TTL_MS = 20_000;
 
 let nonceSeq = 0;
@@ -30,53 +28,83 @@ interface JumpState {
   consume: (nonce: number) => void;
 }
 
-export const useJumpStore = create<JumpState>((set) => ({
-  target: null,
-  request: (conversationId, messageId, threadRootId = null) =>
-    set({
-      target: {
-        conversationId,
-        messageId,
-        threadRootId,
-        nonce: ++nonceSeq,
-        requestedAt: Date.now(),
-      },
-    }),
-  consume: (nonce) => set((s) => (s.target?.nonce === nonce ? { target: null } : s)),
-}));
+export const useJumpStore = createTabScopedStore<JumpState>(
+  () =>
+    createStore<JumpState>((set) => ({
+      target: null,
+      request: (conversationId, messageId, threadRootId = null) =>
+        set({
+          target: {
+            conversationId,
+            messageId,
+            threadRootId,
+            nonce: ++nonceSeq,
+            requestedAt: Date.now(),
+          },
+        }),
+      consume: (nonce) => set((s) => (s.target?.nonce === nonce ? { target: null } : s)),
+    })),
+  (store) => store.setState({ target: null }),
+);
 
-/** Прыжок к сообщению-причине уведомления (#1072): id попапа/снапшота —
- *  «edit:<uuid>» у правок (префикс снимаем), произвольные id (notificationId
- *  повторов срочного) не uuid — прыжка нет, молча: цели в ленте не бывает,
- *  «не найдено»-тост тут шум. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Извлекает валидный UUID сообщения (снимая префикс `edit:`). */
+function normalizeJumpMessageId(rawMessageId: string | null | undefined): string | null {
+  const id = rawMessageId?.startsWith('edit:') ? rawMessageId.slice('edit:'.length) : rawMessageId;
+  return id && UUID_RE.test(id) ? id : null;
+}
+
+/** Прыжок к сообщению-причине уведомления в текущей активной вкладке (#1072). */
 export function requestMessageJump(
   conversationId: string,
   rawMessageId: string | null | undefined,
   threadRootId?: string | null,
 ): void {
-  const id = rawMessageId?.startsWith('edit:') ? rawMessageId.slice('edit:'.length) : rawMessageId;
-  if (!id || !UUID_RE.test(id)) return;
+  const id = normalizeJumpMessageId(rawMessageId);
+  if (!id) return;
   useJumpStore.getState().request(conversationId, id, threadRootId ?? null);
 }
 
-/** Длительность вспышки — канон research: мгновенная подсветка + затухание ~2 с
- *  (css-tricks yellow flash, Discord blurple); CSS — .animate-message-flash. */
-export const FLASH_MS = 2000;
+/** Адресный прыжок к сообщению в КОНКРЕТНОЙ вкладке `tabId` (пуш В2 #1992). */
+export function requestMessageJumpForTab(
+  tabId: string,
+  conversationId: string,
+  rawMessageId: string | null | undefined,
+  threadRootId?: string | null,
+): void {
+  const id = normalizeJumpMessageId(rawMessageId);
+  if (!id) return;
+  useJumpStore
+    .forTab(tabId)
+    .getState()
+    .request(conversationId, id, threadRootId ?? null);
+}
 
-let flashTimer: number | undefined;
+/** Длительность вспышки — ~2 с (.animate-message-flash). */
+export const FLASH_MS = 2000;
 
 interface FlashState {
   messageId: string | null;
   flash: (messageId: string) => void;
+  clear: () => void;
 }
 
-export const useFlashStore = create<FlashState>((set) => ({
-  messageId: null,
-  flash: (messageId) => {
-    window.clearTimeout(flashTimer);
-    set({ messageId });
-    flashTimer = window.setTimeout(() => set({ messageId: null }), FLASH_MS);
+export const useFlashStore = createTabScopedStore<FlashState>(
+  () => {
+    let flashTimer: number | undefined;
+    return createStore<FlashState>((set) => ({
+      messageId: null,
+      flash: (messageId) => {
+        window.clearTimeout(flashTimer);
+        set({ messageId });
+        flashTimer = window.setTimeout(() => set({ messageId: null }), FLASH_MS);
+      },
+      clear: () => {
+        window.clearTimeout(flashTimer);
+        set({ messageId: null });
+      },
+    }));
   },
-}));
+  (store) => store.getState().clear(),
+);

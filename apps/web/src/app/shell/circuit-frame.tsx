@@ -12,6 +12,13 @@ import { NodeEdge, pathLength, snapPx, type NodeEdgePoint } from '@nodus/ui/comp
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
+import { usePortalTabsStore } from '../../features/portal-tabs/model/tabs-store.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  useActiveTabLocation,
+} from '../../shared/lib/active-tab-router.js';
+import { useCardMotionStore } from './card-motion-store.js';
 import { parseCardStack } from './card-stack.js';
 import {
   CIRCUIT_REMEASURE,
@@ -111,12 +118,17 @@ function isCircuitScrollTarget(target: EventTarget | null): boolean {
 }
 
 export function CircuitFrame() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const activeTabLoc = useActiveTabLocation();
+  const routePathname = useRouterState({ select: (s) => s.location.pathname });
+  const routeSearchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const activeTabId = usePortalTabsStore((s) => s.activeId);
+  const useDesktopAdapter = isDesktopShell() && hasActiveTabRouterAdapter();
+  const pathname = useDesktopAdapter ? activeTabLoc.pathname : routePathname;
+  const searchStr = useDesktopAdapter ? activeTabLoc.searchStr : routeSearchStr;
   const menuCollapsed = useShellStore((s) => s.menuCollapsed);
   // Верхняя карточка стека начала закрываться (SliderPanel.requestClose):
   // сигнал пробуждения контура и нижних карточек ДО схлопывания (issue #63).
-  const cardClosing = useShellStore((s) => s.cardClosing);
+  const cardClosing = useCardMotionStore((s) => s.cardClosing);
   const assistantOpen = useAssistantStore((s) => s.open);
   // Вершина стека (?cards=): ЛЮБАЯ карточка накрывает мягкую раму целиком
   // (inset-2 = прямоугольник рамы); фулскрин-мессенджер — до края периметра.
@@ -272,9 +284,8 @@ export function CircuitFrame() {
       window.removeEventListener(CIRCUIT_REMEASURE, remeasure);
     };
     // searchStr в deps НЕ входит намеренно: замеры зависят только от режимов
-    // (cardModeLive/covered) — подмена вершины стека (replaceTop, та же kinds)
-    // не перезапускает режим карточки и не гасит контур на CARD_SETTLE_MS.
-  }, [pathname, menuCollapsed, cardModeLive, covered]);
+    // (cardModeLive/covered) и смены активной вкладки (activeTabId, Р13 #1992).
+  }, [pathname, menuCollapsed, cardModeLive, covered, activeTabId]);
 
   /** Движение ширин контейнеров (рейка, служебная полоса) — общий хук:
    *  гвард `moving` держится до ПОСЛЕДНЕЙ транзиции серии, покадровый замер

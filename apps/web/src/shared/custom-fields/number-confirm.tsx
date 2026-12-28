@@ -15,11 +15,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 
 import { ApiError } from '../api-client.js';
 import { currentSessionEpoch } from '../lib/session-epoch.js';
-import { registerSessionReset } from '../session-reset.js';
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 
 const counter = ui.customFields.dialog.counter;
 
@@ -40,24 +40,23 @@ interface NumberConfirmState {
   answer: (ok: boolean) => void;
 }
 
-export const useNumberConfirmStore = create<NumberConfirmState>()((set, get) => ({
-  request: null,
-  ask: (details) =>
-    new Promise<boolean>((resolve) => {
-      // Второй вопрос поверх первого не задаётся: прежний — «вернуться».
-      get().request?.resolve(false);
-      set({ request: { details, resolve } });
-    }),
-  answer: (ok) => {
-    get().request?.resolve(ok);
-    set({ request: null });
-  },
-}));
-
-// Закрываем открытый диалог подтверждения номера при смене или завершении сессии.
-registerSessionReset(() => {
-  useNumberConfirmStore.getState().answer(false);
-});
+export const useNumberConfirmStore = createTabScopedStore<NumberConfirmState>(
+  () =>
+    createStore<NumberConfirmState>((set, get) => ({
+      request: null,
+      ask: (details) =>
+        new Promise<boolean>((resolve) => {
+          // Второй вопрос поверх первого не задаётся: прежний — «вернуться».
+          get().request?.resolve(false);
+          set({ request: { details, resolve } });
+        }),
+      answer: (ok) => {
+        get().request?.resolve(ok);
+        set({ request: null });
+      },
+    })),
+  (store) => store.getState().answer(false),
+);
 
 /** Человек выбрал «Вернуться и заполнить» — действие отменено без тоста. */
 export class NumberConfirmCancelled extends Error {

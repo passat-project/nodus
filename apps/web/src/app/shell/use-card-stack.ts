@@ -12,8 +12,8 @@ import { BROWSER_TAB_ID, useTabId } from '../../shared/lib/tab-context.js';
 import { isMobileViewport } from '../../shared/lib/use-mobile.js';
 
 import { cardStackSearch, parseCardStack, sameCard, type CardRef } from './card-stack.js';
+import { useCardMotionStore } from './card-motion-store.js';
 import { stripExitGuardFlags } from './mobile-history-stack.js';
-import { useShellStore } from './shell-store.js';
 import type { SourceRect } from './slider-panel.js';
 
 /** Признак глобального компонента десктоп-оболочки (смонтирован вне `TabShellPane`). */
@@ -41,7 +41,7 @@ export function useCardStack(): CardRef[] {
 export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
   const useGlobalActiveTab = useIsDesktopGlobalScope();
   const navigate = useNavigate();
-  const setLastSource = useShellStore((s) => s.setLastSource);
+  const setLastSource = useCardMotionStore((s) => s.setLastSource);
   return useCallback(
     (ref: CardRef, sourceRect?: SourceRect) => {
       if (useGlobalActiveTab) {
@@ -50,7 +50,7 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
       }
       // Если поверх закрывающейся карточки C1 сразу открывается C2, сбрасываем `cardClosing`,
       // чтобы C1 немедленно получила `dormant=true` и отменила анимацию закрытия (W16-03).
-      useShellStore.getState().setCardClosing(false);
+      useCardMotionStore.getState().setCardClosing(false);
       setLastSource(sourceRect ?? null);
       void navigate({
         to: '.',
@@ -84,7 +84,7 @@ export function useOpenCards(): (refs: readonly CardRef[]) => void {
         return;
       }
       // Сбрасываем `cardClosing`, чтобы закрывающаяся карточка ниже сразу ушла в `dormant` (W16-03).
-      useShellStore.getState().setCardClosing(false);
+      useCardMotionStore.getState().setCardClosing(false);
       void navigate({
         to: '.',
         state: isMobileViewport()

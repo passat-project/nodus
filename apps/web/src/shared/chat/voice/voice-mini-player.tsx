@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { isDesktopShell } from '../../desktop/desktop-bridge.js';
 import { PauseGlyph } from '../../ui/pause-glyph.js';
 import { useChatHostNavigation } from '../chat-host.js';
 import { useJumpStore } from '../jump-store.js';
@@ -20,6 +21,9 @@ import { useVoicePlayerStore } from './voice-player-store.js';
 export function VoiceMessengerExitGuard(): null {
   useEffect(() => {
     return () => {
+      // В десктопе по В1 (#1992) голосовое продолжает играть в фоне при смене вкладки;
+      // управление доступно через `GlobalVoiceMiniPlayer`. В браузере — прежняя пауза.
+      if (isDesktopShell()) return;
       useVoicePlayerStore.getState().pause();
     };
   }, []);

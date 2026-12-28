@@ -1,11 +1,10 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 
 /**
- * Глобальный запрос «открыть беседу в хосте мессенджера» (#306): источники
- * вне дерева ChatHostNavigationProvider (глобальный SelectionQuoteBubble в
- * app-shell) не видят контекст навигации — запрос кладётся в стор, резидент
- * внутри провайдера (messenger-body) исполняет его через openConversation.
- * Паттерн jump-store: nonce-запрос + consume (исполнение одно на запрос).
+ * Запрос «открыть беседу в хосте мессенджера» (#306, #1992): изолирован по вкладкам
+ * через `createTabScopedStore`.
  */
 export interface ConversationOpenRequest {
   conversationId: string;
@@ -22,9 +21,13 @@ interface ConversationOpenState {
 
 let nonceSeq = 0;
 
-export const useConversationOpenStore = create<ConversationOpenState>((set) => ({
-  request: null,
-  open: (conversationId, threadRootId) =>
-    set({ request: { conversationId, threadRootId, nonce: ++nonceSeq } }),
-  consume: (nonce) => set((s) => (s.request?.nonce === nonce ? { request: null } : s)),
-}));
+export const useConversationOpenStore = createTabScopedStore<ConversationOpenState>(
+  () =>
+    createStore<ConversationOpenState>((set) => ({
+      request: null,
+      open: (conversationId, threadRootId) =>
+        set({ request: { conversationId, threadRootId, nonce: ++nonceSeq } }),
+      consume: (nonce) => set((s) => (s.request?.nonce === nonce ? { request: null } : s)),
+    })),
+  (store) => store.setState({ request: null }),
+);

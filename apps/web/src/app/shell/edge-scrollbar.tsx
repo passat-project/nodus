@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouterState } from '@tanstack/react-router';
 import { cn } from '@nodus/ui/lib/utils';
+import { usePortalTabsStore } from '../../features/portal-tabs/model/tabs-store.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  useActiveTabLocation,
+} from '../../shared/lib/active-tab-router.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
 
 const THUMB_MIN = uiPx(40);
@@ -34,8 +40,13 @@ function metrics(el: HTMLElement) {
  * Drag ползунка и клик по треку пишут scrollTop усыновлённого скроллера.
  */
 export function EdgeScrollbar() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const activeTabLoc = useActiveTabLocation();
+  const routePathname = useRouterState({ select: (s) => s.location.pathname });
+  const routeSearchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const activeTabId = usePortalTabsStore((s) => s.activeId);
+  const useDesktopAdapter = isDesktopShell() && hasActiveTabRouterAdapter();
+  const pathname = useDesktopAdapter ? activeTabLoc.pathname : routePathname;
+  const searchStr = useDesktopAdapter ? activeTabLoc.searchStr : routeSearchStr;
   const scrollerRef = useRef<HTMLElement | null>(null);
   const roRef = useRef<ResizeObserver | null>(null);
   const dragRef = useRef<{ startY: number; startScroll: number } | null>(null);
@@ -152,7 +163,7 @@ export function EdgeScrollbar() {
     return () => document.removeEventListener('scroll', onScroll, true);
   }, [adopt, sync]);
 
-  // Смена маршрута/размера/догрузка данных — пересбор кандидата и геометрии.
+  // Смена маршрута/активной вкладки/размера/догрузка данных — пересбор кандидата и геометрии.
   useEffect(() => {
     pick();
     const t1 = window.setTimeout(pick, 300);
@@ -163,15 +174,10 @@ export function EdgeScrollbar() {
       window.clearTimeout(t2);
       window.removeEventListener('resize', sync);
     };
-  }, [pathname, searchStr, pick, sync]);
+  }, [pathname, searchStr, activeTabId, pick, sync]);
 
   // Догрузка данных растит контент БЕЗ скролла и resize окна: следим за DOM
-  // #content, иначе между ростом и таймерным pick() РОДНОЙ скроллбар успевает
-  // показаться на краю скроллера (слева от служебной полосы), а после
-  // усыновления «перепрыгивает» в щель периметра — дёргается весь UI
-  // (баг-вердикт владельца 15.09.2026, главная: скелетон короткий —
-  // переполнение приходит с данными). rAF-гейт: мутация → усыновление до
-  // ближайшего кадра — родной скроллбар не рисуется ни разу.
+  // активного `#content` (при смене вкладки `#content` переезжает в новый DOM-узел, Р13).
   useEffect(() => {
     const content = document.getElementById('content');
     if (!content) return;
@@ -188,7 +194,7 @@ export function EdgeScrollbar() {
       mo.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [pick]);
+  }, [pick, activeTabId]);
 
   useEffect(() => () => roRef.current?.disconnect(), []);
 

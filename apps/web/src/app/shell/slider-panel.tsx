@@ -29,7 +29,7 @@ import { useRailHidden } from './rail-visibility.js';
 import { EDGE_W_COLLAPSED } from './right-rail.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
 import { useIsMobile } from '../../shared/lib/use-mobile.js';
-import { useShellStore } from './shell-store.js';
+import { useCardMotionStore } from './card-motion-store.js';
 
 /** Стек слайдеров: ESC закрывает только верхнюю панель (§10.2). */
 const stack: string[] = [];
@@ -192,7 +192,7 @@ export function SliderPanel({
     if (panelRef.current) {
       panelRef.current.style.willChange = '';
     }
-    useShellStore.getState().setCardClosing(false);
+    useCardMotionStore.getState().setCardClosing(false);
   }, [dormant]);
   // Правый край карточки = правый край мягкой рамы = левый край служебной
   // полосы (план R4): полоса ЗА пределами рамы, карточка её не накрывает и
@@ -242,7 +242,7 @@ export function SliderPanel({
     // Сигнал нижним карточкам и контуру шелла: верхняя пошла закрываться —
     // они просыпаются ДО схлопывания (issue #63: lower cards отрисовываются
     // в окне гашения контента, контур перемеряется под уходящей карточкой).
-    useShellStore.getState().setCardClosing(true);
+    useCardMotionStore.getState().setCardClosing(true);
     const el = panelRef.current;
     if (!effectiveSourceRect || !el) {
       closeRef.current();
@@ -323,7 +323,7 @@ export function SliderPanel({
       window.removeEventListener('keydown', onKey);
       // Закрывающаяся карточка ушла из стека — нижние уже отрисованы, режим
       // закрытия снимается (владелец сигнала — панель, которая его подняла).
-      useShellStore.getState().setCardClosing(false);
+      useCardMotionStore.getState().setCardClosing(false);
       if (openedVia === 'keyboard') previouslyFocused?.focus();
     };
   }, [id]);

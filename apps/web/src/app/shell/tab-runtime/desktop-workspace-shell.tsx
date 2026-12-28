@@ -8,7 +8,6 @@ import { useNotificationSink } from '../../../features/notifications/model/use-n
 import { usePortalTabsStore } from '../../../features/portal-tabs/model/tabs-store.js';
 import { useTabsController } from '../../../features/portal-tabs/model/use-tabs-controller.js';
 import { usePortalUpdate } from '../../../features/portal-update/model/use-portal-update.js';
-import { ProjectCreateHost } from '../../../features/projects/components/project-create-host.js';
 import { SearchCommand } from '../../../features/search/components/search-command.js';
 import { startSearchSession } from '../../../features/search/model/search-session.js';
 import { FileServersSync } from '../../../features/settings/components/file-servers-sync.js';
@@ -19,13 +18,10 @@ import { useAbsenceStatusSync } from '../../../shared/absences/use-absence-statu
 import { startAttentionTracking } from '../../../shared/attention/attention-store.js';
 import { startModalLayerTracking } from '../../../shared/attention/modal-layers.js';
 import { startChatDraftsSession } from '../../../shared/chat/chat-drafts-session.js';
-import { ChatDialogHosts } from '../../../shared/chat/dialog-hosts.js';
 import { MobileChatLayout } from '../../../shared/chat/chat-layout.js';
 import { useUnreadTitle } from '../../../shared/chat/unread-title.js';
 import { PopupDebugBadge } from '../../../shared/desktop/popup-diagnostics-badge.js';
 import { useDesktopBridge } from '../../../shared/desktop/use-desktop-bridge.js';
-import { NumberConfirmHost } from '../../../shared/custom-fields/number-confirm.js';
-import { AttachmentViewer } from '../../../shared/files/attachment-viewer.js';
 import {
   getActiveTabRouter,
   navigateActiveTab,
@@ -43,15 +39,14 @@ import {
 import { registerTabBridge } from '../../../shared/lib/tab-bridge.js';
 import { registerMountedTabsChecker } from '../../../shared/lib/tab-context.js';
 import { hasAnyDirtyTab } from '../../../shared/lib/tab-dirty-registry.js';
+import { registerActiveTabIdSource } from '../../../shared/lib/tab-scoped-store.js';
 import { syncExistingWebPush } from '../../../shared/lib/web-push.js';
 import { startPreferencesSync } from '../../../shared/preferences/ui-prefs-sync.js';
 import { useChatSocket } from '../../../shared/socket/use-chat-socket.js';
 import { WsDebugBadge } from '../../../shared/socket/ws-debug-badge.js';
-import { TaskCreateHost } from '../../../shared/tasks/task-create-host.js';
 import { UnsavedDraftDialog } from '../../../shared/ui/unsaved-draft-dialog.js';
 import { startViewsSession } from '../../../shared/views/views-session.js';
 import { getShellValidationRouter } from '../../router-routes.js';
-import { TypeSettingsHost } from '../../type-settings-host.js';
 import {
   AppBadgeSync,
   AssistantPanelHost,
@@ -67,8 +62,7 @@ import { startLayoutJitterLogger } from '../layout-jitter-logger.js';
 import { LiveGraph } from '../live-graph.js';
 import { startModuleWarmup } from '../module-warmup.js';
 import { NodeRail } from '../node-rail.js';
-import { useRailHidden } from '../rail-visibility.js';
-import { EDGE_W_COLLAPSED, RightRail } from '../right-rail.js';
+import { RightRail } from '../right-rail.js';
 import { ShellPanel } from '../shell-panel.js';
 import { useShellStore } from '../shell-store.js';
 import { useLinkInterception } from '../use-link-interception.js';
@@ -83,7 +77,9 @@ import {
   requestReloadActiveTab,
   type DirtyTabConfirmRequest,
 } from './desktop-tabs-runtime.js';
+import { GlobalVoiceMiniPlayer } from './global-voice-mini-player.js';
 import { TabShellFrame, TabShellPane } from './tab-shell-pane.js';
+import { TabViewerKeepAliveHost } from './tab-viewer-keep-alive-host.js';
 
 /** Интервал проверки «засыпания» давно неиспользуемых вкладок (5 минут, Р11). */
 const SLEEP_SWEEP_INTERVAL_MS = 5 * 60_000;
@@ -119,10 +115,18 @@ export function DesktopWorkspaceShell() {
       requestReloadActiveTab,
     });
     const unsubConfirm = registerDirtyConfirmHandler(setConfirmReq);
+    const unsubActiveTabId = registerActiveTabIdSource({
+      getActiveTabId: () => usePortalTabsStore.getState().activeId,
+      subscribe: (listener) =>
+        usePortalTabsStore.subscribe((state, prev) => {
+          if (state.activeId !== prev.activeId) listener();
+        }),
+    });
     registerMountedTabsChecker((id) => usePortalTabsStore.getState().mountedIds.includes(id));
 
     return () => {
       registerMountedTabsChecker(null);
+      unsubActiveTabId();
       unsubConfirm();
       unsubBridge();
       unsubAdapter();
@@ -188,9 +192,6 @@ export function DesktopWorkspaceShell() {
     openActiveTabCards,
     useCallback((href: string) => navigateActiveTab({ href }), []),
   );
-
-  const railHidden = useRailHidden();
-  const viewerStripW = railHidden ? 0 : EDGE_W_COLLAPSED;
 
   useAssistantHotkey();
   useChatSocket();
@@ -277,8 +278,9 @@ export function DesktopWorkspaceShell() {
                     reloadNonce={reloadNonce[tab.id] ?? 0}
                   />
                 ))}
-                {/* Глобальный якорь по контуру мягкой рамы для ассистента и тостов (Р1, z-[90]). */}
+                {/* Глобальный якорь по контуру мягкой рамы для ассистента, тостов и фонового голосового (Р1, В1). */}
                 <div className="pointer-events-none absolute inset-0 z-[90] isolate mt-2 mb-2 ml-2 overflow-hidden rounded-2xl">
+                  <GlobalVoiceMiniPlayer />
                   <NotificationToasts />
                   <AssistantPanelHost />
                 </div>
@@ -288,6 +290,8 @@ export function DesktopWorkspaceShell() {
             </div>
           </div>
         </div>
+        {/* Keep-alive просмотрщики файлов вне `<Activity>` (ONLYOFFICE/PDF за 0 мс, Р5). */}
+        <TabViewerKeepAliveHost warmTabs={warmTabs} activeId={activeId} reloadNonce={reloadNonce} />
         <CircuitFrame />
         <EdgeScrollbar />
         <WsDebugBadge />
@@ -295,13 +299,6 @@ export function DesktopWorkspaceShell() {
         <SearchCommand />
         <NotificationsCenterHost />
         <WhatsNewPanelHost />
-        {/* Временный монтаж 5 диалог-хостов и AttachmentViewer на уровне окна до Пакета 2 (Р1). */}
-        <ChatDialogHosts />
-        <TaskCreateHost />
-        <TypeSettingsHost />
-        <ProjectCreateHost />
-        <NumberConfirmHost />
-        <AttachmentViewer stripW={viewerStripW} />
         <AppBadgeSync />
         <AppToaster theme={theme} isMobile={false} />
         <UnsavedDraftDialog

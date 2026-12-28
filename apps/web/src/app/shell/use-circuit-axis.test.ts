@@ -10,9 +10,9 @@ vi.mock('@tanstack/react-router', () => ({
     select({ location: { searchStr: router.searchStr } }),
 }));
 
+import { useCardMotionStore } from './card-motion-store.js';
 import { useCircuitAxisY } from './use-circuit-axis.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
-import { useShellStore } from './shell-store.js';
 
 /**
  * Живая ось контура (замечание владельца 17.11.2026): в шелле — низ топбара,
@@ -74,7 +74,7 @@ beforeEach(() => {
   router.searchStr = '';
   ResizeObserverStub.instances = [];
   localStorage.clear();
-  useShellStore.setState({ cardClosing: false });
+  useCardMotionStore.setState({ cardClosing: false });
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
 });
 
@@ -157,7 +157,7 @@ describe('useCircuitAxisY: карточка мессенджера', () => {
 
   it('карточка закрывается: сразу назад на ось шелла, без ожидания', () => {
     router.searchStr = '?cards=messenger:30000000-0000-4000-8000-000000000004';
-    useShellStore.setState({ cardClosing: true });
+    useCardMotionStore.setState({ cardClosing: true });
     mountBar('data-topbar', 64);
     render(createElement(Probe));
     expect(axisText()).toBe('64');

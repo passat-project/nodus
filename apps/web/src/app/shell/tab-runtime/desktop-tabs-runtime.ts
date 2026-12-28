@@ -2,16 +2,12 @@ import type { AnyRouter, RouteComponent } from '@tanstack/react-router';
 
 import { usePortalTabsStore } from '../../../features/portal-tabs/model/tabs-store.js';
 import { historyOf } from '../../../features/portal-tabs/model/tabs-store-utils.js';
-import { requestMessageJump } from '../../../shared/chat/jump-store.js';
 import {
   stageMessengerConversation,
   stageMessengerNavigation,
   stageMessengerThread,
 } from '../../../shared/chat/messenger-nav.js';
 import {
-  navigateActiveTab,
-  openActiveTabCards,
-  openActiveTabMessengerCard,
   syncWindowHref,
   type ActiveTabLocation,
   type ActiveTabNavigateOptions,
@@ -19,11 +15,12 @@ import {
   type ActiveTabRouterHandle,
 } from '../../../shared/lib/active-tab-router.js';
 import { queryClient } from '../../../shared/lib/query-client.js';
-import type { PushConversationPayload } from '../../../shared/lib/tab-bridge.js';
 import { isTabDirty, onTabDispose } from '../../../shared/lib/tab-dirty-registry.js';
+import { useCardMotionStore } from '../card-motion-store.js';
 import { cardStackSearch, parseCardStack, sameCard, type CardRef } from '../card-stack.js';
-import { useShellStore } from '../shell-store.js';
 import { createTabRouter, type TabRouterInstance } from './tab-router-factory.js';
+
+export { openConversationFromPush, openExternalPortalUrl } from './desktop-tabs-push.js';
 
 /** Запрос подтверждения потери правок при закрытии или перезагрузке dirty-вкладки (#1992). */
 export interface DirtyTabConfirmRequest {
@@ -92,11 +89,6 @@ export function clearAllTabRouters(): void {
   notifyActiveTabRuntime();
 }
 
-/** Извлекает pathname без query и hash. */
-function pathnameOf(url: string): string {
-  return url.split('?')[0]?.split('#')[0] ?? url;
-}
-
 /** Выполняет перезагрузку вкладки `tabId`: освобождает ресурсы, растит `reloadNonce` и обновляет кэш. */
 export function reloadTabById(tabId: string): void {
   usePortalTabsStore.getState().bumpReloadNonce(tabId);
@@ -126,82 +118,6 @@ export function requestReloadActiveTab(): void {
     return;
   }
   reloadTabById(activeId);
-}
-
-/**
- * Обработка клика по десктоп-пушу чата / `nodus://chat/<id>` (В2 #1992):
- * новая вкладка НИКОГДА не создаётся сама:
- * 1) если этот `conversationId` уже открыт на вкладке — фокусируем её и обновляем `?thread=`/`jumpStore`;
- * 2) иначе если активная вкладка уже на `/chat*` — навигируем в ней;
- * 3) иначе — открываем (или подменяем) карточку-слайдер `messenger:<id>` поверх текущей вкладки.
- */
-export function openConversationFromPush(payload: PushConversationPayload): void {
-  const state = usePortalTabsStore.getState();
-  const targetPath = `/chat/${payload.conversationId}`;
-  const existingTab = state.tabs.find((t) => pathnameOf(t.url) === targetPath);
-
-  if (existingTab) {
-    const existingRouter = getExistingTabRouter(existingTab.id);
-    if (!existingRouter) {
-      // Вкладка спала: обновляем её историю ДО монтирования роутера, чтобы
-      // `createTabRouter` стартовал сразу с целевого URL (вкл. `?thread=`).
-      if (existingTab.url !== payload.url) {
-        const hist = historyOf(state, existingTab.id) ?? { entries: [existingTab.url], index: 0 };
-        const nextEntries = [...hist.entries.slice(0, hist.index + 1), payload.url];
-        state.syncHistoryFromRouter(
-          existingTab.id,
-          nextEntries,
-          nextEntries.length - 1,
-          payload.url,
-        );
-      }
-      state.switchTab(existingTab.id);
-    } else {
-      state.switchTab(existingTab.id);
-      const loc = existingRouter.state.location;
-      const currentHref = `${loc.pathname}${loc.searchStr}`;
-      if (currentHref !== payload.url) {
-        void existingRouter.navigate({ href: payload.url } as never);
-      }
-    }
-    if (payload.messageId) {
-      requestMessageJump(payload.conversationId, payload.messageId, payload.threadRootId ?? null);
-    }
-    return;
-  }
-
-  const active = state.tabs.find((t) => t.id === state.activeId);
-  if (active && pathnameOf(active.url).startsWith('/chat')) {
-    navigateActiveTab({ href: payload.url });
-    if (payload.messageId) {
-      requestMessageJump(payload.conversationId, payload.messageId, payload.threadRootId ?? null);
-    }
-    return;
-  }
-
-  if (payload.messageId) {
-    requestMessageJump(payload.conversationId, payload.messageId, payload.threadRootId ?? null);
-  }
-  openActiveTabMessengerCard(payload.conversationId, payload.threadRootId ?? null);
-}
-
-/**
- * Обработка внешней ссылки на портал `nodus://open?url=…` (В3 #1992):
- * если это чистый стек карточек `/?cards=…` — открываем поверх текущей вкладки;
- * иначе (включая `/tasks?cards=letter:<id>`) — навигируем текущую активную вкладку.
- */
-export function openExternalPortalUrl(url: string): void {
-  const [rawPath = '/', rawQuery = ''] = url.split('?');
-  const pathname = rawPath.split('#')[0] || '/';
-  if (pathname === '/' && rawQuery) {
-    const params = new URLSearchParams(rawQuery.split('#')[0]);
-    const refs = parseCardStack(params.get('cards') ?? undefined, params.get('occ') ?? undefined);
-    if (refs.length > 0) {
-      openActiveTabCards(refs);
-      return;
-    }
-  }
-  navigateActiveTab({ href: url });
 }
 
 /** Извлекает срез `ActiveTabLocation` из роутера TanStack. */
@@ -236,16 +152,15 @@ export function createDesktopActiveTabAdapter(
   ) => {
     const router = getActiveRouter();
     if (!router) return;
-    useShellStore.getState().setCardClosing(false);
-    useShellStore.getState().setLastSource(sourceRect ?? null);
+    useCardMotionStore.getState().setCardClosing(false);
+    useCardMotionStore.getState().setLastSource(sourceRect ?? null);
     void router.navigate({
       to: router.state.location.pathname,
       search: (prev: Record<string, unknown>) => {
         const stack = parseCardStack(prev.cards, prev.occ);
         const top = stack[stack.length - 1];
         const cardRef = ref as CardRef;
-        if (top && sameCard(top, cardRef)) return prev;
-        return cardStackSearch(prev, [...stack, cardRef]);
+        return top && sameCard(top, cardRef) ? prev : cardStackSearch(prev, [...stack, cardRef]);
       },
     } as never);
   };
@@ -253,12 +168,11 @@ export function createDesktopActiveTabAdapter(
   const openCards = (refs: readonly { kind: string; id: string; occ?: string }[]) => {
     const router = getActiveRouter();
     if (!router || refs.length === 0) return;
-    useShellStore.getState().setCardClosing(false);
+    useCardMotionStore.getState().setCardClosing(false);
     void router.navigate({
       to: router.state.location.pathname,
       search: (prev: Record<string, unknown>) => {
-        const stack = parseCardStack(prev.cards, prev.occ);
-        const next = [...stack];
+        const next = [...parseCardStack(prev.cards, prev.occ)];
         for (const raw of refs) {
           const ref = raw as CardRef;
           const top = next[next.length - 1];
@@ -281,8 +195,9 @@ export function createDesktopActiveTabAdapter(
         if (stack.length === 0) return prev;
         const cardRef = ref as CardRef;
         const top = stack[stack.length - 1];
-        if (top && sameCard(top, cardRef)) return prev;
-        return cardStackSearch(prev, [...stack.slice(0, -1), cardRef]);
+        return top && sameCard(top, cardRef)
+          ? prev
+          : cardStackSearch(prev, [...stack.slice(0, -1), cardRef]);
       },
     } as never);
   };
@@ -292,9 +207,8 @@ export function createDesktopActiveTabAdapter(
     getLocation: () => {
       const router = getActiveRouter();
       if (router) return locationFromRouter(router);
-      const active = usePortalTabsStore
-        .getState()
-        .tabs.find((t) => t.id === usePortalTabsStore.getState().activeId);
+      const state = usePortalTabsStore.getState();
+      const active = state.tabs.find((t) => t.id === state.activeId);
       const url = active?.url ?? '/home';
       const [pathname = '/home', rawSearch = ''] = url.split('?');
       return {
