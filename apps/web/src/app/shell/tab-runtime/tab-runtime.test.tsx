@@ -236,4 +236,55 @@ describe('DesktopTabsRuntime: изоляция роутеров, история 
       consoleError.mockRestore();
     }
   });
+
+  it('В2: если активная вкладка на /chat*, пуш другой беседы навигирует в ней, а повторный пуш с активным мессенджером подменяет карточку', async () => {
+    const r1 = getOrCreateTabRouter('t1', DummyFrame);
+    render(<RouterProvider router={r1} />);
+    await r1.load();
+
+    const c1 = '00000000-0000-4000-8000-000000000101';
+    const c2 = '00000000-0000-4000-8000-000000000102';
+    const msgId = '00000000-0000-4000-8000-000000000103';
+
+    // Открываем карточку c1 поверх /tasks, затем подменяем её на c2.
+    openConversationFromPush({
+      conversationId: c1,
+      url: `/chat/${c1}`,
+      threadRootId: null,
+      messageId: null,
+    });
+    await waitFor(() =>
+      expect(decodeURIComponent(getActiveTabHref())).toContain(`messenger:${c1}`),
+    );
+
+    openConversationFromPush({
+      conversationId: c2,
+      url: `/chat/${c2}`,
+      threadRootId: null,
+      messageId: msgId,
+    });
+    await waitFor(() =>
+      expect(decodeURIComponent(getActiveTabHref())).toContain(`messenger:${c2}`),
+    );
+
+    // Переводим t1 в /chat, затем шлём пуш c1 — t1 переходит прямо в /chat/c1 без слайдера.
+    await r1.navigate({ to: '/chat' } as never);
+    await waitFor(() => expect(getActiveTabHref()).toBe('/chat'));
+    openConversationFromPush({
+      conversationId: c1,
+      url: `/chat/${c1}`,
+      threadRootId: null,
+      messageId: msgId,
+    });
+    await waitFor(() => expect(getActiveTabHref()).toBe(`/chat/${c1}`));
+
+    // Повторный пуш по уже открытой ЖИВОЙ вкладке t1 с новым thread обновляет её URL.
+    openConversationFromPush({
+      conversationId: c1,
+      url: `/chat/${c1}?thread=th-2`,
+      threadRootId: 'th-2',
+      messageId: msgId,
+    });
+    await waitFor(() => expect(getActiveTabHref()).toBe(`/chat/${c1}?thread=th-2`));
+  });
 });
