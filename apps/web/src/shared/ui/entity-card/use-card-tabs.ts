@@ -43,6 +43,8 @@ export function useCardTabs(options: UseCardTabsOptions) {
   const storedPref = useUiPrefsStore((state) => state.personal.cardTabs?.[options.kind]);
   const setCardTabs = useUiPrefsStore((state) => state.setCardTabs);
   const initialPref = storedPref;
+  const stableKey = options.stableTabs.join('|');
+  const fileKey = (options.fileTabs ?? []).join('|');
 
   const [hidden, setHidden] = useState<string[]>(() =>
     hiddenFromPref(initialPref, options.stableTabs),
@@ -55,12 +57,31 @@ export function useCardTabs(options: UseCardTabsOptions) {
   const [state, setState] = useState<CardTabsState>(() =>
     rebuildCardTabsState(initialPref, options, hiddenFromPref(initialPref, options.stableTabs)),
   );
+  const [resetFor, setResetFor] = useState(options.resetKey);
   // Флаг ручной правки в текущей сессии: пока его нет, при асинхронном приходе
   // `defaultTabs` пересобираем от `storedPref` или `defaultGroups`, сохраняя область и порядок.
   const userEditedRef = useRef(false);
-
-  const stableKey = options.stableTabs.join('|');
   const stableKeyRef = useRef(stableKey);
+  const fileKeyRef = useRef(fileKey);
+  const appliedStoredPrefRef = useRef<string>(initialPref ? JSON.stringify(initialPref) : '');
+
+  // Смена сущности в той же карточке (#1887): сбрасываем состояние движка
+  // синхронно в рендере, как при перемонтировании карточки (без кадра со
+  // старой активной вкладкой/ширинами прошлого письма).
+  if (resetFor !== options.resetKey) {
+    setResetFor(options.resetKey);
+    const nextHidden = hiddenFromPref(storedPref, options.stableTabs);
+    setHidden(nextHidden);
+    setWidths(storedPref?.widths ?? {});
+    setPanelOpen(storedPref?.panelOpen ?? false);
+    setCustomTabs(storedPref?.customTabs ?? []);
+    setState(rebuildCardTabsState(storedPref, options, nextHidden));
+    userEditedRef.current = false;
+    stableKeyRef.current = stableKey;
+    fileKeyRef.current = fileKey;
+    appliedStoredPrefRef.current = storedPref ? JSON.stringify(storedPref) : '';
+  }
+
   useEffect(() => {
     if (stableKeyRef.current === stableKey) return;
     stableKeyRef.current = stableKey;
@@ -72,8 +93,6 @@ export function useCardTabs(options: UseCardTabsOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- стабильный состав
   }, [stableKey]);
 
-  const fileKey = (options.fileTabs ?? []).join('|');
-  const fileKeyRef = useRef(fileKey);
   useEffect(() => {
     if (fileKeyRef.current === fileKey) return;
     fileKeyRef.current = fileKey;
@@ -100,7 +119,6 @@ export function useCardTabs(options: UseCardTabsOptions) {
 
   // Внешнее обновление `storedPref` (гидратация с сервера, другой таб): реагируем
   // только на реально изменившийся JSON через ref, чтобы закрытие файла не зацикливало рендер.
-  const appliedStoredPrefRef = useRef<string>(initialPref ? JSON.stringify(initialPref) : '');
   const currentPrefKey = useMemo(() => {
     const pref = prefFromState(state, { hidden, widths, panelOpen, customTabs });
     return pref ? JSON.stringify(pref) : '';

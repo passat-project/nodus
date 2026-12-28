@@ -26,12 +26,19 @@ const LETTER = {
   defaultTabs: [{ id: 'rel-1', title: 'Связанные', source: { kind: 'related_records' as const } }],
 } as unknown as LetterDetail;
 
-function Probe({ letter = LETTER }: { letter?: LetterDetail }) {
-  const res = useLetterCardTabs(letter.id, letter);
+function Probe({
+  letterId = LETTER.id,
+  letter = LETTER,
+}: {
+  letterId?: string;
+  letter?: LetterDetail | null;
+}) {
+  const res = useLetterCardTabs(letterId, letter ?? undefined);
   return (
     <div>
       <span data-testid="tabs">{res.cardTabs.visibleTabs.join(',')}</span>
       <span data-testid="active">{res.cardTabs.state.groups[0]?.active ?? ''}</span>
+      <span data-testid="host-active">{res.prunedTabs?.active ?? ''}</span>
       <span data-testid="file">{res.activeFileId ?? ''}</span>
       <button type="button" onClick={() => res.openAttachment('att-extra')}>
         open-extra
@@ -104,12 +111,50 @@ describe('useLetterCardTabs (#637)', () => {
 
     rerender(
       <QueryClientProvider client={client}>
-        <Probe letter={second} />
+        <Probe letterId="l-2" letter={second} />
       </QueryClientProvider>,
     );
+    // Новое письмо без документа стартует на дефолтной вкладке «Чат», а не
+    // на вкладке/активной из прошлого письма (#1887, замечание валидатора).
     expect(screen.getByTestId('tabs').textContent).not.toContain('att-extra');
     expect(screen.getByTestId('tabs').textContent).not.toContain('file:');
-    expect(screen.getByTestId('active').textContent).not.toContain('file:');
+    expect(screen.getByTestId('active').textContent).toBe('chat');
+    expect(screen.getByTestId('host-active').textContent).toBe('chat');
     expect(screen.getByTestId('file').textContent).not.toBe('att-extra');
+  });
+
+  it('не наследует вкладку прошлого письма, пока новое грузится, и открывает его дефолтную (#1887)', () => {
+    const client = new QueryClient();
+    const second = {
+      ...LETTER,
+      id: 'l-3',
+      attachments: [],
+      body: { kind: 'none' },
+      defaultTabs: [],
+    } as unknown as LetterDetail;
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <Probe />
+      </QueryClientProvider>,
+    );
+    act(() => screen.getByRole('button', { name: 'open-extra' }).click());
+    expect(screen.getByTestId('active').textContent).toBe('file:att-extra');
+
+    // Переход на письмо, данных которого ещё нет (скелетон): пустой хост не
+    // должен получить активную вкладку прошлого письма.
+    rerender(
+      <QueryClientProvider client={client}>
+        <Probe letterId="l-3" letter={null} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('host-active').textContent).toBe('');
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <Probe letterId="l-3" letter={second} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('active').textContent).toBe('chat');
+    expect(screen.getByTestId('host-active').textContent).toBe('chat');
   });
 });

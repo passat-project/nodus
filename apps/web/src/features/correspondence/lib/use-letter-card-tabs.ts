@@ -58,6 +58,10 @@ export function useLetterCardTabs(letterId: string, letter: LetterDetail | undef
     defaultActive: letter ? defaultTabOf(letter) : 'body',
     requestedActive:
       prunedTabs?.active && fileIdOf(prunedTabs.active) ? prunedTabs.active : undefined,
+    // Сброс движка при смене письма (и при приходе данных, когда переход по
+    // связи начинался со скелетона): новая карточка стартует со своей
+    // дефолтной/сохранённой активной вкладки, а не с вкладки прошлого письма (#1887).
+    resetKey: letter ? letterId : undefined,
   });
   useLetterHostActive(
     cardTabs.state.groups,
