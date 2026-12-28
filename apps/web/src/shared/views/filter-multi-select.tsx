@@ -1,6 +1,6 @@
 import { ChevronDown, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
@@ -44,12 +44,7 @@ export function FilterMultiSelect({
 
   const query = search.trim();
   const filtered = useMemo(
-    () =>
-      query
-        ? filterWithLayoutFallback(options, query, (o, needle) =>
-            o.label.toLowerCase().includes(needle),
-          )
-        : options,
+    () => (query ? filterSmartSearch(options, query, (o) => o.label) : options),
     [options, query],
   );
 

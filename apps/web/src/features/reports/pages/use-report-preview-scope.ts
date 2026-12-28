@@ -34,7 +34,13 @@ export function useReportPreviewScope(report: ReportDetail | undefined) {
   const groupsQuery = useProjectGroups({ enabled: report?.scopeKind === 'portfolio' });
 
   const previewProjects = useMemo<readonly PreviewOption[]>(
-    () => (projectsQuery.data?.items ?? []).map((p) => ({ id: p.id, name: p.name })),
+    () =>
+      (projectsQuery.data?.items ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        code: p.code ?? null,
+        color: p.color ?? null,
+      })),
     [projectsQuery.data?.items],
   );
   const previewPortfolios = useMemo<readonly PreviewOption[]>(

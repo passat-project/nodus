@@ -1,6 +1,6 @@
 import { Check, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -48,9 +48,7 @@ export function FilterCombobox({
   const selected = options.find((o) => o.value === value);
   const mobile = useIsMobile();
   const q = text.trim();
-  const filtered = q
-    ? filterWithLayoutFallback(options, q, (o, needle) => o.label.toLowerCase().includes(needle))
-    : options;
+  const filtered = q ? filterSmartSearch(options, q, (o) => o.label) : options;
   const groups = groupFilterOptions(options);
   /** Именованные группы; наличие опций без `group` (архивные/скрытые стадии) не отключает каскад. */
   const namedGroups = groups.filter((g) => g.name.length > 0);

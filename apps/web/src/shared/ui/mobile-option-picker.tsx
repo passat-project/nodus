@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -42,9 +42,7 @@ export function MobileOptionPicker({
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const selected = options.find((o) => o.id === value);
-  const filtered = filterWithLayoutFallback(options, q, (o, needle) =>
-    o.label.toLocaleLowerCase().includes(needle),
-  );
+  const filtered = filterSmartSearch(options, q, (o) => o.label);
   const change = (next: boolean) => {
     setOpen(next);
     if (!next) setQ('');

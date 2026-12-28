@@ -1,5 +1,10 @@
 import { Lock, Maximize2, Minimize2, Plus, Redo2, Save, Undo2, X } from 'lucide-react';
-import { ui, type DashboardWidthMode, type ReportDetail } from '@nodus/contracts';
+import {
+  ui,
+  type DashboardWidthMode,
+  type ProjectColor,
+  type ReportDetail,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { WIDGET_ICON_MAP } from '../../../shared/dashboard/index.js';
@@ -8,6 +13,10 @@ import { ReportHeaderViewActions } from './report-header-actions.js';
 export interface PreviewOption {
   readonly id: string;
   readonly name: string;
+  /** Код проекта для пикера предпросмотра шаблонов (#1939). */
+  readonly code?: string | null;
+  /** Цвет иконки проекта для пикера предпросмотра шаблонов (#1939). */
+  readonly color?: ProjectColor | null;
 }
 
 interface ReportHeaderProps {

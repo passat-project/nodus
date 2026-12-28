@@ -321,3 +321,59 @@ export function filterWithLayoutFallback<T>(
   const fallbackLower = fallback.toLowerCase();
   return items.filter((item) => matcher(item, fallbackLower));
 }
+
+/** Приводит строку к нижнему регистру и уравнивает `ё` → `е` для клиентского поиска (#1939). */
+function normalizeSearchText(value: string): string {
+  return value.toLowerCase().replaceAll('ё', 'е');
+}
+
+/** Удаляет дефисы, слэши, точки, кавычки и прочие разделители для поиска шифров вроде `5023` → `50-23`. */
+function compactSearchText(value: string): string {
+  return normalizeSearchText(value).replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/**
+ * Умное сопоставление текста со строкой поиска в пикерах и выпадающих списках (#1939):
+ * - не чувствительно к регистру и `ё/е`;
+ * - поддерживает многословный поиск (токены через пробел в любом порядке: `5023 западный`);
+ * - игнорирует дефисы/слэши/точки/кавычки в шифрах (`5023` находит `50-23`, `50/23`, `50.23`).
+ * Ожидает уже нормализованный (или исходный) `query` в текущей раскладке; для автосмены
+ * раскладки используйте `filterSmartSearch`.
+ */
+export function matchesSmartSearch(haystack: string, query: string): boolean {
+  const normalizedQuery = normalizeSearchText(query).trim();
+  if (!normalizedQuery) return true;
+
+  const normalizedHaystack = normalizeSearchText(haystack);
+  if (normalizedHaystack.includes(normalizedQuery)) return true;
+
+  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+  let compactedHaystack: string | null = null;
+
+  for (const token of tokens) {
+    if (normalizedHaystack.includes(token)) continue;
+    const compactToken = compactSearchText(token);
+    if (!compactToken) return false;
+    if (compactedHaystack === null) {
+      compactedHaystack = compactSearchText(normalizedHaystack);
+    }
+    if (!compactedHaystack.includes(compactToken)) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Фильтрует массив умным поиском (`matchesSmartSearch`) с fallback по раскладке клавиатуры:
+ * находит проекты/сущности без дефисов (`5023` → `50-23`), по нескольким словам в любом порядке
+ * (`3923 14` → `39-23 ... 14 квартал`) и при забытой раскладке (`ctdthy` → `Северный`).
+ */
+export function filterSmartSearch<T>(
+  items: readonly T[],
+  query: string,
+  getText: (item: T) => string,
+): T[] {
+  return filterWithLayoutFallback(items, query, (item, needle) =>
+    matchesSmartSearch(getText(item), needle),
+  );
+}

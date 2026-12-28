@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type ReportDetail } from '@nodus/contracts';
+
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => false,
+}));
 
 import { ReportScopeSlot } from './report-scope-slot.js';
 
@@ -103,5 +107,34 @@ describe('ReportScopeSlot (#1869)', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /Все портфели/ })).toBeTruthy();
+  });
+
+  it('пикер проекта в шаблоне отчёта фильтрует по коду/названию и режет длинные имена в одну строку (#1939)', () => {
+    const onProjectChange = vi.fn();
+    const longName = 'Возведение здания инновационного производственного цеха завода «Северный»';
+    render(
+      <ReportScopeSlot
+        {...baseProps}
+        needsProjectPicker
+        previewProjects={[
+          { id: 'p1', name: 'Проект Альфа', code: '01-25' },
+          { id: 'p2', name: longName, code: '08-25', color: 'blue' },
+        ]}
+        onPreviewProjectIdChange={onProjectChange}
+        report={{ ...baseReport, scopeKind: 'project', projectId: null }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Проект Альфа/ }));
+    const search = screen.getByPlaceholderText(ui.common.searchPlaceholder);
+    fireEvent.change(search, { target: { value: '08-25' } });
+    expect(screen.queryByText(/Проект Альфа/)).not.toBe(
+      screen.getByRole('option', { name: /08-25/ }),
+    );
+    const optionText = screen.getByText(new RegExp(longName));
+    expect(optionText.className).toContain('truncate');
+
+    fireEvent.click(screen.getByRole('option', { name: /08-25/ }));
+    expect(onProjectChange).toHaveBeenCalledWith('p2');
   });
 });

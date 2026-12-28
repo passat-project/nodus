@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Building2, Check, ChevronDown } from 'lucide-react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { flattenDepartments, useDepartmentTreeManagement } from '../api/departments-list.js';
@@ -34,10 +34,7 @@ export function DepartmentPickerField({
     [departments, value],
   );
   const filtered = useMemo(
-    () =>
-      filterWithLayoutFallback(activeDepts, query, (d, needle) =>
-        d.name.toLowerCase().includes(needle),
-      ),
+    () => filterSmartSearch(activeDepts, query, (d) => d.name),
     [activeDepts, query],
   );
 
