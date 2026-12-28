@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type ReportDetail } from '@nodus/contracts';
+
+vi.mock('../../../shared/lib/use-mobile.js', () => ({
+  useIsMobile: () => false,
+}));
 
 import { ReportScopeSlot } from './report-scope-slot.js';
 
@@ -103,5 +107,50 @@ describe('ReportScopeSlot (#1869)', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /Все портфели/ })).toBeTruthy();
+  });
+
+  it('пикер проекта в шаблоне отчёта фильтрует по коду/названию и режет длинные имена в одну строку (#1939)', () => {
+    const onProjectChange = vi.fn();
+    const longName = 'Возведение здания инновационного производственного цеха завода «Северный»';
+    render(
+      <ReportScopeSlot
+        {...baseProps}
+        needsProjectPicker
+        previewProjects={[
+          { id: 'p1', name: 'Проект Альфа', code: '01-25' },
+          { id: 'p2', name: longName, code: '08-25', color: 'blue' },
+        ]}
+        onPreviewProjectIdChange={onProjectChange}
+        report={{ ...baseReport, scopeKind: 'project', projectId: null }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Проект Альфа/ }));
+    const search = screen.getByPlaceholderText(ui.common.searchPlaceholder);
+    fireEvent.change(search, { target: { value: '0825' } });
+    expect(screen.queryByRole('option', { name: /Проект Альфа/ })).toBeNull();
+    const optionText = screen.getByText(new RegExp(longName));
+    expect(optionText.className).toContain('truncate');
+
+    fireEvent.click(screen.getByRole('option', { name: /08-25/ }));
+    expect(onProjectChange).toHaveBeenCalledWith('p2');
+  });
+
+  it('пикер портфеля показывает состояние ошибки и вызывает onRetryPreview при наличии только «Все портфели»', () => {
+    const onRetry = vi.fn();
+    render(
+      <ReportScopeSlot
+        {...baseProps}
+        needsPortfolioPicker
+        previewError
+        onRetryPreview={onRetry}
+        report={{ ...baseReport, scopeKind: 'portfolio', portfolioId: null }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Все портфели/ }));
+    expect(screen.getByText(ui.common.loadError)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

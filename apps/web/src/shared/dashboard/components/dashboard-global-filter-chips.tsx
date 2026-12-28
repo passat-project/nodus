@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { ChevronDown, Filter, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ABSENCE_TYPES,
@@ -8,29 +7,18 @@ import {
   type DashboardGlobalFilterConfig,
   type ProcessType,
 } from '@nodus/contracts';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../api-client.js';
 import { automationKeys } from '../../api/automation-keys.js';
-import { useDepartmentsList } from '../../api/departments-list.js';
+import { flattenDepartments, useDepartmentTreeManagement } from '../../api/departments-list.js';
 import { useProjectGroups, useProjectsList } from '../../api/projects-list.js';
 import { useActiveUsersList } from '../../api/users-list.js';
+import { withoutPatronymic } from '../../lib/format.js';
 import { useDashboardRuntime } from '../model/dashboard-runtime.js';
-
-interface FilterOption {
-  readonly value: string;
-  readonly label: string;
-}
+import { GlobalFilterChip, type GlobalFilterOption } from './dashboard-global-filter-chip.js';
 
 /** Статические списки вариантов глобальных фильтров из централизованного i18n-словаря (I15). */
-const STATIC_OPTIONS: Partial<Record<string, readonly FilterOption[]>> = {
+const STATIC_OPTIONS: Partial<Record<string, readonly GlobalFilterOption[]>> = {
   projectStatus: [
     { value: 'active', label: ui.projects.status.active },
     { value: 'completed', label: ui.projects.status.completed },
@@ -69,9 +57,10 @@ interface GlobalFilterViewChipsProps {
 }
 
 /**
- * Интерактивные выпадающие чипы глобальных фильтров шапки в режиме просмотра (#1466):
- * загружает справочники (отделы/проекты/портфели/сотрудники) лениво, только если
- * соответствующее измерение добавлено автором отчёта в `document.globalFilters`.
+ * Интерактивные выпадающие чипы глобальных фильтров шапки в режиме просмотра (#1466, #1939):
+ * загружает справочники (отделы/проекты/портфели/сотрудники/типы задач) лениво, только если
+ * соответствующее измерение добавлено автором отчёта в `document.globalFilters`, и передаёт
+ * их в `GlobalFilterChip` с поиском, иконками/аватарами и однострочным отображением.
  */
 export function GlobalFilterViewChips({
   globalFilters,
@@ -94,7 +83,7 @@ export function GlobalFilterViewChips({
     [globalFilters, scopeContext?.kind],
   );
   const dims = useMemo(() => new Set(visibleFilters.map((f) => f.dimension)), [visibleFilters]);
-  const departments = useDepartmentsList({ enabled: dims.has('departmentId') });
+  const departmentsQuery = useDepartmentTreeManagement({ enabled: dims.has('departmentId') });
   const projectsQuery = useProjectsList({ enabled: dims.has('projectId') });
   const portfoliosQuery = useProjectGroups({ enabled: dims.has('portfolioId') });
   const usersQuery = useActiveUsersList({ enabled: dims.has('userId') });
@@ -104,91 +93,118 @@ export function GlobalFilterViewChips({
     staleTime: 60_000,
     enabled: dims.has('taskTypeId'),
   });
-  const projects = projectsQuery.data?.items ?? [];
-  const portfolios = Array.isArray(portfoliosQuery.data) ? portfoliosQuery.data : [];
-  const users = usersQuery.data?.items ?? [];
-  const taskTypes = taskTypesQuery.data ?? [];
+
+  const departmentOptions = useMemo<readonly GlobalFilterOption[]>(
+    () =>
+      flattenDepartments(departmentsQuery.data ?? [])
+        .filter((d) => d.isActive)
+        .map((d) => ({ value: d.id, label: d.name, depth: d.depth })),
+    [departmentsQuery.data],
+  );
+  const projectOptions = useMemo<readonly GlobalFilterOption[]>(
+    () =>
+      (projectsQuery.data?.items ?? []).map((p) => ({
+        value: p.id,
+        label: p.name,
+        code: p.code ?? null,
+        color: p.color ?? null,
+        searchText: p.code ?? undefined,
+      })),
+    [projectsQuery.data?.items],
+  );
+  const portfolioOptions = useMemo<readonly GlobalFilterOption[]>(
+    () =>
+      (Array.isArray(portfoliosQuery.data) ? portfoliosQuery.data : []).map((g) => ({
+        value: g.id,
+        label: g.name,
+      })),
+    [portfoliosQuery.data],
+  );
+  const userOptions = useMemo<readonly GlobalFilterOption[]>(
+    () =>
+      (usersQuery.data?.items ?? []).map((u) => ({
+        value: u.id,
+        label: u.displayName,
+        chipLabel: withoutPatronymic(u.displayName),
+        avatarUrl: u.avatarUrl ?? null,
+        subtitle: u.positionName ?? null,
+        searchText: u.positionName ?? undefined,
+      })),
+    [usersQuery.data?.items],
+  );
+  const taskTypeOptions = useMemo<readonly GlobalFilterOption[]>(
+    () => (taskTypesQuery.data ?? []).map((t) => ({ value: t.id, label: t.name })),
+    [taskTypesQuery.data],
+  );
 
   if (visibleFilters.length === 0) return null;
 
-  const optionsFor = (dim: DashboardGlobalFilterConfig['dimension']): readonly FilterOption[] => {
+  /** Возвращает опции и состояние загрузки/ошибки для указанного измерения фильтра. */
+  function sourceFor(dim: DashboardGlobalFilterConfig['dimension']) {
     if (dim === 'departmentId') {
-      return departments.map((d) => ({ value: d.id, label: d.name }));
+      return {
+        options: departmentOptions,
+        isLoading: departmentsQuery.isPending,
+        isError: departmentsQuery.isError,
+        onRetry: () => void departmentsQuery.refetch(),
+      };
     }
     if (dim === 'projectId') {
-      return projects.map((p) => ({ value: p.id, label: p.name }));
+      return {
+        options: projectOptions,
+        isLoading: projectsQuery.isPending,
+        isError: projectsQuery.isError,
+        onRetry: () => void projectsQuery.refetch(),
+      };
     }
     if (dim === 'portfolioId') {
-      return portfolios.map((g) => ({ value: g.id, label: g.name }));
+      return {
+        options: portfolioOptions,
+        isLoading: portfoliosQuery.isPending,
+        isError: portfoliosQuery.isError,
+        onRetry: () => void portfoliosQuery.refetch(),
+      };
     }
     if (dim === 'userId') {
-      return users.map((u) => ({ value: u.id, label: u.displayName }));
+      return {
+        options: userOptions,
+        isLoading: usersQuery.isPending,
+        isError: usersQuery.isError,
+        onRetry: () => void usersQuery.refetch(),
+      };
     }
     if (dim === 'taskTypeId') {
-      return taskTypes.map((t) => ({ value: t.id, label: t.name }));
+      return {
+        options: taskTypeOptions,
+        isLoading: taskTypesQuery.isPending,
+        isError: taskTypesQuery.isError,
+        onRetry: () => void taskTypesQuery.refetch(),
+      };
     }
-    return STATIC_OPTIONS[dim] ?? [];
-  };
+    return {
+      options: STATIC_OPTIONS[dim] ?? [],
+      isLoading: false,
+      isError: false,
+      onRetry: undefined,
+    };
+  }
 
   return (
     <>
       {visibleFilters.map((gf) => {
         const currentValue = (values as Record<string, string | undefined>)[gf.dimension];
-        const options = optionsFor(gf.dimension);
-        const activeOption = currentValue
-          ? options.find((opt) => opt.value === currentValue)
-          : undefined;
-
+        const source = sourceFor(gf.dimension);
         return (
-          <div key={gf.id} className="inline-flex items-center">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    currentValue
-                      ? 'border-primary/40 bg-primary/10 text-foreground'
-                      : 'border-border/80 bg-card text-foreground hover:bg-accent/60',
-                  )}
-                >
-                  <Filter className="size-3 shrink-0 text-muted-foreground" />
-                  <span className="text-muted-foreground">{gf.label}:</span>
-                  <span className="max-w-[140px] truncate font-medium">
-                    {activeOption?.label ?? ui.reports.filters.allValues}
-                  </span>
-                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="max-h-72 w-56 overflow-y-auto">
-                <DropdownMenuRadioGroup
-                  value={currentValue ?? '__all__'}
-                  onValueChange={(next) =>
-                    onChange(gf.dimension, next === '__all__' ? undefined : next)
-                  }
-                >
-                  <DropdownMenuRadioItem value="__all__">
-                    {ui.reports.filters.allValues}
-                  </DropdownMenuRadioItem>
-                  {options.map((opt) => (
-                    <DropdownMenuRadioItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {currentValue ? (
-              <button
-                type="button"
-                aria-label={ui.home.dashboard.clearFilter}
-                onClick={() => onChange(gf.dimension, undefined)}
-                className="-ml-1 flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            ) : null}
-          </div>
+          <GlobalFilterChip
+            key={gf.id}
+            config={gf}
+            options={source.options}
+            value={currentValue}
+            isLoading={source.isLoading}
+            isError={source.isError}
+            onRetry={source.onRetry}
+            onChange={(next) => onChange(gf.dimension, next)}
+          />
         );
       })}
     </>

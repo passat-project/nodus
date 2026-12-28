@@ -88,8 +88,10 @@ export function WidgetFrameHeader({
               title={widget.subtitle}
               className={cn(
                 'mt-0.5 leading-snug text-muted-foreground',
+                // Резервируем ровно 2 строки для KPI, чтобы перенос на узком экране не создавал «лесенку»
+                // между соседними карточками одного ряда (Δy = 0px, #1939).
                 widget.kind === 'kpi'
-                  ? 'line-clamp-1 text-[11px] @min-[230px]:text-xs'
+                  ? 'line-clamp-2 min-h-[2.75em] text-[11px] @min-[230px]:text-xs'
                   : 'line-clamp-2 text-xs',
               )}
             >

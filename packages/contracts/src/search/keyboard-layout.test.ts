@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  filterSmartSearch,
   filterWithLayoutFallback,
   flipKeyboardLayout,
   getLayoutFallbackQuery,
+  matchesSmartSearch,
   matchesWithLayout,
   searchLayoutVariants,
 } from './keyboard-layout.js';
@@ -133,6 +135,59 @@ describe('keyboard-layout (QWERTY ↔ ЙЦУКЕН)', () => {
           item.name.toLowerCase().includes(q),
         ),
       ).toEqual([]);
+    });
+  });
+
+  describe('matchesSmartSearch / filterSmartSearch (#1939)', () => {
+    const projects = [
+      {
+        id: 'p1',
+        name: '50-23/63.5.5 (609) Комплекс «Западный» — Главный производственный корпус',
+        code: '50-23',
+      },
+      {
+        id: 'p2',
+        name: '39-23 Спортивный комплекс в центральном районе. 14 квартал',
+        code: null,
+      },
+      {
+        id: 'p3',
+        name: '08-25 «Возведение здания производственного цеха завода «Северный»',
+        code: '08-25',
+      },
+      { id: 'p4', name: 'Семёнов Павел Сергеевич', code: null },
+    ];
+
+    it('находит шифр проекта без дефисов, слэшей и точек', () => {
+      expect(matchesSmartSearch(projects[0]!.name, '5023')).toBe(true);
+      expect(matchesSmartSearch(projects[0]!.name, '6355')).toBe(true);
+      expect(matchesSmartSearch(projects[1]!.name, '3923')).toBe(true);
+      expect(matchesSmartSearch(projects[2]!.name, '0825')).toBe(true);
+    });
+
+    it('поддерживает многословный поиск в любом порядке и уравнивает ё/е', () => {
+      expect(filterSmartSearch(projects, '5023 западный', (p) => p.name).map((p) => p.id)).toEqual([
+        'p1',
+      ]);
+      expect(filterSmartSearch(projects, '14 3923', (p) => p.name).map((p) => p.id)).toEqual([
+        'p2',
+      ]);
+      expect(filterSmartSearch(projects, 'семенов', (p) => p.name).map((p) => p.id)).toEqual([
+        'p4',
+      ]);
+    });
+
+    it('игнорирует одиночные разделители при копировании с шифром и не матчит голую пунктуацию', () => {
+      expect(matchesSmartSearch(projects[2]!.name, '08-25 — Возведение')).toBe(true);
+      expect(matchesSmartSearch(projects[0]!.name, '50-23 / Западный')).toBe(true);
+      expect(matchesSmartSearch(projects[0]!.name, '---')).toBe(false);
+    });
+
+    it('сохраняет fallback по раскладке клавиатуры', () => {
+      expect(filterSmartSearch(projects, 'ctdthy', (p) => p.name).map((p) => p.id)).toEqual(['p3']);
+      expect(filterSmartSearch(projects, '5023 pfgflysq', (p) => p.name).map((p) => p.id)).toEqual([
+        'p1',
+      ]);
     });
   });
 });

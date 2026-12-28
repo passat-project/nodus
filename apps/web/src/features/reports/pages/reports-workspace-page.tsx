@@ -252,6 +252,9 @@ export function ReportsWorkspacePage({ section, selectedReportId }: ReportsWorks
                 previewPortfolios={ws.previewPortfolios}
                 previewProjectId={ws.previewProjectId}
                 previewPortfolioId={ws.previewPortfolioId}
+                previewLoading={ws.previewLoading}
+                previewError={ws.previewError}
+                onRetryPreview={ws.retryPreviewScope}
                 onPreviewProjectIdChange={ws.setPreviewProjectId}
                 onPreviewPortfolioIdChange={ws.setPreviewPortfolioId}
               />

@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { CustomFieldRefKind } from '@nodus/contracts';
-import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterSmartSearch, isMultipleCustomField, ui } from '@nodus/contracts';
 
 import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
@@ -94,15 +94,9 @@ export function RefPopover({
     multiple && !onPick && tab === 'selected' && ids.length > 0 ? 'selected' : 'all';
   const refsMap = refsById(props.refs);
 
-  // Локальная фильтрация опций по подписи и подсказке (для серверных списков отключается через `clientFilter: false`).
+  // Умная локальная фильтрация опций по подписи и шифру/подсказке (`clientFilter: false` для серверных списков, #1939).
   const visible = clientFilter
-    ? filterWithLayoutFallback(
-        options,
-        text,
-        (option, q) =>
-          option.label.toLowerCase().includes(q) ||
-          (option.hint?.toLowerCase().includes(q) ?? false),
-      )
+    ? filterSmartSearch(options, text, (option) => `${option.hint ?? ''} ${option.label}`)
     : options;
 
   const close = () => {
@@ -136,13 +130,13 @@ export function RefPopover({
   }
 
   const optionById = new Map(options.map((o) => [o.id, o]));
-  // Фильтруем выбранные ссылки на вкладке «Выбрано» по названию и подсказке с поддержкой смены раскладки.
-  const filteredSelectedIds = filterWithLayoutFallback(ids, text, (id, q) => {
+  // Фильтруем выбранные ссылки на вкладке «Выбрано» умным поиском с поддержкой смены раскладки.
+  const filteredSelectedIds = filterSmartSearch(ids, text, (id) => {
     const live = optionById.get(id);
     const ref = refsMap.get(id);
-    const label = (live?.label ?? ref?.name ?? ui.customFields.block.unavailable).toLowerCase();
-    const hint = (live?.hint ?? ref?.hint ?? '').toLowerCase();
-    return label.includes(q) || hint.includes(q);
+    const label = live?.label ?? ref?.name ?? ui.customFields.block.unavailable;
+    const hint = live?.hint ?? ref?.hint ?? '';
+    return `${hint} ${label}`;
   });
 
   return (
