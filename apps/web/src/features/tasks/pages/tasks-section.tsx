@@ -352,7 +352,7 @@ export function TasksSection({
   );
 
   const handleExportCsv =
-    !isMobile && effectiveView === 'list'
+    !isMobile && effectiveView === 'list' && exportCsv
       ? () =>
           void exportCsv(
             buildTaskExportBody({
