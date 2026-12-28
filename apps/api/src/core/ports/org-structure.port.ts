@@ -27,9 +27,9 @@ export interface OrgStructureReader {
   subordinateIds(userId: string): Promise<string[]>;
 
   /** Все активные сотрудники того же управленческого подразделения, что и `userId`
-   *  (включая руководителя этого подразделения, #1961). Пустой массив, если у
-   *  сотрудника нет активного управленческого подразделения. */
-  departmentColleagueIds?(userId: string): Promise<string[]>;
+   *  (`u.department_id = my_dept.id`; `head_id` из другого отдела намеренно не включается,
+   *  #1961). Пустой массив, если у сотрудника нет активного управленческого подразделения. */
+  departmentColleagueIds?(userId: string, tx?: TransactionClient): Promise<string[]>;
 
   /** Управленческое подразделение сотрудника (#431, Р5): значение по
    *  умолчанию «подразделение автора» и валидация типа «Подразделение».

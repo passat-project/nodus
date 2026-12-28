@@ -87,11 +87,13 @@ export function actorRoles(task: TaskRoleFacts, userId: string): Set<WorkflowAct
   return roles;
 }
 
-export function taskAccess(
+/** Вычисляет «полного владельца» задачи (постановщик с учётом закрытости, `task.manage_any`
+ *  или `task.edit_department` в пределах `deptScope`), без ветки исполнителей (#1961). */
+function computeTaskOwnership(
   roles: ReadonlySet<WorkflowActorRole>,
   permissions: readonly string[],
   opts?: TaskAccessOptions,
-): TaskAccess {
+) {
   const isClosed = opts?.systemState ? isFinalState(opts.systemState) : false;
   const manageAny = permissions.includes(Permission.TASK_MANAGE_ANY);
   // Права отдела не обходят конфиденциальность, ограниченный тип (`restricted`) и
@@ -107,16 +109,39 @@ export function taskAccess(
     permissions.includes(Permission.TASK_EDIT_DEPARTMENT) &&
     (!isClosed || permissions.includes(Permission.TASK_CREATOR_EDIT_CLOSED));
   const deptDelete = deptScope && permissions.includes(Permission.TASK_DELETE_DEPARTMENT);
-
   const isCreator = roles.has('creator');
-  const isAssignee = roles.has('assignee');
-  const isCoexecutor = roles.has('coexecutor');
-
   // Постановщик (и руководство проекта через TaskProjectRights) правит закрытую
   // задачу только при наличии `task.creator_edit_closed` (#1961).
   const creatorCanEdit =
     isCreator && (!isClosed || permissions.includes(Permission.TASK_CREATOR_EDIT_CLOSED));
   const fullOwner = creatorCanEdit || manageAny || deptEdit;
+  return { isClosed, manageAny, deptDelete, isCreator, fullOwner };
+}
+
+/** Право управлять раундом сбора отметок задачи (возврат/исключение согласующих, #1961):
+ *  доступно полному владельцу задачи либо ответственному активной задачи, но НЕ соисполнителю —
+ *  даже если роли соисполнителя выдано право `task.assignee_edit` (защита кворума). */
+export function canManageTaskPress(
+  roles: ReadonlySet<WorkflowActorRole>,
+  permissions: readonly string[],
+  opts?: TaskAccessOptions,
+): boolean {
+  const { isClosed, fullOwner } = computeTaskOwnership(roles, permissions, opts);
+  return fullOwner || (!isClosed && roles.has('assignee'));
+}
+
+export function taskAccess(
+  roles: ReadonlySet<WorkflowActorRole>,
+  permissions: readonly string[],
+  opts?: TaskAccessOptions,
+): TaskAccess {
+  const { isClosed, manageAny, deptDelete, isCreator, fullOwner } = computeTaskOwnership(
+    roles,
+    permissions,
+    opts,
+  );
+  const isAssignee = roles.has('assignee');
+  const isCoexecutor = roles.has('coexecutor');
 
   const activeWorker = !isClosed && (isAssignee || isCoexecutor);
   const worker = isAssignee || isCoexecutor || manageAny;

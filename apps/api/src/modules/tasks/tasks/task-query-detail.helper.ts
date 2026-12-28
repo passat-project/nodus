@@ -39,7 +39,12 @@ import type { RegistryReader } from '../../registries/ports/registry-reader.port
 import type { SavedViewReader } from '../../views/ports/saved-view-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  buildTaskAccessOptions,
+  canManageTaskPress,
+  taskAccess,
+} from '../access/task-access.js';
 import type { TaskProjectRights } from '../access/task-project-rights.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { hydrateTaskResultFiles, toTaskResultDto } from '../activity/result-files.helper.js';
@@ -279,14 +284,14 @@ export async function assembleTaskDetail(
     nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
     access,
     attachments,
-    // Управлять раундом сбора отметок (возврат/исключение) может владелец (`canEdit`)
-    // либо ответственный активной задачи, но НЕ соисполнитель (защита кворума, #1961).
+    // Управлять раундом сбора отметок (возврат/исключение) может полный владелец
+    // либо ответственный активной задачи, но НЕ соисполнитель — даже с `task.assignee_edit` (#1961).
     press: await deps.press.viewForRecord(
       'task',
       full.id,
       full.stageId,
       user.id,
-      access.canEdit || (!isFinalState(row.systemState) && roles.has('assignee')),
+      canManageTaskPress(roles, user.permissions, accessOpts),
     ),
     createdAt: full.createdAt.toISOString(),
   };

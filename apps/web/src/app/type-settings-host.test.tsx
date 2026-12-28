@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Permission } from '@nodus/contracts';
 
@@ -64,6 +64,11 @@ vi.mock('../features/projects/node-kinds/components/node-kind-settings-dialog.js
 }));
 
 describe('TypeSettingsHost (#1961)', () => {
+  // Прогрев ленивого чанка до первого теста: защищает findByTestId от таймаута под нагрузкой CI.
+  beforeAll(async () => {
+    await import('./type-settings-dialog-body.js');
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     useTypeSettingsStore.setState({ target: null });

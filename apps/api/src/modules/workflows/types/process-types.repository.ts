@@ -20,8 +20,10 @@ import type { LoadedWorkflow } from '../workflow/workflow.repository.js';
 export class ProcessTypesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  list(archived: 'exclude' | 'include' | 'only', category?: string) {
-    return this.prisma.processType.findMany({
+  /** Список типов процессов с фильтром архивности и категории (поддерживает активную `tx`). */
+  list(archived: 'exclude' | 'include' | 'only', category?: string, tx?: TransactionClient) {
+    const client = tx ?? this.prisma;
+    return client.processType.findMany({
       where: {
         ...(category ? { category } : {}),
         ...(archived === 'include'

@@ -73,6 +73,8 @@ export async function loadLockedTaskForResult(
         number: fresh.number,
         projectId: fresh.projectId,
         systemState: fresh.systemState,
+        confidential: fresh.confidential,
+        typeId: fresh.typeId,
         creatorId: fresh.creatorId,
         assigneeId: fresh.assigneeId,
         participants: fresh.participants,

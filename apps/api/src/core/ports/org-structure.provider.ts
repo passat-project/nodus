@@ -84,13 +84,15 @@ export class OrgStructureProvider implements OrgStructureReader {
 
   /** Все активные сотрудники управленческого подразделения пользователя
    *  (`u.department_id = my_dept.id`; `head_id` из другого отдела намеренно не
-   *  включается, чтобы не расширять доступ на задачи вышестоящих руководителей, #1961). */
-  async departmentColleagueIds(userId: string): Promise<string[]> {
+   *  включается, чтобы не расширять доступ на задачи вышестоящих руководителей, #1961).
+   *  При промахе кэша внутри транзакции использует переданный `tx`, не занимая второе
+   *  соединение из пула Prisma. */
+  async departmentColleagueIds(userId: string, tx?: TransactionClient): Promise<string[]> {
     return getOrLoadOrgRoleCache(
       this.prisma,
       `org:peers:${userId}`,
       async () => {
-        const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+        const rows = await this.db(tx).$queryRaw<{ id: string }[]>(Prisma.sql`
           WITH my_dept AS (
             SELECT d.id
             FROM users u

@@ -6,6 +6,7 @@ import {
   taskVisibilityOf,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { RoleMembershipReader } from '../../../core/ports/role-membership.port.js';
 import type { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
@@ -22,8 +23,9 @@ export async function computeTaskVisibilityScope(
   types: ProcessTypesRepository,
   membership: RoleMembershipReader,
   userId: string,
+  tx?: TransactionClient,
 ): Promise<TaskTypeVisibilityScope> {
-  const rows = await types.list('include', 'task');
+  const rows = tx ? await types.list('include', 'task', tx) : await types.list('include', 'task');
   const restricted = rows.filter(
     (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
   );
@@ -31,9 +33,11 @@ export async function computeTaskVisibilityScope(
     return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
   }
   const [baseSubject, permissions] = await Promise.all([
-    typeSubjectOf(membership, userId),
+    typeSubjectOf(membership, userId, tx),
     typeof membership.effectivePermissions === 'function'
-      ? membership.effectivePermissions(userId)
+      ? tx
+        ? membership.effectivePermissions(userId, tx)
+        : membership.effectivePermissions(userId)
       : Promise.resolve<string[]>([]),
   ]);
   // Пользовательские админ-роли задач с парой `task.view_all + task.manage_any`

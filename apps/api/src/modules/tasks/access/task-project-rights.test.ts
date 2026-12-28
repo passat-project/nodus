@@ -14,7 +14,7 @@ const TASK = {
 };
 
 describe('TaskProjectRights (#1961)', () => {
-  it('isSecretProjectReadOnly различает открытый проект, наблюдателя/гостя секретного, рабочего участника и project.manage', async () => {
+  it('isSecretProjectReadOnly различает открытый проект, наблюдателя/гостя секретного, рабочего участника и пару project.manage + project.view_secret', async () => {
     const projects = {
       projectTaskRights: vi.fn(async () => ({ supervisor: false })),
       visibilityOf: vi.fn(async () => 'secret' as 'open' | 'secret' | null),
@@ -23,9 +23,17 @@ describe('TaskProjectRights (#1961)', () => {
     const rights = new TaskProjectRights(projects as never);
 
     expect(await rights.isSecretProjectReadOnly({ id: 'u1', permissions: [] }, null)).toBe(false);
+    // Одного `project.manage` без `project.view_secret` недостаточно для обхода секретного проекта (#1961).
     expect(
       await rights.isSecretProjectReadOnly(
         { id: 'u1', permissions: [Permission.PROJECT_MANAGE] },
+        'p-1',
+      ),
+    ).toBe(true);
+    // Пара `project.manage + project.view_secret` снимает read-only ограничение секретного проекта.
+    expect(
+      await rights.isSecretProjectReadOnly(
+        { id: 'u1', permissions: [Permission.PROJECT_MANAGE, Permission.PROJECT_VIEW_SECRET] },
         'p-1',
       ),
     ).toBe(false);
@@ -39,7 +47,7 @@ describe('TaskProjectRights (#1961)', () => {
     expect(await rights.isSecretProjectReadOnly({ id: 'u1', permissions: [] }, 'p-1')).toBe(false);
   });
 
-  it('accessOptions и resolveTaskAccess лениво подгружают отдел/restricted и блокируют права отдела на read-only секретном проекте', async () => {
+  it('accessOptions и resolveTaskAccess лениво подгружают отдел/restricted через tx и блокируют права отдела на read-only секретном проекте', async () => {
     const projects = {
       projectTaskRights: vi.fn(async () => ({ supervisor: false })),
       visibilityOf: vi.fn(async () => 'secret'),
@@ -54,12 +62,22 @@ describe('TaskProjectRights (#1961)', () => {
     };
     const rights = new TaskProjectRights(projects as never, org as never, catalog as never);
     const deptActor = { id: 'u-dept', permissions: [Permission.TASK_EDIT_DEPARTMENT] };
+    const fakeTx = { $tag: 'tx' } as never;
 
-    // В секретном проекте наблюдатель не получает canEdit по праву отдела.
-    const secretAccess = await resolveTaskAccess(rights, deptActor, new Set(), TASK);
+    // В секретном проекте наблюдатель не получает canEdit по праву отдела; tx пробрасывается внутрь портов.
+    const secretAccess = await resolveTaskAccess(
+      rights,
+      deptActor,
+      new Set(),
+      TASK,
+      undefined,
+      fakeTx,
+    );
     expect(secretAccess.canEdit).toBe(false);
-    expect(org.departmentColleagueIds).toHaveBeenCalledWith('u-dept');
-    expect(catalog.taskVisibilityScope).toHaveBeenCalledWith('u-dept');
+    expect(org.departmentColleagueIds).toHaveBeenCalledWith('u-dept', fakeTx);
+    expect(catalog.taskVisibilityScope).toHaveBeenCalledWith('u-dept', fakeTx);
+    expect(projects.visibilityOf).toHaveBeenCalledWith('p-1', fakeTx);
+    expect(projects.rolesIn).toHaveBeenCalledWith('u-dept', ['p-1'], fakeTx);
 
     // В открытом проекте того же отдела право отдела даёт canEdit = true.
     projects.visibilityOf.mockResolvedValueOnce('open');

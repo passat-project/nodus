@@ -1,7 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   customFieldIdOfKey,
-  isFinalState,
   pressEntryResultOf,
   ui,
   type AuthUser,
@@ -39,7 +38,7 @@ import {
   actorRoles,
   audienceIds,
   buildTaskAccessOptions,
-  taskAccess,
+  canManageTaskPress,
 } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -114,11 +113,9 @@ export class TaskPressHost implements WorkflowPressHost {
       typeof this.projectRights?.accessOptions === 'function'
         ? await this.projectRights.accessOptions(user, task, undefined, tx)
         : buildTaskAccessOptions(task);
-    const access = taskAccess(roles, user.permissions, accessOpts);
-    // Управлять раундом сбора отметок (возврат/исключение) может владелец (`canEdit`)
-    // либо ответственный активной задачи, но НЕ соисполнитель (иначе соисполнитель
-    // мог бы исключить других участников сбора и обойти кворум, #1961).
-    return access.canEdit || (!isFinalState(task.systemState) && roles.has('assignee'));
+    // Управлять раундом сбора отметок (возврат/исключение) может полный владелец
+    // либо ответственный активной задачи, но НЕ соисполнитель — даже с `task.assignee_edit` (#1961).
+    return canManageTaskPress(roles, user.permissions, accessOpts);
   }
 
   async sourcePeople(

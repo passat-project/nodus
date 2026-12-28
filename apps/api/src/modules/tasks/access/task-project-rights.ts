@@ -49,16 +49,22 @@ export class TaskProjectRights {
   }
 
   /** Возвращает `true`, если задача относится к закрытому проекту, где у актора
-   *  нет рабочей роли (наблюдатель проекта или внешний гость без `project.manage`),
-   *  чтобы права отдела (`task.edit_department`/`delete_department`) не обходили
-   *  ограничения закрытого проекта (#1961). */
+   *  нет рабочей роли (наблюдатель проекта или внешний гость без пары
+   *  `project.manage + project.view_secret`), чтобы права отдела
+   *  (`task.edit_department`/`delete_department`) не обходили ограничения закрытого
+   *  проекта (#1961, ADR-0030). */
   async isSecretProjectReadOnly(
     actor: { id: string; permissions: readonly string[] },
     projectId: string | null,
     tx?: TransactionClient,
   ): Promise<boolean> {
     if (!projectId) return false;
-    if (actor.permissions.includes(Permission.PROJECT_MANAGE)) return false;
+    if (
+      actor.permissions.includes(Permission.PROJECT_MANAGE) &&
+      actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+    ) {
+      return false;
+    }
     if (typeof this.projects.visibilityOf !== 'function') return false;
     const visibility = await this.projects.visibilityOf(projectId, tx);
     if (visibility !== 'secret') return false;
@@ -94,10 +100,10 @@ export class TaskProjectRights {
     ) {
       const [departmentPeerIds, typeVis] = await Promise.all([
         typeof this.org?.departmentColleagueIds === 'function'
-          ? this.org.departmentColleagueIds(actor.id)
+          ? this.org.departmentColleagueIds(actor.id, tx)
           : Promise.resolve<string[]>([]),
         this.catalog?.taskVisibilityScope
-          ? this.catalog.taskVisibilityScope(actor.id)
+          ? this.catalog.taskVisibilityScope(actor.id, tx)
           : Promise.resolve({ restrictedTypeIds: [] as string[], allowedRestrictedTypeIds: [] }),
       ]);
       effectiveViewer = {

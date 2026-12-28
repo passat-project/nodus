@@ -121,7 +121,7 @@ export interface ProcessCatalogReader {
    *  проекта и `task.view_all` закрыты); `allowedRestrictedTypeIds` — типы в
    *  режиме `restricted`, где у пользователя есть выбранная роль или права
    *  администратора (видит все неконфиденциальные задачи типа). */
-  taskVisibilityScope?(userId: string): Promise<TaskTypeVisibilityScope>;
+  taskVisibilityScope?(userId: string, tx?: TransactionClient): Promise<TaskTypeVisibilityScope>;
 
   /** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437):
    *  используется фоновыми агрегатами формул без актора, чтобы приватные задачи

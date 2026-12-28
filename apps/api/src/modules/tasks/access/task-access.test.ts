@@ -4,6 +4,7 @@ import { Permission } from '@nodus/contracts';
 import {
   actorRoles,
   audienceIds,
+  canManageTaskPress,
   isTaskInDepartment,
   planHolderIds,
   taskAccess,
@@ -200,6 +201,35 @@ describe('task-access', () => {
     expect(isTaskInDepartment(task, ['co'])).toBe(true);
     expect(isTaskInDepartment(task, ['ob'])).toBe(false);
     expect(isTaskInDepartment(task, [])).toBe(false);
+  });
+
+  it('canManageTaskPress: соисполнитель с task.assignee_edit не управляет сбором отметок, ответственный/владелец активной задачи — управляет (#1961)', () => {
+    expect(
+      canManageTaskPress(new Set(['coexecutor']), [Permission.TASK_ASSIGNEE_EDIT], {
+        systemState: 'open',
+      }),
+    ).toBe(false);
+    expect(
+      canManageTaskPress(new Set(['assignee']), [], {
+        systemState: 'open',
+      }),
+    ).toBe(true);
+    expect(
+      canManageTaskPress(new Set(['assignee']), [Permission.TASK_ASSIGNEE_EDIT], {
+        systemState: 'closed',
+      }),
+    ).toBe(false);
+    expect(
+      canManageTaskPress(new Set(['creator']), [], {
+        systemState: 'open',
+      }),
+    ).toBe(true);
+    expect(
+      canManageTaskPress(new Set(), [Permission.TASK_EDIT_DEPARTMENT], {
+        inActorDepartment: true,
+        systemState: 'open',
+      }),
+    ).toBe(true);
   });
 
   it('«Мой план» — без наблюдателей; аудитория событий — все', () => {

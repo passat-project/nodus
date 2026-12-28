@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
 
 const navigateSpy = vi.hoisted(() => vi.fn());
@@ -142,6 +142,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('TypeSettingsHost — резидентное окно настроек типа (#857, ревизия UI v3)', () => {
+  // Прогрев ленивого чанка до первого теста: защищает findByTestId от таймаута под нагрузкой CI (#1961).
+  beforeAll(async () => {
+    await import('./type-settings-dialog-body.js');
+  });
+
   it('окна нет, пока его не попросили — и списки типов в фоне не запрашиваются (PERF-15)', () => {
     vi.mocked(useProcessTypes).mockClear();
     vi.mocked(useProjectTypes).mockClear();

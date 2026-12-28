@@ -18,12 +18,14 @@ import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { extractDirectResultFileIds, jsonUuidList } from './result-files.helper.js';
 import type { ResultsRepository } from './results.repository.js';
 
-/** Строка задачи, достаточная для публикации событий правки/удаления итога. */
+/** Строка задачи, достаточная для публикации событий правки/удаления итога и расчёта прав. */
 export interface ResultEventTaskLike {
   id: string;
   number: number;
   projectId: string | null;
   systemState: string;
+  confidential?: boolean;
+  typeId?: string | null;
   creatorId: string;
   assigneeId: string;
   participants: readonly { userId: string; role: string }[];
