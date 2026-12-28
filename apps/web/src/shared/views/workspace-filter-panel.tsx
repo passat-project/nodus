@@ -116,7 +116,10 @@ export function WorkspaceFilterPanel<T>({
               type="button"
               variant="ghost"
               className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={workspace.resetAll}
+              onClick={() => {
+                workspace.resetAll();
+                workspace.onApplyTaskScope?.('mine', { activeViewId: null, tree: null });
+              }}
             >
               {p.resetAll}
             </Button>

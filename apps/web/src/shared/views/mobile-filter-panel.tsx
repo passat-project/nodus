@@ -86,13 +86,13 @@ export function MobileFilterSheet<T>({
   const [draftDirty, setDraftDirty] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
 
-  const resetSubscreens = () => {
-    setDrillDefId(null);
-    setSubjectDefId(null);
-    setAddFieldOpen(false);
-    setAdvancedOpen(false);
-    setOptionQuery('');
-  };
+  const resetSubscreens = () => (
+    setDrillDefId(null),
+    setSubjectDefId(null),
+    setAddFieldOpen(false),
+    setAdvancedOpen(false),
+    setOptionQuery('')
+  );
 
   if (wasOpen !== open) {
     setWasOpen(open);
@@ -170,6 +170,7 @@ export function MobileFilterSheet<T>({
   const hasAnyActive =
     defs.some((d) => isActiveFilter(filters[d.id])) ||
     Boolean(workspace?.hasComplexTree) ||
+    Boolean(workspace?.onApplyTaskScope && workspace.defaultTaskScope === 'all') ||
     (ext?.removedFieldIds?.length ?? 0) > 0;
 
   /** Закрывает основную шторку и сбрасывает вложенные подэкраны. */
@@ -177,13 +178,7 @@ export function MobileFilterSheet<T>({
     if (!nextOpen) resetSubscreens();
     onOpenChange(nextOpen);
   };
-
-  /** Выходит из вложенного списка значений опции. */
-  const exitDrill = () => {
-    setDrillDefId(null);
-    setOptionQuery('');
-  };
-
+  const exitDrill = () => (setDrillDefId(null), setOptionQuery(''));
   const handleSelectWorkspaceBuiltin = (builtinId: string) => {
     clearDraftRef();
     setDraftBuiltinId(builtinId);
@@ -212,6 +207,7 @@ export function MobileFilterSheet<T>({
     if (resetExt) {
       ext?.onReset?.();
       (workspace ?? applied).resetAll();
+      workspace?.onApplyTaskScope?.('mine', { activeViewId: null, tree: null });
     } else if (workspace && draftDirty && draftBuiltinId) workspace.applyBuiltin(draftBuiltinId);
     else if (draftDirty) {
       if (!workspace && draftPresetId && applied.applyPreset)
@@ -251,6 +247,7 @@ export function MobileFilterSheet<T>({
     >
       <MobileFilterSubsheets
         drillDef={drillDef}
+        drillOp={drillOp}
         filters={filters}
         optionQuery={optionQuery}
         setOptionQuery={setOptionQuery}
@@ -258,7 +255,7 @@ export function MobileFilterSheet<T>({
         onSelectDrill={(id, nextVal) =>
           toolbar.setFilter(
             id,
-            typeof nextVal === 'string' && drillOp === 'ne'
+            typeof nextVal === 'string' && (drillOp === 'ne' || drillOp === 'not_in')
               ? { __cond: true, op: 'ne', value: nextVal }
               : nextVal,
           )
@@ -318,7 +315,7 @@ export function MobileFilterSheet<T>({
           onHideField={handleHideField}
           onOpenSelect={(id, op) => {
             setOptionQuery('');
-            setDrillOp(op === 'ne' ? 'ne' : 'eq');
+            setDrillOp(op === 'ne' || op === 'not_in' ? op : op === 'in' ? 'in' : 'eq');
             setDrillDefId(id);
           }}
           onOpenSubjectPicker={(id, op) => {

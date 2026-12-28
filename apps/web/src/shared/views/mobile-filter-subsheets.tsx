@@ -176,17 +176,24 @@ export function MobileAdvancedFilterSheet<T>({
   onApplied: () => void;
 }) {
   const s = filtersStrings.advanced;
+  const p = filtersStrings.panel;
   const effectiveExcludeFieldIds =
     excludeFieldIds ??
     (workspace as { excludeFromServerTree?: ReadonlySet<string> }).excludeFromServerTree;
   const startTree = initialTree ??
     workspace.serverFilter.fullTree ?? { kind: 'group', logic: 'and', items: [] };
+  const showTaskScope =
+    workspace.entity === 'task' && !workspace.projectId && Boolean(workspace.onApplyTaskScope);
   const [tree, setTree] = useState<FilterGroup>(() => startTree);
+  const [includeForeignTasks, setIncludeForeignTasks] = useState(
+    workspace.defaultTaskScope === 'all',
+  );
   const [prevOpen, setPrevOpen] = useState(open);
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
       setTree(startTree);
+      setIncludeForeignTasks(workspace.defaultTaskScope === 'all');
     }
   }
 
@@ -219,7 +226,10 @@ export function MobileAdvancedFilterSheet<T>({
             type="button"
             variant="outline"
             className="h-11 px-4"
-            onClick={() => setTree({ kind: 'group', logic: 'and', items: [] })}
+            onClick={() => {
+              setTree({ kind: 'group', logic: 'and', items: [] });
+              setIncludeForeignTasks(false);
+            }}
           >
             {filtersStrings.panel.resetAll}
           </Button>
@@ -228,7 +238,15 @@ export function MobileAdvancedFilterSheet<T>({
             className="h-11 flex-1"
             onClick={() => {
               const cleaned = sanitizeFilterTree(tree);
-              workspace.applyAdvancedTree(cleaned.items.length > 0 ? cleaned : null);
+              const nextTree = cleaned.items.length > 0 ? cleaned : null;
+              workspace.applyAdvancedTree(nextTree);
+              if (showTaskScope) {
+                workspace.onApplyTaskScope?.(includeForeignTasks ? 'all' : 'mine', {
+                  activeViewId: null,
+                  taskScope: undefined,
+                  tree: nextTree,
+                });
+              }
               onApplied();
             }}
           >
@@ -248,10 +266,19 @@ export function MobileAdvancedFilterSheet<T>({
           onChange={setTree}
         />
 
-        {extSections || onExportCsv ? (
+        {showTaskScope || extSections || onExportCsv ? (
           <div className="flex flex-col gap-3 border-t border-border/60 pt-4">
             <NodeLabel label={s.displaySection} />
             {extSections}
+            {showTaskScope ? (
+              <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm text-foreground">
+                <Checkbox
+                  checked={includeForeignTasks}
+                  onCheckedChange={(v) => setIncludeForeignTasks(v === true)}
+                />
+                <span>{p.includeForeignTasksLabel}</span>
+              </label>
+            ) : null}
             {onExportCsv ? (
               <Button type="button" variant="outline" className="h-11 w-full" onClick={onExportCsv}>
                 {listsStrings.panel.exportCsv}

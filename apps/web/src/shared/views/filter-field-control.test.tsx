@@ -61,6 +61,22 @@ vi.mock('./filter-combobox.js', () => ({
   ),
 }));
 
+vi.mock('./filter-multi-select.js', () => ({
+  FilterMultiSelect: (p: {
+    ariaLabel: string;
+    values: readonly string[];
+    onChange: (v: string[]) => void;
+  }) => (
+    <button
+      type="button"
+      data-vals={p.values.join(',')}
+      onClick={() => p.onChange(['opt-1', 'opt-2'])}
+    >
+      {`pick-m2:${p.ariaLabel}`}
+    </button>
+  ),
+}));
+
 import { FilterFieldControl } from './filter-field-control.js';
 import type { FilterFieldDef, FilterValue } from './list-filters.js';
 
@@ -202,9 +218,17 @@ describe('FilterFieldControl: базовые и расширенные конт�
       options: [],
       match: () => true,
     };
-    render(<ControlledField def={selDef} initial="opt-1" enhanced onChangeSpy={spy} />);
-    await selectRadixOption(filtersStrings.shortOperators.ne);
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'ne', value: 'opt-1' });
+    render(
+      <ControlledField
+        def={selDef}
+        initial={{ __cond: true, op: 'in', value: ['s1', 's2', 's3'] }}
+        enhanced
+        onChangeSpy={spy}
+      />,
+    );
+    expect(screen.getByText('pick-m2:Стадия').getAttribute('data-vals')).toBe('s1,s2,s3');
+    await selectRadixOption(filtersStrings.shortOperators.not_in);
+    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'not_in', value: ['s1', 's2', 's3'] });
   });
 
   it('dateRange работает во всех режимах EnhancedDateControl', async () => {
@@ -242,18 +266,6 @@ describe('FilterFieldControl: базовые и расширенные конт�
 
   it('удерживает draftOp на пустых полях и скрывает оператор при simpleOnly', async () => {
     const spy = vi.fn();
-    const selDef: FilterFieldDef<unknown> = {
-      id: 'stage',
-      label: 'Стадия',
-      type: 'select',
-      match: () => true,
-    };
-    const rSel = render(<ControlledField def={selDef} enhanced onChangeSpy={spy} />);
-    await selectRadixOption(filtersStrings.shortOperators.ne);
-    fireEvent.click(screen.getByText('pick-opt:Стадия'));
-    expect(spy).toHaveBeenLastCalledWith({ __cond: true, op: 'ne', value: 'opt-1' });
-    rSel.unmount();
-
     const personDef: FilterFieldDef<unknown> = {
       id: 'p',
       label: 'Автор',

@@ -17,7 +17,8 @@
   `type_default` / `registry`). Уровень `company` создаётся/меняется/удаляется строго с ролью
   `SystemRole.ADMIN` (проверка через `ROLE_MEMBERSHIP_READER.effectiveRoles`) и виден всем
   сотрудникам портала. Колонка `view_key` добавлена миграцией `20261231100000_universal_filters_core`,
-  а `filterTree` и `includeColumns` хранятся внутри JSONB-колонки `config_json`.
+  а `filterTree`, `includeColumns` и опциональный `taskScope` (`'mine' | 'all'`, #1962) хранятся
+  внутри JSONB-колонки `config_json`.
 - `filter-defaults.service.ts` — таблицы `user_filter_prefs` (личные видимые поля `visible_fields_json`,
   закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` и эпохи `pinned_epoch`/`fields_epoch`)
   и `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,

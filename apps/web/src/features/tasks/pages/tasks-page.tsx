@@ -43,16 +43,20 @@ import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
 import {
   aggregateTaskStageCounts,
-  buildQueueToggleFilters,
   buildTaskExportBody,
   buildTaskJournalColumnsBridge,
   buildTaskJournalExtBridge,
   excludeTaskTypeFromServerTree,
   hideTypeDefWhenScoped,
   resolveJournalAllTypesStagesParams,
-  resolveJournalEffectiveMode,
   resolveJournalRole,
 } from '../lib/task-journal-helpers.js';
+import {
+  resolveWorkspaceTaskScopes,
+  useTaskJournalScope,
+  type ApplyTaskScopeHandler,
+  type ManualJournalScope,
+} from '../lib/use-task-journal-scope.js';
 import { TaskKanban } from '../components/task-kanban.js';
 import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
@@ -186,6 +190,13 @@ function TasksSection({
   // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи»
   // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
+  const [manualScope, setManualScope] = useState<ManualJournalScope | null>(null);
+  const applyExplicitTaskScopeRef = useRef<ApplyTaskScopeHandler>(() => undefined);
+  const workspaceTaskScopes = resolveWorkspaceTaskScopes(
+    manualScope,
+    mode,
+    isMobile ? undefined : desktopRole,
+  );
   const toolbar = useFilterWorkspace({
     viewKey,
     entity: 'task',
@@ -195,25 +206,42 @@ function TasksSection({
     excludeFromServerTree,
     columnsBridge,
     extBridge,
+    ...workspaceTaskScopes,
+    onApplyTaskScope: (nextScope, target) => applyExplicitTaskScopeRef.current(nextScope, target),
   });
-  // Отложенное применение `my_actions`/`my_overdue` после сброса per-type `selectedTypeId`,
-  // чтобы эффект смены `scopeKey` в `useFilterWorkspaceState` не затёр свежевключённую кнопку (#1925).
-  const pendingScopeRef = useRef<'my_actions' | 'my_overdue' | null>(null);
-  useEffect(() => {
-    if (!selectedTypeId && pendingScopeRef.current) {
-      const scope = pendingScopeRef.current;
-      pendingScopeRef.current = null;
-      toolbar.setFilters({ scope });
-    }
-  }, [selectedTypeId, toolbar]);
   const { ref: headerRef, below: narrowHeader } = useElementWidthBelow<HTMLDivElement>(1000);
   const splitHeader = !isMobile && narrowHeader;
   const role = resolveJournalRole(isMobile, desktopRole, toolbar.filters.role);
-  const allAvailableActive = toolbar.filters.scope === 'all';
-  const attentionActive = toolbar.filters.scope === 'my_actions';
-  const overdueActive = toolbar.filters.scope === 'my_overdue';
   const deciderActive = toolbar.filters.role === 'decider';
-  const effectiveMode = resolveJournalEffectiveMode(toolbar.filters.scope, mode);
+  const {
+    effectiveMode,
+    attentionActive,
+    overdueActive,
+    handleChangeMode,
+    applyExplicitTaskScope,
+    toggleAttention,
+    toggleOverdue,
+  } = useTaskJournalScope({
+    baseMode: mode,
+    role,
+    deciderActive,
+    selectedTypeId,
+    filters: toolbar.filters,
+    activeViewId: toolbar.activeViewId,
+    activeBuiltinId: toolbar.activeBuiltinId,
+    activeViewTaskScope: toolbar.activeViewTaskScope,
+    fullTree: toolbar.serverFilter.fullTree,
+    manualScope,
+    setManualScope,
+    onChangeMode,
+    onChangeRole,
+    onChangeTypeId,
+    setFilter: toolbar.setFilter,
+    setFilters: toolbar.setFilters,
+  });
+  useEffect(() => {
+    applyExplicitTaskScopeRef.current = applyExplicitTaskScope;
+  }, [applyExplicitTaskScope]);
   const { data: taskCounters } = useTaskCounters();
   const filterTypeId =
     selectedTypeId ??
@@ -230,14 +258,7 @@ function TasksSection({
         filterTypeId,
         hasComplexTree: toolbar.hasComplexTree,
       }),
-    [
-      filterTypeId,
-      selectedTypeId,
-      toolbar.hasComplexTree,
-      toolbar.serverFilter.closedSliceDays,
-      toolbar.serverFilter.filterTree,
-      toolbar.serverFilter.viewId,
-    ],
+    [filterTypeId, selectedTypeId, toolbar.hasComplexTree, toolbar.serverFilter],
   );
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
@@ -251,13 +272,6 @@ function TasksSection({
     [allTypeStages],
   );
 
-  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует действия» / «Просрочено». */
-  const handleChangeMode = (next: TaskListMode) => {
-    if (allAvailableActive || attentionActive || overdueActive) {
-      toolbar.setFilter('scope', undefined);
-    }
-    onChangeMode(next);
-  };
   // Серверный поиск (#956): журнал и колонки пагинированы — клиентский
   // фильтр видел только загруженные строки. Debounce — 250 мс, как у писем.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
@@ -302,25 +316,6 @@ function TasksSection({
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
       : null;
 
-  const toggleAttention = () => {
-    if (attentionActive) return toolbar.setFilter('scope', undefined);
-    if (selectedTypeId) {
-      pendingScopeRef.current = 'my_actions';
-      onChangeTypeId(undefined);
-      return;
-    }
-    toolbar.setFilters(buildQueueToggleFilters(toolbar.filters, 'my_actions'));
-  };
-  const toggleOverdue = () => {
-    if (overdueActive) return toolbar.setFilter('scope', undefined);
-    onChangeRole(undefined);
-    if (selectedTypeId) {
-      pendingScopeRef.current = 'my_overdue';
-      onChangeTypeId(undefined);
-      return;
-    }
-    toolbar.setFilters(buildQueueToggleFilters(toolbar.filters, 'my_overdue'));
-  };
   /** Переключение выбранного типа задач в верхнем селекте: меняет per-type viewKey (#1925). */
   const handleSelectType = (nextTypeId: string | undefined) => {
     if (!nextTypeId && toolbar.filters.type !== undefined) {
@@ -362,6 +357,14 @@ function TasksSection({
             }),
           )
       : undefined;
+  const mobileFab =
+    isMobile && isActiveTab ? (
+      <MobileFab
+        label={ui.tasks.createTask}
+        onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+        className="pointer-events-auto"
+      />
+    ) : null;
 
   return (
     <>
@@ -517,17 +520,11 @@ function TasksSection({
           />
         )}
       </div>
-      {(() => {
-        if (!isMobile || !isActiveTab) return null;
-        const fab = (
-          <MobileFab
-            label={ui.tasks.createTask}
-            onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
-            className="pointer-events-auto"
-          />
-        );
-        return mobileOverlayHost ? createPortal(fab, mobileOverlayHost) : fab;
-      })()}
+      {mobileFab
+        ? mobileOverlayHost
+          ? createPortal(mobileFab, mobileOverlayHost)
+          : mobileFab
+        : null}
     </>
   );
 }

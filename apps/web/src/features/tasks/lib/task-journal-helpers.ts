@@ -7,10 +7,11 @@ import type {
   ListTotal,
   ListViewColumn,
   SavedView,
+  SavedViewTaskScope,
   TaskListMode,
   TaskStageWithCount,
 } from '@nodus/contracts';
-import { BUILTIN_TASK_RECENT_14D_TREE } from '@nodus/contracts';
+import { BUILTIN_TASK_RECENT_14D_TREE, filterTreeTargetsOtherActors } from '@nodus/contracts';
 
 import { listFieldOfColumn } from '../../../shared/views/list-ext/list-ext-query.js';
 import type { FilterFieldDef, FilterState } from '../../../shared/views/list-filters.js';
@@ -197,14 +198,39 @@ export function resolveJournalAllTypesStagesParams(params: {
   });
 }
 
-/** Определяет эффективный серверный режим списка задач с учётом чипа `scope` (#438, #1416, #1511). */
+/** Строит стабильную сигнатуру текущего фильтра для привязки ручного охвата в шапке (#1962). */
+export function buildFilterScopeSig(
+  activeViewId: string | null,
+  activeViewTaskScope: SavedViewTaskScope | undefined,
+  tree: FilterGroup | null | undefined,
+): string {
+  return `${activeViewId ?? ''}|${activeViewTaskScope ?? ''}|${JSON.stringify(tree ?? null)}`;
+}
+
+/**
+ * Определяет эффективный серверный режим списка задач с учётом чипа `scope`,
+ * сохранённого `taskScope` вида, авто-расширения при выборе других сотрудников
+ * и ручного переопределения в `TaskModeSwitch` (#438, #1416, #1511, #1962).
+ */
 export function resolveJournalEffectiveMode(
   scope: FilterState['scope'],
   baseMode: TaskListMode,
+  opts?: {
+    role?: string;
+    activeViewTaskScope?: SavedViewTaskScope;
+    fullTree?: FilterGroup | null;
+    currentUserId?: string | null;
+    manualModeOverride?: 'all_mine' | 'all' | null;
+  },
 ): TaskListMode {
   if (scope === 'all') return 'all';
   if (scope === 'my_actions') return 'my_actions';
   if (scope === 'my_overdue') return 'my_overdue';
+  if (opts?.manualModeOverride) return opts.manualModeOverride;
+  if (opts?.role) return 'all_mine';
+  if (opts?.activeViewTaskScope === 'all') return 'all';
+  if (opts?.activeViewTaskScope === 'mine') return 'all_mine';
+  if (filterTreeTargetsOtherActors(opts?.fullTree, opts?.currentUserId)) return 'all';
   return baseMode;
 }
 

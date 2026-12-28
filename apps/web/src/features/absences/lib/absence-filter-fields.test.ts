@@ -295,17 +295,17 @@ describe('absence-filter-fields: расширенные условия и все
     expect(pos.match(subjects[0]!, { __cond: true, op: 'not_empty' })).toBe(true);
     expect(pos.match(subjects[0]!, { __cond: true, op: 'eq', value: 'Руководитель' })).toBe(true);
     expect(pos.match(subjects[1]!, { __cond: true, op: 'ne', value: 'Руководитель' })).toBe(true);
+    const twoPos = ['Инженер', 'Руководитель'];
+    expect(pos.match(subjects[0]!, { __cond: true, op: 'in', value: twoPos })).toBe(true);
+    expect(pos.match(subjects[1]!, { __cond: true, op: 'not_in', value: ['Инженер'] })).toBe(false);
     expect(pos.match(subjects[0]!, { __cond: true, op: 'eq', value: 42 })).toBe(true);
 
     const mgr = defOf('manager');
+    const tok = [{ kind: 'user' as const, id: 'u1' }];
     expect(mgr.match(subjects[0]!, { __cond: true, op: 'empty' })).toBe(true);
     expect(mgr.match(subjects[1]!, { __cond: true, op: 'not_empty' })).toBe(true);
-    expect(
-      mgr.match(subjects[0]!, { __cond: true, op: 'not_in', value: [{ kind: 'user', id: 'u1' }] }),
-    ).toBe(true);
-    expect(
-      mgr.match(subjects[1]!, { __cond: true, op: 'in', value: [{ kind: 'user', id: 'u1' }] }),
-    ).toBe(true);
+    expect(mgr.match(subjects[0]!, { __cond: true, op: 'not_in', value: tok })).toBe(true);
+    expect(mgr.match(subjects[1]!, { __cond: true, op: 'in', value: tok })).toBe(true);
     expect(mgr.match(subjects[0]!, { from: 'a' })).toBe(true);
   });
 
@@ -322,10 +322,7 @@ describe('absence-filter-fields: расширенные условия и все
     expect(ABSENCE_EXCLUDE_FROM_SERVER_TREE.has('deactivated')).toBe(true);
     expect(ABSENCE_FILTER_PRESETS.some((p) => p.id === 'with-deactivated')).toBe(true);
     const deactDef = defOf('deactivated');
-    const deactivatedSub = {
-      user: { ...users[0]!, status: 'deactivated' as const },
-      absences: [],
-    };
+    const deactivatedSub = { user: { ...users[0]!, status: 'deactivated' as const }, absences: [] };
     expect(deactDef.match(subjects[0]!, 'include')).toBe(true);
     expect(deactDef.match(subjects[0]!, 'only')).toBe(false);
     expect(deactDef.match(deactivatedSub, 'only')).toBe(true);

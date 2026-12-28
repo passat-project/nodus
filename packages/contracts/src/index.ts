@@ -71,6 +71,7 @@ export * from './workflows/workflow-rules.schemas.js';
 export * from './workflows/condition-query.js';
 export * from './lists/list-view.schemas.js';
 export * from './lists/filter-query.schemas.js';
+export * from './lists/filter-actor-scope.js';
 export * from './lists/relative-date.js';
 export * from './lists/filter-compat.js';
 export * from './lists/filter-workspace.schemas.js';

@@ -175,9 +175,10 @@ it('поиск открывает стандартные фильтры: сво�
   fireEvent.click(field(t.birthdays));
   expect(field(t.birthdays).getAttribute('aria-checked')).toBe('true');
   // Выбираем серверное условие «Мой ответ = Придёт» для сохранения в SavedView через views-handlers.ts.
-  const rsvpInput = screen.getByLabelText(listSystemFieldLabel('meeting', 'rsvpStatus'));
-  fireEvent.click(rsvpInput);
-  fireEvent.click(await screen.findByRole('button', { name: t.rsvp.accepted }));
+  const rsvpField = () =>
+    screen.getByRole('button', { name: listSystemFieldLabel('meeting', 'rsvpStatus') });
+  fireEvent.click(rsvpField());
+  fireEvent.click(await screen.findByRole('option', { name: t.rsvp.accepted }));
   fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.saveFilter }));
   const name = screen.getByPlaceholderText(filtersStrings.panel.saveFilterPlaceholder);
   fireEvent.change(name, { target: { value: 'Отдел' } });
@@ -186,16 +187,14 @@ it('поиск открывает стандартные фильтры: сво�
   fireEvent.click(within(preset.parentElement!).getByLabelText(ui.filters.pin));
   fireEvent.click(screen.getByRole('button', { name: filtersStrings.panel.resetAll }));
   expect(field(t.mine).getAttribute('aria-checked')).toBe('true');
-  expect((rsvpInput as HTMLInputElement).value).toBe('');
+  expect(rsvpField().textContent).toContain(ui.filters.any);
   await screen.findByText(body.title);
   fireEvent.click(preset);
-  const rsvpField = () =>
-    screen.getByLabelText(listSystemFieldLabel('meeting', 'rsvpStatus')) as HTMLInputElement;
-  expect(rsvpField().value).toBe(t.rsvp.accepted);
+  expect(rsvpField().textContent).toContain(t.rsvp.accepted);
   fireEvent.click(screen.getByRole('button', { name: t.presets.standard }));
   cleanup();
   fireEvent.click(mount().getByRole('combobox', { name: t.search }));
-  await waitFor(() => expect(rsvpField().value).toBe(t.rsvp.accepted));
+  await waitFor(() => expect(rsvpField().textContent).toContain(t.rsvp.accepted));
   fireEvent.click(screen.getByLabelText(ui.filters.unpin));
   fireEvent.click(screen.getByLabelText(ui.filters.deletePreset));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Отдел' })).toBeNull());

@@ -12,10 +12,18 @@ import type { FilterPanelExt } from './filter-panel.js';
 import type { FilterFieldDef } from './list-filters.js';
 import { DesktopToolbarChips } from './list-toolbar-chips.js';
 import type { ListSearchAssist } from './list-toolbar.js';
-import { MobileJournalTools } from './mobile-journal-tools.js';
-import { MobileListToolbar } from './mobile-list-toolbar.js';
+import type { MobileJournalTools as MobileJournalToolsType } from './mobile-journal-tools.js';
+import type { MobileListToolbar as MobileListToolbarType } from './mobile-list-toolbar.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
+
+/** Ленивая загрузка мобильных веток тулбара: не раздувают десктопный стартовый чанк (#1432, #1962). */
+const LazyMobileJournalTools = lazy(() =>
+  import('./mobile-journal-tools.js').then((m) => ({ default: m.MobileJournalTools })),
+) as unknown as typeof MobileJournalToolsType;
+const LazyMobileListToolbar = lazy(() =>
+  import('./mobile-list-toolbar.js').then((m) => ({ default: m.MobileListToolbar })),
+) as unknown as typeof MobileListToolbarType;
 
 /** Ленивая загрузка диалога «Применить для всех» — вынесен из стартового чанка (#1319). */
 const LazyApplyDefaultsForAllDialog = lazy(() =>
@@ -76,10 +84,44 @@ export function ListToolbarMobileBranch<T>(p: ListToolbarMobileBranchProps<T>) {
   if (p.mobileJournal) {
     return (
       <>
-        <MobileJournalTools
+        <Suspense fallback={null}>
+          <LazyMobileJournalTools
+            toolbar={p.toolbar}
+            defs={p.defs}
+            builtinPresets={p.builtinPresets}
+            ext={p.ext}
+            workspace={p.workspace}
+            excludeFieldIds={p.excludeFieldIds}
+            fieldKeyMap={p.fieldKeyMap}
+            reverseKeyMap={p.reverseKeyMap}
+            advancedExtSections={p.advancedExtSections}
+            onExportCsv={p.onExportCsv}
+            hasActiveExt={p.hasActiveExt}
+            onOpenApplyForAll={p.onOpenApplyForAll}
+            hiddenChips={p.hiddenChips}
+            hasPanel={p.hasPanel}
+            controlsTarget={p.mobileControlsTarget}
+            showControls={p.mobileShowControls}
+          >
+            {p.mobileInlineStart}
+          </LazyMobileJournalTools>
+        </Suspense>
+        {mobileApplyDialog}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Suspense fallback={null}>
+        <LazyMobileListToolbar
+          searchAssist={p.searchAssist}
+          searchPlaceholder={p.searchPlaceholder}
           toolbar={p.toolbar}
           defs={p.defs}
+          activeDefs={p.activeDefs}
           builtinPresets={p.builtinPresets}
+          hasPanel={p.hasPanel}
           ext={p.ext}
           workspace={p.workspace}
           excludeFieldIds={p.excludeFieldIds}
@@ -89,43 +131,13 @@ export function ListToolbarMobileBranch<T>(p: ListToolbarMobileBranchProps<T>) {
           onExportCsv={p.onExportCsv}
           hasActiveExt={p.hasActiveExt}
           onOpenApplyForAll={p.onOpenApplyForAll}
-          hiddenChips={p.hiddenChips}
-          hasPanel={p.hasPanel}
-          controlsTarget={p.mobileControlsTarget}
-          showControls={p.mobileShowControls}
-        >
-          {p.mobileInlineStart}
-        </MobileJournalTools>
-        {mobileApplyDialog}
-      </>
-    );
-  }
-
-  return (
-    <>
-      <MobileListToolbar
-        searchAssist={p.searchAssist}
-        searchPlaceholder={p.searchPlaceholder}
-        toolbar={p.toolbar}
-        defs={p.defs}
-        activeDefs={p.activeDefs}
-        builtinPresets={p.builtinPresets}
-        hasPanel={p.hasPanel}
-        ext={p.ext}
-        workspace={p.workspace}
-        excludeFieldIds={p.excludeFieldIds}
-        fieldKeyMap={p.fieldKeyMap}
-        reverseKeyMap={p.reverseKeyMap}
-        advancedExtSections={p.advancedExtSections}
-        onExportCsv={p.onExportCsv}
-        hasActiveExt={p.hasActiveExt}
-        onOpenApplyForAll={p.onOpenApplyForAll}
-        mobileInlineStart={p.mobileInlineStart}
-        mobileSecondary={p.mobileSecondary}
-        left={p.left}
-        right={p.right}
-        className={p.className}
-      />
+          mobileInlineStart={p.mobileInlineStart}
+          mobileSecondary={p.mobileSecondary}
+          left={p.left}
+          right={p.right}
+          className={p.className}
+        />
+      </Suspense>
       {mobileApplyDialog}
     </>
   );
