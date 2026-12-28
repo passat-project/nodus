@@ -37,6 +37,8 @@ export interface ListExportQuery {
   filterTrees?: readonly FilterGroup[];
   /** Развёрнутые токены субъектов для `filterTrees` (#1319). */
   resolvedActors?: ResolvedActorResult;
+  /** Поисковый запрос списка (паритет с живым списком, #1970). */
+  search?: string;
   sort: ListSort[];
   /** Параметры выборки журнала писем (#465): вкладка, пресет, поиск и фильтры. */
   letterJournal?: LetterJournalExportParams;

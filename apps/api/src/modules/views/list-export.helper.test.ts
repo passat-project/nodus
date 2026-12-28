@@ -3,6 +3,7 @@ import { CSV_EXPORT, Permission, type AuthUser, type CreateListExportBody } from
 
 import {
   buildExportCsvBuffer,
+  buildQueuedExportQuery,
   exportFileName,
   isExportEntityEnabled,
   resolveExportActorTokens,
@@ -103,5 +104,20 @@ describe('list-export.helper (#1319)', () => {
     expect(text.startsWith(CSV_EXPORT.bom)).toBe(true);
     expect(text).toContain('Шифр');
     expect(text).toContain('Сумма по папке');
+  });
+
+  it('buildQueuedExportQuery восстанавливает search из scopeJson.__search и очищает служебное поле (#1970)', () => {
+    const query = buildQueuedExportQuery(
+      'task',
+      {
+        scopeJson: { kind: 'journal', viewKey: 'tasks.list', __search: 'Смета' },
+        filterJson: [],
+        filterTreeJson: null,
+        sortJson: [],
+      },
+      undefined,
+    );
+    expect(query.search).toBe('Смета');
+    expect(query.scope).toEqual({ kind: 'journal', viewKey: 'tasks.list' });
   });
 });

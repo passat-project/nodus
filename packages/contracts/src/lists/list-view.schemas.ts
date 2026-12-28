@@ -256,13 +256,15 @@ export const updateSavedViewBodySchema = z
   });
 export type UpdateSavedViewBody = z.infer<typeof updateSavedViewBodySchema>;
 
-/** Выгрузка CSV текущей выборки и колонок (#435, #1319). */
+/** Выгрузка CSV текущей выборки и колонок (#435, #1319, #1970). */
 export const createListExportBodySchema = z.object({
   entity: listEntitySchema,
   scope: listViewScopeSchema,
   filter: listFilterSchema,
   filterTree: filterTreeBodySchema.optional(),
   viewId: z.uuid().optional(),
+  /** Поисковый запрос списка (применяется на сервере тем же правилом, что и в списке, #1970). */
+  search: z.string().trim().min(1).max(128).optional(),
   sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).default([]),
   columns: z.array(listExportColumnSchema).min(1).max(LIST_VIEW_LIMITS.columns),
   /** Параметры журнала писем (#465): вкладка, пресет, поиск и фильтры. */

@@ -24,8 +24,13 @@ import { buildWorkspaceScopeKey } from './list-filters-storage.js';
 import { useFilterWorkspaceQuery } from './list-ext/saved-views-api.js';
 import { useActorTokenLabels } from './use-actor-token-labels.js';
 import { useFilterWorkspaceMutations } from './use-filter-workspace-mutations.js';
-import { useFilterWorkspaceState } from './use-filter-workspace-state.js';
+import {
+  useFilterWorkspaceState,
+  type InitialFilterWorkspaceState,
+} from './use-filter-workspace-state.js';
 import type { FilterPreset } from './use-list-toolbar.js';
+
+export type { InitialFilterWorkspaceState } from './use-filter-workspace-state.js';
 
 /** Колбэки синхронизации колонок таблицы с фильтрами, у которых `includeColumns === true` (C8). */
 export interface FilterColumnsBridge {
@@ -72,6 +77,7 @@ export function useFilterWorkspace<T>({
   manualTaskScope,
   defaultTaskScope,
   onApplyTaskScope,
+  initialState,
 }: {
   viewKey: string;
   entity: ListEntity;
@@ -99,6 +105,8 @@ export function useFilterWorkspace<T>({
       tree: FilterGroup | null;
     },
   ) => void;
+  /** Начальное состояние поиска и фильтров из URL (#1970). */
+  initialState?: InitialFilterWorkspaceState;
 }) {
   const userId = getCurrentUserId();
   const scopeKey = useMemo(
@@ -138,6 +146,7 @@ export function useFilterWorkspace<T>({
     reverseKeyMap,
     columnsBridge,
     extBridge,
+    initialState,
   });
 
   // Догруженные справочные подписи для `ActorToken` в активных фильтрах без кэша `labels`.
@@ -264,6 +273,7 @@ export function useFilterWorkspace<T>({
     activeViewId: state.activeViewId,
     activeBuiltinId: state.activeBuiltinId,
     advancedTree: state.advancedTree,
+    isUserTouched: state.isUserTouched,
     hasComplexTree: isComplexFilterTree(state.advancedTree),
     serverFilter,
     visibleFieldIds,
@@ -305,7 +315,8 @@ type FilterWorkspaceOptionalKeys =
   | 'defaultTaskScope'
   | 'onApplyTaskScope'
   | 'actorLabels'
-  | 'isPlaceholderData';
+  | 'isPlaceholderData'
+  | 'isUserTouched';
 
 /** Тип рабочего пространства фильтров; новые поля опциональны в интерфейсе для обратной совместимости тестовых моков. */
 export type FilterWorkspaceState = Omit<FilterWorkspaceResult, FilterWorkspaceOptionalKeys> &

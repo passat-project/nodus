@@ -23,6 +23,8 @@ const {
   toolbar,
   widthState,
   extState,
+  navigateMock,
+  exportCsvMock,
 } = vi.hoisted(() => ({
   listProps: { current: null as Record<string, unknown> | null },
   extTableProps: { current: null as Record<string, unknown> | null },
@@ -31,17 +33,31 @@ const {
   workspaceCalls: [] as Record<string, unknown>[],
   stagesCalls: [] as Record<string, unknown>[],
   countersState: { data: undefined as { actionRequired: number; overdue: number } | undefined },
-  viewState: { view: 'list', type: undefined as string | undefined },
+  viewState: {
+    view: 'list',
+    type: undefined as string | undefined,
+    role: undefined as string | undefined,
+    q: undefined as string | undefined,
+  },
   widthState: { below: false },
   extState: {
     group: undefined as { field: string } | undefined,
     totals: [] as { fn: string; field?: string }[],
   },
+  navigateMock: vi.fn(),
+  exportCsvMock: vi.fn(),
   toolbar: {
     query: 'Смета',
-    filters: {},
+    filters: {} as Record<string, unknown>,
+    activeBuiltinId: null as string | null,
+    activeViewId: null as string | null,
+    advancedTree: null as unknown,
+    isUserTouched: false,
+    hasComplexTree: false,
+    setQuery: vi.fn(),
     setFilter: vi.fn(),
     setFilters: vi.fn(),
+    resetAll: vi.fn(),
     serverFilter: {
       filterTree: null as unknown,
       fullTree: null as unknown,
@@ -53,7 +69,13 @@ const {
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-  useSearch: () => ({ view: viewState.view, ...(viewState.type ? { type: viewState.type } : {}) }),
+  useSearch: () => ({
+    view: viewState.view,
+    ...(viewState.type ? { type: viewState.type } : {}),
+    ...(viewState.role ? { role: viewState.role } : {}),
+    ...(viewState.q ? { q: viewState.q } : {}),
+  }),
+  useNavigate: () => navigateMock,
 }));
 vi.mock('../components/task-list.js', () => ({
   TaskList: (props: Record<string, unknown>) => {
@@ -72,6 +94,9 @@ vi.mock('../components/task-kanban.js', () => ({
     kanbanProps.current = props;
     return null;
   },
+}));
+vi.mock('../components/task-type-picker.js', () => ({
+  TaskTypePicker: () => null,
 }));
 vi.mock('../../../shared/views/list-toolbar.js', () => ({
   ListToolbar: (props: Record<string, unknown>) => {
@@ -129,6 +154,9 @@ vi.mock('../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),
 }));
 vi.mock('../../../shared/views/task-table-fields.js', () => ({ useTaskTableFields: () => [] }));
+vi.mock('../../../shared/views/list-ext/use-list-export-action.js', () => ({
+  useListExportAction: () => exportCsvMock,
+}));
 vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
   useJournalSavedViews: () => ({ data: [] }),
   useCreateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
@@ -143,8 +171,19 @@ beforeEach(() => {
   workspaceCalls.length = 0;
   stagesCalls.length = 0;
   countersState.data = undefined;
+  navigateMock.mockReset();
+  exportCsvMock.mockReset();
+  toolbar.query = 'Смета';
+  toolbar.filters = {};
+  toolbar.activeBuiltinId = null;
+  toolbar.activeViewId = null;
+  toolbar.advancedTree = null;
+  toolbar.isUserTouched = false;
+  toolbar.hasComplexTree = false;
+  toolbar.setQuery.mockReset();
   toolbar.setFilter.mockReset();
   toolbar.setFilters.mockReset();
+  toolbar.resetAll.mockReset();
   toolbar.serverFilter = {
     filterTree: null,
     fullTree: null,
@@ -154,6 +193,8 @@ beforeEach(() => {
   };
   viewState.view = 'list';
   viewState.type = undefined;
+  viewState.role = undefined;
+  viewState.q = undefined;
   widthState.below = false;
   extState.group = undefined;
   extState.totals = [];
@@ -264,5 +305,28 @@ describe('TasksPage — серверный поиск (#956)', () => {
     fireEvent.click(attentionBtn);
     expect(workspaceCalls.at(-1)?.viewKey).toBe('tasks.list');
     expect(toolbar.setFilters).toHaveBeenCalledWith({ scope: 'my_actions' });
+  });
+
+  it('синхронизирует поиск/роль в URL, передаёт search в CSV и сбрасывает фильтры по onResetFilters (#1970)', () => {
+    viewState.view = 'list';
+    viewState.role = 'assignee';
+    render(<TasksPage />);
+
+    // Роль из URL доходит до списка, а поиск синхронизируется через navigate({ replace: true }).
+    expect(listProps.current?.role).toBe('assignee');
+    expect(listProps.current?.hasActiveFilters).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
+
+    // CSV-экспорт получает активный поисковый запрос.
+    const onExportCsv = toolbarProps.current?.onExportCsv as (() => void) | undefined;
+    expect(onExportCsv).toBeTypeOf('function');
+    onExportCsv?.();
+    expect(exportCsvMock).toHaveBeenCalledWith(expect.objectContaining({ search: 'Смета' }));
+
+    // Сброс фильтров очищает поиск, фильтры и роль.
+    const onResetFilters = listProps.current?.onResetFilters as (() => void) | undefined;
+    onResetFilters?.();
+    expect(toolbar.setQuery).toHaveBeenCalledWith('');
+    expect(toolbar.resetAll).toHaveBeenCalledTimes(1);
   });
 });

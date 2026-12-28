@@ -1,5 +1,8 @@
+/* eslint-disable nodus-internal/max-lines-warn -- дерево-журнал задач: иерархия, ресайз, массовые действия, пустое состояние и ошибки (#311, #1970) */
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Permission, ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Empty, EmptyContent, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -48,6 +51,8 @@ export function TaskList({
   filter,
   onCreate,
   onShowAllMine,
+  hasActiveFilters = false,
+  onResetFilters,
   scope = 'mine',
   mode,
   role,
@@ -63,6 +68,10 @@ export function TaskList({
   filter?: ActiveListFilter<TaskListItem>;
   onCreate?: () => void;
   onShowAllMine?: () => void;
+  /** Сужена ли выборка поиском/фильтром/ролью/типом (#1970). */
+  hasActiveFilters?: boolean;
+  /** Сброс поиска, фильтров, роли и типа (#1970). */
+  onResetFilters?: () => void;
   scope?: 'mine' | 'all';
   /** Режим экрана «Задачи» (#438): имеет приоритет над `scope`. */
   mode?: TaskListMode;
@@ -82,13 +91,8 @@ export function TaskList({
   // scope принудительно all. Режим «Все мои» с уточнением роли передаёт role на сервер.
   const deciderOnly = filter?.state.role === 'decider';
   const effectiveRole = deciderOnly ? 'decider' : mode === 'all_mine' ? role : undefined;
-  const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useTasksPages(
-    mode ?? scope,
-    effectiveRole,
-    search,
-    extParams,
-    typeId,
-  );
+  const { data, isLoading, isError, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
+    useTasksPages(mode ?? scope, effectiveRole, search, extParams, typeId);
   const openCard = useOpenCard();
   const isMobile = useIsMobile();
   const prefetch = usePrefetchTask();
@@ -218,6 +222,7 @@ export function TaskList({
   // вместо широкой горизонтальной таблицы (#1283).
   if (isMobile) {
     const hasFilters = Boolean(
+      hasActiveFilters ||
       search ||
       typeId ||
       (filter && Object.values(filter.state).some((v) => v !== undefined && v !== '')),
@@ -232,6 +237,7 @@ export function TaskList({
         onOpenTask={(id) => openCard({ kind: 'task', id })}
         onCreate={onCreate}
         onShowAllMine={onShowAllMine}
+        onResetFilters={onResetFilters}
         containerRef={containerRef}
         sentinelRef={sentinelRef}
       />
@@ -247,6 +253,24 @@ export function TaskList({
       </div>
     );
   }
+
+  if (isError) {
+    return (
+      <div className="flex h-full items-center justify-center px-6">
+        <Empty className="max-w-md flex-none rounded-2xl border border-border bg-card p-8">
+          <EmptyTitle className="text-base">{ui.customFields.block.loadError}</EmptyTitle>
+          <EmptyContent className="flex items-center justify-center">
+            <Button variant="ghost" onClick={() => void refetch()}>
+              {ui.customFields.block.retry}
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    );
+  }
+
+  const showEmpty =
+    visible.length === 0 && (hasActiveFilters || Boolean(onCreate) || mode === 'my_actions');
 
   return (
     // Островок массовых действий живёт ВНЕ скролл-контейнера таблицы:
@@ -299,11 +323,6 @@ export function TaskList({
             }
             onReorder={view.commitOrder}
           />
-          {items.length === 0 && (onCreate || mode === 'my_actions') ? (
-            <div className="flex justify-center px-6 pt-16">
-              <TasksEmpty mode={mode} onCreate={onCreate} onShowAllMine={onShowAllMine} />
-            </div>
-          ) : null}
           <TaskTreeRowsHost
             rows={visible}
             treeWidth={treeWidth}
@@ -336,6 +355,23 @@ export function TaskList({
           {selected.size > 0 ? <div aria-hidden className="h-24" /> : null}
         </div>
       </div>
+      {showEmpty ? (
+        // Заглушка позиционируется по видимой области контейнера (вне широкого [data-table-sheet]),
+        // чтобы на узком экране (1024px) всегда оставаться строго по центру (#1970).
+        <div
+          data-tasks-empty-overlay=""
+          className="pointer-events-none absolute inset-x-0 top-16 z-10 flex justify-center px-6"
+        >
+          <TasksEmpty
+            mode={mode}
+            filtered={hasActiveFilters}
+            onCreate={onCreate}
+            onShowAllMine={onShowAllMine}
+            onResetFilters={onResetFilters}
+            className="pointer-events-auto"
+          />
+        </div>
+      ) : null}
       <EdgeHints {...edge.hintProps} show={hovered} insetLeft={stickyLayout.pinnedWidthPx} />
       <TaskBulkIsland
         selectedIds={selectedIds}

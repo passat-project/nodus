@@ -1,4 +1,4 @@
-import { ui, type TaskListItem, type TaskListMode } from '@nodus/contracts';
+import type { TaskListItem, TaskListMode } from '@nodus/contracts';
 
 import { MobileTaskListView } from '../../../shared/tasks/mobile-task-list-view.js';
 import { TasksEmpty } from './tasks-empty.js';
@@ -20,6 +20,8 @@ export interface MobileTaskCardListProps {
   onCreate?: () => void;
   /** Переход в «Все мои» из пустого состояния. */
   onShowAllMine?: () => void;
+  /** Сброс поиска, фильтров, роли и типа (#1970). */
+  onResetFilters?: () => void;
   /** Ref контейнера скролла для `useInfiniteSentinel`. */
   containerRef: React.RefObject<HTMLDivElement | null>;
   /** Ref элемента-маяка бесконечной прокрутки. */
@@ -39,6 +41,7 @@ export function MobileTaskCardList({
   onOpenTask,
   onCreate,
   onShowAllMine,
+  onResetFilters,
   containerRef,
   sentinelRef,
 }: MobileTaskCardListProps) {
@@ -51,11 +54,13 @@ export function MobileTaskCardList({
       containerRef={containerRef}
       sentinelRef={sentinelRef}
       empty={
-        hasFilters ? (
-          <p className="text-center text-sm text-muted-foreground">{ui.filters.notFound}</p>
-        ) : (
-          <TasksEmpty mode={mode} onCreate={onCreate} onShowAllMine={onShowAllMine} />
-        )
+        <TasksEmpty
+          mode={mode}
+          filtered={hasFilters}
+          onCreate={onCreate}
+          onShowAllMine={onShowAllMine}
+          onResetFilters={onResetFilters}
+        />
       }
     />
   );

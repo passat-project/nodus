@@ -147,15 +147,17 @@ export function visibleTaskExportColumnsOf(
   return cols.length > 0 ? cols : [{ field: 'title' }];
 }
 
-/** Собирает тело запроса CSV-экспорта для журнала задач с учётом выбранного типа (#1925). */
+/** Собирает тело запроса CSV-экспорта для журнала задач с учётом выбранного типа и поиска (#1925, #1970). */
 export function buildTaskExportBody(params: {
   viewKey: string;
   selectedTypeId: string | undefined;
   filterTree: FilterGroup | null;
   viewId: string | undefined;
+  search?: string;
   sort: ListSort[];
   fields: readonly { id: string; defaultVisible?: boolean }[];
 }): CreateListExportBody {
+  const trimmedSearch = params.search?.trim();
   return {
     entity: 'task',
     scope: params.selectedTypeId
@@ -164,6 +166,7 @@ export function buildTaskExportBody(params: {
     filter: [],
     ...(params.filterTree ? { filterTree: params.filterTree } : {}),
     ...(params.viewId ? { viewId: params.viewId } : {}),
+    ...(trimmedSearch ? { search: trimmedSearch.slice(0, 128) } : {}),
     sort: params.sort,
     columns: visibleTaskExportColumnsOf(params.viewKey, params.fields),
   };

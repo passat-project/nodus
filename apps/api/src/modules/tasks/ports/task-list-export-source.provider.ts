@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  getLayoutFallbackQuery,
   listsStrings,
   type AuthUser,
   type CustomFieldDefinition,
@@ -28,6 +29,7 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 import { ViewerResolver, visibleTasksSql } from '../access/task-visibility.js';
 import { TaskDtoMapper } from '../tasks/task-dto.mapper.js';
 import { taskFilterSqlSpec } from '../tasks/task-filter-sql.js';
+import { buildTaskSearchSql } from '../tasks/tasks-ext-sql.helper.js';
 import { TasksExtRepository, taskListSqlContext } from '../tasks/tasks-ext.repository.js';
 import type {
   ListExportQuery,
@@ -61,7 +63,12 @@ export class TaskListExportSource implements ListExportSource {
 
   async count(actor: AuthUser, query: ListExportQuery): Promise<number> {
     const { where } = await this.exportWhere(actor, query);
-    return this.repo.count(where);
+    const total = await this.repo.count(where);
+    if (total > 0 || !query.search) return total;
+    const flipped = getLayoutFallbackQuery(query.search);
+    if (!flipped) return total;
+    const fallback = await this.exportWhere(actor, { ...query, search: flipped });
+    return this.repo.count(fallback.where);
   }
 
   async *rows(
@@ -71,14 +78,26 @@ export class TaskListExportSource implements ListExportSource {
   ): AsyncGenerator<ListExportRow, void, void> {
     const sorts: ListSort[] =
       query.sort.length > 0 ? query.sort : [{ field: 'number', dir: 'desc' }];
-    const { where, ctx, defOf } = await this.exportWhere(actor, query);
+    let resolved = await this.exportWhere(actor, query);
     let cursor: ListExtCursor | undefined;
-    do {
-      const page = await this.repo.exportPage(where, sorts, cursor, chunk, ctx);
+    let firstPage = await this.repo.exportPage(resolved.where, sorts, cursor, chunk, resolved.ctx);
+    // Fallback по раскладке клавиатуры (паритет с TasksQueryService, #1807, #1970).
+    if (firstPage.rows.length === 0 && query.search) {
+      const flipped = getLayoutFallbackQuery(query.search);
+      if (flipped) {
+        resolved = await this.exportWhere(actor, { ...query, search: flipped });
+        firstPage = await this.repo.exportPage(resolved.where, sorts, cursor, chunk, resolved.ctx);
+      }
+    }
+    if (firstPage.rows.length === 0) return;
+    yield* await this.hydrateChunk(actor, firstPage.rows, resolved.defOf);
+    cursor = firstPage.next ?? undefined;
+    while (cursor) {
+      const page = await this.repo.exportPage(resolved.where, sorts, cursor, chunk, resolved.ctx);
       if (page.rows.length === 0) break;
-      yield* await this.hydrateChunk(actor, page.rows, defOf);
+      yield* await this.hydrateChunk(actor, page.rows, resolved.defOf);
       cursor = page.next ?? undefined;
-    } while (cursor);
+    }
   }
 
   /** WHERE выгрузки: видимость «всё видимое мне» + неснимаемая рамка (проект
@@ -125,6 +144,10 @@ export class TaskListExportSource implements ListExportSource {
           { tolerateUnknownCustomFields: true },
         ),
       );
+    }
+    const trimmedSearch = query.search?.trim();
+    if (trimmedSearch) {
+      parts.push(buildTaskSearchSql(trimmedSearch));
     }
     return { where: Prisma.join(parts, ' AND '), ctx, defOf };
   }

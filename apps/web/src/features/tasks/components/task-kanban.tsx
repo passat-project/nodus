@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- доска канбана задач: системные/маршрутные колонки, DnD и пустые состояния (#438, #1970) */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { type FilterGroup, type TaskListItem, type TaskListMode } from '@nodus/contracts';
@@ -66,6 +67,8 @@ export function TaskKanban({
   serverFilter,
   onCreate,
   onShowAllMine,
+  hasActiveFilters = false,
+  onResetFilters,
   search,
 }: {
   /** Ключ поверхности видимости полей карточки (`tasks.kanban` или `tasks.kanban.type.<uuid>`, #1925). */
@@ -83,6 +86,10 @@ export function TaskKanban({
   };
   onCreate?: () => void;
   onShowAllMine?: () => void;
+  /** Сужена ли выборка поиском, фильтром, ролью или типом (#1970). */
+  hasActiveFilters?: boolean;
+  /** Сброс поиска, фильтров, роли и типа (#1970). */
+  onResetFilters?: () => void;
   /** Серверный поиск (#956): уже debounced; сужает фиды колонок на сервере. */
   search?: string;
 }) {
@@ -239,7 +246,9 @@ export function TaskKanban({
   const hasAnyCard =
     display.columns.length > 0 &&
     display.columns.some((s) => s.count + (countDelta[s.id] ?? 0) > 0);
-  const empty = !filtering && !hasAnyCard;
+  const filteredEmpty =
+    (hasActiveFilters || filtering) && currentSynced && visibleItems.length === 0;
+  const empty = filteredEmpty || (!hasActiveFilters && !filtering && !hasAnyCard);
 
   return (
     <DndContext
@@ -250,11 +259,16 @@ export function TaskKanban({
       {...board.dndHandlers}
     >
       {empty ? (
-        <div className="pointer-events-none absolute inset-x-0 top-1/4 z-10 flex justify-center px-6">
+        <div
+          data-tasks-empty-overlay=""
+          className="pointer-events-none absolute inset-x-0 top-1/4 z-10 flex justify-center px-6"
+        >
           <TasksEmpty
             mode={display.mode}
+            filtered={filteredEmpty}
             onCreate={onCreate}
             onShowAllMine={onShowAllMine}
+            onResetFilters={onResetFilters}
             className="pointer-events-auto"
           />
         </div>
