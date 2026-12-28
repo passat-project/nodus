@@ -21,6 +21,9 @@ const h = vi.hoisted(() => ({
   compact: false,
   error: null as unknown,
   isMobile: false,
+  branchW: 0,
+  dataMin: 320,
+  minWidth: 320,
 }));
 vi.mock('../../../shared/lib/use-mobile.js', () => ({
   useIsMobile: () => h.isMobile,
@@ -43,7 +46,7 @@ vi.mock('../../../app/shell/use-card-stack.js', () => ({
 }));
 vi.mock('../lib/use-branch-width.js', () => ({
   useBranchWidth: () => ({
-    branchW: 0,
+    branchW: h.branchW,
     dragging: false,
     onDividerDown: vi.fn(),
     onDividerReset: vi.fn(),
@@ -59,9 +62,9 @@ vi.mock('../lib/task-card-type-layout.js', () => ({
 vi.mock('../../../shared/ui/entity-card/use-action-bar-width.js', () => ({
   useCardActionBarWidth: () => ({
     actionBarRef: vi.fn(),
-    dataPref: 340,
-    dataMin: 320,
-    minWidth: 320,
+    dataPref: Math.max(340, h.dataMin),
+    dataMin: h.dataMin,
+    minWidth: h.minWidth,
     compact: h.compact,
   }),
 }));
@@ -69,12 +72,15 @@ vi.mock('./task-card-data-panel.js', () => ({
   TaskCardDataPanel: ({
     onToggleBranch,
     compact,
+    branchRendered,
   }: {
     onToggleBranch: () => void;
     compact?: boolean;
+    branchRendered?: boolean;
   }) => (
     <>
       <output data-testid="task-panel-compact">{String(Boolean(compact))}</output>
+      <output data-testid="task-branch-rendered">{String(Boolean(branchRendered))}</output>
       <button type="button" onClick={onToggleBranch}>
         ветка
       </button>
@@ -85,11 +91,14 @@ vi.mock('./task-card-side-tabs.js', () => ({
   TaskCardSideTabs: ({
     onToggleAbout,
     onOpenSearch,
+    hintText,
   }: {
     onToggleAbout: () => void;
     onOpenSearch?: () => void;
+    hintText?: string;
   }) => (
     <>
+      <output data-testid="task-side-hint">{hintText ?? ''}</output>
       <button type="button" onClick={onToggleAbout}>
         о задаче
       </button>
@@ -133,9 +142,13 @@ vi.mock('./task-card-skeleton.js', () => ({ TaskCardSkeleton: () => <div>ске�
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   h.compact = false;
   h.error = null;
   h.isMobile = false;
+  h.branchW = 0;
+  h.dataMin = 320;
+  h.minWidth = 320;
 });
 
 describe('карточка задачи', () => {
@@ -157,6 +170,8 @@ describe('карточка задачи', () => {
       expect(screen.getByRole('button', { name: 'о задаче' })).not.toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'о задаче' }));
       expect(screen.getByText('о задаче', { selector: 'div' })).not.toBeNull();
+      // Возвращаем панель «О задаче» в закрытое состояние, чтобы не протекала в следующие тесты через prefs.
+      fireEvent.click(screen.getByRole('button', { name: 'о задаче' }));
     } finally {
       spy.mockRestore();
     }
@@ -236,6 +251,35 @@ describe('карточка задачи', () => {
       expect(screen.getByTestId('task-chat-search').dataset.active).toBe('false');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('на 1024px сжимает левую колонку до floor ради ветки, а при крайней узости показывает подсказку (#1968)', async () => {
+    const { ui } = await import('@nodus/contracts');
+    h.branchW = 375;
+    h.dataMin = 480;
+    h.minWidth = 320;
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(960);
+    try {
+      render(<TaskCard taskId="task-1" />);
+      fireEvent.click(screen.getByRole('button', { name: 'ветка' }));
+      // На 960px доступно 960 - 320 (floor) - 280 (chatMin) = 360px >= 300px: ветка открывается!
+      expect(screen.getByTestId('task-branch-rendered').textContent).toBe('true');
+      expect(screen.getByTestId('task-side-hint').textContent).toBe('');
+    } finally {
+      spy.mockRestore();
+    }
+
+    cleanup();
+    // При 800px свободно 800 - 320 - 280 = 200px < 300px: ветка не влезает → подсказка.
+    const narrowSpy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
+    try {
+      render(<TaskCard taskId="task-1" />);
+      fireEvent.click(screen.getByRole('button', { name: 'ветка' }));
+      expect(screen.getByTestId('task-branch-rendered').textContent).toBe('false');
+      expect(screen.getByTestId('task-side-hint').textContent).toBe(ui.tasks.branchHidden);
+    } finally {
+      narrowSpy.mockRestore();
     }
   });
 });

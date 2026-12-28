@@ -193,7 +193,9 @@ export function CardTabStrip({
     : undefined;
 
   return (
-    <div className={cn('flex shrink-0 items-center', tall ? 'h-full' : 'h-10')}>
+    // `@container` позволяет `CardWidthHint` сворачиваться в компактную иконку
+    // на узкой полосе вкладок, не вытесняя сами вкладки (#1968).
+    <div className={cn('@container flex shrink-0 items-center', tall ? 'h-full' : 'h-10')}>
       <div className={cn('relative min-w-0 h-full', pinned ? 'shrink' : 'flex-1')}>
         <div
           ref={(el) => {

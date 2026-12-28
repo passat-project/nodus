@@ -119,4 +119,25 @@ describe('TaskPeopleField & TaskAssigneeField (#1794)', () => {
       userName: 'Климович Александр Сергеевич',
     });
   });
+
+  it('двойной клик по крестику удаления участника отправляет один DELETE и блокирует кнопку (#1968)', () => {
+    const taskWithParticipant = {
+      ...SECRET_TASK,
+      participants: [{ id: 'u-member', displayName: 'Иванова Анна', avatarUrl: null }],
+    } as unknown as TaskDetail;
+    let onSettled: (() => void) | undefined;
+    removeMock.mockImplementation((_vars: unknown, opts?: { onSettled?: () => void }) => {
+      onSettled = opts?.onSettled;
+    });
+
+    render(<TaskPeopleField task={taskWithParticipant} role="coexecutor" />);
+    const removeBtn = screen.getByRole('button', { name: `${ui.common.remove}: Иванова Анна` });
+    fireEvent.click(removeBtn);
+    fireEvent.click(removeBtn);
+
+    expect(removeMock).toHaveBeenCalledTimes(1);
+    expect(removeBtn).toHaveProperty('disabled', true);
+
+    onSettled?.();
+  });
 });

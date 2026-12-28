@@ -44,4 +44,29 @@ describe('TaskChecklist: темп-пункт до подтверждения', (
       false,
     );
   });
+
+  it('длинный неразрывный пункт чек-листа имеет wrap-anywhere и не вытесняет кнопку удаления (#1968)', () => {
+    const longText = 'https://example.com/' + 'a'.repeat(160);
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <TaskChecklist
+          task={{
+            ...TASK,
+            checklistTotal: 1,
+            checklist: [
+              { id: '50000000-0000-4000-8000-000000000009', text: longText, done: false },
+            ],
+          }}
+        />
+      </QueryClientProvider>,
+    );
+
+    const textNode = screen.getByText(longText);
+    expect(textNode.className).toContain('wrap-anywhere');
+    expect(textNode.className).toContain('min-w-0');
+    const deleteBtn = screen.getByRole('button', { name: 'Удалить пункт' });
+    expect(deleteBtn.className).toContain('shrink-0');
+  });
 });

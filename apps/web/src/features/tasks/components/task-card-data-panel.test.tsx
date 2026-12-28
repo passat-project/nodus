@@ -95,4 +95,23 @@ describe('левая панель данных задачи', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ветка задачи' }));
     expect(onToggleBranch).toHaveBeenCalledTimes(1);
   });
+
+  it('при branchOpen=true и branchRendered=false показывает подсказку о нехватке ширины на кнопке ветки (#1968)', async () => {
+    const { ui } = await import('@nodus/contracts');
+    render(
+      <TaskCardDataPanel
+        task={task}
+        layout={layout}
+        onOpenSubtask={vi.fn()}
+        showBranch
+        branchOpen
+        branchRendered={false}
+        onToggleBranch={vi.fn()}
+      />,
+    );
+    const btn = screen.getByRole('button', { name: ui.tasks.branch });
+    expect(btn.getAttribute('title')).toBe(ui.tasks.branchHidden);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+    expect(btn.getAttribute('data-branch-hidden')).toBe('true');
+  });
 });

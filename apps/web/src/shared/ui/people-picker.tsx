@@ -97,6 +97,14 @@ export function PeoplePicker({
     enabled: !isMobile && open,
     filterTree: hasFilter ? filterTree : null,
   });
+  // Пока ввод отличается от debounced-запроса или загружается новый поиск
+  // (в т.ч. поверх placeholder-данных прошлого запроса), скрываем старый список
+  // за спиннером и запрещаем выбор устаревшего результата (#1968).
+  const desktopSearchStale =
+    text.trim() !== search.trim() ||
+    Boolean(desktopSearch.isFetching && desktopSearch.isPlaceholderData);
+  const desktopLoading =
+    desktopSearchStale || Boolean(desktopSearch.isPending && !desktopSearch.data);
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
   const mobileSource = hasFilter ? filteredMobileUsers : activeUsers;
@@ -188,6 +196,7 @@ export function PeoplePicker({
         key={u.id}
         selected={on}
         onSelect={() => {
+          if (desktopLoading) return;
           onToggle(u.id, u);
           if (!multiple) setOpen(false);
         }}
@@ -224,8 +233,8 @@ export function PeoplePicker({
       searchPlaceholder={ui.common.searchPlaceholder}
       searchAriaLabel={ariaLabel}
       triggerAriaLabel={ariaLabel}
-      isLoading={desktopSearch.isPending && people.length === 0}
-      isError={desktopSearch.isError && people.length === 0}
+      isLoading={desktopLoading}
+      isError={Boolean(desktopSearch.isError && !desktopLoading && people.length === 0)}
       onRetry={() => void desktopSearch.refetch()}
       isEmpty={people.length === 0}
       emptyText={ui.filters.notFound}

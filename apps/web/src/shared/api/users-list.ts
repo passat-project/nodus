@@ -85,6 +85,9 @@ export function useUsersSearch(
       return api<Paginated<UserListItem>>(`/directory/users?${params}`, { signal });
     },
     enabled: options.enabled ?? true,
+    // `keepPreviousData` предотвращает мигание ложного «Ничего не найдено» в формах
+    // корреспонденции (`AddresseeField`, `ConfirmActorSection`), а `PeoplePicker`
+    // отдельно скрывает устаревшие данные по `isFetching && isPlaceholderData` (#1968).
     placeholderData: keepPreviousData,
     staleTime: 2 * 60_000,
   });

@@ -43,6 +43,8 @@ type TaskCardDataPanelProps = {
   /** Скрыты и подзадачи, и связи — переключателя навигатора нет (#432, Р7). */
   showBranch: boolean;
   branchOpen: boolean;
+  /** Фактически ли отрисована панель ветки (false при нехватке ширины, #1968). */
+  branchRendered?: boolean;
   onToggleBranch: () => void;
   /** Колбэк удаления вложения — закрывает открытую вкладку этого файла (#495). */
   onFileRemoved?: (fileId: string) => void;
@@ -90,6 +92,7 @@ function TaskCardDataPanelBody({
   onOpenSubtask,
   showBranch,
   branchOpen,
+  branchRendered = branchOpen,
   onToggleBranch,
   onFileRemoved,
   actionBarRef,
@@ -129,10 +132,16 @@ function TaskCardDataPanelBody({
                 type="button"
                 onClick={onToggleBranch}
                 aria-label={ui.tasks.branch}
-                title={ui.tasks.branch}
+                aria-pressed={branchRendered}
+                title={branchOpen && !branchRendered ? ui.tasks.branchHidden : ui.tasks.branch}
+                data-branch-hidden={branchOpen && !branchRendered ? 'true' : undefined}
                 className={cn(
                   'rounded-lg p-1.5 transition-colors hover:bg-accent',
-                  branchOpen ? 'text-foreground' : 'text-muted-foreground',
+                  branchRendered
+                    ? 'text-foreground'
+                    : branchOpen
+                      ? 'text-warning'
+                      : 'text-muted-foreground',
                 )}
               >
                 <Waypoints className="size-4" strokeWidth={1.75} />

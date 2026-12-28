@@ -124,17 +124,27 @@ describe('TaskProjectField', () => {
     expect(updateMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'pick-project-2' }));
-    expect(updateMock).toHaveBeenCalledWith({ projectId: 'proj-2' });
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'proj-2',
+        optimisticProject: expect.objectContaining({ id: 'proj-2', name: 'Открытый проект' }),
+      }),
+    );
   });
 
   it('у задачи с проектом позволяет сменить проект и отвязать его, если поле не обязательно', () => {
     render(<TaskProjectField task={makeTask()} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'pick-project-2' }));
-    expect(updateMock).toHaveBeenCalledWith({ projectId: 'proj-2' });
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'proj-2',
+        optimisticProject: expect.objectContaining({ id: 'proj-2', name: 'Открытый проект' }),
+      }),
+    );
 
     fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
-    expect(updateMock).toHaveBeenLastCalledWith({ projectId: null });
+    expect(updateMock).toHaveBeenLastCalledWith({ projectId: null, optimisticProject: null });
   });
 
   it('при required=true скрывает кнопку отвязки и игнорирует очистку из пикера', () => {
@@ -155,10 +165,12 @@ describe('TaskProjectField', () => {
       target: { value: 'перенос в другой договор' },
     });
     fireEvent.click(screen.getByRole('button', { name: ui.forms.locks.reasonSave }));
-    expect(updateMock).toHaveBeenCalledWith({
-      projectId: 'proj-2',
-      lockReason: 'перенос в другой договор',
-    });
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'proj-2',
+        lockReason: 'перенос в другой договор',
+      }),
+    );
   });
 
   it('для внешнего участника закрытого проекта (accessible=false) показывает название без ссылки и пикера', () => {
@@ -194,6 +206,15 @@ describe('TaskProjectField', () => {
     expect(updateMock).not.toHaveBeenCalled();
 
     fireEvent.click(confirmBtn);
-    expect(updateMock).toHaveBeenCalledWith({ projectId: 'proj-sec' });
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'proj-sec',
+        optimisticProject: expect.objectContaining({
+          id: 'proj-sec',
+          name: 'Подбор персонала',
+          visibility: 'secret',
+        }),
+      }),
+    );
   });
 });

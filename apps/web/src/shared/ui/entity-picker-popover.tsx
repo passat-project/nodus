@@ -114,6 +114,9 @@ export function EntityPickerPopover({
   // сфокусированной строки. ↓ из поиска — первая строка, ↑ — последняя;
   // Tab доходит до самого listbox (tabIndex=0) и дальше не теряется.
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    // Пока список грузится, клавиатурный выбор заблокирован, чтобы не сработал
+    // выбор устаревшей опции предыдущего запроса (#1968).
+    if (isLoading) return;
     const options = Array.from(
       listRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
     );
@@ -174,6 +177,7 @@ export function EntityPickerPopover({
         <div
           ref={listRef}
           role="listbox"
+          aria-busy={isLoading || undefined}
           tabIndex={0}
           // Фиксированная высота — фильтрация и пустой результат не меняют
           // габарит поповера (канон оверлеев, #1195); для коротких списков без поиска
@@ -185,7 +189,11 @@ export function EntityPickerPopover({
           data-no-scrollbar
         >
           {isLoading ? (
-            <div className="flex h-full items-center justify-center">
+            <div
+              role="status"
+              aria-label={ui.common.loading}
+              className="flex h-full items-center justify-center"
+            >
               <Spinner className="size-4 text-muted-foreground" />
             </div>
           ) : isError ? (

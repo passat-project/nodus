@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { ui } from '@nodus/contracts';
 
@@ -8,33 +8,50 @@ import { PeoplePicker } from './people-picker.js';
 
 const mobileFlag = vi.hoisted(() => ({ current: false }));
 
-vi.mock('../lib/use-mobile.js', () => ({
-  useIsMobile: () => mobileFlag.current,
-}));
-
-/** Мок справочника пользователей для десктопного поиска и мобильной шторки (#1283). */
-const mockedUsers = {
+/** Мок справочника пользователей для десктопного поиска и мобильной шторки (#1283, #1968). */
+const mockedUsersState = vi.hoisted(() => ({
   data: {
     items: [
       { id: 'u1', displayName: 'Иванов Иван', positionName: 'ГИП', avatarUrl: null },
       { id: 'u2', displayName: 'Петров Пётр', positionName: null, avatarUrl: null },
     ],
+  } as {
+    items: Array<{
+      id: string;
+      displayName: string;
+      positionName: string | null;
+      avatarUrl: string | null;
+    }>;
   },
+  isPending: false,
   isFetching: false,
-};
-
-vi.mock('../api/users-list.js', () => ({
-  useUsersSearch: () => mockedUsers,
-  useActiveUsersList: () => mockedUsers,
+  isPlaceholderData: false,
+  isError: false,
+  refetch: vi.fn(),
 }));
 
-describe('PeoplePicker: поиск при повторном открытии', () => {
+vi.mock('../lib/use-mobile.js', () => ({
+  useIsMobile: () => mobileFlag.current,
+}));
+
+vi.mock('../api/users-list.js', () => ({
+  useUsersSearch: () => mockedUsersState,
+  useActiveUsersList: () => mockedUsersState,
+}));
+
+describe('PeoplePicker: поиск при повторном открытии и защита от устаревшего списка (#1968)', () => {
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     mobileFlag.current = false;
+    mockedUsersState.isPending = false;
+    mockedUsersState.isFetching = false;
+    mockedUsersState.isPlaceholderData = false;
+    mockedUsersState.isError = false;
   });
 
   it('сбрасывается после выбора в одиночном режиме', () => {
+    vi.useFakeTimers();
     render(
       <PeoplePicker selectedIds={[]} onToggle={() => vi.fn()} ariaLabel="Исполнитель">
         <button type="button">Открыть</button>
@@ -46,10 +63,59 @@ describe('PeoplePicker: поиск при повторном открытии', 
     fireEvent.change(search, { target: { value: 'Ив' } });
     expect((search as HTMLInputElement).value).toBe('Ив');
 
+    // Ждём завершения debounce, чтобы список вышел из состояния загрузки.
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+
     fireEvent.click(screen.getByRole('option', { name: /Иванов Иван/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Исполнитель' }));
 
     expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
+  });
+
+  it('показывает спиннер и блокирует выбор устаревшего списка кликом и клавиатурой во время debounce и загрузки (#1968)', () => {
+    vi.useFakeTimers();
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <PeoplePicker selectedIds={[]} onToggle={onToggle} ariaLabel="Исполнитель">
+        <button type="button">Открыть</button>
+      </PeoplePicker>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Исполнитель' }));
+    expect(screen.getByRole('option', { name: /Иванов Иван/ })).toBeTruthy();
+
+    // Вводим новый поиск — в течение 250ms debounce старые опции скрыты спиннером.
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Петров' } });
+    expect(screen.getByRole('status', { name: ui.common.loading })).toBeTruthy();
+    expect(screen.queryByRole('option')).toBeNull();
+
+    // Клавиатурный выбор ↓ + Enter не выбирает устаревшего сотрудника.
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onToggle).not.toHaveBeenCalled();
+
+    // Даже после debounce, если запрос ещё грузится поверх placeholder-данных, список заблокирован.
+    mockedUsersState.isFetching = true;
+    mockedUsersState.isPlaceholderData = true;
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.getByRole('status', { name: ui.common.loading })).toBeTruthy();
+    expect(screen.queryByRole('option')).toBeNull();
+
+    // После прихода актуальных данных выбор разблокируется.
+    mockedUsersState.isFetching = false;
+    mockedUsersState.isPlaceholderData = false;
+    rerender(
+      <PeoplePicker selectedIds={[]} onToggle={onToggle} ariaLabel="Исполнитель">
+        <button type="button">Открыть</button>
+      </PeoplePicker>,
+    );
+    fireEvent.click(screen.getByRole('option', { name: /Петров Пётр/ }));
+    expect(onToggle).toHaveBeenCalledWith('u2', expect.objectContaining({ id: 'u2' }));
   });
 
   it('на телефоне открывает шторку, фильтрует локально по ФИО/должности и выбирает сотрудника', () => {

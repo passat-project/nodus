@@ -105,14 +105,17 @@ export function TaskCard({ taskId }: { taskId: string }) {
   }, [taskPanel.requested]);
   const closeAbout = taskPanel.close;
 
-  // Ветка — первая уступка: не влезает вместе с данными и чатом — временно
-  // скрыта (prefs не меняются), при расширении вернётся. Передаём в solver
-  // целевую ширину (не живой ResizeObserver), чтобы CSS-анимация выезда не
-  // вызывала покадровые пересчёты раскладки (#1266).
-  const branchRendered =
-    branchNav.branchOpen &&
-    rowWidth >= dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branch.branchW, rowWidth / 2);
-  const effectiveBranchW = branchRendered ? branch.branchW : 0;
+  // Ветка — первая уступка: при нехватке ширины сжимаем левую колонку до `minWidth`
+  // (`floor`, включает компактный режим нижнего бара) и саму ветку до `CARD_TAB_WIDTH.branchW`,
+  // чтобы на 1024×768 ветка реально открывалась; если даже так не влезает — временно
+  // скрыта и в полосе вкладок показывается подсказка (#1266, #1968).
+  const minBranchW = Math.min(branch.branchW, CARD_TAB_WIDTH.branchW);
+  const availableForBranch = rowWidth - minWidth - CARD_TAB_WIDTH.chatMin;
+  const branchRendered = branchNav.branchOpen && availableForBranch >= minBranchW;
+  const effectiveBranchW = branchRendered
+    ? Math.min(branch.branchW, Math.max(minBranchW, Math.floor(rowWidth / 2)), availableForBranch)
+    : 0;
+  const effectiveDataMin = branchRendered ? minWidth : dataMin;
 
   const solved = useMemo(
     () =>
@@ -120,7 +123,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
         rowWidth: Math.max(0, rowWidth - effectiveBranchW),
         dataEnabled: true,
         dataPref,
-        dataMin,
+        dataMin: effectiveDataMin,
         panelOpen: taskPanel.requested,
         panelW: ABOUT_W,
         groups: state.groups.map((group, index) => ({
@@ -132,16 +135,16 @@ export function TaskCard({ taskId }: { taskId: string }) {
     [
       taskPanel.requested,
       cardTabs.widths.groups,
-      dataMin,
       dataPref,
       effectiveBranchW,
+      effectiveDataMin,
       rowWidth,
       state.groups,
     ],
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
-    dataMin,
+    minWidth,
     rowWidth - effectiveBranchW - (solved.panelRendered ? ABOUT_W : 0) - 280,
   );
 
@@ -206,7 +209,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
           <CardBranchSlot
             branchRef={branchRef}
             open={branchRendered}
-            width={branch.branchW}
+            width={branchRendered ? effectiveBranchW : branch.branchW}
             dragging={branch.dragging}
             mounted={branchNav.branchMounted}
             animate={animateWidth}
