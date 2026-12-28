@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { ListSort, TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -15,12 +15,19 @@ import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useTasksPages } from '../api/tasks-api.js';
+import { buildGroupedTaskTree } from '../lib/grouped-task-tree.js';
+import { GroupedTaskTitle } from './grouped-task-title.js';
+
+/** Пустое множество свёрнутых веток (стабильная ссылка для useMemo). */
+const EMPTY_COLLAPSED: ReadonlySet<string> = new Set();
 
 /**
  * Плоский журнал задач с расширением (#435): когда в панели выбрана
- * группировка, журнал-дерево сменяется плоской таблицей той же машины
+ * группировка, журнал-дерево сменяется таблицей той же машины
  * shared/views — заголовки групп со счётчиком и итогами (свернуть/развернуть),
- * строка итогов, серверная сортировка по любой колонке. Реестр колонок —
+ * строка итогов, серверная сортировка по любой колонке. Внутри каждой группы
+ * сохраняется визуальная вложенность подзадач с раскрытием ветки (#1926);
+ * серверные счётчики/итоги группы не пересчитываются. Реестр колонок —
  * единый плоский список задач (task-table-fields), память вида «tasks.list»
  * общая с деревом (id колонок совпадают).
  */
@@ -71,6 +78,56 @@ export function TasksExtTable({
   });
   const rows = useFilteredList(items, filter);
 
+  // #1926: при группировке внутри каждой группы строим дерево подзадач.
+  // Состояние свёрнутых веток привязано к выбранному полю группировки —
+  // смена поля начинает новую группировку с развёрнутыми ветками.
+  const groupField = extParams.group?.field;
+  const [collapsedState, setCollapsedState] = useState<{
+    field: string | undefined;
+    ids: ReadonlySet<string>;
+  }>(() => ({ field: undefined, ids: EMPTY_COLLAPSED }));
+  const collapsed = collapsedState.field === groupField ? collapsedState.ids : EMPTY_COLLAPSED;
+  const toggleBranch = useCallback(
+    (taskId: string) => {
+      setCollapsedState((prev) => {
+        const base = prev.field === groupField ? prev.ids : EMPTY_COLLAPSED;
+        const next = new Set(base);
+        if (next.has(taskId)) next.delete(taskId);
+        else next.add(taskId);
+        return { field: groupField, ids: next };
+      });
+    },
+    [groupField],
+  );
+  const groupKeyOf = useCallback(
+    (task: TaskListItem) => (groupField ? taskRowValue(task, groupField, definitions) : null),
+    [definitions, groupField],
+  );
+  const grouped = useMemo(
+    () => (extParams.group ? buildGroupedTaskTree(rows, groupKeyOf, collapsed) : null),
+    [collapsed, extParams.group, groupKeyOf, rows],
+  );
+  const displayRows = grouped?.rows ?? rows;
+  const displayFields = useMemo(() => {
+    if (!grouped) return fields;
+    return fields.map((field) =>
+      field.id === 'title'
+        ? {
+            ...field,
+            render: (task: TaskListItem) => (
+              <GroupedTaskTitle
+                task={task}
+                meta={grouped.meta.get(task.id)}
+                onToggleBranch={toggleBranch}
+              >
+                {field.render(task)}
+              </GroupedTaskTitle>
+            ),
+          }
+        : field,
+    );
+  }, [fields, grouped, toggleBranch]);
+
   const serverSort = useMemo<ViewSort | null>(() => {
     const first = extParams.sort[0] as ListSort | undefined;
     return first ? { field: columnIdOfServer(first.field), dir: first.dir } : null;
@@ -87,8 +144,8 @@ export function TasksExtTable({
     <DataTable
       viewKey={viewKey}
       selectable={false}
-      defs={fields}
-      rows={rows}
+      defs={displayFields}
+      rows={displayRows}
       rowKey={taskRowKey}
       isLoading={isLoading}
       hasNextPage={hasNextPage}
@@ -103,7 +160,7 @@ export function TasksExtTable({
         groups: extParams.group
           ? {
               buckets: data?.pages[0]?.groups ?? [],
-              keyOf: (task) => taskRowValue(task, extParams.group!.field, definitions),
+              keyOf: groupKeyOf,
               labelOf: (key) => labeler(extParams.group!.field, key),
             }
           : undefined,
