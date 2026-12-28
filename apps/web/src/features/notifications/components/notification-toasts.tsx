@@ -1,5 +1,6 @@
 import { CheckCheck, X, Zap } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -25,7 +26,8 @@ import {
   useNotificationSummary,
   useReadNotification,
 } from '../api/notifications-api.js';
-import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import { useCardStack, useOpenCard } from '../../../app/shell/use-card-stack.js';
+import { useModalLayerCovered } from '../../../shared/attention/modal-layers.js';
 import { usePauseEscalation } from '../model/use-pause-escalation.js';
 import { formatCount } from '../model/group-notifications.js';
 
@@ -41,6 +43,9 @@ import { formatCount } from '../model/group-notifications.js';
  * клик — переход в источник (F1). ОДНА сводная карточка действий «Требуют
  * внимания: N» — персистентная до открытия (F3), той же колонкой. Низкий
  * приоритет — тостов не имеет никогда (F4). Поверх карточек (z-[70]).
+ * Сводная «Требуют внимания» (#1811) не показывается при открытой
+ * карточке/модальном слое (там она перекрывала бы правые кнопки шапки) и на
+ * /tasks (там её роль выполняют переключатели «Требует действия»/«Просрочено»).
  * Подавления (mute/snooze/DND/открытый чат) — в shouldToast (toast-store).
  *
  * В десктоп-оболочке компонент не рендерится ВООБЩЕ: всплывающий канал один
@@ -53,6 +58,9 @@ export function NotificationToasts() {
 
 function ToastColumn() {
   const isMobile = useIsMobile();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const cardStack = useCardStack();
+  const modalLayerOpen = useModalLayerCovered();
   const personal = useNotificationsToastStore((s) => s.personal);
   const actions = useNotificationsToastStore((s) => s.actions);
   const mutedSync = useMutedSnoozeSync();
@@ -67,6 +75,14 @@ function ToastColumn() {
   const summary = useNotificationSummary();
   useActionsFollowJournal(summary.data);
   const attention = summary.data?.attention;
+  // #1811: персистентная сводная не перекрывает модальную карточку/диалог и
+  // фильтры /tasks (там уже есть свои переключатели «Требует действия»).
+  const showActionsToast =
+    actions.count > 0 &&
+    attention !== 0 &&
+    cardStack.length === 0 &&
+    !modalLayerOpen &&
+    pathname !== '/tasks';
 
   return (
     <div
@@ -78,7 +94,7 @@ function ToastColumn() {
         isMobile ? 'right-2 left-2 w-auto' : 'right-4 w-[360px]',
       )}
     >
-      {actions.count > 0 && attention !== 0 && <ActionsToast count={attention ?? actions.count} />}
+      {showActionsToast && <ActionsToast count={attention ?? actions.count} />}
       {personal.map((toast) => (
         <PersonalToastCard
           key={toast.key}
