@@ -21,7 +21,9 @@ export function formatTableCellValue(raw: string | number | null | undefined): s
     const dateOnly = DATE_ONLY_RE.exec(raw);
     if (dateOnly) return `${dateOnly[3]}.${dateOnly[2]}.${dateOnly[1]}`;
     if (TIMESTAMP_RE.test(raw)) {
-      const parsed = new Date(raw);
+      // Нормализуем SQL-формат (`YYYY-MM-DD HH:MM:SS+00` → ISO 8601 с `T` и `±HH:MM`) для WebKit/Safari.
+      const iso = raw.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00');
+      const parsed = new Date(iso);
       if (!Number.isNaN(parsed.getTime())) return formatDateTimeShort(parsed.toISOString());
     }
   }
