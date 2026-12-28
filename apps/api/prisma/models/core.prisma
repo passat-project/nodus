@@ -8,6 +8,10 @@ model Event {
   /// WS-envelope realtime-доставки (#104). Присваивается БД, не клиентом.
   seq           BigInt    @unique @default(autoincrement())
   actorId       String?   @map("actor_id") @db.Uuid
+  /// Идентификатор вкладки браузера, инициировавшей мутацию (#1967): хранится
+  /// в отдельной колонке (не в JSONB `payload`), чтобы не ломать `.strict()`-схемы
+  /// подписчиков outbox и не попадать в REST-историю сущностей.
+  originTabId   String?   @map("origin_tab_id")
   aggregateType String?   @map("aggregate_type")
   aggregateId   String?   @map("aggregate_id") @db.Uuid
   /// Минимальный payload (id + ключевые поля).

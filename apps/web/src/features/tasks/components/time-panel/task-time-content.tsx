@@ -84,7 +84,7 @@ export function TaskTimeContent({
 
   const errKind = timeEntryError(draft);
   const fieldError =
-    submitAttempted || errKind === 'limit' || errKind === 'future'
+    submitAttempted || errKind === 'limit' || errKind === 'future' || errKind === 'comment'
       ? timeEntryErrorMessage(draft)
       : null;
 

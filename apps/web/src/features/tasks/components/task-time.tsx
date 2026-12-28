@@ -186,8 +186,12 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
       <button
         type="button"
         aria-label={ui.tasks.timeTitle}
-        aria-expanded={panel.open}
+        aria-expanded={panel.isExternal ? undefined : panel.open}
         onClick={(event) => {
+          if (panel.isExternal) {
+            panel.openFrom(null);
+            return;
+          }
           if (panel.open) panel.close();
           else panel.openFrom(event.currentTarget);
         }}

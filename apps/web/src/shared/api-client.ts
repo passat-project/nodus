@@ -1,5 +1,6 @@
 import { useAuthStore } from './auth-store.js';
 import { getApiMockConfig, isDomainMocked, type ApiMockDomain } from './api/api-mock-config.js';
+import { CLIENT_TAB_ID_HEADER, getClientTabId } from './api/client-tab-id.js';
 
 /**
  * HTTP-клиент SPA: Bearer access-токен из auth-store, единый повтор
@@ -86,6 +87,7 @@ async function rawRequest(
   }
   if (MUTATION_METHODS.has(options.method ?? 'GET')) {
     headers['Idempotency-Key'] = options.idempotencyKey ?? crypto.randomUUID();
+    headers[CLIENT_TAB_ID_HEADER] = getClientTabId();
   }
   const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? 'GET',
@@ -229,6 +231,7 @@ function xhrUpload<T>(path: string, form: FormData, options: UploadOptions): Pro
     const { accessToken } = useAuthStore.getState();
     if (accessToken) xhr.setRequestHeader('authorization', `Bearer ${accessToken}`);
     xhr.setRequestHeader('Idempotency-Key', options.idempotencyKey ?? crypto.randomUUID());
+    xhr.setRequestHeader(CLIENT_TAB_ID_HEADER, getClientTabId());
     xhr.withCredentials = true; // refresh-cookie nodus_refresh
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) options.onProgress?.(event.loaded / event.total);
@@ -280,7 +283,10 @@ async function bypassUpload<T>(path: string, form: FormData, options: UploadOpti
   const actorId = sessionActorId();
   const build = () => {
     const { accessToken } = useAuthStore.getState();
-    const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKey };
+    const headers: Record<string, string> = {
+      'Idempotency-Key': idempotencyKey,
+      [CLIENT_TAB_ID_HEADER]: getClientTabId(),
+    };
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
     return {
       request: new Request(`/api/v1${path}`, { method: 'POST', body: form, headers }),

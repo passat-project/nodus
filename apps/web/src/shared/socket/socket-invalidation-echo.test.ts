@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem, RealtimeEnvelope } from '@nodus/contracts';
 
+import { getClientTabId } from '../api/client-tab-id.js';
 import { invalidateNow, resetRecentInvalidations } from '../api/task-invalidate.js';
 import { markFreshFromMutation } from '../api/fresh-from-mutation.js';
 import { useAuthStore } from '../auth-store.js';
@@ -31,6 +32,7 @@ const event = (
   type: string,
   payload: Record<string, unknown>,
   actorId?: string,
+  originTabId?: string,
 ): RealtimeEnvelope =>
   ({
     type,
@@ -38,6 +40,7 @@ const event = (
     seq: 1,
     ts: '2026-11-25T00:00:00.000Z',
     ...(actorId ? { actorId } : {}),
+    ...(originTabId ? { originTabId } : {}),
   }) as RealtimeEnvelope;
 
 function fakeClient() {
@@ -97,7 +100,7 @@ describe('эхо собственной мутации не повторяет �
     expect(listCalls(invalidateQueries)).toBe(1);
 
     const invalidator = createRealtimeInvalidator(client as never);
-    invalidator.handle(event('chat.message_sent', { conversationId: CONV }, ME));
+    invalidator.handle(event('chat.message_sent', { conversationId: CONV }, ME, getClientTabId()));
     vi.advanceTimersByTime(1_500);
     expect(listCalls(invalidateQueries)).toBe(1);
     invalidator.dispose();
@@ -105,7 +108,7 @@ describe('эхо собственной мутации не повторяет �
     vi.setSystemTime(start + 3_000);
     invalidateQueries.mockClear();
     const later = createRealtimeInvalidator(client as never);
-    later.handle(event('chat.message_sent', { conversationId: CONV }, ME));
+    later.handle(event('chat.message_sent', { conversationId: CONV }, ME, getClientTabId()));
     vi.advanceTimersByTime(1_500);
     expect(listCalls(invalidateQueries)).toBe(1);
     later.dispose();
@@ -161,7 +164,9 @@ describe('эхо собственной мутации не повторяет �
     invalidateQueries.mockClear();
 
     const invalidator = createRealtimeInvalidator(client as never);
-    invalidator.handle(event('task.updated', { taskId: 't1', fields: ['title'] }, ME));
+    invalidator.handle(
+      event('task.updated', { taskId: 't1', fields: ['title'] }, ME, getClientTabId()),
+    );
     vi.advanceTimersByTime(1_500);
     const keys = invalidated(invalidateQueries);
     expect(keys).not.toContain(TASK_DETAIL);
@@ -183,7 +188,12 @@ describe('эхо собственной мутации не повторяет �
     const invalidator = createRealtimeInvalidator(client as never);
 
     invalidator.handle(
-      event('task.stage_changed', { taskId: 't1', fromStageId: 's1', toStageId: 's2' }, ME),
+      event(
+        'task.stage_changed',
+        { taskId: 't1', fromStageId: 's1', toStageId: 's2' },
+        ME,
+        getClientTabId(),
+      ),
     );
     vi.advanceTimersByTime(1_500);
     expect(invalidated(invalidateQueries)).not.toContain(TASK_DETAIL);

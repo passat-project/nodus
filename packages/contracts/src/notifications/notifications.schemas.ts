@@ -206,7 +206,8 @@ export const notificationSchema = z.object({
 });
 export type Notification = z.infer<typeof notificationSchema>;
 
-/** Сводка для индикации «число + точка» (колокольчик, рейка, document.title). */
+/** Сводка для индикации «число + точка» (колокольчик, рейка, document.title)
+ *  и точных счётчиков системных вкладок Центра уведомлений (#1967). */
 export const notificationSummarySchema = z.object({
   /** Непрочитанные важные (urgent+high+medium) — ЧИСЛО. */
   attention: z.number().int().min(0),
@@ -215,6 +216,8 @@ export const notificationSummarySchema = z.object({
   medium: z.number().int().min(0),
   /** Непрочитанный низкий — ТОЧКА без числа (cap отображения «999+» — клиент). */
   low: z.number().int().min(0),
+  /** Непрочитанные упоминания (`kind = 'chat.mention'`, #1967). */
+  mentions: z.number().int().min(0).optional(),
 });
 export type NotificationSummary = z.infer<typeof notificationSummarySchema>;
 

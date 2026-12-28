@@ -67,13 +67,18 @@ export interface RealtimeInvalidator {
   dispose: () => void;
 }
 
+/** Проверяет, является ли ключ запросом карточки задачи (`['tasks', 'detail', taskId]`). */
+function isTaskDetailKey(key: readonly unknown[]): boolean {
+  return key[0] === 'tasks' && key[1] === 'detail' && typeof key[2] === 'string';
+}
+
 export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInvalidator {
   const echo = createEchoBatcher(
     (key, mark) => {
-      // Своё эхо (#1051): мутация уже перезапросила ключ по ответу — второй
-      // раунд той же волны не нужен. Гасится ТОЛЬКО эхо текущего пользователя:
-      // правка коллеги по тому же ключу в эти же 2 секунды проходит. Событие без
-      // автора (старый gateway, системный таймер) не гасим.
+      // Своё эхо (#1051, #1967): мутация текущей вкладки уже перезапросила ключ
+      // по ответу — второй раунд той же волны не нужен. Гасится ТОЛЬКО эхо
+      // текущей вкладки: правка коллеги И одновременная правка в другой вкладке
+      // того же пользователя проходят всегда.
       if (mark?.ownOnly && wasInvalidatedRecently(key)) return;
       // Куст бесед — точечно списками (`invalidateConversationLists`), без
       // префикса `conversations()`: одиночные строки соседей не трогаются.
@@ -82,6 +87,21 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
         return;
       }
       if (flushViewsWorkspaceEntityKey(queryClient, key)) return;
+      // Гонка одновременных правок (< 500 мс, #1967): если в момент прихода
+      // внешнего события по карточке задачи уже летит старый refetch собственной
+      // мутации, отменяем его перед повторной инвалидацией, чтобы старый ответ
+      // не перетёр более новое серверное состояние.
+      if (
+        !mark?.ownOnly &&
+        isTaskDetailKey(key) &&
+        (queryClient.isFetching?.({ queryKey: key }) ?? 0) > 0 &&
+        typeof queryClient.cancelQueries === 'function'
+      ) {
+        void queryClient
+          .cancelQueries({ queryKey: key })
+          .then(() => queryClient.invalidateQueries({ queryKey: key }));
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: key });
     },
     // Джиттер поверх окна (#1431): размазывает синхронный залп 170 клиентов на broadcast/list.
@@ -147,7 +167,10 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
       const fromAutomation =
         payload.automation === true ||
         (payload.via !== undefined && payload.via !== null && typeof payload.via === 'object');
-      const batcher = echo.forEvent(fromAutomation ? null : (envelope.actorId ?? null));
+      const batcher = echo.forEvent(
+        fromAutomation ? null : (envelope.actorId ?? null),
+        fromAutomation ? null : (envelope.originTabId ?? null),
+      );
 
       switch (envelope.type) {
         case 'chat.message_sent': {

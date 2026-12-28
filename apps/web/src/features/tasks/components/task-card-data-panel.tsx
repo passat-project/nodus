@@ -54,6 +54,8 @@ type TaskCardDataPanelProps = {
   compact?: boolean;
   /** Обработчик перехода на вкладку чата задачи (для прыжка к сообщению-источнику итога, #1848). */
   onOpenChat?: () => void;
+  /** Обработчик перехода на вкладку «Таймер» в мобильной карточке (вместо десктопной парящей панели, #1967). */
+  onOpenTime?: () => void;
 };
 
 /**
@@ -67,13 +69,18 @@ export function TaskCardDataPanel(props: TaskCardDataPanelProps) {
 
 /** Оболочка провайдеров двух взаимоисключающих парящих панелей левой колонки. */
 function TaskCardDataPanelShell(props: TaskCardDataPanelProps) {
+  const isMobile = useIsMobile();
   const closeResultRef = useRef<() => void>(() => {});
   const closeTimeRef = useRef<() => void>(() => {});
   const handleTimeWillOpen = useCallback(() => closeResultRef.current(), []);
   const handleResultWillOpen = useCallback(() => closeTimeRef.current(), []);
 
   return (
-    <TaskTimePanelProvider onWillOpen={handleTimeWillOpen}>
+    <TaskTimePanelProvider
+      onWillOpen={handleTimeWillOpen}
+      onOpenOverride={isMobile ? props.onOpenTime : undefined}
+      disabled={isMobile && !props.onOpenTime}
+    >
       <TaskResultPanelProvider onWillOpen={handleResultWillOpen}>
         <TaskCardDataPanelBody
           {...props}

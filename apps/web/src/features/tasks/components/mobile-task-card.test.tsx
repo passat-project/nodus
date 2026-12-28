@@ -8,17 +8,30 @@ import type { MobileTaskCardProps } from './mobile-task-card.js';
 import { MobileTaskCard } from './mobile-task-card.js';
 
 vi.mock('./task-card-data-panel.js', () => ({
-  TaskCardDataPanel: () => {
+  TaskCardDataPanel: ({ onOpenTime }: { onOpenTime?: () => void }) => {
     const host = useViewerHost();
     return (
-      <button
-        type="button"
-        onClick={() =>
-          host.open({ fileId: 'f1', name: 'doc.pdf', mime: 'application/pdf', size: 10, url: null })
-        }
-      >
-        open-file
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            host.open({
+              fileId: 'f1',
+              name: 'doc.pdf',
+              mime: 'application/pdf',
+              size: 10,
+              url: null,
+            })
+          }
+        >
+          open-file
+        </button>
+        {onOpenTime ? (
+          <button type="button" onClick={onOpenTime}>
+            open-time
+          </button>
+        ) : null}
+      </>
     );
   },
 }));
@@ -140,5 +153,12 @@ describe('MobileTaskCard', () => {
     expect(screen.getByTestId('mobile-task-chat-search')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'close-search' }));
     expect(screen.queryByTestId('mobile-task-chat-search')).toBeNull();
+  });
+
+  it('клик по «Затрачено времени» на вкладке «Задача» переключает мобильную карточку на вкладку «Таймер» (#1967)', () => {
+    render(<MobileTaskCard {...makeProps()} />);
+    expect(screen.queryByTestId('timer')).toBeNull();
+    fireEvent.click(screen.getByText('open-time'));
+    expect(screen.getByTestId('timer')).toBeTruthy();
   });
 });
