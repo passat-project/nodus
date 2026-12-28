@@ -143,7 +143,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
 
   it('рендерит строку поиска с очисткой, кнопкой фильтра и шторкой drill-down', async () => {
     render(<MobileHarness withSecondary />);
-    expect(screen.getByRole('button', { name: 'Все типы' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Все типы' })).toBeTruthy();
 
     const input = screen.getByPlaceholderText(ui.common.search);
     fireEvent.change(input, { target: { value: 'смета' } });
@@ -213,7 +213,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     }
 
     render(<WorkspaceMobileHarness />);
-    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
+    fireEvent.click(await screen.findByRole('button', { name: ui.mobile.sheet.filtersTitle }));
 
     // Подшторки не смонтированы до открытия.
     expect(
