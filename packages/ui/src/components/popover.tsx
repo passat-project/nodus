@@ -4,6 +4,7 @@ import { Popover as PopoverPrimitive } from 'radix-ui';
 import { cn } from '#lib/utils';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { useScopedOverlayOpen } from '#lib/overlay-scope';
+import { usePortalContainer } from '#lib/portal-container';
 
 /**
  * Поповер — плавающая панель у триггера (панель фильтров и т.п.): тот же
@@ -51,8 +52,9 @@ function PopoverContent({
   mobileSheet?: boolean;
 }) {
   const sheet = useMobileSheetMode() && mobileSheet;
+  const portalContainer = usePortalContainer();
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={portalContainer}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}

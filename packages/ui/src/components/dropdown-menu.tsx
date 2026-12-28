@@ -2,24 +2,11 @@ import * as React from 'react';
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
+import { closeOtherDropdownMenu, syncActiveDropdownMenu } from '#lib/active-dropdown-menu';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { useOverlayScopeActive } from '#lib/overlay-scope';
+import { usePortalContainer } from '#lib/portal-container';
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
-
-/** Активное выпадающее меню верхнего уровня: внутри слайдер-карточек с
- *  `pointer-events-auto` соседний триггер остаётся кликабельным, поэтому
- *  открытие нового меню мгновенно закрывает предыдущее без стопки попапов. */
-let activeMenu: { id: symbol; close: () => void } | null = null;
-
-/** Синхронизирует глобальный слот открытого меню верхнего уровня. */
-function syncActiveMenu(id: symbol, isOpen: boolean, close: () => void) {
-  if (isOpen) {
-    if (activeMenu && activeMenu.id !== id) activeMenu.close();
-    activeMenu = { id, close };
-  } else if (activeMenu?.id === id) {
-    activeMenu = null;
-  }
-}
 
 export function DropdownMenu({
   open,
@@ -49,8 +36,8 @@ export function DropdownMenu({
 
   React.useEffect(() => {
     const id = idRef.current!;
-    syncActiveMenu(id, effectiveOpen, closeSelf);
-    return () => syncActiveMenu(id, false, closeSelf);
+    syncActiveDropdownMenu(id, effectiveOpen, closeSelf);
+    return () => syncActiveDropdownMenu(id, false, closeSelf);
   }, [effectiveOpen, closeSelf]);
 
   const handleOpenChange = React.useCallback(
@@ -59,9 +46,9 @@ export function DropdownMenu({
       if (isControlled) {
         // Для controlled-меню не записываем себя до подтверждения родителем —
         // только закрываем чужое открытое меню, а регистрация пройдёт в эффекте.
-        if (next && activeMenu && activeMenu.id !== idRef.current) activeMenu.close();
+        if (next) closeOtherDropdownMenu(idRef.current!);
       } else {
-        syncActiveMenu(idRef.current!, next, closeSelf);
+        syncActiveDropdownMenu(idRef.current!, next, closeSelf);
         setInternalOpen(next);
       }
       onOpenChangeRef.current?.(next);
@@ -80,9 +67,17 @@ export function DropdownMenu({
 }
 
 export function DropdownMenuPortal({
+  container,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>) {
-  return <DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
+  const portalContainer = usePortalContainer();
+  return (
+    <DropdownMenuPrimitive.Portal
+      data-slot="dropdown-menu-portal"
+      container={container ?? portalContainer}
+      {...props}
+    />
+  );
 }
 
 export function DropdownMenuTrigger({
@@ -99,8 +94,9 @@ export function DropdownMenuContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   const mobileSheet = useMobileSheetMode();
+  const portalContainer = usePortalContainer();
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={portalContainer}>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         data-mobile-sheet={mobileSheet ? 'true' : undefined}

@@ -3,6 +3,11 @@ import { Dialog as SheetPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { Button } from '#components/button';
+import {
+  isShellOrGlobalOverlayTarget,
+  isTabScopedPortalContainer,
+  usePortalContainer,
+} from '#lib/portal-container';
 import { XIcon } from 'lucide-react';
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -17,8 +22,15 @@ function SheetClose({ ...props }: React.ComponentProps<typeof SheetPrimitive.Clo
   return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
 }
 
-function SheetPortal({ ...props }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
+function SheetPortal({ container, ...props }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
+  const portalContainer = usePortalContainer();
+  return (
+    <SheetPrimitive.Portal
+      data-slot="sheet-portal"
+      container={container ?? portalContainer}
+      {...props}
+    />
+  );
 }
 
 function SheetOverlay({
@@ -29,7 +41,7 @@ function SheetOverlay({
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
       className={cn(
-        'fixed inset-0 z-[70] bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+        'fixed inset-x-0 top-[var(--tab-portal-top,0px)] bottom-0 z-[70] bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
         className,
       )}
       {...props}
@@ -53,6 +65,9 @@ function SheetContent({
   /** Канон «Инструмента» — без затемняющего задника: прозрачный click-catcher. */
   overlayClassName?: string;
 }) {
+  const portalContainer = usePortalContainer();
+  const tabScoped = isTabScopedPortalContainer(portalContainer);
+  const { onPointerDownOutside, onInteractOutside, onFocusOutside, ...restProps } = props;
   return (
     <SheetPortal>
       {overlay ? <SheetOverlay className={overlayClassName} /> : null}
@@ -63,7 +78,29 @@ function SheetContent({
           'fixed z-[70] flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom data-[side=left]:data-open:slide-in-from-left data-[side=right]:data-open:slide-in-from-right data-[side=top]:data-open:slide-in-from-top data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom data-[side=left]:data-closed:slide-out-to-left data-[side=right]:data-closed:slide-out-to-right data-[side=top]:data-closed:slide-out-to-top',
           className,
         )}
-        {...props}
+        onPointerDownOutside={(event) => {
+          // Вкладочная шторка не закрывается при клике по полосе вкладок или глобальному оверлею (#1992).
+          if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onPointerDownOutside?.(event);
+        }}
+        onInteractOutside={(event) => {
+          if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onInteractOutside?.(event);
+        }}
+        onFocusOutside={(event) => {
+          if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onFocusOutside?.(event);
+        }}
+        {...restProps}
       >
         {children}
         {showCloseButton && (

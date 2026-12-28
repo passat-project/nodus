@@ -3,6 +3,7 @@ import { HoverCard as HoverCardPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { useScopedOverlayOpen } from '#lib/overlay-scope';
+import { usePortalContainer } from '#lib/portal-container';
 
 /**
  * Карточка быстрого предпросмотра при наведении (`HoverCard`) — плавающая панель
@@ -44,8 +45,9 @@ function HoverCardContent({
   collisionPadding = 8,
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Content>) {
+  const portalContainer = usePortalContainer();
   return (
-    <HoverCardPrimitive.Portal>
+    <HoverCardPrimitive.Portal container={portalContainer}>
       <HoverCardPrimitive.Content
         data-slot="hover-card-content"
         align={align}

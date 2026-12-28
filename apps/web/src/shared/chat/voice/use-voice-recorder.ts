@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { isTabMounted, useIsTabActive, useTabId } from '../../lib/tab-context.js';
+import { onTabDispose, setTabDirty } from '../../lib/tab-dirty-registry.js';
 import {
   VoiceRecorderEngine,
   type FinishedVoiceRecording,
@@ -49,6 +51,9 @@ export function useVoiceRecorder(
   maxDurationMs?: number,
   maxDurationNotice?: string,
 ): UseVoiceRecorderResult {
+  const tabId = useTabId();
+  const isTabActive = useIsTabActive();
+  const dirtySourceId = `voice-draft:${resetKey}`;
   const engineRef = useRef<VoiceRecorderEngine | null>(null);
   const [mode, setMode] = useState<VoiceRecorderMode>('idle');
   const [durationMs, setDurationMs] = useState(0);
@@ -76,26 +81,54 @@ export function useVoiceRecorder(
     operationRef.current += 1;
     startSeqRef.current += 1;
     engineRef.current?.discard();
+    setTabDirty(tabId, dirtySourceId, false);
     setMode('idle');
     setDurationMs(0);
     setLiveLevels([]);
     setDraft(null);
-  }, []);
+  }, [dirtySourceId, tabId]);
 
-  // Смена беседы (resetKey) или размонтирование — синхронно освобождаем микрофон,
-  // objectURL и сбрасываем React-состояние хука, чтобы UI не держал отозванный черновик.
+  // Смена беседы (resetKey) или реальный unmount: освобождаем микрофон и objectURL.
+  // В React 19 `<Activity mode="hidden">` (живая скрытая вкладка `isTabMounted(tabId)`)
+  // черновик сохраняется и НЕ сбрасывается — очистка идёт только при реальном unmount
+  // или `disposeTabResources(tabId)` (#1992, Сценарий 3).
   const prevResetKeyRef = useRef(resetKey);
   useEffect(() => {
     if (prevResetKeyRef.current !== resetKey) {
+      const prevDirtySource = `voice-draft:${prevResetKeyRef.current}`;
+      setTabDirty(tabId, prevDirtySource, false);
       prevResetKeyRef.current = resetKey;
       discard();
     }
     return () => {
+      if (isTabMounted(tabId)) return;
       operationRef.current += 1;
       startSeqRef.current += 1;
       engineRef.current?.discard();
+      setTabDirty(tabId, dirtySourceId, false);
     };
-  }, [discard, resetKey]);
+  }, [dirtySourceId, discard, resetKey, tabId]);
+
+  // Регистрация окончательной очистки движка при закрытии/усыплении уже скрытой вкладки (#1992).
+  // Снимаем регистрацию только при реальном unmount (не при `<Activity mode="hidden">`).
+  const disposeRegRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!isTabMounted(tabId)) return;
+    if (!disposeRegRef.current) {
+      disposeRegRef.current = onTabDispose(tabId, () => {
+        operationRef.current += 1;
+        startSeqRef.current += 1;
+        engineRef.current?.discard();
+        disposeRegRef.current = null;
+      });
+    }
+    return () => {
+      if (!isTabMounted(tabId) && disposeRegRef.current) {
+        disposeRegRef.current();
+        disposeRegRef.current = null;
+      }
+    };
+  }, [tabId]);
 
   const startSegment = useCallback(async (): Promise<boolean> => {
     // Ставим глобальный плеер на паузу, чтобы звук динамика не попадал в микрофон.
@@ -163,8 +196,20 @@ export function useVoiceRecorder(
     }
     setDraft(pausedDraft);
     setDurationMs(pausedDraft.durationMs);
+    setTabDirty(tabId, dirtySourceId, true);
     setMode('paused');
-  }, [discard]);
+  }, [dirtySourceId, discard, tabId]);
+
+  // Переключение на другую вкладку во время активной записи — аккуратно ставим
+  // диктофон на паузу (отпуская микрофон и сохраняя черновик, #1992 Сценарий 3).
+  const prevTabActiveRef = useRef(isTabActive);
+  useEffect(() => {
+    const wasActive = prevTabActiveRef.current;
+    prevTabActiveRef.current = isTabActive;
+    if (wasActive && !isTabActive && modeRef.current === 'recording') {
+      void pause();
+    }
+  }, [isTabActive, pause]);
 
   const resume = useCallback(async () => {
     await startSegment();

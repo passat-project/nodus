@@ -53,6 +53,7 @@ export function FileViewerBody({
   mode = 'view',
   version = null,
   fit,
+  isTabActive = true,
   onEngineError,
   onFullscreen,
 }: {
@@ -62,6 +63,8 @@ export function FileViewerBody({
   version?: number | null;
   /** По ширине панели (вкладки, конвейер); без — нативный масштаб модалки. */
   fit?: 'width';
+  /** Активность вкладки (#1992, В1): при `false` медиа-плеер ставит воспроизведение на паузу. */
+  isTabActive?: boolean;
   /** Движок ONLYOFFICE упал — хост прячет «Редактировать». */
   onEngineError?: () => void;
   /** «На весь экран» внутри вкладки-файла (у зума вложения); без — кнопки нет. */
@@ -169,6 +172,7 @@ export function FileViewerBody({
         // управление роликом, полей ввода в видео-вкладке нет. Документы и
         // картинки по-прежнему не крадут ввод (autoFocus им не нужен).
         autoFocus={!fit || target.mime.startsWith('video/')}
+        isTabActive={isTabActive}
         onFullscreen={onFullscreen}
       />
     ) : (

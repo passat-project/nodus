@@ -90,13 +90,14 @@ export function OfficeViewer({
   /** «На весь экран» во вкладке-файле (у нижнего зума ONLYOFFICE). */
   onFullscreen?: () => void;
 }) {
-  // УНИКАЛЬНЫЙ id на каждый инстанс: DocsAPI держит реестр редакторов по
-  // id плейсхолдера; повторное открытие модалки с тем же id (useId стабилен
-  // для позиции дерева) после не успевшего вычиститься destroyEditor
-  // молча не стартует — вечная загрузка со второго файла (репро 29.09,
-  // владелец: первый csv открывается, дальше все висят).
-  const [holderId] = useState(() => `oo-editor-${Math.random().toString(36).slice(2, 10)}`);
+  // УНИКАЛЬНЫЙ id на каждый запуск эффекта: DocsAPI держит реестр редакторов по
+  // id плейсхолдера и заменяет `<div id>` на `<iframe>` через `replaceChild`.
+  // В React 19 `<Activity>` повторный запуск эффекта на том же `id` молча зависал
+  // на вечной загрузке (репро 29.09, #1992) — поэтому создаём императивный
+  // дочерний `<div id={freshId}>` внутри стабильной обёртки `wrapperRef`.
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<DocEditor | null>(null);
+  const hasMountedOnceRef = useRef(false);
   const [ready, setReady] = useState(false);
   const handlers = useRef({ onOutdated, onEngineError, onRequestRefresh });
   handlers.current = { onOutdated, onEngineError, onRequestRefresh };
@@ -107,12 +108,33 @@ export function OfficeViewer({
   mountedSession.current = session;
 
   useEffect(() => {
-    const initial = mountedSession.current;
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const isReattach = hasMountedOnceRef.current;
+    hasMountedOnceRef.current = true;
+    const holderId = `oo-editor-${Math.random().toString(36).slice(2, 10)}`;
+    const placeholder = document.createElement('div');
+    placeholder.id = holderId;
+    placeholder.className = 'size-full';
+    wrapper.replaceChildren(placeholder);
+
     let cancelled = false;
     setReady(false);
-    loadDocsApi()
-      .then(() => {
-        if (cancelled || !window.DocsAPI?.DocEditor) throw new Error('DocsAPI missing');
+    // При повторной активации после скрытия `<Activity>` ревалидируем сессию, чтобы не
+    // стартовать с протухшим JWT/ключом документа; при отказе — фоллбэк на `mountedSession`.
+    const sessionPromise = isReattach
+      ? handlers.current
+          .onRequestRefresh()
+          .then((fresh) => fresh ?? mountedSession.current)
+          .catch(() => mountedSession.current)
+      : Promise.resolve(mountedSession.current);
+
+    Promise.all([loadDocsApi(), sessionPromise])
+      .then(([, initial]) => {
+        if (cancelled || !window.DocsAPI?.DocEditor) {
+          if (!cancelled) throw new Error('DocsAPI missing');
+          return;
+        }
         // document/editorConfig идут с сервера дословно (JWT целостности);
         // каст — только типы: контракты держат строки, DocEditor-типы — union.
         const config: Config = {
@@ -182,14 +204,14 @@ export function OfficeViewer({
         // Игнорируем сбой внутреннего скрипта при размонтировании.
       }
       editorRef.current = null;
+      wrapper.replaceChildren();
     };
-    // Реакт-ключ над компонентом управляет перемонтированием; сам эффект —
-    // только на holderId (стабильность монтажа, #182).
-  }, [holderId]);
+    // Реакт-ключ над компонентом управляет перемонтированием при смене файла/режима (#182).
+  }, []);
 
   return (
     <div className="relative size-full">
-      <div id={holderId} className="size-full" />
+      <div ref={wrapperRef} className="size-full" />
       {onFullscreen ? (
         <ViewerFullscreenButton onClick={onFullscreen} className="absolute right-3 bottom-9 z-10" />
       ) : null}

@@ -88,8 +88,14 @@ export function LightboxVideoFrame({
     if (failed) errorLinkRef.current?.focus({ preventScroll: true });
   }, [failed]);
 
-  // Снимаем hover-фиксацию при размонтировании видеокадра (например, при переходе на фото).
-  useEffect(() => () => onPinHover(false), [onPinHover]);
+  // Снимаем hover-фиксацию и ставим видео на паузу при скрытии/размонтировании (`<Activity>`, В1 #1992).
+  useEffect(() => {
+    const video = playerRef.current;
+    return () => {
+      onPinHover(false);
+      video?.pause();
+    };
+  }, [onPinHover, url]);
 
   // Глобальные медиа-клавиши активного видеокадра (кроме ArrowLeft/ArrowRight — они листают).
   useEffect(() => {

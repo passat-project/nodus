@@ -115,12 +115,13 @@ export function TaskResultRichEditor({
     [placeholder],
   );
 
+  const didInitialFocusRef = useRef(false);
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
     extensions,
     content: escapeRichTextMarkers(value, 'document'),
     contentType: 'markdown',
-    autofocus: autoFocus ? 'end' : false,
+    autofocus: autoFocus && !didInitialFocusRef.current ? 'end' : false,
     editorProps: {
       attributes: {
         role: 'textbox',
@@ -192,7 +193,8 @@ export function TaskResultRichEditor({
   editorRef.current = editor;
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed) return;
+    didInitialFocusRef.current = true;
     if (value === lastEmittedRef.current) return;
     lastEmittedRef.current = value;
     editor.commands.setContent(escapeRichTextMarkers(value, 'document'), {
@@ -202,7 +204,7 @@ export function TaskResultRichEditor({
   }, [editor, value]);
 
   const insertAtTrigger = () => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed) return;
     const { from } = editor.state.selection;
     const before = from > 1 ? editor.state.doc.textBetween(from - 1, from, '\n', ' ') : '';
     const prefix = before && !/\s/.test(before) ? ' @' : '@';

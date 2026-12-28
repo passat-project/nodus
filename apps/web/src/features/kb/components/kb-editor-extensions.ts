@@ -1,0 +1,52 @@
+import StarterKit from '@tiptap/starter-kit';
+import { Markdown } from '@tiptap/markdown';
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { Placeholder } from '@tiptap/extensions';
+
+import {
+  NodusFormattingShortcuts,
+  NodusHighlight,
+  NodusTextColor,
+  NodusUnderline,
+} from '../../../shared/rich-text/rich-text-extensions.js';
+import { NodusBulletList, NodusParagraph } from '../../../shared/rich-text/rich-text-nodes.js';
+import { KbCallout } from './kb-callout-extension.js';
+import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
+
+/**
+ * Собирает набор расширений Tiptap v3 для редактора статей БЗ (#1208).
+ * Вынесено из `kb-editor.tsx` по правилу I5 (≤ 300 строк).
+ */
+export function createKbEditorExtensions(
+  isAllowedImageUrl: (src: string) => boolean,
+  placeholder: string,
+) {
+  return [
+    StarterKit.configure({
+      underline: false,
+      paragraph: false,
+      bulletList: false,
+      link: { openOnClick: false, autolink: true },
+    }),
+    NodusParagraph,
+    NodusBulletList,
+    Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
+    NodusUnderline,
+    NodusTextColor,
+    NodusHighlight,
+    NodusFormattingShortcuts,
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    createKbSafeImageExtension(isAllowedImageUrl).configure({
+      inline: false,
+      allowBase64: false,
+    }),
+    Placeholder.configure({ placeholder }),
+    KbCallout,
+  ];
+}

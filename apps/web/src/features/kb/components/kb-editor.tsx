@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import { Markdown } from '@tiptap/markdown';
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
-import { Placeholder } from '@tiptap/extensions';
 import { ErrorCode, errorMessages, KB_LIMITS, ui, type KbPageAttachment } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { KbBubbleMenu } from './kb-bubble-menu.js';
-import { KbCallout } from './kb-callout-extension.js';
+import { createKbEditorExtensions } from './kb-editor-extensions.js';
 import {
   hydrateKbEditorMarkdown,
   KbEditorFooter,
@@ -18,15 +13,7 @@ import {
   type KbVersionConflictInfo,
 } from './kb-editor-helpers.js';
 import { KbEditorToolbar } from './kb-editor-toolbar.js';
-import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
 import { detectKbSlashState, KbSlashMenu, type SlashMenuState } from './kb-slash-menu.js';
-import {
-  NodusFormattingShortcuts,
-  NodusHighlight,
-  NodusTextColor,
-  NodusUnderline,
-} from '../../../shared/rich-text/rich-text-extensions.js';
-import { NodusBulletList, NodusParagraph } from '../../../shared/rich-text/rich-text-nodes.js';
 import '../../../shared/rich-text/rich-text.css';
 import './kb-editor.css';
 
@@ -73,6 +60,9 @@ export function KbEditor({
   const [changeNote, setChangeNote] = useState('');
   const [mode, setMode] = useState<'visual' | 'markdown'>('visual');
   const [rawMarkdown, setRawMarkdown] = useState(initialMarkdown);
+  // Актуальный markdown для восстановления редактора Tiptap v3 после скрытия в `<Activity>` (#1992):
+  // `@tiptap/react` вызывает `scheduleDestroy()` при cleanup, и при возврате `useEditor` пересоздаётся.
+  const latestMarkdownRef = useRef(initialMarkdown);
   const [bodyEdited, setBodyEdited] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [slashState, setSlashState] = useState<SlashMenuState | null>(null);
@@ -89,12 +79,8 @@ export function KbEditor({
       uploadedAttachmentsRef.current.some((a) => a.url === trimmed)
     );
   }, []);
-  const safeImageExtension = useMemo(
-    () =>
-      createKbSafeImageExtension(isAllowedImageUrl).configure({
-        inline: false,
-        allowBase64: false,
-      }),
+  const extensions = useMemo(
+    () => createKbEditorExtensions(isAllowedImageUrl, t.editorPlaceholder),
     [isAllowedImageUrl],
   );
 
@@ -105,8 +91,8 @@ export function KbEditor({
   );
 
   const initialHydrated = useMemo(
-    () => hydrateKbEditorMarkdown(initialMarkdown, attachments),
-    // Инициализируемся только один раз при входе в режим редактирования статьи
+    () => hydrateKbEditorMarkdown(latestMarkdownRef.current, attachments),
+    // Инициализируемся при первом входе; восстановление после `<Activity>` идёт ниже из `latestMarkdownRef`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -148,35 +134,7 @@ export function KbEditor({
     // Ререндер на транзакции обязателен в Tiptap v3 для актуального состояния тулбара,
     // меню действий таблицы (строки/столбцы) и плавающей панели выделения.
     shouldRerenderOnTransaction: true,
-    extensions: [
-      StarterKit.configure({
-        underline: false,
-        paragraph: false,
-        bulletList: false,
-        link: {
-          openOnClick: false,
-          autolink: true,
-        },
-      }),
-      NodusParagraph,
-      NodusBulletList,
-      Markdown.configure({
-        markedOptions: { gfm: true, breaks: false },
-      }),
-      NodusUnderline,
-      NodusTextColor,
-      NodusHighlight,
-      NodusFormattingShortcuts,
-      Table.configure({ resizable: false }),
-      TableRow,
-      TableHeader,
-      TableCell,
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      safeImageExtension,
-      Placeholder.configure({ placeholder: t.editorPlaceholder }),
-      KbCallout,
-    ],
+    extensions,
     content: initialHydrated,
     contentType: 'markdown',
     editorProps: {
@@ -192,10 +150,26 @@ export function KbEditor({
         ...attachmentsRef.current,
         ...uploadedAttachmentsRef.current,
       ]);
+      latestMarkdownRef.current = md;
       setRawMarkdown(md);
       setSlashState(detectKbSlashState(current));
     },
   });
+
+  // Защита от потери правок в `<Activity>` (#1992, `puckeditor/puck#1865`): когда Tiptap v3
+  // пересоздаёт `editor` после `scheduleDestroy()`, возвращаем актуальный `latestMarkdownRef`.
+  const prevEditorRef = useRef<typeof editor>(null);
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const isRecreated = prevEditorRef.current !== null && prevEditorRef.current !== editor;
+    prevEditorRef.current = editor;
+    if (!isRecreated) return;
+    const hydrated = hydrateKbEditorMarkdown(latestMarkdownRef.current, [
+      ...attachmentsRef.current,
+      ...uploadedAttachmentsRef.current,
+    ]);
+    editor.commands.setContent(hydrated, { contentType: 'markdown', emitUpdate: false });
+  }, [editor]);
 
   const isDirty = title.trim() !== initialTitle.trim() || bodyEdited;
   useEffect(() => {
@@ -203,12 +177,14 @@ export function KbEditor({
   }, [isDirty, onDirtyChange]);
 
   const handleModeChange = (nextMode: 'visual' | 'markdown') => {
-    if (nextMode === mode || !editor) return;
+    if (nextMode === mode || !editor || editor.isDestroyed) return;
     setSlashState(null);
     if (nextMode === 'markdown') {
       const md = normalizeKbEditorMarkdown(editor.getMarkdown(), allAttachments);
+      latestMarkdownRef.current = md;
       setRawMarkdown(md);
     } else {
+      latestMarkdownRef.current = rawMarkdown;
       const hydrated = hydrateKbEditorMarkdown(rawMarkdown, allAttachments);
       editor.commands.setContent(hydrated, { contentType: 'markdown', emitUpdate: false });
     }
@@ -219,7 +195,8 @@ export function KbEditor({
     async (forceOverwrite = false) => {
       const trimmedTitle = title.trim();
       if (!trimmedTitle) return;
-      const rawSource = mode === 'visual' && editor ? editor.getMarkdown() : rawMarkdown;
+      const rawSource =
+        mode === 'visual' && editor && !editor.isDestroyed ? editor.getMarkdown() : rawMarkdown;
       const contentMarkdown = normalizeKbEditorMarkdown(rawSource, [
         ...attachmentsRef.current,
         ...uploadedAttachmentsRef.current,
@@ -309,6 +286,7 @@ export function KbEditor({
               value={rawMarkdown}
               onChange={(event) => {
                 setBodyEdited(true);
+                latestMarkdownRef.current = event.target.value;
                 setRawMarkdown(event.target.value);
               }}
               rows={20}

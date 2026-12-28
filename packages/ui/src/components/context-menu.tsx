@@ -3,11 +3,15 @@ import { ContextMenu as ContextMenuPrimitive } from 'radix-ui';
 import { ChevronRightIcon } from 'lucide-react';
 
 import { cn } from '#lib/utils';
+import { useOverlayScopeActive } from '#lib/overlay-scope';
+import { usePortalContainer } from '#lib/portal-container';
 
 /**
  * Контекстное меню (правый клик) — тот же визуальный язык, что у
  * DropdownMenu (консистентность меню портала). Позиционирование у курсора
  * и кламп в viewport — на стороне Radix (модель мессенджеров/Битрикс24).
+ * Уважает `OverlayScope`: при скрытии области (`active === false`) портал
+ * немедленно закрывается (#1992).
  */
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
@@ -23,8 +27,11 @@ function ContextMenuContent({
   className,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const scopeActive = useOverlayScopeActive();
+  const portalContainer = usePortalContainer();
+  if (!scopeActive) return null;
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={portalContainer}>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
         className={cn(
@@ -108,8 +115,11 @@ function ContextMenuSubContent({
   sideOffset = 8,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
+  const scopeActive = useOverlayScopeActive();
+  const portalContainer = usePortalContainer();
+  if (!scopeActive) return null;
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={portalContainer}>
       <ContextMenuPrimitive.SubContent
         data-slot="context-menu-sub-content"
         sideOffset={sideOffset}

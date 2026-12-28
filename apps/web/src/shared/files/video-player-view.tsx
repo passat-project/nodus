@@ -131,10 +131,13 @@ function handleHallKey(
 export function VideoPlayerView({
   url,
   name,
+  isTabActive = true,
   onClose,
 }: {
   url: string;
   name: string;
+  /** Активность родительской вкладки (#1992, В1): при скрытии видео ставится на паузу. */
+  isTabActive?: boolean;
   onClose: () => void;
 }) {
   const playerRef = useRef<HTMLVideoElement>(null);
@@ -153,8 +156,18 @@ export function VideoPlayerView({
 
   useEffect(() => {
     // preventScroll — канон программного фокуса (#132): не двигать предков.
-    if (!failed) playerRef.current?.focus({ preventScroll: true });
-  }, [url, failed]);
+    if (!failed && isTabActive) playerRef.current?.focus({ preventScroll: true });
+  }, [url, failed, isTabActive]);
+
+  // Пауза видео при уходе со вкладки (`isTabActive === false` или cleanup `<Activity>`, В1 #1992).
+  useEffect(() => {
+    const video = playerRef.current;
+    if (!video) return;
+    if (!isTabActive) video.pause();
+    return () => {
+      video.pause();
+    };
+  }, [isTabActive, url]);
 
   // Ошибка воспроизведения: фокус — на «Скачать», а не в никуда.
   useEffect(() => {

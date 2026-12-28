@@ -5,6 +5,11 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { Button } from '#components/button';
+import {
+  isShellOrGlobalOverlayTarget,
+  isTabScopedPortalContainer,
+  usePortalContainer,
+} from '#lib/portal-container';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { XIcon } from 'lucide-react';
 
@@ -16,8 +21,18 @@ function DialogTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
 }
 
-function DialogPortal({ ...props }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
+function DialogPortal({
+  container,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Portal>) {
+  const portalContainer = usePortalContainer();
+  return (
+    <DialogPrimitive.Portal
+      data-slot="dialog-portal"
+      container={container ?? portalContainer}
+      {...props}
+    />
+  );
 }
 
 function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.Close>) {
@@ -32,7 +47,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        'fixed inset-0 isolate z-[70] bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+        'fixed inset-x-0 top-[var(--tab-portal-top,0px)] bottom-0 isolate z-[70] bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
         className,
       )}
       {...props}
@@ -68,7 +83,10 @@ function DialogContent({
   // своим truncate, а не распирает окно.
   const isMobileViewport = useMobileSheetMode();
   const mobile = isMobileViewport && mobileSheet;
-  const { onOpenAutoFocus, ...restProps } = props;
+  const portalContainer = usePortalContainer();
+  const tabScoped = isTabScopedPortalContainer(portalContainer);
+  const { onOpenAutoFocus, onPointerDownOutside, onInteractOutside, onFocusOutside, ...restProps } =
+    props;
   return (
     <DialogPortal>
       {overlay ? <DialogOverlay /> : null}
@@ -84,6 +102,28 @@ function DialogContent({
           animateOpen && 'data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95',
           className,
         )}
+        onPointerDownOutside={(event) => {
+          // Вкладочный диалог не закрывается при клике по полосе вкладок или глобальному оверлею (#1992).
+          if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onPointerDownOutside?.(event);
+        }}
+        onInteractOutside={(event) => {
+          if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onInteractOutside?.(event);
+        }}
+        onFocusOutside={(event) => {
+          if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {
+            event.preventDefault();
+            return;
+          }
+          onFocusOutside?.(event);
+        }}
         onOpenAutoFocus={
           onOpenAutoFocus ??
           (isMobileViewport

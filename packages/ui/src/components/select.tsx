@@ -6,6 +6,7 @@ import { Select as SelectPrimitive } from 'radix-ui';
 import { cn } from '#lib/utils';
 import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { useScopedOverlayOpen } from '#lib/overlay-scope';
+import { usePortalContainer } from '#lib/portal-container';
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from 'lucide-react';
 
 /** Выпадающий список Radix, автоматически закрывающийся при скрытии `OverlayScope`. */
@@ -74,9 +75,10 @@ function SelectContent({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   const mobileSheet = useMobileSheetMode();
+  const portalContainer = usePortalContainer();
   const effectivePosition = mobileSheet ? 'popper' : position;
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={portalContainer}>
       <SelectPrimitive.Content
         data-slot="select-content"
         data-mobile-sheet={mobileSheet ? 'true' : undefined}

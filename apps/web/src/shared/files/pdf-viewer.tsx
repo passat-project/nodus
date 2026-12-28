@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import * as pdfjs from 'pdfjs-dist';
 // Воркер как ассет vite: бандлер отдаёт файл и отдаёт URL (Context7 pdfjs-dist
@@ -57,6 +57,9 @@ export function PdfViewer({
   onFullscreen?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Сохранённый scrollTop при уходе в `<Activity mode="hidden">` (#1992): браузер
+  // сбрасывает scrollTop у `display: none`, восстанавливаем после повторной загрузки `doc`.
+  const savedScrollTopRef = useRef<number | null>(null);
   // Колбэк в ref: инлайн-стрелка хоста не должна перезапускать загрузку PDF
   // на каждый рендер (зум/страница).
   const onFailedRef = useRef(onFailed);
@@ -69,6 +72,16 @@ export function PdfViewer({
   const pdfPaperInDark = useViewerPrefs((s) => s.pdfPaperInDark);
   const togglePdfPaperInDark = useViewerPrefs((s) => s.togglePdfPaperInDark);
   const isLightPaper = isDarkTheme && pdfPaperInDark === 'light';
+
+  // Фиксируем позицию прокрутки в `useLayoutEffect` cleanup (выполняется ДО `display: none`).
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    return () => {
+      if (container && container.clientHeight > 0 && container.scrollTop > 0) {
+        savedScrollTopRef.current = container.scrollTop;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +101,9 @@ export function PdfViewer({
       });
     return () => {
       cancelled = true;
+      // Сбрасываем `doc` в `null`, чтобы при возврате из `<Activity>` дочерние `PdfPage`
+      // не дергали уничтоженный `PDFDocumentProxy` (#1992).
+      setDoc(null);
       void task.destroy();
     };
   }, [url]);
@@ -99,11 +115,19 @@ export function PdfViewer({
     setZoom((z) => [...ZOOM_STEPS].reverse().find((step) => step < z - 0.01) ?? z);
   }, []);
 
-  // Автопереход к найденной странице PDF при открытии из поиска (#1833).
+  // Автопереход к найденной странице PDF (#1833) или восстановление позиции после `<Activity>` (#1992).
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !doc || !initialPage || initialPage <= 1 || initialPage > doc.numPages)
-      return;
+    if (!container || !doc) return;
+    if (savedScrollTopRef.current !== null) {
+      const targetTop = savedScrollTopRef.current;
+      savedScrollTopRef.current = null;
+      const frame = requestAnimationFrame(() => {
+        container.scrollTo({ top: targetTop, behavior: 'auto' });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    if (!initialPage || initialPage <= 1 || initialPage > doc.numPages) return;
     const frame = requestAnimationFrame(() => {
       const targetEl = container.querySelector<HTMLElement>(`[data-pdf-page="${initialPage}"]`);
       if (targetEl) {
