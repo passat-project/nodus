@@ -1,6 +1,10 @@
 import { CornerDownRight, Workflow, Zap } from 'lucide-react';
-import type { ChatMessage, StepMessageBlock } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import {
+  CHAT_SYSTEM_AUTHOR_ID,
+  ui,
+  type ChatMessage,
+  type StepMessageBlock,
+} from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { openCardViaBridge } from '../lib/card-bridge.js';
@@ -38,15 +42,20 @@ export function TransitionBlock({
     return null;
   }
   if (block.kind === 'step_message') {
-    // Сообщение шага «Написать в чат» (#634): единый компактный каркас
-    // `JournalBlockFrame` без аватара — заголовок течёт inline, время внизу
-    // справа, ниже текст шага и опциональный итог задачи-источника.
+    // Сообщение шага «Написать в чат» (#634, #1966): единый компактный каркас
+    // `JournalBlockFrame` без аватара — заголовок различает правило и шаг кнопки,
+    // а при системном авторе правила (`CHAT_SYSTEM_AUTHOR_ID`) не дописывает имя.
+    const sourceLabel =
+      block.source === 'rule'
+        ? ui.automation.steps.history.viaRule
+        : ui.automation.steps.history.viaStep;
     return (
       <JournalBlockFrame
         message={message}
         icon={<Workflow className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />}
+        systemActor={message.author.id === CHAT_SYSTEM_AUTHOR_ID}
         showDate={showDate}
-        header={<span>{`${ui.automation.steps.history.viaStep} «${block.buttonName}»`}</span>}
+        header={<span>{`${sourceLabel} «${block.buttonName}»`}</span>}
       >
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-sm leading-snug wrap-anywhere whitespace-pre-wrap">

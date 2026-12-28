@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { CHAT_SYSTEM_AUTHOR_ID, ui, type ChatMessage } from '@nodus/contracts';
 
 import { buildMessageItems } from './message-menu-items.js';
 import { TransitionBlock } from './transition-block.js';
@@ -132,7 +131,7 @@ describe('блок перехода в ленте (#380)', () => {
     });
   });
 
-  it('сообщение шага без итога записи события — как раньше, без цитаты задачи', () => {
+  it('сообщение шага без итога записи события — подпись «Шаг кнопки», без цитаты задачи', () => {
     const stepMessage: ChatMessage = {
       ...message,
       text: 'Просто сообщение шага',
@@ -147,9 +146,40 @@ describe('блок перехода в ленте (#380)', () => {
     };
     render(<TransitionBlock message={stepMessage} />);
 
+    expect(
+      screen.getByText(`${ui.automation.steps.history.viaStep} «Выдано в печать»`),
+    ).toBeTruthy();
     expect(screen.getByText('Просто сообщение шага')).toBeTruthy();
     expect(screen.queryByRole('button', { name: ui.chat.openTask })).toBeNull();
     expect(screen.queryByText(/^Задача /)).toBeNull();
+  });
+
+  it('сообщение от правила (source=rule, #1966): подпись «Правило «…»», без имени при системном авторе', () => {
+    const ruleMessage: ChatMessage = {
+      ...message,
+      author: {
+        id: CHAT_SYSTEM_AUTHOR_ID,
+        displayName: ui.chat.systemMessage.systemAuthorName,
+        avatarUrl: null,
+      },
+      text: 'Задача создана — проверьте срок',
+      kind: 'step_message',
+      block: {
+        kind: 'step_message',
+        text: 'Задача создана — проверьте срок',
+        buttonName: 'Контроль новых задач',
+        source: 'rule',
+        sourceKind: 'task',
+        sourceId: '00000000-0000-4000-8000-000000000008',
+      },
+    };
+    render(<TransitionBlock message={ruleMessage} />);
+
+    expect(
+      screen.getByText(`${ui.automation.steps.history.viaRule} «Контроль новых задач»`),
+    ).toBeTruthy();
+    expect(screen.queryByText(ui.chat.systemMessage.systemAuthorName)).toBeNull();
+    expect(screen.getByText('Задача создана — проверьте срок')).toBeTruthy();
   });
 
   it('в меню сообщения нет «Редактировать» у блока перехода', () => {

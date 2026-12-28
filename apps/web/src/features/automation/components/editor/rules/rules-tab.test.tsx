@@ -88,7 +88,7 @@ function Harness({ readOnly = false }: { readOnly?: boolean }) {
 
 function renderTab(patch: { readOnly?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<Harness readOnly={patch.readOnly} />, {
+  return render(<Harness readOnly={patch.readOnly} />, {
     wrapper: ({ children }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -214,5 +214,21 @@ describe('вкладка «Правила» типа процесса (#448)', (
     expect(screen.queryByRole('tab', { name: r.sectionJournal })).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(statesSpy).not.toHaveBeenCalled();
+  });
+
+  it('выключенное правило показывает бейдж «Выключено», адаптивный контейнер и тумблер (#1966)', () => {
+    useRouteDocStore.setState({
+      document: doc([rule(R1, 'QA10-T6 Уведомление в чат при создании', { enabled: false })]),
+    });
+    const { container } = renderTab();
+
+    expect(screen.getByText('QA10-T6 Уведомление в чат при создании')).toBeTruthy();
+    expect(screen.getByText(r.disabledBadge)).toBeTruthy();
+    const toggle = screen.getByRole('switch', {
+      name: `QA10-T6 Уведомление в чат при создании: ${r.enabled}`,
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    // Контейнер списка использует container query для перестройки карточки на узких экранах (1024px).
+    expect(container.querySelector('[class*="@container/entity-list"]')).toBeTruthy();
   });
 });

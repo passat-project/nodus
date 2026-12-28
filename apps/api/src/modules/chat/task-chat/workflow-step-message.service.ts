@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   CHAT_EVENTS,
+  CHAT_SYSTEM_AUTHOR_ID,
   workflowStepMessagePayloadSchema,
   type DomainEvent,
   type StepMessageBlock,
@@ -39,20 +40,23 @@ import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { TaskChatService } from './task-chat.service.js';
 
 /**
- * Шаг «Написать в чат» (#634): `workflow.step_message` пишет сообщение-блок
- * `kind='step_message'` в чат записи (`record_chat`: беседа задачи или письма)
- * или в канал проекта записи (`project_channel`). Автор — нажавший (у
- * правила — владелец правила), текст сообщения — текст шага, payload — данные
- * блока (кнопка/правило и запись-источник). Итог «записи события» (#463,
- * `attach: 'event_result'`) — цитата задачи-поручения в `eventResult` блока,
- * снимком на момент события (порт `TASK_ORIGIN_READER`). Идемпотентность —
- * `client_message_id` из id события: повторная доставка outbox не дублирует
- * строку.
+ * Шаг «Написать в чат» (#634, #1966): `workflow.step_message` пишет
+ * сообщение-блок `kind='step_message'` в чат записи (`record_chat`: беседа
+ * задачи или письма) или в канал проекта записи (`project_channel`). Автор —
+ * нажавший (у правила — владелец правила, если он состоит в беседе, иначе
+ * системный актор `CHAT_SYSTEM_AUTHOR_ID`, без добавления владельца в состав
+ * беседы и без подмены на случайного участника), текст сообщения — текст шага,
+ * payload — данные блока (кнопка/правило, дискриминатор `source` и
+ * запись-источник). Итог «записи события» (#463, `attach: 'event_result'`) —
+ * цитата задачи-поручения в `eventResult` блока, снимком на момент события
+ * (порт `TASK_ORIGIN_READER`). Идемпотентность — `client_message_id` из id
+ * события: повторная доставка outbox не дублирует строку.
  *
  * Беседа и канал создаются лениво тем же `sync`, что у остальных блоков
- * (запись удалена — sync вернёт null, шаг молча пропускается); автор вне
- * состава беседы блок не пишет (канон #741) — сообщение ушло бы в чужую
- * переписку. Пропуски пишутся warn-логом: шаг настроен, но писать некуда.
+ * (запись удалена — sync вернёт null, шаг молча пропускается); для ручной
+ * кнопки (`via.kind === 'step'`) автор вне состава беседы блок не пишет
+ * (канон #741) — сообщение ушло бы в чужую переписку. Пропуски пишутся
+ * warn-логом: шаг настроен, но писать некуда.
  */
 @Injectable()
 export class WorkflowStepMessageService {
@@ -98,16 +102,18 @@ export class WorkflowStepMessageService {
   private async conversationFor(
     payload: WorkflowStepMessagePayload,
   ): Promise<{ conversationId: string; targetProjectId: string | null } | null> {
+    // Для системного сентинела передаём null в sync-метаданные, не подставляя его в акторы событий.
+    const syncActorId = payload.authorId === CHAT_SYSTEM_AUTHOR_ID ? null : payload.authorId;
     // Для проекта чат записи и канал проекта совпадают — пишем в канал этого проекта (#856).
     if (payload.recordKind === 'project') {
-      const conversationId = await this.projectChat.sync(payload.recordId, payload.authorId);
+      const conversationId = await this.projectChat.sync(payload.recordId, syncActorId);
       return conversationId ? { conversationId, targetProjectId: payload.recordId } : null;
     }
     if (payload.to === 'record_chat') {
       const conversationId =
         payload.recordKind === 'task'
-          ? await this.taskChat.sync(payload.recordId, payload.authorId)
-          : await this.letterChat.sync(payload.recordId, payload.authorId);
+          ? await this.taskChat.sync(payload.recordId, syncActorId)
+          : await this.letterChat.sync(payload.recordId, syncActorId);
       if (!conversationId) {
         this.logger.warn(
           { recordKind: payload.recordKind, recordId: payload.recordId },
@@ -137,7 +143,7 @@ export class WorkflowStepMessageService {
       );
       return null;
     }
-    const conversationId = await this.projectChat.sync(projectId, payload.authorId);
+    const conversationId = await this.projectChat.sync(projectId, syncActorId);
     return conversationId ? { conversationId, targetProjectId: projectId } : null;
   }
 
@@ -149,18 +155,27 @@ export class WorkflowStepMessageService {
     targetProjectId: string | null,
   ): Promise<void> {
     let authorId = payload.authorId;
-    // Тот же предохранитель, что у блоков перехода (#741): автор вне состава
-    // беседы в чужую переписку не пишет (например, шаг правила от лица
-    // сотрудника, которого в проекте записи нет).
-    let roster = await participantRoster(this.conversations, conversationId, authorId, tx);
-    // Системное правило без владельца (#463, каталог): автора-человека нет —
-    // сообщение пишется от первого участника беседы (у письма — адресат),
-    // в чужую беседу системный шаг не попадает: беседа — записи правила.
-    if (authorId === SYSTEM_AUTHOR_ID && roster.members.length > 0) {
-      authorId = roster.members[0]!.userId;
-      roster = await participantRoster(this.conversations, conversationId, authorId, tx);
-    }
-    if (!roster.isMember) {
+    const roster = await participantRoster(this.conversations, conversationId, authorId, tx);
+    if (payload.via.kind === 'rule') {
+      // Автоматическое правило (#1966): допуск владельца уже проверен воркером
+      // (`canOwnerRunOnProjectHost`), беседа принадлежит записи правила. Если
+      // в беседе нет живых участников — писать некому. Если владелец правила
+      // не состоит в беседе (или правило без владельца) — пишем системно от
+      // `CHAT_SYSTEM_AUTHOR_ID`, не добавляя владельца в участники задачи и не
+      // подменяя автора случайным участником беседы.
+      if (roster.members.length === 0) {
+        this.logger.warn(
+          { recordKind: payload.recordKind, recordId: payload.recordId, conversationId },
+          'chat: сообщение правила не записано — беседа без участников',
+        );
+        return;
+      }
+      if (!roster.isMember) {
+        authorId = CHAT_SYSTEM_AUTHOR_ID;
+      }
+    } else if (!roster.isMember) {
+      // Предохранитель для ручных кнопок (#741): нажавший вне состава беседы
+      // в чужую переписку не пишет.
       this.logger.warn(
         { recordKind: payload.recordKind, recordId: payload.recordId, authorId },
         'chat: сообщение шага не записано — автор вне беседы',
@@ -170,13 +185,23 @@ export class WorkflowStepMessageService {
     const members = roster.members;
     const eventResult = await this.eventResultOf(payload, tx, targetProjectId);
     const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
+    const clientMessageId = `workflow-step:${event.id}`;
+    // Идемпотентность правила при смене состава беседы (#1966): при redelivery
+    // владелец мог войти в беседу или выйти из неё, сменив эффективного автора
+    // между `payload.authorId` и `CHAT_SYSTEM_AUTHOR_ID`. Под блокировкой строки
+    // беседы (`allocateSeqs`) проверяем альтернативного автора до вставки.
+    if (payload.via.kind === 'rule' && payload.authorId !== CHAT_SYSTEM_AUTHOR_ID) {
+      const otherAuthorId =
+        authorId === CHAT_SYSTEM_AUTHOR_ID ? payload.authorId : CHAT_SYSTEM_AUTHOR_ID;
+      if (await this.writes.findExisting(otherAuthorId, clientMessageId, tx)) return;
+    }
     const inserted = await this.writes.insertMessage(
       {
         id: randomUUID(),
         conversationId,
         seq,
         authorId,
-        clientMessageId: `workflow-step:${event.id}`,
+        clientMessageId,
         text: payload.text,
         kind: 'step_message',
         payload: {
@@ -186,6 +211,7 @@ export class WorkflowStepMessageService {
             ? payload.via.buttonName
             : payload.via.ruleName
           ).slice(0, 60),
+          source: payload.via.kind,
           sourceKind: payload.via.sourceKind,
           sourceId: payload.via.sourceId,
           ...(eventResult ? { eventResult } : {}),
@@ -228,7 +254,11 @@ export class WorkflowStepMessageService {
         mentionedUserIds: [],
         message,
       },
-      { actorId: authorId, aggregateType: 'conversation', aggregateId: conversationId },
+      {
+        actorId: authorId === CHAT_SYSTEM_AUTHOR_ID ? null : authorId,
+        aggregateType: 'conversation',
+        aggregateId: conversationId,
+      },
     );
     this.logger.info(
       { recordKind: payload.recordKind, recordId: payload.recordId, conversationId },
@@ -268,6 +298,3 @@ export class WorkflowStepMessageService {
     };
   }
 }
-
-/** Системный актор правил без владельца (`workflow-rules.worker.ts`). */
-const SYSTEM_AUTHOR_ID = '00000000-0000-0000-0000-000000000000';
