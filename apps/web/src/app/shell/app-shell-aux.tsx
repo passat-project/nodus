@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 
 import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
 import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
+import { useNotificationDetailStore } from '../../features/notifications/model/detail-store.js';
 import { useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { useAppBadge } from '../../shared/lib/use-app-badge.js';
@@ -54,6 +55,28 @@ export function WhatsNewPanelHost() {
   return (
     <Suspense fallback={null}>
       <LazyWhatsNewPanel />
+    </Suspense>
+  );
+}
+
+/** Центр уведомлений вынесен в ленивый чанк (#1967): не тянет ленту, вкладки,
+ *  ридер и настройки DND в стартовый бандл SPA; монтируется при первом открытии
+ *  и остаётся живым в памяти вкладки (анимация закрытия и Esc работают штатно). */
+const LazyNotificationsCenterDialog = lazy(() =>
+  import('../../features/notifications/components/notifications-center-dialog.js').then((m) => ({
+    default: m.NotificationsCenterDialog,
+  })),
+);
+
+/** Хост ленивого Центра уведомлений: не грузит чанк до первого клика по колокольчику или ридеру. */
+export function NotificationsCenterHost() {
+  const open = useNotificationDetailStore((s) => s.centerOpen || s.notificationId !== null);
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyNotificationsCenterDialog />
     </Suspense>
   );
 }

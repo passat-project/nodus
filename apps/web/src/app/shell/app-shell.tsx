@@ -29,7 +29,6 @@ import { ProjectCreateHost } from '../../features/projects/components/project-cr
 import { NumberConfirmHost } from '../../shared/custom-fields/number-confirm.js';
 import { AttachmentViewer } from '../../shared/files/attachment-viewer.js';
 import { useViewerStore } from '../../shared/files/viewer-store.js';
-import { NotificationsCenterDialog } from '../../features/notifications/components/notifications-center-dialog.js';
 import { NotificationToasts } from '../../features/notifications/components/notification-toasts.js';
 import { useNotificationSink } from '../../features/notifications/model/use-notification-sink.js';
 import { usePortalUpdate } from '../../features/portal-update/model/use-portal-update.js';
@@ -45,7 +44,12 @@ import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
 import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js';
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
-import { AppBadgeSync, AssistantPanelHost, WhatsNewPanelHost } from './app-shell-aux.js';
+import {
+  AppBadgeSync,
+  AssistantPanelHost,
+  NotificationsCenterHost,
+  WhatsNewPanelHost,
+} from './app-shell-aux.js';
 import { CardStackHost } from './card-stack-host.js';
 import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
@@ -360,7 +364,7 @@ export function AppShell() {
         {/* Диагностика попапов (#811): только ?wsdebug=1, журнал решений гейта. */}
         <PopupDebugBadge />
         <SearchCommand mobileLayer={mobileSearch.layer} />
-        <NotificationsCenterDialog />
+        <NotificationsCenterHost />
         <WhatsNewPanelHost />
         <ChatDialogHosts />
         {/* Единое окно создания задачи (#432): один хост на все входы. */}
