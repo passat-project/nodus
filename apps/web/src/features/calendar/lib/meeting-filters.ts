@@ -14,6 +14,11 @@ import { DEFAULT_LAYERS, type Layer } from './meeting-calendar.js';
 const t = ui.calendar.meetings;
 export const MEETING_LIST = 'calendar.meetings';
 
+/** Подсказка поиска встреч: на узком экране короткая, чтобы не обрезалась в поле. */
+export function meetingSearchPlaceholder(canRead: boolean, narrow: boolean): string {
+  return canRead && !narrow ? t.search : t.meetingSearch;
+}
+
 /** Базовые видимые поля поповера Календаря встреч: слои + организатор и мой ответ (#1319). */
 export const MEETING_DEFAULT_VISIBLE_FIELDS: readonly string[] = [
   'mine',
