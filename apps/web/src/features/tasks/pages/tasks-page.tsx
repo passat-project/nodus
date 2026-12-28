@@ -33,13 +33,18 @@ export function TasksPage({
 
   // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
   const view = isMobile ? 'list' : search.view === 'list' ? 'list' : 'kanban';
-  const [mode, setMode] = useState<TaskListMode>('all_mine');
-  // Выбранные тип и роль читаются из URL и синхронизируются обратно (`replace: true`),
-  // чтобы переживать переключение «Канбан ↔ Список» и F5 (#1925, #1970).
+  // Выбранные режим («Все доступные»), тип и роль читаются из URL и синхронизируются обратно (`replace: true`),
+  // чтобы переживать переключение «Канбан ↔ Список» и F5 (#1925, #1962, #1970, #1994).
   const urlState = useMemo(
     () => (urlSyncEnabled ? parseTasksUrlState(search) : null),
     [search, urlSyncEnabled],
   );
+  const [prevUrlMode, setPrevUrlMode] = useState<TaskListMode | undefined>(urlState?.mode);
+  const [mode, setMode] = useState<TaskListMode>(urlState?.mode ?? 'all_mine');
+  if (urlState && prevUrlMode !== urlState.mode) {
+    setPrevUrlMode(urlState.mode);
+    setMode(urlState.mode ?? 'all_mine');
+  }
   const [prevUrlRole, setPrevUrlRole] = useState<MyTaskRole | undefined>(urlState?.role);
   const [role, setRole] = useState<MyTaskRole | undefined>(urlState?.role);
   if (urlState && prevUrlRole !== urlState.role) {
@@ -52,6 +57,23 @@ export function TasksPage({
     setPrevUrlTypeId(urlState.typeId);
     setSelectedTypeId(urlState.typeId);
   }
+
+  /** Обновляет режим выборки («Все мои» / «Все доступные») и синхронизирует `?mode=all` в URL (#1994). */
+  const handleChangeMode = useCallback(
+    (next: TaskListMode) => {
+      setMode(next);
+      if (!urlSyncEnabledRef.current) return;
+      void navigate({
+        to: '.',
+        search: (prev) => ({
+          ...(prev as Record<string, unknown>),
+          mode: next === 'all' ? 'all' : undefined,
+        }),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
 
   /** Обновляет выбранную роль в состоянии и синхронизирует `?role=` в URL (#1970). */
   const handleChangeRole = useCallback(
@@ -100,7 +122,7 @@ export function TasksPage({
         selectedTypeId={selectedTypeId}
         initialSearch={urlSyncEnabled ? search : undefined}
         urlSyncEnabled={urlSyncEnabled}
-        onChangeMode={setMode}
+        onChangeMode={handleChangeMode}
         onChangeRole={handleChangeRole}
         onChangeTypeId={handleChangeTypeId}
         isActiveTab={isActiveTab}

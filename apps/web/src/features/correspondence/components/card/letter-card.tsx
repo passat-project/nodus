@@ -95,12 +95,21 @@ export function LetterCard({ letterId }: { letterId: string }) {
     paused: dataDragging,
   });
 
-  const branchRendered =
-    branch.open &&
-    rowWidth >= dataMin + CARD_TAB_WIDTH.chatMin + Math.min(branchWidth.branchW, rowWidth / 2);
-  // Передаём целевую ширину ветки в solver, чтобы плавный CSS-выезд не
-  // пересчитывал раскладку на каждый кадр (#1266).
-  const effectiveBranchW = branchRendered ? branchWidth.branchW : 0;
+  // Ветка — первая уступка: при нехватке ширины сжимаем левую колонку до `minWidth`
+  // (`floor`, включает компактный режим нижнего бара) и саму ветку до `CARD_TAB_WIDTH.branchW`,
+  // чтобы на входящих письмах с широким нижним баром и на 1024–1440px «ёлочка» реально
+  // открывалась и не схлопывалась при переходе по связям (#1887, #1994, как #1968).
+  const minBranchW = Math.min(branchWidth.branchW, CARD_TAB_WIDTH.branchW);
+  const availableForBranch = rowWidth - minWidth - CARD_TAB_WIDTH.chatMin;
+  const branchRendered = branch.open && availableForBranch >= minBranchW;
+  const effectiveBranchW = branchRendered
+    ? Math.min(
+        branchWidth.branchW,
+        Math.max(minBranchW, Math.floor(rowWidth / 2)),
+        availableForBranch,
+      )
+    : 0;
+  const effectiveDataMin = branchRendered ? minWidth : dataMin;
   const chatActive = state.groups.some((group) => group.active === 'chat');
   // Панель «О чате» + вид поиска (#1846): состояние поверх `panelOpen`,
   // чтобы solver резервировал колонку и для standalone-поиска; смена письма
@@ -113,7 +122,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
         rowWidth: Math.max(0, rowWidth - effectiveBranchW),
         dataEnabled: true,
         dataPref,
-        dataMin,
+        dataMin: effectiveDataMin,
         panelOpen: panelRequested,
         panelW: 300,
         groups: state.groups.map((group, index) => ({
@@ -124,9 +133,9 @@ export function LetterCard({ letterId }: { letterId: string }) {
       }),
     [
       cardTabs.widths.groups,
-      dataMin,
       dataPref,
       effectiveBranchW,
+      effectiveDataMin,
       panelRequested,
       rowWidth,
       state.groups,
@@ -134,7 +143,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
   );
   const dataW = solved.dataW || 340;
   const dataMax = Math.max(
-    dataMin,
+    minWidth,
     rowWidth - effectiveBranchW - (solved.panelRendered ? 300 : 0) - 280,
   );
 
@@ -194,7 +203,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
         <CardBranchSlot
           branchRef={branchRef}
           open={branchRendered}
-          width={branchWidth.branchW}
+          width={effectiveBranchW || branchWidth.branchW}
           dragging={branchWidth.dragging}
           mounted={branch.mounted}
           animate={animateWidth}

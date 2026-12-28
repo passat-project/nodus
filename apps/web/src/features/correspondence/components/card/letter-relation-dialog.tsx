@@ -150,7 +150,7 @@ export function LetterRelationDialog({
       <DialogContent
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
-        className="grid-cols-[minmax(0,1fr)] rounded-[14px] p-5 sm:max-w-xl"
+        className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto rounded-[14px] p-5 sm:max-w-xl"
       >
         <DialogHeader>
           <DialogTitle>

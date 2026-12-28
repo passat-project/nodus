@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов страницы «Задачи»: серверный поиск, per-type виды, URL-синхронизация и защита от чужих маршрутов (#956, #1925, #1970) */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_TASK_RECENT_14D_TREE, ui } from '@nodus/contracts';
 
@@ -38,6 +38,7 @@ const {
     pathname: '/tasks',
     view: 'list',
     type: undefined as string | undefined,
+    mode: undefined as string | undefined,
     role: undefined as string | undefined,
     q: undefined as string | undefined,
   },
@@ -74,6 +75,7 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => ({
     view: viewState.view,
     ...(viewState.type ? { type: viewState.type } : {}),
+    ...(viewState.mode ? { mode: viewState.mode } : {}),
     ...(viewState.role ? { role: viewState.role } : {}),
     ...(viewState.q ? { q: viewState.q } : {}),
   }),
@@ -200,6 +202,7 @@ beforeEach(() => {
   viewState.pathname = '/tasks';
   viewState.view = 'list';
   viewState.type = undefined;
+  viewState.mode = undefined;
   viewState.role = undefined;
   viewState.q = undefined;
   widthState.width = 1600;
@@ -357,5 +360,36 @@ describe('TasksPage — серверный поиск (#956)', () => {
 
     expect(listProps.current?.role).toBeUndefined();
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('читает ?mode=all из URL и синхронизирует смену режима обратно в URL (#1994)', () => {
+    viewState.view = 'list';
+    viewState.mode = 'all';
+    toolbar.query = '';
+    const { rerender } = render(<TasksPage />);
+
+    // Режим «Все доступные» восстановлен из URL после F5/перехода.
+    expect(listProps.current?.mode).toBe('all');
+
+    // Возврат в «Все мои» (через onShowAllMine) очищает `?mode` в URL.
+    const onShowAllMine = listProps.current?.onShowAllMine as (() => void) | undefined;
+    expect(onShowAllMine).toBeTypeOf('function');
+    navigateMock.mockReset();
+    act(() => {
+      onShowAllMine?.();
+    });
+    expect(listProps.current?.mode).toBe('all_mine');
+    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
+    const searchFn = (
+      navigateMock.mock.calls[0]?.[0] as {
+        search: (prev: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).search;
+    expect(searchFn({ view: 'list', mode: 'all' })).toEqual({ view: 'list', mode: undefined });
+
+    // Внешняя смена URL с `?mode=all` на `undefined` синхронизирует состояние без размонтирования.
+    viewState.mode = undefined;
+    rerender(<TasksPage />);
+    expect(listProps.current?.mode).toBe('all_mine');
   });
 });
