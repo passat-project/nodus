@@ -279,7 +279,8 @@ describe('Хелперы иерархии и история (#1965)', () => {
         actor: { id: 'u1', displayName: 'Алиса', avatarUrl: null },
         payload: {
           action: 'added',
-          kind: 'relates',
+          kind: 'blocks',
+          direction: 'in',
           relatedTaskRef: { id: 't9', number: 9, title: 'Смежная' },
         },
         createdAt: '2026-12-28T10:02:00Z',
@@ -296,7 +297,7 @@ describe('Хелперы иерархии и история (#1965)', () => {
     expect(rows.map((r) => r.text)).toEqual([
       `${taskHierarchyStrings.historyParentChanged} № 12 · Новая главная`,
       `${taskHierarchyStrings.historyParentDetached} № 12 · Новая главная`,
-      `${taskHierarchyStrings.historyRelationAdded} (${taskHierarchyStrings.relationKinds.relates}): № 9 · Смежная`,
+      `${taskHierarchyStrings.historyRelationAdded} (${taskHierarchyStrings.relationKinds.blockedBy}): № 9 · Смежная`,
       taskHierarchyStrings.historyParentChangedHidden,
     ]);
   });

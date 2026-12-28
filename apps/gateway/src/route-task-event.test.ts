@@ -101,6 +101,7 @@ describe('routeTaskEvent: маскировка nodeId/previousNodeId в WS (#179
         number: 12,
         action: 'added',
         kind: 'relates',
+        direction: 'out',
         relatedTaskId: 't-secret',
         relatedTaskNumber: 99,
         audience: [USER_A],
@@ -116,5 +117,6 @@ describe('routeTaskEvent: маскировка nodeId/previousNodeId в WS (#179
     expect(payload).not.toHaveProperty('relatedTaskNumber');
     expect(payload).not.toHaveProperty('action');
     expect(payload).not.toHaveProperty('kind');
+    expect(payload).not.toHaveProperty('direction');
   });
 });

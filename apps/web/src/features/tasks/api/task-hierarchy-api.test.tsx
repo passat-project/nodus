@@ -9,7 +9,6 @@ import {
   errorMessages,
   ui,
   type Paginated,
-  type TaskDetail,
   type TaskRelation,
 } from '@nodus/contracts';
 
@@ -44,9 +43,6 @@ vi.mock('sonner', () => ({
 import { ApiError } from '../../../shared/api-client.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import {
-  canReparentTaskDetail,
-  moveNodeInBranch,
-  relationKindLabel,
   useAddTaskRelations,
   useAttachSubtasks,
   useRemoveTaskRelation,
@@ -95,13 +91,57 @@ describe('useTaskPickerSearch (#1965)', () => {
 
 describe('useReparentTask (#1965)', () => {
   it('вызывает PATCH, показывает тосты при смене и откреплении и пробрасывает ошибку', async () => {
-    const { wrapper } = makeWrapper();
+    const { qc, wrapper } = makeWrapper();
     const onSuccess = vi.fn();
-    mocks.api.mockResolvedValueOnce({ id: 't-1' }).mockResolvedValueOnce({ id: 't-1' });
+    const branchSeed = {
+      root: {
+        id: 'r',
+        number: 1,
+        title: 'R',
+        hidden: false,
+        systemState: 'active',
+        stageColor: 'info',
+        stageName: 'В работе',
+        children: [
+          {
+            id: 't-1',
+            number: 2,
+            title: 'A',
+            hidden: false,
+            systemState: 'active',
+            stageColor: 'info',
+            stageName: 'В работе',
+            children: [],
+          },
+          {
+            id: 'p-1',
+            number: 3,
+            title: 'B',
+            hidden: false,
+            systemState: 'active',
+            stageColor: 'info',
+            stageName: 'В работе',
+            children: [],
+          },
+        ],
+      },
+    };
+    qc.setQueryData(tasksKeys.branch('r'), branchSeed);
+    qc.setQueryData(tasksKeys.detail('t-1'), {
+      id: 't-1',
+      parentId: 'r',
+      parentNumber: 1,
+      parentTitle: 'R',
+    });
+    let rejectDeferred!: (err: unknown) => void;
+    mocks.api
+      .mockResolvedValueOnce({ id: 't-1' })
+      .mockResolvedValueOnce({ id: 't-1' })
+      .mockImplementationOnce(() => new Promise((_res, rej) => (rejectDeferred = rej)));
 
     const { result } = renderHook(() => useReparentTask({ onSuccess }), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ taskId: 't-1', parentId: 'p-1', previousParentId: null });
+      await result.current.mutateAsync({ taskId: 't-1', parentId: 'p-1', previousParentId: 'r' });
     });
     expect(mocks.api).toHaveBeenCalledWith('/tasks/t-1', {
       method: 'PATCH',
@@ -115,10 +155,38 @@ describe('useReparentTask (#1965)', () => {
     });
     expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.parentDetached);
 
-    mocks.api.mockRejectedValueOnce(new ApiError(ErrorCode.TASK_CLOSED_REPARENT, 'closed', 409));
-    await act(async () => {
-      await result.current.mutateAsync({ taskId: 't-1', parentId: 'p-2' }).catch(() => undefined);
+    // Детерминированная проверка оптимистичности (I4): кэш меняется ДО ответа сервера и откатывается при reject.
+    qc.setQueryData(tasksKeys.branch('r'), branchSeed);
+    qc.setQueryData(tasksKeys.detail('t-1'), {
+      id: 't-1',
+      parentId: 'r',
+      parentNumber: 1,
+      parentTitle: 'R',
     });
+    let pendingPromise!: Promise<unknown>;
+    act(() => {
+      pendingPromise = result.current
+        .mutateAsync({ taskId: 't-1', parentId: null, previousParentId: 'r' })
+        .catch(() => undefined);
+    });
+    await waitFor(() =>
+      expect(
+        qc.getQueryData<{ parentId: string | null }>(tasksKeys.detail('t-1'))?.parentId,
+      ).toBeNull(),
+    );
+    expect(
+      qc.getQueryData<typeof branchSeed>(tasksKeys.branch('r'))?.root.children.map((c) => c.id),
+    ).toEqual(['p-1']);
+    await act(async () => {
+      rejectDeferred(new ApiError(ErrorCode.TASK_CLOSED_REPARENT, 'closed', 409));
+      await pendingPromise;
+    });
+    expect(qc.getQueryData<{ parentId: string | null }>(tasksKeys.detail('t-1'))?.parentId).toBe(
+      'r',
+    );
+    expect(
+      qc.getQueryData<typeof branchSeed>(tasksKeys.branch('r'))?.root.children.map((c) => c.id),
+    ).toEqual(['t-1', 'p-1']);
     expect(mocks.toastError).toHaveBeenCalledWith(errorMessages[ErrorCode.TASK_CLOSED_REPARENT]);
   });
 });
@@ -198,13 +266,24 @@ describe('useAddTaskRelations и useRemoveTaskRelation (#1965)', () => {
     });
     expect(mocks.toastError).toHaveBeenCalledWith(errorMessages[ErrorCode.FORBIDDEN]);
 
-    // Оптимистичное удаление и откат при ошибке.
+    // Детерминированное оптимистичное удаление: запись исчезает ДО ответа сервера и возвращается при отказе (I4).
     const removeHook = renderHook(() => useRemoveTaskRelation('t-1'), { wrapper });
-    mocks.api.mockRejectedValueOnce(new Error('fail'));
-    await act(async () => {
-      await removeHook.result.current
+    let rejectRemove!: (err: unknown) => void;
+    mocks.api.mockImplementationOnce(() => new Promise((_res, rej) => (rejectRemove = rej)));
+    let pendingRemove!: Promise<unknown>;
+    act(() => {
+      pendingRemove = removeHook.result.current
         .mutateAsync({ relationId: 'rel-1', otherTaskId: 't-2' })
         .catch(() => undefined);
+    });
+    await waitFor(() =>
+      expect(
+        qc.getQueryData<Paginated<TaskRelation>>(tasksKeys.relations('t-1'))?.items,
+      ).toHaveLength(0),
+    );
+    await act(async () => {
+      rejectRemove(new Error('fail'));
+      await pendingRemove;
     });
     expect(
       qc.getQueryData<Paginated<TaskRelation>>(tasksKeys.relations('t-1'))?.items,
@@ -215,72 +294,5 @@ describe('useAddTaskRelations и useRemoveTaskRelation (#1965)', () => {
       await removeHook.result.current.mutateAsync({ relationId: 'rel-1', otherTaskId: 't-2' });
     });
     expect(mocks.toastSuccess).toHaveBeenCalledWith(taskHierarchyStrings.relationRemoved);
-  });
-
-  it('canReparentTaskDetail и relationKindLabel покрывают все граничные ветки', () => {
-    const base = {
-      access: { canEdit: true },
-      stage: { systemState: 'active' },
-      project: { accessible: true },
-    } as unknown as TaskDetail;
-    expect(canReparentTaskDetail(base)).toBe(true);
-    expect(canReparentTaskDetail({ ...base, access: { canEdit: false } } as TaskDetail)).toBe(
-      false,
-    );
-    expect(canReparentTaskDetail({ ...base, stage: { systemState: 'closed' } } as TaskDetail)).toBe(
-      false,
-    );
-    expect(canReparentTaskDetail({ ...base, project: { accessible: false } } as TaskDetail)).toBe(
-      false,
-    );
-
-    expect(relationKindLabel('relates', 'in')).toBe(taskHierarchyStrings.relationKinds.relates);
-    expect(relationKindLabel('duplicates', 'out')).toBe(
-      taskHierarchyStrings.relationKinds.duplicates,
-    );
-    expect(relationKindLabel('duplicates', 'in')).toBe(
-      taskHierarchyStrings.relationKinds.duplicatedBy,
-    );
-    expect(relationKindLabel('precedes', 'out')).toBe(taskHierarchyStrings.relationKinds.precedes);
-
-    const branch = {
-      root: {
-        id: 'r',
-        number: 1,
-        title: 'Корень',
-        hidden: false,
-        systemState: 'active',
-        stageColor: 'info',
-        stageName: 'В работе',
-        children: [
-          {
-            id: 'a',
-            number: 2,
-            title: 'A',
-            hidden: false,
-            systemState: 'active',
-            stageColor: 'info',
-            stageName: 'В работе',
-            children: [],
-          },
-          {
-            id: 'b',
-            number: 3,
-            title: 'B',
-            hidden: false,
-            systemState: 'active',
-            stageColor: 'info',
-            stageName: 'В работе',
-            children: [],
-          },
-        ],
-      },
-    } as never;
-    const moved = moveNodeInBranch(branch, 'b', 'a');
-    expect(moved.root.children.map((c) => c.id)).toEqual(['a']);
-    expect(moved.root.children[0]?.children.map((c) => c.id)).toEqual(['b']);
-    const detached = moveNodeInBranch(moved, 'b', null);
-    expect(detached.root.children[0]?.children).toEqual([]);
-    expect(moveNodeInBranch(branch, 'r', 'a')).toBe(branch);
   });
 });

@@ -46,6 +46,7 @@ export function routeTaskEvent(
       delete clean.relatedTaskNumber;
       delete clean.action;
       delete clean.kind;
+      delete clean.direction;
     }
     if (isHiddenTimerStopped) {
       delete clean.taskId;

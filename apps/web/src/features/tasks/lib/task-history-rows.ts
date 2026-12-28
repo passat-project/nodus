@@ -7,6 +7,8 @@ import {
   type TaskRelationKind,
 } from '@nodus/contracts';
 
+import { relationKindLabel } from '../api/task-hierarchy-tree.js';
+
 /** Строка журнала нажатия действия (#633, аудит Б3): «Действие: X · в статусе Y». */
 export interface ActionHistoryRow {
   id: string;
@@ -84,7 +86,8 @@ function relationHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
   if (action !== 'added' && action !== 'removed') return null;
   const h = taskHierarchyStrings;
   const kind = item.payload.kind as TaskRelationKind | undefined;
-  const kindLabel = kind && kind in h.relationKinds ? h.relationKinds[kind] : null;
+  const direction = item.payload.direction === 'in' ? 'in' : 'out';
+  const kindLabel = kind && kind in h.relationKinds ? relationKindLabel(kind, direction) : null;
   const refLabel = formatTaskRef(
     readTaskRef(item.payload.relatedTaskRef),
     item.payload.relatedTaskNumber,

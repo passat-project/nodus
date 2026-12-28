@@ -147,12 +147,14 @@ export class RelationsService {
       await this.emit(tx, user.id, freshRow, {
         action: 'added',
         kind: body.kind,
+        direction: 'out',
         relatedTaskId: freshOther.id,
         relatedTaskNumber: freshOther.number,
       });
       await this.emit(tx, user.id, freshOther, {
         action: 'added',
         kind: body.kind,
+        direction: 'in',
         relatedTaskId: freshRow.id,
         relatedTaskNumber: freshRow.number,
       });
@@ -215,9 +217,11 @@ export class RelationsService {
         }
         const removed = await this.repo.removeOfTask(tx, relationId, taskId);
         if (!removed) throw DomainException.notFound('Relation not found');
+        const isFrom = found.fromTaskId === taskId;
         await this.emit(tx, user.id, freshRow, {
           action: 'removed',
           kind,
+          direction: isFrom ? 'out' : 'in',
           relatedTaskId: otherId,
           ...(freshOther ? { relatedTaskNumber: freshOther.number } : {}),
         });
@@ -225,6 +229,7 @@ export class RelationsService {
           await this.emit(tx, user.id, freshOther, {
             action: 'removed',
             kind,
+            direction: isFrom ? 'in' : 'out',
             relatedTaskId: freshRow.id,
             relatedTaskNumber: freshRow.number,
           });
@@ -234,7 +239,8 @@ export class RelationsService {
 
       const removed = await this.repo.removeOfTask(tx, relationId, taskId);
       if (!removed) throw DomainException.notFound('Relation not found');
-      const otherId = removed.fromTaskId === taskId ? removed.toTaskId : removed.fromTaskId;
+      const isFrom = removed.fromTaskId === taskId;
+      const otherId = isFrom ? removed.toTaskId : removed.fromTaskId;
       const otherLive = await this.tasksRepo.findLiveRoster(otherId, tx);
       let visibleOther: RosterRow | null = null;
       if (otherLive) {
@@ -258,6 +264,7 @@ export class RelationsService {
       await this.emit(tx, user.id, row, {
         action: 'removed',
         kind,
+        direction: isFrom ? 'out' : 'in',
         relatedTaskId: otherId,
         ...(visibleOther ? { relatedTaskNumber: visibleOther.number } : {}),
       });
@@ -265,6 +272,7 @@ export class RelationsService {
         await this.emit(tx, user.id, visibleOther, {
           action: 'removed',
           kind,
+          direction: isFrom ? 'in' : 'out',
           relatedTaskId: row.id,
           relatedTaskNumber: row.number,
         });
@@ -297,6 +305,7 @@ export class RelationsService {
     detail: {
       action: 'added' | 'removed';
       kind: TaskRelationKind;
+      direction: 'out' | 'in';
       relatedTaskId: string;
       relatedTaskNumber?: number;
     },
