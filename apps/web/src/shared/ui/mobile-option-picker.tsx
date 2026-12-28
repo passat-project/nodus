@@ -25,6 +25,7 @@ export function MobileOptionPicker({
   options,
   value,
   loading = false,
+  allowClear = true,
   choose,
   children,
   extra,
@@ -35,6 +36,8 @@ export function MobileOptionPicker({
   value?: string;
   /** Первичная загрузка вариантов — не мигаем «Ничего не найдено». */
   loading?: boolean;
+  /** Показывать ли верхнюю строку сброса значения (отключается для обязательных пикеров, #1939). */
+  allowClear?: boolean;
   choose: (id: string | undefined) => void;
   children?: ReactNode;
   extra?: { label: string; run: () => void };
@@ -88,7 +91,7 @@ export function MobileOptionPicker({
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3">
-          {!q && (
+          {allowClear && !q && (
             <button
               type="button"
               className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-muted-foreground active:bg-accent"

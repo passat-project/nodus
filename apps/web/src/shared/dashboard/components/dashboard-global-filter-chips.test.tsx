@@ -201,7 +201,7 @@ describe('GlobalFilterViewChips (#1939)', () => {
     expect(onChange).toHaveBeenCalledWith('departmentId', 'd-child');
   });
 
-  it('для короткого статического фильтра открывает компактный поповер без поля поиска', () => {
+  it('для короткого статического фильтра открывает компактный поповер без поля поиска и поддерживает клавиатуру', () => {
     const onChange = vi.fn();
     const filters: DashboardGlobalFilterConfig[] = [
       { id: 'f-dir', dimension: 'letterDirection', label: 'Направление' },
@@ -213,7 +213,12 @@ describe('GlobalFilterViewChips (#1939)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Направление: Все' }));
     expect(screen.queryByPlaceholderText(ui.common.searchPlaceholder)).toBeNull();
-    fireEvent.click(screen.getByRole('option', { name: ui.letters.tabs.incoming }));
+
+    // Клавиатурная навигация: ArrowDown по listbox → фокус на опции → Enter выбирает пункт (#1939).
+    const listbox = screen.getByRole('listbox');
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    fireEvent.keyDown(listbox, { key: 'Enter' });
     expect(onChange).toHaveBeenCalledWith('letterDirection', 'incoming');
   });
 });

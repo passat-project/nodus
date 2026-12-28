@@ -327,40 +327,62 @@ function normalizeSearchText(value: string): string {
   return value.toLowerCase().replaceAll('ё', 'е');
 }
 
-/** Удаляет дефисы, слэши, точки, кавычки и прочие разделители для поиска шифров вроде `5023` → `50-23`. */
-function compactSearchText(value: string): string {
-  return normalizeSearchText(value).replace(/[^\p{L}\p{N}]+/gu, '');
+/** Удаляет дефисы, слэши, точки, кавычки и прочие разделители из уже нормализованной строки. */
+function stripSearchSeparators(normalized: string): string {
+  return normalized.replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+interface PreparedSmartQuery {
+  readonly normalized: string;
+  readonly tokens: readonly { readonly raw: string; readonly compact: string }[];
+}
+
+/** Предварительно разбирает запрос один раз до цикла фильтрации, избегая повторных аллокаций (#1939). */
+function prepareSmartQuery(query: string): PreparedSmartQuery | null {
+  const normalized = normalizeSearchText(query).trim();
+  if (!normalized) return null;
+  const tokens = normalized
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((raw) => ({ raw, compact: stripSearchSeparators(raw) }));
+  return { normalized, tokens };
+}
+
+/** Сопоставляет `haystack` с уже разобранным запросом `PreparedSmartQuery`. */
+function matchesPreparedSmartQuery(haystack: string, prepared: PreparedSmartQuery): boolean {
+  const normalizedHaystack = normalizeSearchText(haystack);
+  if (normalizedHaystack.includes(prepared.normalized)) return true;
+
+  // Если в запросе есть хоть одна буква/цифра, одиночные токены-разделители вроде «—» пропускаем,
+  // чтобы копирование «08-25 — Название» находило проект; чисто пунктуационный запрос («---») даёт false.
+  const hasAlnumToken = prepared.tokens.some((t) => t.compact.length > 0);
+  if (!hasAlnumToken) return false;
+
+  let compactedHaystack: string | null = null;
+  for (const { raw, compact } of prepared.tokens) {
+    if (!compact) continue;
+    if (normalizedHaystack.includes(raw)) continue;
+    if (compactedHaystack === null) {
+      compactedHaystack = stripSearchSeparators(normalizedHaystack);
+    }
+    if (!compactedHaystack.includes(compact)) return false;
+  }
+
+  return true;
 }
 
 /**
  * Умное сопоставление текста со строкой поиска в пикерах и выпадающих списках (#1939):
  * - не чувствительно к регистру и `ё/е`;
  * - поддерживает многословный поиск (токены через пробел в любом порядке: `5023 западный`);
- * - игнорирует дефисы/слэши/точки/кавычки в шифрах (`5023` находит `50-23`, `50/23`, `50.23`).
- * Ожидает уже нормализованный (или исходный) `query` в текущей раскладке; для автосмены
- * раскладки используйте `filterSmartSearch`.
+ * - игнорирует дефисы/слэши/точки/кавычки в шифрах (`5023` находит `50-23`, `50/23`, `50.23`),
+ *   а также одиночные разделители вроде `—` при копировании названия с шифром.
+ * Для автосмены раскладки используйте `filterSmartSearch`.
  */
 export function matchesSmartSearch(haystack: string, query: string): boolean {
-  const normalizedQuery = normalizeSearchText(query).trim();
-  if (!normalizedQuery) return true;
-
-  const normalizedHaystack = normalizeSearchText(haystack);
-  if (normalizedHaystack.includes(normalizedQuery)) return true;
-
-  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
-  let compactedHaystack: string | null = null;
-
-  for (const token of tokens) {
-    if (normalizedHaystack.includes(token)) continue;
-    const compactToken = compactSearchText(token);
-    if (!compactToken) return false;
-    if (compactedHaystack === null) {
-      compactedHaystack = compactSearchText(normalizedHaystack);
-    }
-    if (!compactedHaystack.includes(compactToken)) return false;
-  }
-
-  return true;
+  const prepared = prepareSmartQuery(query);
+  if (!prepared) return true;
+  return matchesPreparedSmartQuery(haystack, prepared);
 }
 
 /**
@@ -373,7 +395,20 @@ export function filterSmartSearch<T>(
   query: string,
   getText: (item: T) => string,
 ): T[] {
-  return filterWithLayoutFallback(items, query, (item, needle) =>
-    matchesSmartSearch(getText(item), needle),
-  );
+  const trimmed = query.trim();
+  if (!trimmed) return [...items];
+
+  const directPrepared = prepareSmartQuery(trimmed);
+  if (!directPrepared) return [...items];
+
+  const direct = items.filter((item) => matchesPreparedSmartQuery(getText(item), directPrepared));
+  if (direct.length > 0) return direct;
+
+  const fallback = getLayoutFallbackQuery(trimmed);
+  if (!fallback) return direct;
+
+  const fallbackPrepared = prepareSmartQuery(fallback);
+  if (!fallbackPrepared) return direct;
+
+  return items.filter((item) => matchesPreparedSmartQuery(getText(item), fallbackPrepared));
 }

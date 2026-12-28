@@ -177,6 +177,12 @@ describe('keyboard-layout (QWERTY ↔ ЙЦУКЕН)', () => {
       ]);
     });
 
+    it('игнорирует одиночные разделители при копировании с шифром и не матчит голую пунктуацию', () => {
+      expect(matchesSmartSearch(projects[2]!.name, '08-25 — Возведение')).toBe(true);
+      expect(matchesSmartSearch(projects[0]!.name, '50-23 / Западный')).toBe(true);
+      expect(matchesSmartSearch(projects[0]!.name, '---')).toBe(false);
+    });
+
     it('сохраняет fallback по раскладке клавиатуры', () => {
       expect(filterSmartSearch(projects, 'ctdthy', (p) => p.name).map((p) => p.id)).toEqual(['p3']);
       expect(filterSmartSearch(projects, '5023 pfgflysq', (p) => p.name).map((p) => p.id)).toEqual([

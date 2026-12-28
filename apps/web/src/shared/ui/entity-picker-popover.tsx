@@ -73,6 +73,7 @@ export function EntityPickerPopover({
   footer,
   children,
   className,
+  listClassName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -103,6 +104,8 @@ export function EntityPickerPopover({
   /** Строки списка — `EntityPickerOption`. */
   children: ReactNode;
   className?: string;
+  /** Переопределение классов контейнера списка (например, автовысота для коротких списков без поиска). */
+  listClassName?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -173,8 +176,12 @@ export function EntityPickerPopover({
           role="listbox"
           tabIndex={0}
           // Фиксированная высота — фильтрация и пустой результат не меняют
-          // габарит поповера (канон оверлеев, #1195).
-          className="flex h-[16rem] min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5 outline-none"
+          // габарит поповера (канон оверлеев, #1195); для коротких списков без поиска
+          // допускается автовысота через `listClassName` (#1939).
+          className={cn(
+            'flex h-[16rem] min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5 outline-none',
+            listClassName,
+          )}
           data-no-scrollbar
         >
           {isLoading ? (

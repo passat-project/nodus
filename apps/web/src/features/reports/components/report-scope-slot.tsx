@@ -19,13 +19,16 @@ export interface ReportScopeSlotProps {
   previewPortfolios: readonly PreviewOption[];
   previewProjectId: string;
   previewPortfolioId: string;
+  previewLoading?: boolean;
+  previewError?: boolean;
+  onRetryPreview?: () => void;
   onPreviewProjectIdChange: (value: string) => void;
   onPreviewPortfolioIdChange: (value: string) => void;
 }
 
 /**
  * Слот рамки данных в шапке отчёта (`toolbarLeftSlot`, #1466, #1939): пилюля
- * «Только мои данные» для личных отчётов и пикер проекта/портфеля с поиском и
+ * «Только мои данные» для личных отчётов и пикер проекта/портфеля с умным поиском и
  * однострочным отображением через `EntityPickerPopover` для шаблонов (#1869).
  */
 export function ReportScopeSlot({
@@ -36,6 +39,9 @@ export function ReportScopeSlot({
   previewPortfolios,
   previewProjectId,
   previewPortfolioId,
+  previewLoading = false,
+  previewError = false,
+  onRetryPreview,
   onPreviewProjectIdChange,
   onPreviewPortfolioIdChange,
 }: ReportScopeSlotProps) {
@@ -55,9 +61,23 @@ export function ReportScopeSlot({
   const trimmedQuery = query.trim();
 
   const filteredOptions = useMemo(() => {
-    if (!trimmedQuery) return options;
+    if (!open || !trimmedQuery) return options;
     return filterSmartSearch(options, trimmedQuery, (opt) => `${opt.code ?? ''} ${opt.name}`);
-  }, [options, trimmedQuery]);
+  }, [open, options, trimmedQuery]);
+
+  const mobileOptions = useMemo(
+    () =>
+      isMobile
+        ? options.map((opt) => ({
+            id: opt.id,
+            label: opt.code ? `${opt.code} — ${opt.name}` : opt.name,
+            icon: isProject ? (
+              <ProjectIdentityIcon color={opt.color ?? 'blue'} className="size-6 shrink-0" />
+            ) : undefined,
+          }))
+        : [],
+    [isMobile, isProject, options],
+  );
 
   if (report.scopeKind === 'personal') {
     return (
@@ -97,7 +117,10 @@ export function ReportScopeSlot({
 
   const pickerId = isProject ? previewProjectId : previewPortfolioId;
   const activeOption = options.find((opt) => opt.id === pickerId);
-  const pickerName = activeOption?.name ?? ui.reports.header.selectProjectPlaceholder;
+  const placeholder = isProject
+    ? ui.reports.header.selectProjectPlaceholder
+    : ui.reports.header.selectPortfolioPlaceholder;
+  const pickerName = activeOption?.name ?? placeholder;
   const onSelect = isProject ? onPreviewProjectIdChange : onPreviewPortfolioIdChange;
   const fieldLabel = isProject
     ? ui.reports.filters.projectPrefix
@@ -121,17 +144,13 @@ export function ReportScopeSlot({
       <MobileOptionPicker
         label={fieldLabel}
         value={pickerId || undefined}
-        placeholder={ui.reports.header.selectProjectPlaceholder}
+        loading={previewLoading && options.length === 0}
+        allowClear={false}
+        placeholder={placeholder}
         choose={(next) => {
           if (next) onSelect(next);
         }}
-        options={options.map((opt) => ({
-          id: opt.id,
-          label: opt.code ? `${opt.code} — ${opt.name}` : opt.name,
-          icon: isProject ? (
-            <ProjectIdentityIcon color={opt.color ?? 'blue'} className="size-6 shrink-0" />
-          ) : undefined,
-        }))}
+        options={mobileOptions}
       >
         {trigger}
       </MobileOptionPicker>
@@ -148,43 +167,57 @@ export function ReportScopeSlot({
       onSearchChange={setQuery}
       searchPlaceholder={ui.common.searchPlaceholder}
       searchAriaLabel={`${ui.common.searchPlaceholder}: ${fieldLabel}`}
+      isLoading={previewLoading && options.length === 0}
+      isError={previewError && options.length === 0}
+      onRetry={onRetryPreview}
       isEmpty={filteredOptions.length === 0}
       emptyText={ui.filters.notFound}
     >
-      {filteredOptions.map((opt) => {
-        const selected = opt.id === pickerId;
-        const tooltip = opt.code ? `${opt.code} — ${opt.name}` : opt.name;
-        return (
-          <EntityPickerOption
-            key={opt.id}
-            selected={selected}
-            onSelect={() => {
-              onSelect(opt.id);
-              setOpen(false);
-            }}
-          >
-            {isProject ? (
-              <ProjectIdentityIcon color={opt.color ?? 'blue'} className="size-[1.2rem] shrink-0" />
-            ) : (
-              <Building2
-                className="size-[0.8rem] shrink-0 text-muted-foreground"
-                strokeWidth={1.75}
-                aria-hidden
-              />
-            )}
-            <span className="min-w-0 flex-1 truncate" title={tooltip}>
-              {opt.code ? (
-                <span className="font-mono text-label-sm text-muted-foreground">{opt.code}</span>
-              ) : null}
-              {opt.code ? ' ' : null}
-              {opt.name}
-            </span>
-            {selected ? (
-              <Check className="size-[0.8rem] shrink-0 text-primary" strokeWidth={2} aria-hidden />
-            ) : null}
-          </EntityPickerOption>
-        );
-      })}
+      {open
+        ? filteredOptions.map((opt) => {
+            const selected = opt.id === pickerId;
+            const tooltip = opt.code ? `${opt.code} — ${opt.name}` : opt.name;
+            return (
+              <EntityPickerOption
+                key={opt.id}
+                selected={selected}
+                onSelect={() => {
+                  onSelect(opt.id);
+                  setOpen(false);
+                }}
+              >
+                {isProject ? (
+                  <ProjectIdentityIcon
+                    color={opt.color ?? 'blue'}
+                    className="size-[1.2rem] shrink-0"
+                  />
+                ) : (
+                  <Building2
+                    className="size-[0.8rem] shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                    aria-hidden
+                  />
+                )}
+                <span className="min-w-0 flex-1 truncate" title={tooltip}>
+                  {opt.code ? (
+                    <span className="font-mono text-label-sm text-muted-foreground">
+                      {opt.code}
+                    </span>
+                  ) : null}
+                  {opt.code ? ' ' : null}
+                  {opt.name}
+                </span>
+                {selected ? (
+                  <Check
+                    className="size-[0.8rem] shrink-0 text-primary"
+                    strokeWidth={2}
+                    aria-hidden
+                  />
+                ) : null}
+              </EntityPickerOption>
+            );
+          })
+        : null}
     </EntityPickerPopover>
   );
 }

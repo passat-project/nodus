@@ -1,7 +1,6 @@
 import { Check, ChevronDown, Filter, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { filterSmartSearch, ui, type DashboardGlobalFilterConfig } from '@nodus/contracts';
-import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../../lib/use-mobile.js';
@@ -42,10 +41,11 @@ interface GlobalFilterChipProps {
 /**
  * Один чип глобального фильтра в шапке отчёта/дашборда (#1939):
  * - для сущностей (сотрудник, проект, портфель, подразделение, тип задачи) открывает
- *   штатный `EntityPickerPopover` (`width="inline"`, 22rem) с поиском по раскладке и
- *   однострочным `truncate` без многострочных полотен;
- * - для коротких фиксированных списков (2–6 опций) открывает компактный `Popover`
- *   в том же стиле строк `EntityPickerOption`;
+ *   штатный `EntityPickerPopover` (`width="inline"`, 22rem) с умным поиском и однострочным
+ *   `truncate` без многострочных полотен;
+ * - для коротких фиксированных списков (2–6 опций) открывает тот же `EntityPickerPopover`
+ *   без строки поиска и с компактной высотой, сохраняя полную клавиатурную навигацию
+ *   (`↑/↓/Home/End/Enter/Esc`);
  * - на мобильном экране использует штатный `MobileOptionPicker`.
  */
 export function GlobalFilterChip({
@@ -77,13 +77,13 @@ export function GlobalFilterChip({
   const trimmedQuery = query.trim();
 
   const filtered = useMemo(() => {
-    if (!trimmedQuery) return options;
+    if (!open || !trimmedQuery) return options;
     return filterSmartSearch(
       options,
       trimmedQuery,
       (opt) => `${opt.code ?? ''} ${opt.label} ${opt.chipLabel ?? ''} ${opt.searchText ?? ''}`,
     );
-  }, [options, trimmedQuery]);
+  }, [open, options, trimmedQuery]);
 
   /** Выбор значения фильтра с автоматическим закрытием попапа. */
   function choose(nextValue: string | undefined) {
@@ -127,25 +127,10 @@ export function GlobalFilterChip({
     </button>
   ) : null;
 
-  /** Пункт «Все» для сброса выбранного фильтра внутри выпадающего списка. */
-  const allOption = (
-    <EntityPickerOption selected={!value} onSelect={() => choose(undefined)}>
-      <span className="min-w-0 flex-1 truncate">{ui.reports.filters.allValues}</span>
-      {!value ? (
-        <Check className="size-[0.8rem] shrink-0 text-primary" strokeWidth={2} aria-hidden />
-      ) : null}
-    </EntityPickerOption>
-  );
-
-  if (isMobile) {
-    return (
-      <div className="inline-flex items-center">
-        <MobileOptionPicker
-          label={filterLabel}
-          value={value}
-          placeholder={ui.reports.filters.allValues}
-          choose={onChange}
-          options={options.map((opt) => ({
+  const mobileOptions = useMemo(
+    () =>
+      isMobile
+        ? options.map((opt) => ({
             id: opt.value,
             label: opt.code ? `${opt.code} — ${opt.label}` : opt.label,
             icon:
@@ -160,46 +145,24 @@ export function GlobalFilterChip({
                 <ProjectIdentityIcon color={opt.color ?? 'blue'} className="size-6 shrink-0" />
               ) : undefined,
             detail: opt.subtitle ?? undefined,
-          }))}
+          }))
+        : [],
+    [config.dimension, isMobile, options],
+  );
+
+  if (isMobile) {
+    return (
+      <div className="inline-flex items-center">
+        <MobileOptionPicker
+          label={filterLabel}
+          value={value}
+          loading={isLoading && options.length === 0}
+          placeholder={ui.reports.filters.allValues}
+          choose={onChange}
+          options={mobileOptions}
         >
           {trigger}
         </MobileOptionPicker>
-        {clearButton}
-      </div>
-    );
-  }
-
-  if (!searchable) {
-    return (
-      <div className="inline-flex items-center">
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild aria-haspopup="listbox">
-            {trigger}
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            collisionPadding={8}
-            className="w-auto min-w-[12rem] max-w-[22rem] p-1.5"
-          >
-            <div role="listbox" aria-label={filterLabel} className="flex flex-col gap-0.5">
-              {allOption}
-              {options.map((opt) => (
-                <EntityPickerOption
-                  key={opt.value}
-                  selected={opt.value === value}
-                  onSelect={() => choose(opt.value)}
-                >
-                  <GlobalFilterOptionContent
-                    dimension={config.dimension}
-                    option={opt}
-                    selected={opt.value === value}
-                    hasSearchQuery={false}
-                  />
-                </EntityPickerOption>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
         {clearButton}
       </div>
     );
@@ -212,31 +175,48 @@ export function GlobalFilterChip({
         onOpenChange={setOpen}
         width="inline"
         trigger={trigger}
-        searchValue={query}
-        onSearchChange={setQuery}
-        searchPlaceholder={ui.common.searchPlaceholder}
-        searchAriaLabel={`${ui.common.searchPlaceholder}: ${filterLabel}`}
+        className={searchable ? undefined : 'w-auto min-w-[12rem] max-w-[22rem]'}
+        listClassName={searchable ? undefined : 'h-auto max-h-[16rem]'}
+        searchValue={searchable ? query : undefined}
+        onSearchChange={searchable ? setQuery : undefined}
+        searchPlaceholder={searchable ? ui.common.searchPlaceholder : undefined}
+        searchAriaLabel={searchable ? `${ui.common.searchPlaceholder}: ${filterLabel}` : undefined}
         isLoading={isLoading && options.length === 0}
         isError={isError && options.length === 0}
         onRetry={onRetry}
-        isEmpty={trimmedQuery.length > 0 && filtered.length === 0}
+        isEmpty={searchable && trimmedQuery.length > 0 && filtered.length === 0}
         emptyText={ui.filters.notFound}
       >
-        {!trimmedQuery ? allOption : null}
-        {filtered.map((opt) => (
-          <EntityPickerOption
-            key={opt.value}
-            selected={opt.value === value}
-            onSelect={() => choose(opt.value)}
-          >
-            <GlobalFilterOptionContent
-              dimension={config.dimension}
-              option={opt}
-              selected={opt.value === value}
-              hasSearchQuery={trimmedQuery.length > 0}
-            />
-          </EntityPickerOption>
-        ))}
+        {open ? (
+          <>
+            {!searchable || !trimmedQuery ? (
+              <EntityPickerOption selected={!value} onSelect={() => choose(undefined)}>
+                <span className="min-w-0 flex-1 truncate">{ui.reports.filters.allValues}</span>
+                {!value ? (
+                  <Check
+                    className="size-[0.8rem] shrink-0 text-primary"
+                    strokeWidth={2}
+                    aria-hidden
+                  />
+                ) : null}
+              </EntityPickerOption>
+            ) : null}
+            {filtered.map((opt) => (
+              <EntityPickerOption
+                key={opt.value}
+                selected={opt.value === value}
+                onSelect={() => choose(opt.value)}
+              >
+                <GlobalFilterOptionContent
+                  dimension={config.dimension}
+                  option={opt}
+                  selected={opt.value === value}
+                  hasSearchQuery={searchable && trimmedQuery.length > 0}
+                />
+              </EntityPickerOption>
+            ))}
+          </>
+        ) : null}
       </EntityPickerPopover>
       {clearButton}
     </div>

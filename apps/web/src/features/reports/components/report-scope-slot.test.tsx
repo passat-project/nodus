@@ -127,10 +127,8 @@ describe('ReportScopeSlot (#1869)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Проект Альфа/ }));
     const search = screen.getByPlaceholderText(ui.common.searchPlaceholder);
-    fireEvent.change(search, { target: { value: '08-25' } });
-    expect(screen.queryByText(/Проект Альфа/)).not.toBe(
-      screen.getByRole('option', { name: /08-25/ }),
-    );
+    fireEvent.change(search, { target: { value: '0825' } });
+    expect(screen.queryByRole('option', { name: /Проект Альфа/ })).toBeNull();
     const optionText = screen.getByText(new RegExp(longName));
     expect(optionText.className).toContain('truncate');
 

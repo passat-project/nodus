@@ -98,6 +98,8 @@ export function LeaderboardWidget({
                   onKeyDown={
                     rowClickable
                       ? (e) => {
+                          // Не перехватываем Enter/Space на вложенной кнопке «Открыть раздел» (#1939).
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             handleRowActivate(e.ctrlKey || e.metaKey);
@@ -127,10 +129,7 @@ export function LeaderboardWidget({
                           {idx + 1}
                         </span>
                       )}
-                      <span
-                        title={row.label}
-                        className="truncate text-body-xs font-medium text-foreground"
-                      >
+                      <span className="truncate text-body-xs font-medium text-foreground">
                         {row.label}
                       </span>
                     </div>

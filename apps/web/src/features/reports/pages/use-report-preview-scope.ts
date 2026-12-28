@@ -80,6 +80,16 @@ export function useReportPreviewScope(report: ReportDetail | undefined) {
     return { kind: 'company' };
   }, [effectivePreviewProjectId, previewPortfolioId, report]);
 
+  const previewLoading =
+    (needsProjectPicker && projectsQuery.isPending) ||
+    (needsPortfolioPicker && groupsQuery.isPending);
+  const previewError =
+    (needsProjectPicker && projectsQuery.isError) || (needsPortfolioPicker && groupsQuery.isError);
+  const retryPreviewScope = useCallback(() => {
+    if (needsProjectPicker) void projectsQuery.refetch();
+    if (needsPortfolioPicker) void groupsQuery.refetch();
+  }, [groupsQuery, needsPortfolioPicker, needsProjectPicker, projectsQuery]);
+
   return {
     needsProjectPicker,
     needsPortfolioPicker,
@@ -89,6 +99,9 @@ export function useReportPreviewScope(report: ReportDetail | undefined) {
     setPreviewProjectId,
     previewPortfolioId,
     setPreviewPortfolioId,
+    previewLoading,
+    previewError,
+    retryPreviewScope,
     waitingForProjectScope,
     scopeContext,
   };

@@ -62,39 +62,60 @@ export function HorizontalBarChart({
             return (
               <Tooltip key={point.key}>
                 <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    disabled={!canCrossFilter && !onDrilldownPoint}
-                    aria-pressed={canCrossFilter ? isSelected : undefined}
-                    title={`${point.label} — ${formattedValue}`}
-                    onClick={(e) => {
-                      if (canCrossFilter) onSelectPoint?.(point, e.ctrlKey || e.metaKey);
-                    }}
-                    onDoubleClick={() => onDrilldownPoint?.(point)}
-                    className={cn(
-                      'flex w-full flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition-colors outline-none',
-                      (canCrossFilter || onDrilldownPoint) &&
-                        'cursor-pointer hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-ring',
-                      !canCrossFilter && !onDrilldownPoint && 'cursor-default',
-                      isSelected && 'bg-primary/10 ring-1 ring-primary/35',
-                      isDimmed && 'opacity-35 hover:opacity-75',
-                    )}
-                  >
-                    <div className="flex w-full items-baseline justify-between gap-3">
-                      <span className="min-w-0 flex-1 truncate text-body-xs font-medium text-foreground">
-                        {point.label}
-                      </span>
-                      <span className="shrink-0 font-mono text-xs font-semibold text-foreground tabular-nums">
-                        {formattedValue}
-                      </span>
+                  {canCrossFilter || onDrilldownPoint ? (
+                    <button
+                      type="button"
+                      aria-pressed={canCrossFilter ? isSelected : undefined}
+                      onClick={(e) => {
+                        if (canCrossFilter) onSelectPoint?.(point, e.ctrlKey || e.metaKey);
+                      }}
+                      onDoubleClick={() => onDrilldownPoint?.(point)}
+                      className={cn(
+                        'flex w-full cursor-pointer flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition-colors outline-none hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-ring',
+                        isSelected && 'bg-primary/10 ring-1 ring-primary/35',
+                        isDimmed && 'opacity-35 hover:opacity-75',
+                      )}
+                    >
+                      <div className="flex w-full items-baseline justify-between gap-3">
+                        <span className="min-w-0 flex-1 truncate text-body-xs font-medium text-foreground">
+                          {point.label}
+                        </span>
+                        <span className="shrink-0 font-mono text-xs font-semibold text-foreground tabular-nums">
+                          {formattedValue}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/80">
+                        <div
+                          className="h-full rounded-full transition-[width] duration-300 ease-out"
+                          style={{ width: `${pct}%`, backgroundColor: barColor }}
+                        />
+                      </div>
+                    </button>
+                  ) : (
+                    /* Неинтерактивная строка — обычный div (не disabled button), чтобы Radix Tooltip работал при наведении (#1939). */
+                    <div
+                      className={cn(
+                        'flex w-full cursor-default flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition-colors',
+                        isSelected && 'bg-primary/10 ring-1 ring-primary/35',
+                        isDimmed && 'opacity-35 hover:opacity-75',
+                      )}
+                    >
+                      <div className="flex w-full items-baseline justify-between gap-3">
+                        <span className="min-w-0 flex-1 truncate text-body-xs font-medium text-foreground">
+                          {point.label}
+                        </span>
+                        <span className="shrink-0 font-mono text-xs font-semibold text-foreground tabular-nums">
+                          {formattedValue}
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/80">
+                        <div
+                          className="h-full rounded-full transition-[width] duration-300 ease-out"
+                          style={{ width: `${pct}%`, backgroundColor: barColor }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/80">
-                      <div
-                        className="h-full rounded-full transition-[width] duration-300 ease-out"
-                        style={{ width: `${pct}%`, backgroundColor: barColor }}
-                      />
-                    </div>
-                  </button>
+                  )}
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-md whitespace-normal">
                   <span>
