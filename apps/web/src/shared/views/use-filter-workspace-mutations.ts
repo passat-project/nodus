@@ -10,6 +10,7 @@ import type {
   ListViewColumn,
   PinRef,
   SavedView,
+  SavedViewTaskScope,
   UpdateSavedViewBody,
 } from '@nodus/contracts';
 
@@ -47,6 +48,7 @@ export function useFilterWorkspaceMutations({
   activeBuiltinId,
   visibleFieldIds,
   fullTree,
+  defaultTaskScope,
   columnsBridge,
   extBridge,
   setFilter,
@@ -64,6 +66,8 @@ export function useFilterWorkspaceMutations({
   activeBuiltinId: string | null;
   visibleFieldIds: readonly string[];
   fullTree: FilterGroup | null;
+  /** Текущий охват журнала задач для автосохранения в новый `SavedView` (#1962). */
+  defaultTaskScope?: SavedViewTaskScope;
   columnsBridge?: FilterColumnsBridge;
   extBridge?: FilterExtBridge;
   setFilter: (id: string, value: FilterState[string]) => void;
@@ -145,6 +149,7 @@ export function useFilterWorkspaceMutations({
     async (opts: {
       name: string;
       includeColumns?: boolean;
+      taskScope?: SavedViewTaskScope;
       forAll?: boolean;
       /** Сразу закрепить созданный общий фильтр по умолчанию для всех сотрудников. */
       setAsDefault?: boolean;
@@ -156,6 +161,8 @@ export function useFilterWorkspaceMutations({
         columns: ListViewColumn[];
       };
     }) => {
+      const effectiveTaskScope =
+        opts.taskScope ?? (entity === 'task' && !projectId ? defaultTaskScope : undefined);
       const body = buildCreateSavedViewBody({
         name: opts.name,
         entity,
@@ -163,6 +170,7 @@ export function useFilterWorkspaceMutations({
         projectId,
         registryId,
         includeColumns: opts.includeColumns,
+        ...(effectiveTaskScope ? { taskScope: effectiveTaskScope } : {}),
         forAll: opts.forAll,
         tree: opts.treeOverride !== undefined ? opts.treeOverride : fullTree,
         extSnap: opts.extOverride ?? extBridge?.getExtSnapshot(),
@@ -192,6 +200,7 @@ export function useFilterWorkspaceMutations({
       applyForAllMutation,
       columnsBridge,
       createMutation,
+      defaultTaskScope,
       entity,
       extBridge,
       fullTree,
@@ -245,6 +254,7 @@ export function useFilterWorkspaceMutations({
           prepared = await saveFilter({
             name,
             includeColumns: opts.includeColumns ?? false,
+            ...(opts.taskScope ? { taskScope: opts.taskScope } : {}),
             forAll: true,
             treeOverride: opts.treeOverride !== undefined ? opts.treeOverride : fullTree,
           });
@@ -254,6 +264,7 @@ export function useFilterWorkspaceMutations({
             level: 'company',
             ...(opts.treeOverride !== undefined ? { filterTree: opts.treeOverride } : {}),
             ...(opts.includeColumns !== undefined ? { includeColumns: opts.includeColumns } : {}),
+            ...(opts.taskScope !== undefined ? { taskScope: opts.taskScope } : {}),
           });
           setActiveViewId(target.id);
           setActiveBuiltinId(null);

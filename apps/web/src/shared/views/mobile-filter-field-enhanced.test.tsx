@@ -104,23 +104,33 @@ describe('MobileFilterFieldEnhanced и связанные мобильные п�
     expect(onHideSlice).toHaveBeenCalledTimes(1);
     cleanup();
 
-    // select: оператор ne, открытие списка, сброс значения крестиком
+    // select: оператор not_in (Кроме), открытие списка, сброс значения крестиком
     const onSelectChange = vi.fn();
     const onOpenSelect = vi.fn();
     const selectDef: FilterFieldDef<unknown> = {
       id: 'stage',
       label: 'Стадия',
       type: 'select',
-      options: [{ value: 'work', label: 'В работе' }],
+      options: [
+        { value: 'work', label: 'В работе' },
+        { value: 'done', label: 'Готово' },
+      ],
       match: () => true,
     };
     renderField(selectDef, 'work', { onChange: onSelectChange, onOpenSelect });
-    await chooseRadixOption(screen.getByRole('combobox'), filtersStrings.shortOperators.ne);
+    await chooseRadixOption(screen.getByRole('combobox'), filtersStrings.shortOperators.not_in);
     expect(onSelectChange).toHaveBeenCalledWith({ __cond: true, op: 'ne', value: 'work' });
     fireEvent.click(screen.getByRole('button', { name: 'Стадия' }));
     expect(onOpenSelect).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Стадия` }));
     expect(onSelectChange).toHaveBeenCalledWith(undefined);
+    cleanup();
+
+    // Множественный выбор в select корректно выводит сводку, а не «Все» (#1962).
+    renderField(selectDef, { __cond: true, op: 'in', value: ['work', 'done'] });
+    expect(screen.getByRole('button', { name: 'Стадия' }).textContent).toContain(
+      'В работе, Готово',
+    );
   });
 
   it('рендерит person и entityRef с операторами, пикерами и сбросом', async () => {

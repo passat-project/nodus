@@ -4,6 +4,7 @@ import {
   filtersStrings,
   type FilterGroup,
   type SavedView,
+  type SavedViewTaskScope,
 } from '@nodus/contracts';
 
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
@@ -15,6 +16,7 @@ export interface ApplyForAllDraft {
   editingBuiltin: string | null;
   name: string;
   includeColumns: boolean;
+  taskScope?: SavedViewTaskScope;
   tree: FilterGroup | null;
 }
 
@@ -23,7 +25,13 @@ export type ApplyDefaultsTarget =
   | { kind: 'company'; view: SavedView }
   | { kind: 'personal'; view: SavedView }
   | { kind: 'builtin'; builtinId: string; label: string }
-  | { kind: 'draft'; suggestedName: string; tree: FilterGroup; includeColumns: boolean }
+  | {
+      kind: 'draft';
+      suggestedName: string;
+      tree: FilterGroup;
+      includeColumns: boolean;
+      taskScope?: SavedViewTaskScope;
+    }
   | { kind: 'clear' };
 
 /** Параметры подтверждения команды Администратора «Применить для всех». */
@@ -44,6 +52,8 @@ export interface ApplyDefaultsConfirmOptions {
   treeOverride?: FilterGroup | null;
   /** Сохранять ли колонки и сортировку вместе с новым или обновляемым общим фильтром. */
   includeColumns?: boolean;
+  /** Охват задач (`mine` | `all`) для нового или обновляемого общего фильтра (#1962). */
+  taskScope?: SavedViewTaskScope;
 }
 
 /** Возвращает человекочитаемое название встроенного пресета. */
@@ -64,6 +74,7 @@ export function draftFromSavedView(view: SavedView): ApplyForAllDraft {
     editingBuiltin: null,
     name: view.name,
     includeColumns: view.includeColumns,
+    ...(view.taskScope ? { taskScope: view.taskScope } : {}),
     tree: effectiveFilterTree(view),
   };
 }
@@ -141,18 +152,20 @@ export function resolveApplyDefaultsTarget({
     const matchesSaved =
       draftView !== undefined &&
       sameTree(draft.tree, effectiveFilterTree(draftView)) &&
-      draft.includeColumns === draftView.includeColumns;
+      draft.includeColumns === draftView.includeColumns &&
+      (draft.taskScope === undefined || draft.taskScope === (draftView.taskScope ?? 'mine'));
     if (matchesSaved) {
       return draftView.level === 'company'
         ? { kind: 'company', view: draftView }
         : { kind: 'personal', view: draftView };
     }
-    if (draft.tree && draft.tree.items.length > 0) {
+    if ((draft.tree && draft.tree.items.length > 0) || draft.taskScope === 'all') {
       return {
         kind: 'draft',
         suggestedName: draft.name.trim(),
-        tree: draft.tree,
+        tree: draft.tree ?? { kind: 'group', logic: 'and', items: [] },
         includeColumns: draft.includeColumns,
+        ...(draft.taskScope ? { taskScope: draft.taskScope } : {}),
       };
     }
     return { kind: 'clear' };

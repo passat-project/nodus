@@ -129,12 +129,12 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     const open = () =>
       fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
     open();
-    // Под нагрузкой test:coverage первый lazy-импорт MobileFilterSheet может превысить дефолтные 1000 мс.
-    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 5000 }));
+    // Под нагрузкой test:coverage первый lazy-импорт MobileFilterSheet может превысить 5000 мс.
+    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 10000 }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
     open();
-    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'В работе' }, { timeout: 10000 }));
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(screen.getByText('В работе')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: В работе` }));

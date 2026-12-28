@@ -79,6 +79,7 @@ export function ApplyDefaultsForAllDialog({
         base.newCompanyViewName = draftName.trim();
         base.treeOverride = target.tree;
         base.includeColumns = target.includeColumns;
+        if (target.taskScope) base.taskScope = target.taskScope;
       } else {
         base.allowClearDefault = true;
       }

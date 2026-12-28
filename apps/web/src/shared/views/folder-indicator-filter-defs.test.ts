@@ -85,6 +85,7 @@ describe('Фильтры по показателям типа папки ind.<uu
     expect(defs[0]!.match(folder, 'закрыт')).toBe(false);
     expect(defs[1]!.match(folder, { from: 2, to: 5 })).toBe(true);
     expect(defs[1]!.match(folder, { from: 5 })).toBe(false);
+    expect(defs[2]!.booleanValue).toBe(true);
     expect(defs[2]!.match(folder, 'true')).toBe(true);
     expect(defs[2]!.match(folder, 'false')).toBe(false);
   });

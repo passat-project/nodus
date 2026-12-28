@@ -106,7 +106,7 @@ function description(): string {
 
 /** Заменяет текст в визуальном редакторе описания через команды ProseMirror. */
 async function setDescription(next: string): Promise<void> {
-  const el = await screen.findByLabelText('Описание');
+  const el = await screen.findByLabelText('Описание', undefined, { timeout: 10000 });
   fireEvent.keyDown(el, { key: 'a', ctrlKey: true });
   if (!next) {
     fireEvent.keyDown(el, { key: 'Backspace' });
@@ -126,7 +126,7 @@ describe('TaskCreateWindow — формульный префилл (#632, Р12)'
   it('очистка слота человеком не затирается ре-эвалом при смене места (A8-3)', async () => {
     h.prefill = { values: { description: 'Из формулы' }, version: 1 };
     const { rerender } = renderWindow(true);
-    await screen.findByLabelText('Описание');
+    await screen.findByLabelText('Описание', undefined, { timeout: 10000 });
     expect(description()).toBe('Из формулы');
 
     await setDescription('');

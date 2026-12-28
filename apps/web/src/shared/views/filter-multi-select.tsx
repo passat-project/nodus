@@ -68,82 +68,84 @@ export function FilterMultiSelect({
         : `${selectedLabels[0]} +${selectedLabels.length - 1}`;
 
   return (
-    <EntityPickerPopover
-      open={open}
-      onOpenChange={(next) => {
-        if (disabled) return;
-        setOpen(next);
-        if (!next) setSearch('');
-      }}
-      width="field"
-      searchValue={search}
-      onSearchChange={setSearch}
-      searchPlaceholder={ui.common.searchPlaceholder}
-      searchAriaLabel={ariaLabel}
-      triggerAriaLabel={ariaLabel}
-      isEmpty={filtered.length === 0}
-      emptyText={ui.filters.notFound}
-      footer={
-        values.length > 0 ? (
-          <MultiPickerFooter count={values.length} onClear={() => onChange([])} onDone={close} />
-        ) : undefined
-      }
-      trigger={
-        <div
-          role="group"
-          aria-label={ariaLabel}
-          onClick={() => {
-            if (!disabled) setOpen((prev) => !prev);
-          }}
-          className={cn(
-            'flex h-8 w-full min-w-0 items-center justify-between gap-1 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors',
-            disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-accent/40',
-          )}
-        >
-          <span
+    <div className="relative flex w-full min-w-0 items-center">
+      <EntityPickerPopover
+        open={open}
+        onOpenChange={(next) => {
+          if (disabled) return;
+          setOpen(next);
+          if (!next) setSearch('');
+        }}
+        width="field"
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder={ui.common.searchPlaceholder}
+        searchAriaLabel={ariaLabel}
+        triggerAriaLabel={ariaLabel}
+        isEmpty={filtered.length === 0}
+        emptyText={ui.filters.notFound}
+        footer={
+          values.length > 0 ? (
+            <MultiPickerFooter count={values.length} onClear={() => onChange([])} onDone={close} />
+          ) : undefined
+        }
+        trigger={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={ariaLabel}
             className={cn(
-              'min-w-0 flex-1 truncate',
-              selectedLabels.length === 0 ? 'text-muted-foreground' : 'text-foreground',
+              'flex h-8 w-full min-w-0 items-center justify-between gap-1 rounded-lg border border-input bg-transparent px-2.5 text-left text-sm transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none',
+              values.length > 0 && !disabled && 'pr-7',
+              disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-accent/40',
             )}
-            title={selectedLabels.join(', ') || undefined}
           >
-            {summary}
-          </span>
-          {values.length > 0 && !disabled ? (
-            <button
-              type="button"
-              aria-label={`${ui.filters.reset}: ${ariaLabel}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onChange([]);
-              }}
-              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            <span
+              className={cn(
+                'min-w-0 flex-1 truncate',
+                selectedLabels.length === 0 ? 'text-muted-foreground' : 'text-foreground',
+              )}
+              title={selectedLabels.join(', ') || undefined}
             >
-              <X className="size-[0.8rem]" strokeWidth={1.75} />
-            </button>
-          ) : (
-            <ChevronDown
-              className="size-[0.8rem] shrink-0 text-muted-foreground"
-              strokeWidth={1.75}
-              aria-hidden
-            />
-          )}
-        </div>
-      }
-    >
-      {filtered.map((option) => {
-        const checked = selectedSet.has(option.value);
-        return (
-          <EntityPickerOption
-            key={option.value}
-            selected={checked}
-            onSelect={() => toggle(option.value)}
-          >
-            <MultiCheckBox checked={checked} />
-            <span className="min-w-0 flex-1 truncate">{option.label}</span>
-          </EntityPickerOption>
-        );
-      })}
-    </EntityPickerPopover>
+              {summary}
+            </span>
+            {values.length === 0 || disabled ? (
+              <ChevronDown
+                className="size-[0.8rem] shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+            ) : null}
+          </button>
+        }
+      >
+        {filtered.map((option) => {
+          const checked = selectedSet.has(option.value);
+          return (
+            <EntityPickerOption
+              key={option.value}
+              selected={checked}
+              onSelect={() => toggle(option.value)}
+            >
+              <MultiCheckBox checked={checked} />
+              <span className="min-w-0 flex-1 truncate">{option.label}</span>
+            </EntityPickerOption>
+          );
+        })}
+      </EntityPickerPopover>
+      {values.length > 0 && !disabled ? (
+        <button
+          type="button"
+          aria-label={`${ui.filters.reset}: ${ariaLabel}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onChange([]);
+          }}
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-[0.8rem]" strokeWidth={1.75} />
+        </button>
+      ) : null}
+    </div>
   );
 }

@@ -10,7 +10,7 @@ import {
   listSavedViewsForWorkspace,
   validateSavedViewScope,
 } from './saved-views-catalog.helper.js';
-import type { SavedViewRow } from './saved-views.repository.js';
+import { savedViewDto, type SavedViewRow } from './saved-views.repository.js';
 
 const U1 = '00000000-0000-4000-8000-000000000001';
 const PROJ_1 = '00000000-0000-4000-8000-000000000010';
@@ -43,6 +43,16 @@ function makeRow(overrides: Partial<SavedViewRow> = {}): SavedViewRow {
     ...overrides,
   };
 }
+
+describe('savedViewDto (#1962)', () => {
+  it('пробрасывает taskScope из configJson и опускает поле, если оно не задано', () => {
+    const withScope = savedViewDto(makeRow({ configJson: { taskScope: 'all' } }));
+    expect(withScope.taskScope).toBe('all');
+
+    const withoutScope = savedViewDto(makeRow({ configJson: {} }));
+    expect(withoutScope.taskScope).toBeUndefined();
+  });
+});
 
 describe('saved-views-catalog.helper (#1319)', () => {
   it('listSavedViewCatalog фильтрует сущности карточек, архивные/скрытые типы и проектные типы', async () => {

@@ -185,6 +185,12 @@ export type ListViewScope = z.infer<typeof listViewScopeSchema>;
 export const listViewLevelSchema = z.enum(['personal', 'project', 'type_default', 'company']);
 export type ListViewLevel = z.infer<typeof listViewLevelSchema>;
 
+/** Охват задач в сохранённом фильтре журнала задач (#1962):
+ *  `'all'` — включая задачи без личного участия (в рамках прав доступа);
+ *  `'mine'` — только задачи с личным участием («Все мои»). */
+export const savedViewTaskScopeSchema = z.enum(['mine', 'all']);
+export type SavedViewTaskScope = z.infer<typeof savedViewTaskScopeSchema>;
+
 /** Сохранённый фильтр — единая серверная настройка списка (#435, #1319). */
 export const savedViewSchema = z.object({
   id: z.uuid(),
@@ -197,6 +203,8 @@ export const savedViewSchema = z.object({
   filterTree: filterTreeBodySchema.optional(),
   /** Закреплены ли за фильтром колонки и сортировка (по умолчанию `false`). */
   includeColumns: z.boolean().default(false),
+  /** Сохранённый охват задач журнала (`mine` | `all`, #1962). */
+  taskScope: savedViewTaskScopeSchema.optional(),
   sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).default([]),
   group: listGroupSchema.optional(),
   totals: z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals).default([]),
@@ -216,6 +224,7 @@ export const createSavedViewBodySchema = z.object({
   filter: listFilterSchema,
   filterTree: filterTreeBodySchema.optional(),
   includeColumns: z.boolean().optional(),
+  taskScope: savedViewTaskScopeSchema.optional(),
   sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).default([]),
   group: listGroupSchema.optional(),
   totals: z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals).default([]),
@@ -234,6 +243,8 @@ export const updateSavedViewBodySchema = z
     /** `null` — очистить сохранённое дерево условий; `undefined` — не трогать. */
     filterTree: filterTreeBodySchema.nullable().optional(),
     includeColumns: z.boolean().optional(),
+    /** `null` — сбросить сохранённый охват задач; `undefined` — не трогать (#1962). */
+    taskScope: savedViewTaskScopeSchema.nullable().optional(),
     sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).optional(),
     /** `null` — снять группировку. */
     group: listGroupSchema.nullable().optional(),

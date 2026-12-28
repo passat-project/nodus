@@ -35,11 +35,22 @@ export function TaskModeSwitch({
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const isAllAvailable = mode === 'all';
-  const triggerLabel = !isAllAvailable && role ? ui.tasks.myRoles[role] : ui.tasks.modeAllMine;
+  const triggerLabel = isAllAvailable
+    ? ui.tasks.scopeAll
+    : role
+      ? ui.tasks.myRoles[role]
+      : ui.tasks.modeAllMine;
 
   const selectRole = (nextRole: MyTaskRole | undefined) => {
     onChangeMode('all_mine');
     onChangeRole(nextRole);
+    setOpen(false);
+  };
+
+  /** Переключает охват на «Все доступные» без сброса текущего фильтра (#1962). */
+  const selectAllAvailable = () => {
+    onChangeMode('all');
+    onChangeRole(undefined);
     setOpen(false);
   };
 
@@ -53,11 +64,11 @@ export function TaskModeSwitch({
           data-task-role-picker=""
           aria-label={`${ui.tasks.roleLabel}: ${triggerLabel}`}
           aria-expanded={open}
-          title={ui.tasks.modeAllMineHint}
+          title={isAllAvailable ? ui.tasks.scopeAll : ui.tasks.modeAllMineHint}
           onClick={() => setOpen(true)}
           className={cn(
             'flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium whitespace-nowrap transition-colors',
-            hasSpecificRole
+            hasSpecificRole || isAllAvailable
               ? 'border-primary/40 bg-primary/10 text-primary'
               : 'border-input bg-card text-foreground active:bg-accent',
           )}
@@ -111,6 +122,20 @@ export function TaskModeSwitch({
                 </button>
               );
             })}
+            <div className="my-1 border-t border-border/60" />
+            <button
+              type="button"
+              role="option"
+              aria-selected={isAllAvailable}
+              onClick={selectAllAvailable}
+              className={cn(
+                'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
+                isAllAvailable ? 'bg-accent/55 font-medium text-foreground' : 'text-foreground',
+              )}
+            >
+              <span className="flex-1">{ui.tasks.scopeAll}</span>
+              {isAllAvailable ? <Check className="size-4 shrink-0 text-primary" /> : null}
+            </button>
           </div>
         </AdaptiveSheet>
       </>
@@ -123,14 +148,14 @@ export function TaskModeSwitch({
       data-task-role-picker=""
       aria-label={`${ui.tasks.roleLabel}: ${triggerLabel}`}
       aria-expanded={open}
-      title={ui.tasks.modeAllMineHint}
+      title={isAllAvailable ? ui.tasks.scopeAll : ui.tasks.modeAllMineHint}
       className={cn(
-        'flex h-8 w-[6.5rem] shrink-0 items-center justify-between gap-2 rounded-lg border border-input px-2.5 text-sm whitespace-nowrap transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
-        isAllAvailable ? 'text-muted-foreground' : 'text-foreground',
+        'flex h-8 min-w-[6.5rem] shrink-0 items-center justify-between gap-2 rounded-lg border border-input px-2.5 text-sm whitespace-nowrap transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+        isAllAvailable ? 'border-primary/40 bg-primary/8 text-primary' : 'text-foreground',
       )}
     >
-      {/* Компактная фиксированная ширина `w-[6.5rem]` (130px) совпадает 1:1 с поповером;
-          галочки в списке нет, счётчики и точки выровнены ровно по правому краю (#1416). */}
+      {/* Минимальная ширина `min-w-[6.5rem]` (130px) расширяется под «Все доступные» без обрезки;
+          галочки в списке нет, счётчики и точки выровнены ровно по правому краю (#1416, #1962). */}
       <span className="optical-center text-left">{triggerLabel}</span>
       <ChevronDown
         className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-180')}
@@ -147,7 +172,7 @@ export function TaskModeSwitch({
         align="end"
         sideOffset={6}
         collisionPadding={8}
-        className="w-(--radix-popover-trigger-width) p-1"
+        className="min-w-(--radix-popover-trigger-width) w-max p-1"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <button
@@ -185,6 +210,19 @@ export function TaskModeSwitch({
             </button>
           );
         })}
+        <div className="my-1 border-t border-border/60" />
+        <button
+          type="button"
+          role="option"
+          aria-selected={isAllAvailable}
+          onClick={selectAllAvailable}
+          className={cn(
+            'flex h-[1.6rem] w-full items-center gap-1.5 rounded-md px-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
+            isAllAvailable ? 'bg-accent/50 font-medium text-foreground' : 'text-foreground/90',
+          )}
+        >
+          <span className="flex-1 optical-center">{ui.tasks.scopeAll}</span>
+        </button>
       </PopoverContent>
     </Popover>
   );

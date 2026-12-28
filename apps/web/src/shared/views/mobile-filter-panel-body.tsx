@@ -1,6 +1,12 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { Plus, SlidersHorizontal } from 'lucide-react';
-import { filtersStrings, type ActorToken, type FilterGroup, type FilterOp } from '@nodus/contracts';
+import {
+  filtersStrings,
+  ui,
+  type ActorToken,
+  type FilterGroup,
+  type FilterOp,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
@@ -33,37 +39,9 @@ const LazyMobileSubjectPickerSheet = lazy(() =>
 );
 
 /** Вложенные мобильные шторки выбора опций, субъектов, добавления поля и расширенного фильтра. */
-export function MobileFilterSubsheets<T>({
-  drillDef,
-  filters,
-  optionQuery,
-  setOptionQuery,
-  exitDrill,
-  onSelectDrill,
-  workspace,
-  onHideField,
-  subjectDef,
-  subjectTokens,
-  subjectLabels,
-  subjectOp,
-  onClearSubject,
-  onUpdateSubject,
-  onCloseSubject,
-  addFieldOpen,
-  onCloseAddField,
-  defs,
-  advancedOpen,
-  onCloseAdvanced,
-  initialTree,
-  excludeFieldIds,
-  fieldKeyMap,
-  reverseKeyMap,
-  advancedExtSections,
-  ext,
-  onExportCsv,
-  onAppliedAdvanced,
-}: {
+export function MobileFilterSubsheets<T>(props: {
   drillDef: FilterFieldDef<T> | null;
+  drillOp?: FilterOp;
   filters: FilterState;
   optionQuery: string;
   setOptionQuery: (q: string) => void;
@@ -97,6 +75,12 @@ export function MobileFilterSubsheets<T>({
   onExportCsv?: () => void;
   onAppliedAdvanced: () => void;
 }) {
+  const { drillDef, drillOp = 'eq', exitDrill, workspace, subjectDef } = props;
+  const isMultiDrill = Boolean(
+    workspace && drillDef?.type === 'select' && !drillDef.simpleOnly && !drillDef.booleanValue,
+  );
+  const drillMultiOp: 'in' | 'not_in' = drillOp === 'ne' || drillOp === 'not_in' ? 'not_in' : 'in';
+
   return (
     <>
       <AdaptiveSheet
@@ -104,16 +88,25 @@ export function MobileFilterSubsheets<T>({
         onOpenChange={(next) => (next ? undefined : exitDrill())}
         title={drillDef?.label ?? ''}
         overlay={false}
+        footer={
+          isMultiDrill ? (
+            <Button type="button" className="h-11 w-full" onClick={exitDrill}>
+              {ui.mobile.sheet.filtersDone}
+            </Button>
+          ) : undefined
+        }
       >
         {drillDef ? (
           <MobileFilterDrillDown
             def={drillDef}
-            value={filters[drillDef.id]}
-            query={optionQuery}
-            onQueryChange={setOptionQuery}
+            value={props.filters[drillDef.id]}
+            query={props.optionQuery}
+            multi={isMultiDrill}
+            multiOp={drillMultiOp}
+            onQueryChange={props.setOptionQuery}
             onSelect={(nextVal) => {
-              onSelectDrill(drillDef.id, nextVal);
-              exitDrill();
+              props.onSelectDrill(drillDef.id, nextVal);
+              if (!isMultiDrill || nextVal === undefined) exitDrill();
             }}
           />
         ) : null}
@@ -125,37 +118,39 @@ export function MobileFilterSubsheets<T>({
             <LazyMobileSubjectPickerSheet
               open
               title={subjectDef.label}
-              tokens={subjectTokens}
-              labels={subjectLabels}
+              tokens={props.subjectTokens}
+              labels={props.subjectLabels}
               onChange={(nextTokens, nextLabels) => {
-                if (nextTokens.length === 0) onClearSubject(subjectDef.id);
-                else onUpdateSubject(subjectDef.id, subjectOp, nextTokens, nextLabels);
+                if (nextTokens.length === 0) props.onClearSubject(subjectDef.id);
+                else props.onUpdateSubject(subjectDef.id, props.subjectOp, nextTokens, nextLabels);
               }}
-              onClose={onCloseSubject}
+              onClose={props.onCloseSubject}
             />
           ) : null}
-          {addFieldOpen ? (
+          {props.addFieldOpen ? (
             <LazyMobileAddFieldSheet
               open
-              onClose={onCloseAddField}
-              defs={defs}
+              onClose={props.onCloseAddField}
+              defs={props.defs}
               visibleIds={workspace.visibleFieldIds}
-              onToggleField={(id, show) => (show ? workspace.addVisibleField(id) : onHideField(id))}
+              onToggleField={(id, show) =>
+                show ? workspace.addVisibleField(id) : props.onHideField(id)
+              }
             />
           ) : null}
-          {workspace.advancedEnabled && advancedOpen ? (
+          {workspace.advancedEnabled && props.advancedOpen ? (
             <LazyMobileAdvancedFilterSheet
               open
-              onClose={onCloseAdvanced}
+              onClose={props.onCloseAdvanced}
               workspace={workspace}
-              defs={defs}
-              initialTree={initialTree}
-              excludeFieldIds={excludeFieldIds}
-              fieldKeyMap={fieldKeyMap}
-              reverseKeyMap={reverseKeyMap}
-              extSections={advancedExtSections ?? ext?.sections}
-              onExportCsv={onExportCsv ?? ext?.onExportCsv}
-              onApplied={onAppliedAdvanced}
+              defs={props.defs}
+              initialTree={props.initialTree}
+              excludeFieldIds={props.excludeFieldIds}
+              fieldKeyMap={props.fieldKeyMap}
+              reverseKeyMap={props.reverseKeyMap}
+              extSections={props.advancedExtSections ?? props.ext?.sections}
+              onExportCsv={props.onExportCsv ?? props.ext?.onExportCsv}
+              onApplied={props.onAppliedAdvanced}
             />
           ) : null}
         </Suspense>

@@ -220,6 +220,57 @@ describe('task-journal-helpers (#1925)', () => {
     expect(resolveJournalEffectiveMode('my_overdue', 'all')).toBe('my_overdue');
     expect(resolveJournalEffectiveMode(undefined, 'all_mine')).toBe('all_mine');
 
+    // Расширение до «Все доступные» для сохранённого taskScope и фильтра с другими сотрудниками (#1962).
+    const ME = '00000000-0000-4000-8000-000000000001';
+    const OTHER = '00000000-0000-4000-8000-000000000002';
+    const otherTree = {
+      kind: 'group' as const,
+      logic: 'and' as const,
+      items: [
+        {
+          kind: 'rule' as const,
+          field: 'assignee',
+          op: 'in' as const,
+          value: [
+            { kind: 'user' as const, id: ME },
+            { kind: 'user' as const, id: OTHER },
+          ],
+        },
+      ],
+    };
+    expect(
+      resolveJournalEffectiveMode(undefined, 'all_mine', {
+        fullTree: otherTree,
+        currentUserId: ME,
+      }),
+    ).toBe('all');
+    expect(resolveJournalEffectiveMode(undefined, 'all_mine', { activeViewTaskScope: 'all' })).toBe(
+      'all',
+    );
+    // Ручное сужение роли или ручной возврат в «Все мои» уважаются поверх авто-расширения.
+    expect(
+      resolveJournalEffectiveMode(undefined, 'all_mine', {
+        role: 'creator',
+        fullTree: otherTree,
+        currentUserId: ME,
+      }),
+    ).toBe('all_mine');
+    expect(
+      resolveJournalEffectiveMode(undefined, 'all_mine', {
+        fullTree: otherTree,
+        currentUserId: ME,
+        manualModeOverride: 'all_mine',
+      }),
+    ).toBe('all_mine');
+    // Явный сохранённый `taskScope: 'mine'` побеждает авто-расширение при чужом акторе.
+    expect(
+      resolveJournalEffectiveMode(undefined, 'all_mine', {
+        activeViewTaskScope: 'mine',
+        fullTree: otherTree,
+        currentUserId: ME,
+      }),
+    ).toBe('all_mine');
+
     expect(resolveJournalRole(false, 'assignee', 'creator')).toBe('assignee');
     expect(resolveJournalRole(true, 'assignee', 'creator')).toBe('creator');
     expect(resolveJournalRole(true, 'assignee', 'unknown')).toBeUndefined();

@@ -13,6 +13,7 @@ import {
   type ListViewColumn,
   type PinRef,
   type SavedView,
+  type SavedViewTaskScope,
 } from '@nodus/contracts';
 
 import {
@@ -172,7 +173,7 @@ export function resolveBuiltinFilterState(
 
 /** Сигнатура содержимого сохранённого вида для переприменения при обновлении с сервера без F5. */
 export function savedViewContentSig(view: SavedView): string {
-  return `${JSON.stringify(view.filterTree ?? null)}|${view.includeColumns}|${JSON.stringify(view.columns)}|${JSON.stringify(view.sort)}|${JSON.stringify(view.group ?? null)}|${JSON.stringify(view.totals)}`;
+  return `${JSON.stringify(view.filterTree ?? null)}|${view.includeColumns}|${view.taskScope ?? ''}|${JSON.stringify(view.columns)}|${JSON.stringify(view.sort)}|${JSON.stringify(view.group ?? null)}|${JSON.stringify(view.totals)}`;
 }
 
 /** Проверяет, совпадают ли две ссылки на закреплённый фильтр (`PinRef`). */
@@ -191,6 +192,7 @@ export function buildCreateSavedViewBody(params: {
   projectId?: string;
   registryId?: string;
   includeColumns?: boolean;
+  taskScope?: SavedViewTaskScope;
   forAll?: boolean;
   tree: FilterGroup | null;
   extSnap?: {
@@ -201,8 +203,18 @@ export function buildCreateSavedViewBody(params: {
   };
   snappedColumns?: string[];
 }): CreateSavedViewBody {
-  const { name, entity, viewKey, projectId, registryId, includeColumns, forAll, tree, extSnap } =
-    params;
+  const {
+    name,
+    entity,
+    viewKey,
+    projectId,
+    registryId,
+    includeColumns,
+    taskScope,
+    forAll,
+    tree,
+    extSnap,
+  } = params;
   const scope = projectId
     ? ({ kind: 'project', projectId } as const)
     : registryId
@@ -222,6 +234,7 @@ export function buildCreateSavedViewBody(params: {
     filter: [],
     ...(tree ? { filterTree: tree } : {}),
     includeColumns: includeColumns ?? false,
+    ...(taskScope ? { taskScope } : {}),
     sort: extSnap?.sort ?? [],
     ...(extSnap?.group ? { group: extSnap.group } : {}),
     totals: extSnap?.totals ?? [],

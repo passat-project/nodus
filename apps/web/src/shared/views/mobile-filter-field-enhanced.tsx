@@ -11,6 +11,12 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { EntityRefFilterPicker } from './entity-ref-filter-picker.js';
+import {
+  buildSelectFilterValue,
+  extractSelectValues,
+  formatMultiSelectSummary,
+  resolveMultiSelectOp,
+} from './filter-select-enhanced-control.js';
 import { CLOSED_SLICE_FIELD_ID } from './filter-tree-codec.js';
 import {
   actorTokenChipText,
@@ -249,15 +255,16 @@ export function MobileFilterFieldEnhanced<T>({
   }
 
   if (def.type === 'select') {
-    const cond = isFilterConditionValue(value) ? value : null;
-    const op = resolveFieldOp(value, def.simpleOnly, draftOp, 'eq', 'ne');
-    const strVal =
-      cond && typeof cond.value === 'string'
-        ? cond.value
-        : typeof value === 'string'
-          ? value
-          : undefined;
-    const selected = strVal ? (def.options ?? []).find((o) => o.value === strVal) : undefined;
+    const isMulti = !def.simpleOnly && !def.booleanValue;
+    const op = isMulti
+      ? resolveMultiSelectOp(value, draftOp)
+      : resolveFieldOp(value, def.simpleOnly, draftOp, 'eq', 'ne');
+    const values = extractSelectValues(value);
+    const single =
+      !isMulti && values[0] ? (def.options ?? []).find((o) => o.value === values[0]) : undefined;
+    const text = isMulti
+      ? formatMultiSelectSummary(def.options ?? [], values, def.placeholder)
+      : (single?.label ?? def.placeholder ?? ui.filters.any);
 
     return (
       <div className="flex flex-col gap-1.5 py-1.5">
@@ -265,25 +272,33 @@ export function MobileFilterFieldEnhanced<T>({
           label={def.label}
           simpleOnly={def.simpleOnly}
           op={op}
-          ops={['eq', 'ne', 'empty', 'not_empty']}
+          ops={
+            isMulti ? ['in', 'not_in', 'empty', 'not_empty'] : ['eq', 'ne', 'empty', 'not_empty']
+          }
           hideBtn={hideBtn}
           onOpChange={(nextOp) => {
             if (nextOp === 'empty' || nextOp === 'not_empty') {
               setDraftOp(null);
-              onChange({ __cond: true, op: nextOp });
-            } else {
-              setDraftOp(nextOp);
-              if (strVal)
-                onChange(nextOp === 'eq' ? strVal : { __cond: true, op: 'ne', value: strVal });
-              else onChange(undefined);
+              return onChange({ __cond: true, op: nextOp });
             }
+            const next = isMulti ? (nextOp === 'not_in' ? 'not_in' : 'in') : nextOp;
+            setDraftOp(next);
+            onChange(
+              isMulti
+                ? buildSelectFilterValue(next as 'in' | 'not_in', values)
+                : values[0]
+                  ? next === 'eq'
+                    ? values[0]
+                    : { __cond: true, op: 'ne', value: values[0] }
+                  : undefined,
+            );
           }}
         />
         {op === 'empty' || op === 'not_empty' ? null : (
           <MobilePickerTriggerRow
             label={def.label}
-            text={selected ? selected.label : (def.placeholder ?? ui.filters.any)}
-            hasValue={Boolean(selected)}
+            text={text}
+            hasValue={isMulti ? values.length > 0 : Boolean(single)}
             onOpen={() => onOpenSelect(op)}
             onClear={() => onChange(undefined)}
           />

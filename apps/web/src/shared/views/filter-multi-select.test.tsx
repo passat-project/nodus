@@ -26,7 +26,9 @@ describe('FilterMultiSelect (#1749)', () => {
     );
     expect(screen.getByText(ui.filters.any)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('group', { name: 'Тип проекта' }));
+    const trigger = screen.getByRole('button', { name: 'Тип проекта' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('textbox', { name: 'Тип проекта' })).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: 'Тип проекта' }), {
       target: { value: 'Те' },
     });
@@ -62,7 +64,7 @@ describe('FilterMultiSelect (#1749)', () => {
       />,
     );
     expect(screen.getByText('Договор, Тема')).toBeTruthy();
-    fireEvent.click(screen.getByRole('group', { name: 'Тип' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Тип' }));
     expect(screen.queryByRole('listbox')).toBeNull();
 
     rerender(
@@ -73,7 +75,7 @@ describe('FilterMultiSelect (#1749)', () => {
         ariaLabel="Тип"
       />,
     );
-    fireEvent.click(screen.getByRole('group', { name: 'Тип' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Тип' }));
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.multiPicker.clearAll }));
     expect(onChange).toHaveBeenLastCalledWith([]);
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.multiPicker.done }));
