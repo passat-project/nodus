@@ -7,7 +7,7 @@
     "build": "prisma generate && node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc -p tsconfig.build.json",
     "dev": "nest start --watch",
     "start": "node dist/main.js",
-    "typecheck": "node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
+    "typecheck": "prisma generate && node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:coverage": "node --max-old-space-size=6144 ./node_modules/vitest/vitest.mjs run --coverage",
     "db:generate": "prisma generate",
