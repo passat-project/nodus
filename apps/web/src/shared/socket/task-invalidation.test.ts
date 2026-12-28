@@ -206,6 +206,7 @@ describe('pushTaskKeys (#311, #317)', () => {
     const { batcher, keys } = recordingBatcher();
     pushTaskKeys(batcher, makeClient(), TASK_EVENTS.TIMER_STOPPED, { hidden: true });
     expect(keys).toContainEqual([[...tasksKeys.timer()], 'feed', { force: true }]);
+    expect(has(keys, ['dashboard-widget'])).toBe(true);
   });
 });
 

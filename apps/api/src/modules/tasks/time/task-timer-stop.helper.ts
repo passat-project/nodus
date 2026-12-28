@@ -4,7 +4,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { audienceIds } from '../access/task-access.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { assertTaskVisibleInTx } from '../attachments/task-attachments-privacy.helper.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
@@ -17,6 +17,7 @@ import {
   segmentSeconds,
   timerMinutesOf,
 } from './timer-math.js';
+import { assertTimerStageAllowed } from './timer-stage-policy.js';
 
 export { buildRunningTimerDto, runRetryableTx };
 
@@ -26,6 +27,7 @@ export interface VisibleTaskInTx {
   number: number;
   title: string;
   projectId: string | null;
+  workflowId?: string | null;
   systemState: string;
   confidential: boolean;
   deletedAt: Date | null;
@@ -84,6 +86,7 @@ export async function loadVisibleTaskInTx(
       number: row.number,
       title: row.title ?? '',
       projectId: row.projectId ?? null,
+      workflowId: row.workflowId ?? null,
       systemState: row.systemState ?? '',
       confidential: Boolean(row.confidential),
       deletedAt: row.deletedAt ?? null,
@@ -143,14 +146,28 @@ export async function toggleUserTimerPauseInTx(
       );
       return null;
     }
+    if (mode === 'resume') {
+      // Перепроверяем право `canLogTime` ДО проверки стадии, чтобы снятый с роли или
+      // лишившийся `task.manage_any` пользователь получал 403, а не 200 или 409 (#1974).
+      if (
+        !taskAccess(actorRoles(visibleTask, access.user.id), access.user.permissions).canLogTime
+      ) {
+        throw DomainException.forbidden('Time logging not allowed');
+      }
+      // Не даём возобновить приостановленный таймер, если задача уже вышла из «В работе» (#1974).
+      await assertTimerStageAllowed(tx, visibleTask);
+    }
   }
-  const { id, startedAt, pausedAt, accumulatedSeconds, task } = running;
+  const { id, startedAt, pausedAt, accumulatedSeconds, date, task } = running;
   const notRunning = () =>
     new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
 
   if (mode === 'pause') {
     if (pausedAt)
-      return { entry: { id, startedAt, pausedAt, accumulatedSeconds, task }, changed: false };
+      return {
+        entry: { id, startedAt, pausedAt, accumulatedSeconds, date, task },
+        changed: false,
+      };
     const now = new Date();
     const nextAcc = accumulatedSeconds + segmentSeconds(startedAt, now);
     const ok = await repo.pauseTimer(tx, id, now, nextAcc, { startedAt, accumulatedSeconds });
@@ -163,6 +180,7 @@ export async function toggleUserTimerPauseInTx(
           startedAt,
           pausedAt: after.pausedAt,
           accumulatedSeconds: after.accumulatedSeconds,
+          date: after.date,
           task,
         },
         changed: false,
@@ -175,13 +193,23 @@ export async function toggleUserTimerPauseInTx(
       { actorId: userId, aggregateType: 'task', aggregateId: task.id },
     );
     return {
-      entry: { id, startedAt, pausedAt: now as Date | null, accumulatedSeconds: nextAcc, task },
+      entry: {
+        id,
+        startedAt,
+        pausedAt: now as Date | null,
+        accumulatedSeconds: nextAcc,
+        date,
+        task,
+      },
       changed: true,
     };
   }
 
   if (!pausedAt)
-    return { entry: { id, startedAt, pausedAt: null, accumulatedSeconds, task }, changed: false };
+    return {
+      entry: { id, startedAt, pausedAt: null, accumulatedSeconds, date, task },
+      changed: false,
+    };
   const now = new Date();
   const ok = await repo.resumeTimer(tx, id, now, { pausedAt });
   if (!ok) {
@@ -193,6 +221,7 @@ export async function toggleUserTimerPauseInTx(
         startedAt: after.startedAt,
         pausedAt: null,
         accumulatedSeconds: after.accumulatedSeconds,
+        date: after.date,
         task,
       },
       changed: false,
@@ -204,7 +233,10 @@ export async function toggleUserTimerPauseInTx(
     { taskId: task.id, number: task.number, audience: [userId], entryId: id, userId },
     { actorId: userId, aggregateType: 'task', aggregateId: task.id },
   );
-  return { entry: { id, startedAt: now, pausedAt: null, accumulatedSeconds, task }, changed: true };
+  return {
+    entry: { id, startedAt: now, pausedAt: null, accumulatedSeconds, date, task },
+    changed: true,
+  };
 }
 
 /**
