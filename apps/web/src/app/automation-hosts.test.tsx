@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
 
@@ -155,28 +155,29 @@ describe('TypeSettingsHost — резидентное окно настроек 
     expect(useNodeKinds).not.toHaveBeenCalled();
   });
 
-  it('target → одно из трёх окон по виду; сущность берётся из списка своего вида', () => {
+  it('target → одно из трёх окон по виду; сущность берётся из списка своего вида', async () => {
     const { unmount } = render(<TypeSettingsHost />);
     act(() =>
       useTypeSettingsStore.getState().openSettings({ kind: 'process-type', id: ID.process }),
     );
-    expect(screen.getByTestId('process-settings').dataset.id).toBe(ID.process);
+    expect((await screen.findByTestId('process-settings')).dataset.id).toBe(ID.process);
     act(() =>
       useTypeSettingsStore.getState().openSettings({ kind: 'project-type', id: ID.project }),
     );
-    expect(screen.getByTestId('project-settings').dataset.id).toBe(ID.project);
+    expect((await screen.findByTestId('project-settings')).dataset.id).toBe(ID.project);
     expect(screen.getByTestId('project-settings').dataset.can).toBe('yes');
     expect(screen.queryByTestId('process-settings')).toBeNull();
     act(() => useTypeSettingsStore.getState().openSettings({ kind: 'node-kind', id: ID.kind }));
-    expect(screen.getByTestId('kind-settings').dataset.id).toBe(ID.kind);
+    expect((await screen.findByTestId('kind-settings')).dataset.id).toBe(ID.kind);
     unmount();
   });
 
-  it('архив из окна: окно закрывается, карточка этой сущности уходит из стека', () => {
+  it('архив из окна: окно закрывается, карточка этой сущности уходит из стека', async () => {
     render(<TypeSettingsHost />);
     act(() =>
       useTypeSettingsStore.getState().openSettings({ kind: 'process-type', id: ID.process }),
     );
+    await screen.findByTestId('process-settings');
     act(() => dialogs.process!.onArchived!());
     expect(useTypeSettingsStore.getState().target).toBeNull();
     // Стек: [задача, этот тип, проект] → карточка типа снята, остальные живы.
@@ -194,23 +195,24 @@ describe('TypeSettingsHost — резидентное окно настроек 
     });
   });
 
-  it('сущность окна пропала — пустого окна не держим', () => {
+  it('сущность окна пропала — пустого окна не держим', async () => {
     render(<TypeSettingsHost />);
     act(() =>
       useTypeSettingsStore
         .getState()
         .openSettings({ kind: 'project-type', id: '20000000-0000-4000-8000-000000000001' }),
     );
+    await waitFor(() => expect(useTypeSettingsStore.getState().target).toBeNull());
     expect(screen.queryByTestId('project-settings')).toBeNull();
-    expect(useTypeSettingsStore.getState().target).toBeNull();
   });
 
-  it('окна-конструктора формы в хосте больше нет: форма настраивается вкладкой рамы (единая модель, #857)', () => {
+  it('окна-конструктора формы в хосте больше нет: форма настраивается вкладкой рамы (единая модель, #857)', async () => {
     render(<TypeSettingsHost />);
     act(() =>
       useTypeSettingsStore.getState().openSettings({ kind: 'project-type', id: ID.project }),
     );
     // Хост держит только три окна настроек — ни диалога редактора, ни цели для него в сторе.
+    await screen.findByTestId('project-settings');
     expect(screen.getAllByTestId(/-settings$/)).toHaveLength(1);
     expect(Object.keys(useTypeSettingsStore.getState()).sort()).toEqual([
       'closeSettings',
@@ -219,14 +221,14 @@ describe('TypeSettingsHost — резидентное окно настроек 
     ]);
   });
 
-  it('окно открывается ВНЕ раздела «Автоматизация»: хосту не нужен контекст маршрута', () => {
+  it('окно открывается ВНЕ раздела «Автоматизация»: хосту не нужен контекст маршрута', async () => {
     // Так его монтирует app-shell (стек карточек живёт поверх любого
     // раздела, ADR-0009): без AutomationRoute, без его провайдеров.
     render(<TypeSettingsHost />);
     act(() =>
       useTypeSettingsStore.getState().openSettings({ kind: 'process-type', id: ID.process }),
     );
-    expect(screen.getByTestId('process-settings').dataset.id).toBe(ID.process);
+    expect((await screen.findByTestId('process-settings')).dataset.id).toBe(ID.process);
   });
 });
 
