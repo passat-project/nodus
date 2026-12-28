@@ -47,12 +47,16 @@ export class ProjectsRepository {
     return findProjectsPage(this.prisma, this.visibleWhere(filter), filter, cursor, limit);
   }
 
-  /** Страница журнала вместе с картой `projectId → pinnedAt` из того же SQL-снимка (без TOCTOU-гонок). */
+  /** Страница журнала вместе с картами точных микросекундных меток `pinned_at` и `updated_at` из того же SQL-снимка. */
   async findPageWithPins(
     filter: ProjectListFilter,
     cursor: ProjectListCursor | null,
     limit: number,
-  ): Promise<{ rows: ProjectListRow[]; pinnedAtMap: Map<string, string> }> {
+  ): Promise<{
+    rows: ProjectListRow[];
+    pinnedAtMap: Map<string, string>;
+    updatedAtIsoMap: Map<string, string>;
+  }> {
     return findProjectsPageWithPins(this.prisma, this.visibleWhere(filter), filter, cursor, limit);
   }
 
