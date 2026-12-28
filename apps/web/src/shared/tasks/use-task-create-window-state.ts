@@ -164,9 +164,10 @@ export function useTaskCreateWindowState({
       setPageIndex(0);
     }
   }
-  const typesError = !preview && typesQueryError;
+  // Фоновая ошибка refetch при уже закэшированных типах не должна сносить открытую форму (#1969).
+  const typesError = !preview && typesQueryError && creatable === undefined;
   // При повторной попытке после ошибки TanStack Query держит `isPending=false`, но `isFetching=true` (#1969).
-  const typesLoading = !preview && (isLoading || (typesQueryError && typesFetching));
+  const typesLoading = !preview && (isLoading || (typesError && typesFetching));
   const retryTypes = () => {
     void refetchTypes();
   };

@@ -4,6 +4,7 @@ import type { FilterGroup, TaskListItem } from '@nodus/contracts';
 import { TASK_TITLE_MAX_LENGTH, ui } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import { useAliveProcessTypes } from '../../../shared/api/process-types-api.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
 import {
@@ -11,6 +12,7 @@ import {
   mergeKanbanColumns,
   mergedColumnAxis,
 } from '../../../shared/lib/board/merged-columns.js';
+import { useQuickCreateStagesForTypes } from '../../../shared/tasks/quick-create-stages.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { BoardColumn } from '../../../shared/ui/board/board-column.js';
 import { BoardParentHighlightProvider } from '../../../shared/ui/board/board-parent-highlight.js';
@@ -70,6 +72,17 @@ export function ProjectKanban({
 
   const move = useMoveProjectTask();
   const quick = useQuickCreate();
+  const { data: processTypes } = useAliveProcessTypes();
+  // Определяем достижимые при быстром `+` стадии видимых типов проекта (#1969).
+  const boardTypeIds = useMemo(() => {
+    if (filterTypeId) return [filterTypeId];
+    const ids = new Set<string>();
+    for (const stage of rawStages ?? []) {
+      if (stage.typeId) ids.add(stage.typeId);
+    }
+    return [...ids];
+  }, [filterTypeId, rawStages]);
+  const quickCreateStages = useQuickCreateStagesForTypes(processTypes, boardTypeIds);
   const cardFields = useTaskCardFields({ projectVisible: false, typeId: filterTypeId });
   const { isVisible, fields } = useViewFields('projects.kanban', cardFields);
   const openCard = useOpenCard();
@@ -172,7 +185,9 @@ export function ProjectKanban({
                       emptyLabel={ui.tasks.emptyColumn}
                       dropLabel={ui.tasks.dropHere}
                       quickAdd={
-                        singleStageId && stage.systemState !== 'closed'
+                        singleStageId &&
+                        stage.systemState !== 'closed' &&
+                        quickCreateStages.has(singleStageId)
                           ? {
                               placeholder: ui.tasks.quickTaskPlaceholder,
                               addButtonLabel: ui.tasks.create,

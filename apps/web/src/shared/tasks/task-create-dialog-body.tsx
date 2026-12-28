@@ -66,6 +66,7 @@ export function TaskCreateDialogBody({
   pendingFiles = [],
   filesInlineError = null,
   partialTaskCreated = false,
+  partialUploadFailed = false,
   filesUploading = false,
   onAddFiles,
   onRemoveFile,
@@ -112,6 +113,7 @@ export function TaskCreateDialogBody({
   pendingFiles?: readonly PendingCreateFile[];
   filesInlineError?: string | null;
   partialTaskCreated?: boolean;
+  partialUploadFailed?: boolean;
   filesUploading?: boolean;
   onAddFiles?: (files: File[]) => void;
   onRemoveFile?: (localId: string) => void;
@@ -138,6 +140,7 @@ export function TaskCreateDialogBody({
         files={pendingFiles}
         inlineError={filesInlineError}
         partialTaskCreated={partialTaskCreated}
+        partialUploadFailed={partialUploadFailed}
         uploading={filesUploading}
         onAddFiles={preview ? undefined : onAddFiles}
         onRemove={onRemoveFile}
@@ -230,6 +233,7 @@ export function TaskCreateDialogBody({
               files={pendingFiles}
               inlineError={filesInlineError}
               partialTaskCreated={partialTaskCreated}
+              partialUploadFailed={partialUploadFailed}
               uploading={filesUploading}
               onAddFiles={preview ? undefined : onAddFiles}
               onRemove={onRemoveFile}

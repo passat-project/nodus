@@ -327,4 +327,18 @@ describe('TaskCreateWindow — валидация названия, закреп
     fireEvent.click(screen.getByRole('button', { name: ui.taskCreate.typesLoadRetry }));
     expect(h.typesQuery.refetch).toHaveBeenCalledTimes(1);
   });
+
+  it('фоновая ошибка refetch при уже закэшированных типах не сносит открытую форму создания (#1969)', async () => {
+    h.typesQuery.data = [h.type];
+    h.typesQuery.isError = true;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskCreateWindow open prefill={{}} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText(ui.taskCreate.typesLoadError)).toBeNull();
+    expect(await screen.findByLabelText('Описание')).toBeTruthy();
+  });
 });

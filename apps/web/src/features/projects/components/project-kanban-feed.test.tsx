@@ -39,6 +39,9 @@ vi.mock('../../../shared/api/process-types-api.js', () => ({
   useAliveProcessTypes: () => ({ data: [] }),
 }));
 vi.mock('../../../shared/tasks/quick-create.js', () => ({ useQuickCreate: () => ({}) }));
+vi.mock('../../../shared/tasks/quick-create-stages.js', () => ({
+  useQuickCreateStagesForTypes: () => new Set<string>(['s-open']),
+}));
 // Реестр вида грузит определения атрибутов (#632) — тесту фида не нужен.
 vi.mock('../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),

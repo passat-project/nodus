@@ -12,7 +12,7 @@ import {
 import { ApiError } from '../api-client.js';
 
 const spies = vi.hoisted(() => ({
-  mutate: vi.fn(),
+  mutateAsync: vi.fn(),
   openTaskCreate: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -25,7 +25,7 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('../api/task-create.js', () => ({
-  useCreateTask: () => ({ mutate: spies.mutate }),
+  useCreateTask: () => ({ mutateAsync: spies.mutateAsync }),
 }));
 vi.mock('../api/process-types-api.js', () => ({
   useCreatableProcessTypes: () => ({ data: spies.types }),
@@ -66,7 +66,8 @@ function makeType(
 
 describe('useQuickCreate — автоподстановка проекта и скрытый пресет (#1390)', () => {
   beforeEach(() => {
-    spies.mutate.mockReset();
+    spies.mutateAsync.mockReset();
+    spies.mutateAsync.mockResolvedValue({ id: 'task-ok' });
     spies.openTaskCreate.mockReset();
     spies.toastError.mockReset();
     spies.toastSuccess.mockReset();
@@ -74,7 +75,7 @@ describe('useQuickCreate — автоподстановка проекта и с
     spies.projects = [];
   });
 
-  it('подставляет единственный проект типа и создаёт задачу сразу', () => {
+  it('подставляет единственный проект типа и создаёт задачу сразу', async () => {
     spies.types = [
       makeType({ creation: { withoutProject: false, excludedProjectTypeIds: [PT_OTHER] } }),
     ];
@@ -83,19 +84,19 @@ describe('useQuickCreate — автоподстановка проекта и с
       { id: PROJECT_OTHER, typeId: PT_OTHER },
     ];
     const { result } = renderHook(() => useQuickCreate());
-    void result.current.run({ title: 'Выход в субботу', typeId: 'type-1' });
+    const outcome = await result.current.run({ title: 'Выход в субботу', typeId: 'type-1' });
+    expect(outcome).toBe(true);
     expect(spies.openTaskCreate).not.toHaveBeenCalled();
-    expect(spies.mutate).toHaveBeenCalledWith(
+    expect(spies.mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         title: 'Выход в субботу',
         typeId: 'type-1',
         projectId: PROJECT_OVERTIME,
       }),
-      expect.any(Object),
     );
   });
 
-  it('открывает окно создания, если проект обязателен и подходящих проектов несколько', () => {
+  it('открывает окно создания, если проект обязателен и подходящих проектов несколько', async () => {
     spies.types = [makeType({ creation: { withoutProject: false } })];
     spies.projects = [
       { id: PROJECT_OVERTIME, typeId: PT_OVERTIME },
@@ -103,12 +104,13 @@ describe('useQuickCreate — автоподстановка проекта и с
     ];
     const { result } = renderHook(() => useQuickCreate());
     expect(result.current.route('type-1')).toBe('window');
-    void result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    const outcome = await result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    expect(outcome).toBe(true);
     expect(spies.openTaskCreate).toHaveBeenCalledWith({ title: 'Заявка', typeId: 'type-1' });
-    expect(spies.mutate).not.toHaveBeenCalled();
+    expect(spies.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it('при скрытом пресете project создаёт задачу сразу, даже если проектов несколько', () => {
+  it('при скрытом пресете project создаёт задачу сразу, даже если проектов несколько', async () => {
     spies.types = [
       makeType({
         creation: { withoutProject: false },
@@ -124,18 +126,17 @@ describe('useQuickCreate — автоподстановка проекта и с
     ];
     const { result } = renderHook(() => useQuickCreate());
     expect(result.current.route('type-1')).toBe('create');
-    void result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    const outcome = await result.current.run({ title: 'Заявка', typeId: 'type-1' });
+    expect(outcome).toBe(true);
     expect(spies.openTaskCreate).not.toHaveBeenCalled();
-    expect(spies.mutate).toHaveBeenCalledOnce();
+    expect(spies.mutateAsync).toHaveBeenCalledOnce();
   });
 
   it('при серверной ошибке PROCESS_TYPE_PROJECT_REQUIRED открывает окно создания', async () => {
     spies.types = [];
-    spies.mutate.mockImplementation((_body, opts: { onError?: (err: unknown) => void }) => {
-      opts.onError?.(
-        new ApiError(ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED, 'Project required', 422),
-      );
-    });
+    spies.mutateAsync.mockRejectedValueOnce(
+      new ApiError(ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED, 'Project required', 422),
+    );
     const { result } = renderHook(() => useQuickCreate());
     const outcome = await result.current.run({ title: 'Заявка', typeId: 'type-1' });
     expect(outcome).toBe(true);
@@ -144,13 +145,11 @@ describe('useQuickCreate — автоподстановка проекта и с
 
   it('при сетевой/409 ошибке возвращает false (чтобы инпут канбана сохранил текст, #1969)', async () => {
     spies.types = [];
-    spies.mutate.mockImplementation((_body, opts: { onError?: (err: unknown) => void }) => {
-      opts.onError?.(
-        new ApiError(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Not allowed', 409, {
-          fromStageName: 'Ожидает',
-        }),
-      );
-    });
+    spies.mutateAsync.mockRejectedValueOnce(
+      new ApiError(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Not allowed', 409, {
+        fromStageName: 'Ожидает',
+      }),
+    );
     const { result } = renderHook(() => useQuickCreate());
     const outcome = await result.current.run({ title: 'В приостановленную', stageId: 's-paused' });
     expect(outcome).toBe(false);
@@ -164,7 +163,34 @@ describe('useQuickCreate — автоподстановка проекта и с
     const longTitle = 'А'.repeat(TASK_TITLE_MAX_LENGTH + 5);
     const outcome = await result.current.run({ title: longTitle });
     expect(outcome).toBe(false);
-    expect(spies.mutate).not.toHaveBeenCalled();
+    expect(spies.mutateAsync).not.toHaveBeenCalled();
     expect(spies.toastError).toHaveBeenCalledWith(ui.taskCreate.titleTooLong);
+  });
+
+  it('два параллельных вызова run() в разных колонках независимо завершают оба промиса (#1969)', async () => {
+    let resolveFirst!: (task: unknown) => void;
+    let rejectSecond!: (err: unknown) => void;
+    spies.mutateAsync
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectSecond = reject;
+          }),
+      );
+
+    const { result } = renderHook(() => useQuickCreate());
+    const p1 = result.current.run({ title: 'Первая колонка', stageId: 's-1' });
+    const p2 = result.current.run({ title: 'Вторая колонка', stageId: 's-2' });
+
+    rejectSecond(new Error('network'));
+    resolveFirst({ id: 'task-1' });
+
+    await expect(Promise.all([p1, p2])).resolves.toEqual([true, false]);
   });
 });

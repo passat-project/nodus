@@ -202,6 +202,26 @@ describe('task-create-files и task-file-tile', () => {
     expect(container.querySelector('[data-slot="task-create-files-uploading"]')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(ui.tasks.files.openTask)).toBeNull();
+
+    // После частичного сбоя пользователь удалил упавший файл крестиком: остаётся спокойный баннер «Задача создана» + «Открыть задачу».
+    const onOpenAfterRemove = vi.fn();
+    rerender(
+      <TaskCreateFilesStrip
+        files={[]}
+        inlineError={null}
+        partialTaskCreated
+        partialUploadFailed
+        uploading={false}
+        onRemove={vi.fn()}
+        onRetryFailed={vi.fn()}
+        onOpenCreatedTask={onOpenAfterRemove}
+      />,
+    );
+    const createdBanner = container.querySelector('[data-slot="task-create-files-created"]');
+    expect(createdBanner?.textContent).toContain(ui.tasks.created);
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.files.openTask }));
+    expect(onOpenAfterRemove).toHaveBeenCalledTimes(1);
   });
 
   it('TaskFileTile обрабатывает клик открытия, удаление × без всплытия и действия меню «⋯»', () => {

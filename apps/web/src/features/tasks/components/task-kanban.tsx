@@ -15,6 +15,7 @@ import {
   type MergedKanbanColumn,
 } from '../../../shared/lib/board/merged-columns.js';
 import { useCommentsTouchedAt } from '../../../shared/tasks/comments-live.js';
+import { useQuickCreateStages } from '../../../shared/tasks/quick-create-stages.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { BoardParentHighlightProvider } from '../../../shared/ui/board/board-parent-highlight.js';
 import { BoardScroller } from '../../../shared/ui/board/board-scroller.js';
@@ -26,7 +27,6 @@ import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
 import { tasksBoardFeedUrl, tasksBoardKey } from '../api/tasks-board-prefetch.js';
 import { bumpCountDelta } from '../lib/kanban-count.js';
-import { useQuickCreateStages } from '../lib/quick-create-stages.js';
 import { useKanbanDropTargets } from '../lib/use-kanban-drop-targets.js';
 import { TaskKanbanCard } from './task-kanban-card.js';
 import { TaskKanbanColumn } from './task-kanban-column.js';

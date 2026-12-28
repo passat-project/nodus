@@ -109,6 +109,7 @@ export function makeTaskCreateFileActions(params: {
   createFiles: {
     createdTask: TaskListItem | null;
     uploading: boolean;
+    hadUploadFailure?: boolean;
     files: readonly PendingCreateFile[];
     inlineError: string | null;
     addFiles: (files: readonly File[]) => void;
@@ -175,6 +176,7 @@ export function makeTaskCreateFileActions(params: {
     pendingFiles: createFiles.files,
     filesInlineError: createFiles.inlineError,
     partialTaskCreated: Boolean(createFiles.createdTask),
+    partialUploadFailed: Boolean(createFiles.hadUploadFailure),
     filesUploading: createFiles.uploading,
     onAddFiles: createFiles.addFiles,
     onRemoveFile: createFiles.removeFile,

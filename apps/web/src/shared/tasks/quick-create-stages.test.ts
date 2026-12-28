@@ -1,7 +1,24 @@
-import { describe, expect, it } from 'vitest';
-import type { WorkflowDocument } from '@nodus/contracts';
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import type { ProcessType, WorkflowDetail, WorkflowDocument } from '@nodus/contracts';
 
-import { quickCreateStageIdsOf } from './quick-create-stages.js';
+const fetchWorkflowDetailMock = vi.hoisted(() => vi.fn());
+vi.mock('../workflow/workflow-api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workflow/workflow-api.js')>();
+  return {
+    ...actual,
+    workflowDetailOptions: (id: string) => ({
+      queryKey: ['workflows', 'detail', id] as const,
+      queryFn: () => fetchWorkflowDetailMock(id),
+      enabled: Boolean(id),
+    }),
+  };
+});
+
+import { quickCreateStageIdsOf, useQuickCreateStagesForTypes } from './quick-create-stages.js';
 
 /** Создаёт стадию тестового маршрута с минимальными полями. */
 function stage(
@@ -120,5 +137,51 @@ describe('quickCreateStageIdsOf (#1969)', () => {
 
     const allowed = quickCreateStageIdsOf(doc);
     expect(allowed ? [...allowed] : []).toEqual(['s-new', 's-any-open']);
+  });
+});
+
+describe('useQuickCreateStagesForTypes (#1969)', () => {
+  it('объединяет достижимые стадии только создаваемых типов для проектного канбана', async () => {
+    fetchWorkflowDetailMock.mockResolvedValueOnce({
+      id: 'wf-1',
+      document: {
+        stages: [
+          stage('s-new', 'Ожидает', 'backlog', true),
+          stage('s-work', 'В работе', 'active'),
+          stage('s-paused', 'Приостановлена', 'paused'),
+        ],
+        transitions: [transition('t-start', 's-new', 's-work')],
+      },
+    } as unknown as WorkflowDetail);
+
+    const types = [
+      {
+        id: 'type-1',
+        creatable: true,
+        workflowId: 'wf-1',
+        viewer: { canView: true, canCreate: true },
+      },
+      {
+        id: 'type-readonly',
+        creatable: false,
+        workflowId: 'wf-2',
+        viewer: { canView: true, canCreate: false },
+      },
+    ] as unknown as ProcessType[];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: qc }, children);
+
+    const { result } = renderHook(
+      () => useQuickCreateStagesForTypes(types, ['type-1', 'type-readonly']),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.has('s-new')).toBe(true));
+    expect(result.current.has('s-work')).toBe(true);
+    expect(result.current.has('s-paused')).toBe(false);
+    expect(fetchWorkflowDetailMock).toHaveBeenCalledTimes(1);
+    expect(fetchWorkflowDetailMock).toHaveBeenCalledWith('wf-1');
   });
 });

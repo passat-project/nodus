@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useQueries } from '@tanstack/react-query';
 import {
   effectiveWindowSections,
   isOpenState,
@@ -8,7 +9,7 @@ import {
   type WorkflowDocument,
 } from '@nodus/contracts';
 
-import { useWorkflowDetail } from '../../../shared/workflow/workflow-api.js';
+import { useWorkflowDetail, workflowDetailOptions } from '../workflow/workflow-api.js';
 
 /** Виды гейтов перехода, которые гарантированно не пройдены у только что созданной задачи. */
 const UNSATISFIABLE_AT_CREATE_VALIDATORS = new Set([
@@ -65,8 +66,9 @@ export function quickCreateStageIdsOf(
 }
 
 /**
- * Хук для канбана задач (#1689, #1969): проверяет, разрешено ли ручное создание для
- * выбранного типа, загружает его маршрут и возвращает множество `stageId`, где `+` допустим.
+ * Хук для канбана одного выбранного типа (`TaskKanban`, #1689, #1969):
+ * проверяет право ручного создания типа, загружает его маршрут и возвращает
+ * множество `stageId`, в которых допустима кнопка быстрого `+`.
  */
 export function useQuickCreateStages(
   processTypes: readonly ProcessType[] | undefined,
@@ -81,4 +83,39 @@ export function useQuickCreateStages(
     () => (canCreate ? quickCreateStageIdsOf(workflow?.document) : null),
     [canCreate, workflow?.document],
   );
+}
+
+/**
+ * Хук для досок, показывающих один или несколько типов задач (`ProjectKanban`, #1969):
+ * загружает маршруты видимых создаваемых типов (общий кэш `workflowDetailOptions`) и
+ * объединяет все `stageId`, достижимые при быстром создании без 409/422.
+ */
+export function useQuickCreateStagesForTypes(
+  processTypes: readonly ProcessType[] | undefined,
+  typeIds: readonly string[],
+): ReadonlySet<string> {
+  const workflowIds = useMemo(() => {
+    const requested = new Set(typeIds);
+    const ids = new Set<string>();
+    for (const type of processTypes ?? []) {
+      if (!requested.has(type.id)) continue;
+      if (!type.creatable || !typeViewerOf(type).canCreate) continue;
+      if (type.workflowId) ids.add(type.workflowId);
+    }
+    return [...ids];
+  }, [processTypes, typeIds]);
+
+  const queries = useQueries({
+    queries: workflowIds.map((id) => workflowDetailOptions(id)),
+  });
+
+  return useMemo(() => {
+    const allowed = new Set<string>();
+    for (const query of queries) {
+      const set = quickCreateStageIdsOf(query.data?.document);
+      if (!set) continue;
+      for (const stageId of set) allowed.add(stageId);
+    }
+    return allowed;
+  }, [queries]);
 }

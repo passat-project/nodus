@@ -50,6 +50,7 @@ export function TaskCreateFilesStrip({
   files,
   inlineError,
   partialTaskCreated,
+  partialUploadFailed = false,
   uploading,
   embedded = false,
   onAddFiles,
@@ -60,8 +61,10 @@ export function TaskCreateFilesStrip({
   files: readonly PendingCreateFile[];
   /** Инлайн-ошибка выбора файла (>200 МБ или >20 файлов). */
   inlineError: string | null;
-  /** Задача уже создана, но часть файлов упала — показываем «Повторить» и «Открыть задачу». */
+  /** Задача уже создана; при активной загрузке — статус загрузки, при сбое — повтор или «Открыть задачу». */
   partialTaskCreated: boolean;
+  /** Был реальный сбой загрузки файлов после создания задачи (после удаления упавших файлов держим «Задача создана» + «Открыть задачу», #1969). */
+  partialUploadFailed?: boolean;
   uploading: boolean;
   /** true — рендерится внутри рамки редактора «Описание» снизу (тонкий верхний разделитель). */
   embedded?: boolean;
@@ -161,6 +164,18 @@ export function TaskCreateFilesStrip({
               {ui.tasks.files.openTask}
             </Button>
           </div>
+        </div>
+      ) : partialTaskCreated && partialUploadFailed ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-slot="task-create-files-created"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <span>{ui.tasks.created}</span>
+          <Button type="button" variant="secondary" size="sm" onClick={onOpenCreatedTask}>
+            {ui.tasks.files.openTask}
+          </Button>
         </div>
       ) : null}
     </div>
