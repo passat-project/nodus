@@ -168,17 +168,29 @@ export function useReparentTask(options?: {
   });
 }
 
+/** Аргументы привязки подзадач: список ID или явный `{ parentId, taskIds }` (#1965). */
+export type AttachSubtasksInput =
+  readonly string[] | { parentId: string; taskIds: readonly string[] };
+
 /**
  * Привязка одной или нескольких существующих задач как подзадач `parentId` (#1965):
  * отправляет `PATCH /tasks/:childId { parentId }` строго последовательно (concurrency = 1,
- * чтобы не выжечь пул PostgreSQL на глобальном `lockTree`) и фиксирует `sourceParentId`
- * в `onMutate` (защита от смены пропса до ответа сервера).
+ * чтобы не выжечь пул PostgreSQL на глобальном `lockTree`) и использует явный `parentId`
+ * из аргументов вызова (либо фиксирует `defaultParentId` в `onMutate`).
  */
-export function useAttachSubtasks(parentId: string) {
+export function useAttachSubtasks(defaultParentId: string) {
   const queryClient = useQueryClient();
+  const resolveInput = (input: AttachSubtasksInput) =>
+    Array.isArray(input)
+      ? { targetParentId: defaultParentId, taskIds: input }
+      : {
+          targetParentId: (input as { parentId: string; taskIds: readonly string[] }).parentId,
+          taskIds: (input as { parentId: string; taskIds: readonly string[] }).taskIds,
+        };
+
   return useMutation({
-    mutationFn: async (taskIds: readonly string[]) => {
-      const targetParentId = parentId;
+    mutationFn: async (input: AttachSubtasksInput) => {
+      const { targetParentId, taskIds } = resolveInput(input);
       let okCount = 0;
       let firstError: unknown;
       for (const childId of taskIds) {
@@ -194,7 +206,7 @@ export function useAttachSubtasks(parentId: string) {
       }
       return { sourceParentId: targetParentId, okCount, total: taskIds.length, firstError };
     },
-    onMutate: () => ({ sourceParentId: parentId }),
+    onMutate: (input) => ({ sourceParentId: resolveInput(input).targetParentId }),
     onSuccess: ({ okCount, total, firstError }) => {
       if (okCount === total) {
         toast.success(
@@ -211,7 +223,7 @@ export function useAttachSubtasks(parentId: string) {
       }
     },
     onSettled: (data, _error, _vars, context) => {
-      const sourceParentId = data?.sourceParentId ?? context?.sourceParentId ?? parentId;
+      const sourceParentId = data?.sourceParentId ?? context?.sourceParentId ?? defaultParentId;
       queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', sourceParentId] });
       invalidateAllTasksNow(queryClient);
       void invalidateNow(queryClient, projectsKeys.structures());

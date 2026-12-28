@@ -17,11 +17,13 @@ export interface LiveTaskDescendantRow {
 /** Верхний лимит глубины дерева для рекурсивных CTE переноса ветки (#1965). */
 const MAX_TREE_DEPTH = 100;
 
-/** Возвращает всех живых потомков задачи в порядке `id ASC` (рекурсивный CTE с лимитом глубины). */
+/** Возвращает всех живых потомков задачи в порядке `id ASC` (рекурсивный CTE с лимитом глубины и опциональным `LIMIT`). */
 export async function findLiveTaskDescendants(
   tx: TransactionClient,
   rootId: string,
+  limit?: number,
 ): Promise<LiveTaskDescendantRow[]> {
+  const limitClause = limit !== undefined ? Prisma.sql`LIMIT ${limit}` : Prisma.empty;
   return tx.$queryRaw<LiveTaskDescendantRow[]>(Prisma.sql`
     WITH RECURSIVE sub AS (
       SELECT id, type_id AS "typeId", project_id AS "projectId", node_id AS "nodeId",
@@ -36,7 +38,7 @@ export async function findLiveTaskDescendants(
       WHERE t.deleted_at IS NULL AND sub.depth < ${MAX_TREE_DEPTH}
     ) SELECT DISTINCT id, "typeId", "projectId", "nodeId", "stageId", "creatorId", "assigneeId",
              confidential, "fieldLocks"
-      FROM sub ORDER BY id ASC`);
+      FROM sub ORDER BY id ASC ${limitClause}`);
 }
 
 /** Блокирует набор задач `FOR UPDATE` в каноническом порядке `id ASC` (защита от дедлоков). */

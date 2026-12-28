@@ -210,6 +210,7 @@ export function TaskBranchRelationsTab({
                 <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
                 <ContextMenuContent className="w-auto min-w-48">
                   <ContextMenuItem
+                    disabled={removeRelation.isPending}
                     onSelect={() =>
                       removeRelation.mutate({
                         relationId: relation.id,

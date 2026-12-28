@@ -1,8 +1,12 @@
+import { ErrorCode } from '@nodus/contracts';
+
 import type {
   TransactionClient,
   TransactionRunner,
 } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { MAX_SYNC_REPARENT_SUBTREE } from './task-reparent.helper.js';
 import type { TasksRepository } from './tasks.repository.js';
 
 /** Запускает транзакцию через `runRetryable` (с фолбэком на `run` для unit-моков). */
@@ -63,7 +67,7 @@ export async function lockEditTargets(
       Partial<Pick<TasksRepository, 'findLiveDescendants'>>;
   },
   id: string,
-  row: { projectId: string | null; parentId: string | null },
+  row: { projectId: string | null; nodeId?: string | null; parentId: string | null },
   body: { projectId?: string | null; nodeId?: string | null; parentId?: string | null },
   lockProjects: (
     projects: ProjectReader,
@@ -83,9 +87,27 @@ export async function lockEditTargets(
   }
   const reparenting = body.parentId !== undefined && body.parentId !== row.parentId;
   if (body.parentId !== undefined || body.nodeId !== undefined) await deps.repo.lockTree(tx);
+  const placeChanging =
+    (body.projectId !== undefined && body.projectId !== row.projectId) ||
+    (body.nodeId !== undefined && body.nodeId !== (row.nodeId ?? null));
   let descendantIds: string[] = [];
-  if (reparenting && body.parentId && typeof deps.repo.findLiveDescendants === 'function') {
-    descendantIds = (await deps.repo.findLiveDescendants(tx, id)).map((d) => d.id);
+  // Выгружаем и блокируем поддерево ТОЛЬКО при реальной смене проекта/папки и с жёстким
+  // `LIMIT = MAX_SYNC_REPARENT_SUBTREE + 1`, чтобы не материализовать и не лочить тысячи строк (#1965).
+  if (
+    reparenting &&
+    body.parentId &&
+    placeChanging &&
+    typeof deps.repo.findLiveDescendants === 'function'
+  ) {
+    const found = await deps.repo.findLiveDescendants(tx, id, MAX_SYNC_REPARENT_SUBTREE + 1);
+    if (found.length > MAX_SYNC_REPARENT_SUBTREE) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Subtree is too large for synchronous reparent',
+        { count: found.length, limit: MAX_SYNC_REPARENT_SUBTREE },
+      );
+    }
+    descendantIds = found.map((d) => d.id);
   }
   const taskIdsToLock = [
     id,

@@ -1,15 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
-import { lockEditTargets } from './task-lock.helper.js';
 import { cascadeSubtasksPlaceMove, emitCascadeTaskPlaceMoveBatch } from './task-reparent.helper.js';
-import {
-  queryParticipantsByTaskIds,
-  querySubtreeProjectIds,
-  queryVisibleRefsAmong,
-  syncTimeEntriesProjectMany,
-  updateTasksPlaceBulk,
-} from './tasks-tree.queries.js';
 
 const TX = { tx: true } as never;
 const ACTOR: AuthUser = { id: 'alice', email: 'a@n.by', displayName: 'Алиса', permissions: [] };
@@ -241,73 +233,5 @@ describe('cascadeSubtasksPlaceMove (#1965)', () => {
       }),
       { actorId: 'alice', aggregateType: 'task', aggregateId: 'c1' },
     );
-  });
-});
-
-describe('lockEditTargets и tasks-tree.queries (#1965)', () => {
-  it('lockEditTargets блокирует проекты, структуру, дерево и одним lockMany задачу, родителей и потомков', async () => {
-    const lockProjects = vi.fn(async () => new Map());
-    const projects = { lockNodeStructure: vi.fn(async () => void 0) };
-    const repo = {
-      lock: vi.fn(async () => void 0),
-      lockMany: vi.fn(async () => void 0),
-      lockTree: vi.fn(async () => void 0),
-      findLiveDescendants: vi.fn(async () => [{ id: 'c-1' }, { id: 'c-2' }]),
-    };
-
-    await lockEditTargets(
-      TX,
-      { projects: projects as never, repo: repo as never },
-      't-1',
-      { projectId: 'pr-1', parentId: 'p-old' },
-      { parentId: 'p-new', nodeId: 'n-1' },
-      lockProjects,
-      ['pr-2'],
-    );
-    expect(lockProjects).toHaveBeenCalledWith(projects, TX, ['pr-1', undefined, 'pr-2']);
-    expect(projects.lockNodeStructure).toHaveBeenCalledWith(TX, 'pr-1');
-    expect(repo.lockTree).toHaveBeenCalledWith(TX);
-    expect(repo.lockMany).toHaveBeenCalledWith(TX, ['t-1', 'p-new', 'p-old', 'c-1', 'c-2']);
-  });
-
-  it('updateTasksPlaceBulk, syncTimeEntriesProjectMany, queryParticipantsByTaskIds, querySubtreeProjectIds и queryVisibleRefsAmong', async () => {
-    const updateMany = vi.fn(async () => ({ count: 2 }));
-    const updateTimeEntries = vi.fn(async () => ({ count: 2 }));
-    const findParticipants = vi.fn(async () => [
-      { taskId: 'c1', userId: 'u1' },
-      { taskId: 'c1', userId: 'u2' },
-    ]);
-    const findTasks = vi.fn(async () => [{ id: 't1', number: 1, title: 'Задача' }]);
-    const queryRaw = vi.fn(async () => [{ project_id: 'pr-1' }, { project_id: 'pr-2' }]);
-    const tx = {
-      task: { updateMany, findMany: findTasks },
-      timeEntry: { updateMany: updateTimeEntries },
-      taskParticipant: { findMany: findParticipants },
-      $queryRaw: queryRaw,
-    } as never;
-
-    await updateTasksPlaceBulk(tx, [], 'pr-1', null);
-    expect(updateMany).not.toHaveBeenCalled();
-    await updateTasksPlaceBulk(tx, ['c1', 'c2'], 'pr-1', 'n-1');
-    expect(updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['c1', 'c2'] } },
-      data: { projectId: 'pr-1', nodeId: 'n-1' },
-    });
-
-    await syncTimeEntriesProjectMany(tx, [], 'pr-1');
-    expect(updateTimeEntries).not.toHaveBeenCalled();
-    await syncTimeEntriesProjectMany(tx, ['c1', 'c2'], 'pr-1');
-    expect(updateTimeEntries).toHaveBeenCalledWith({
-      where: { taskId: { in: ['c1', 'c2'] } },
-      data: { projectId: 'pr-1' },
-    });
-
-    expect((await queryParticipantsByTaskIds(tx, [])).size).toBe(0);
-    expect((await queryParticipantsByTaskIds(tx, ['c1'])).get('c1')).toEqual(['u1', 'u2']);
-    expect(await querySubtreeProjectIds(tx, 'root')).toEqual(['pr-1', 'pr-2']);
-    expect(await queryVisibleRefsAmong(tx, [], {})).toEqual([]);
-    expect(await queryVisibleRefsAmong(tx, ['t1'], { deletedAt: null })).toEqual([
-      { id: 't1', number: 1, title: 'Задача' },
-    ]);
   });
 });

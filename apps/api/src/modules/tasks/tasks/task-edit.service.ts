@@ -116,6 +116,7 @@ export class TaskEditService {
       id,
       row,
       body,
+      projects: this.projects,
       viewer,
       assertCanEditParent: (u, pid, innerTx, v) =>
         this.tasks.assertCanEditParent(u, pid, innerTx, v),
@@ -154,7 +155,13 @@ export class TaskEditService {
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
       }
-      if (reparenting && (fresh.parentId !== row.parentId || fresh.nodeId !== row.nodeId)) {
+      // Сверяем `parentId` при ЛЮБОМ явно переданном `body.parentId !== undefined` (даже если
+      // до tx оно совпадало с `row.parentId`), чтобы параллельный перенос/открепление до `FOR UPDATE`
+      // не обходил запрет закрытой задачи и каскад поддерева (#1965).
+      if (
+        (body.parentId !== undefined && fresh.parentId !== row.parentId) ||
+        (reparenting && fresh.nodeId !== row.nodeId)
+      ) {
         throw DomainException.conflict('Task parent changed concurrently');
       }
       if (reparenting && fresh.systemState === 'closed') throw closedTaskReparentError(id);

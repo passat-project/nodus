@@ -86,7 +86,7 @@ export async function cascadeSubtasksPlaceMove(
       );
     }
   };
-  const initial = await repo.findLiveDescendants(tx, rootTaskId);
+  const initial = await repo.findLiveDescendants(tx, rootTaskId, MAX_SYNC_REPARENT_SUBTREE + 1);
   if (initial.length === 0) return [];
   assertLimit(initial.length);
 
@@ -97,7 +97,7 @@ export async function cascadeSubtasksPlaceMove(
       initial.map((d) => d.id),
     );
     // Перечитываем потомков ПОСЛЕ захвата `FOR UPDATE` (защита от TOCTOU).
-    descendants = await repo.findLiveDescendants(tx, rootTaskId);
+    descendants = await repo.findLiveDescendants(tx, rootTaskId, MAX_SYNC_REPARENT_SUBTREE + 1);
     if (descendants.length === 0) return [];
     assertLimit(descendants.length);
   }

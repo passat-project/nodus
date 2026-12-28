@@ -27,7 +27,6 @@ import {
   queryParticipantsByTaskIds,
   syncTimeEntriesProjectMany,
   updateTasksPlaceBulk,
-  type LiveTaskDescendantRow,
 } from './tasks-tree.queries.js';
 import { taskListInclude } from './task-row.js';
 export type { NewTaskData, TaskFieldsPatch, TaskStageMove } from './task-write.types.js';
@@ -340,10 +339,8 @@ export class TasksRepository {
     return queryIsDescendant(tx, ancestorId, candidateId);
   }
 
-  /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку, #557). */
-  findLiveDescendants(tx: TransactionClient, rootId: string): Promise<LiveTaskDescendantRow[]> {
-    return findLiveTaskDescendants(tx, rootId);
-  }
+  /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку/проект, #557, #1965). */
+  readonly findLiveDescendants = findLiveTaskDescendants;
 
   /** Блокирует набор задач `FOR UPDATE` в каноническом порядке `id ASC` (защита от дедлоков). */
   lockMany(tx: TransactionClient, ids: readonly string[]): Promise<void> {

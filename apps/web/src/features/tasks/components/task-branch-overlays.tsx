@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type TaskBranchNode, type TaskDetail, type TaskListItem } from '@nodus/contracts';
 
+import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { TaskPickerDialog } from './task-picker-dialog.js';
 import {
   resolveReparentConfirmation,
@@ -16,11 +17,13 @@ export type ActiveBranchPicker =
 
 type PendingBranchConfirm =
   | { kind: 'reparent'; move: PendingReparentMove }
-  | { kind: 'attach'; taskIds: string[]; move: PendingReparentMove };
+  | { kind: 'attach'; targetParentId: string; taskIds: string[]; move: PendingReparentMove };
 
 /**
  * Диалоги выбора задач (`TaskPickerDialog`) и подтверждения переноса ветки
- * (`TaskReparentConfirmDialog`) для левой панели «Ветка задачи» (#1965).
+ * (`TaskReparentConfirmDialog`) для левой панели «Ветка задачи» (#1965):
+ * отменяет летящий `resolveReparentConfirmation` при закрытии окна, смене задачи
+ * или размонтировании и передаёт явный `targetParentId` при кросс-проектной привязке.
  */
 export function TaskBranchOverlays({
   picker,
@@ -42,40 +45,80 @@ export function TaskBranchOverlays({
     vars: { taskId: string; parentId: string; previousParentId: string | null },
     onDone?: () => void,
   ) => void;
-  onAttach: (taskIds: string[], onDone: () => void) => void;
+  onAttach: (targetParentId: string, taskIds: string[], onDone: () => void) => void;
 }) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<PendingBranchConfirm | null>(null);
   const [resolvingMove, setResolvingMove] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
+
+  const cancelResolve = () => {
+    seqRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setResolvingMove(false);
+  };
+
+  // Отменяем летящий запрос участников проекта при смене задачи, закрытии пикера или размонтировании.
+  useEffect(() => {
+    if (!picker) cancelResolve();
+  }, [picker]);
+
+  useEffect(() => {
+    cancelResolve();
+    setConfirming(null);
+    return cancelResolve;
+  }, [currentTask?.id]);
 
   async function handlePickSingle(picked: TaskListItem) {
     if (!picker || picker.kind !== 'reparent' || reparentPending || resolvingMove) return;
     const { targetNode, previousParentId } = picker;
-    const currentProjectId = currentTask?.project?.id ?? null;
+    const cachedTarget =
+      targetNode.id === currentTask?.id
+        ? currentTask
+        : queryClient.getQueryData<TaskDetail>(tasksKeys.detail(targetNode.id));
+    const currentProjectId = cachedTarget?.project?.id ?? currentTask?.project?.id ?? null;
     const pickedProjectId = picked.project?.id ?? null;
-    if (currentTask && currentProjectId !== pickedProjectId) {
-      setResolvingMove(true);
-      try {
-        const move = await resolveReparentConfirmation({
-          queryClient,
-          task:
-            targetNode.id === currentTask.id
-              ? currentTask
-              : {
-                  ...currentTask,
-                  id: targetNode.id,
-                  parentId: previousParentId,
-                  subtasks: targetNode.children as unknown as TaskDetail['subtasks'],
-                },
-          targetParent: picked,
-        });
-        if (move) {
-          onClosePicker();
-          setConfirming({ kind: 'reparent', move });
-          return;
+
+    if (currentProjectId !== pickedProjectId) {
+      // Если детали переносимого узла есть в кэше — проверяем его реальных участников в закрытом проекте;
+      // для неизвестного узла ветки не подмешиваем чужой состав `currentTask` (показываем чистое подтверждение).
+      if (cachedTarget) {
+        const seq = ++seqRef.current;
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setResolvingMove(true);
+        try {
+          const move = await resolveReparentConfirmation({
+            queryClient,
+            task: cachedTarget,
+            targetParent: picked,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted || seqRef.current !== seq) return;
+          if (move) {
+            onClosePicker();
+            setConfirming({ kind: 'reparent', move });
+            return;
+          }
+        } finally {
+          if (seqRef.current === seq) setResolvingMove(false);
         }
-      } finally {
-        setResolvingMove(false);
+      } else {
+        onClosePicker();
+        setConfirming({
+          kind: 'reparent',
+          move: {
+            taskId: targetNode.id,
+            previousParentId,
+            targetParent: picked,
+            hasSubtasks: targetNode.children.length > 0,
+            externalNames: [],
+          },
+        });
+        return;
       }
     }
     onReparent({ taskId: targetNode.id, parentId: picked.id, previousParentId });
@@ -83,6 +126,7 @@ export function TaskBranchOverlays({
 
   function handlePickMultiple(picked: TaskListItem[]) {
     if (!picker || picker.kind !== 'attach') return;
+    const targetParentId = picker.targetNode.id;
     const targetProject = currentTask?.project ?? null;
     const targetProjectId = targetProject?.id ?? null;
     const crossProject = picked.some((t) => (t.project?.id ?? null) !== targetProjectId);
@@ -90,11 +134,12 @@ export function TaskBranchOverlays({
       onClosePicker();
       setConfirming({
         kind: 'attach',
+        targetParentId,
         taskIds: picked.map((t) => t.id),
         move: {
-          taskId: picker.targetNode.id,
+          taskId: targetParentId,
           previousParentId: null,
-          targetParent: { id: picker.targetNode.id, project: targetProject },
+          targetParent: { id: targetParentId, project: targetProject },
           hasSubtasks: true,
           externalNames: [],
         },
@@ -102,6 +147,7 @@ export function TaskBranchOverlays({
       return;
     }
     onAttach(
+      targetParentId,
       picked.map((t) => t.id),
       onClosePicker,
     );
@@ -115,7 +161,10 @@ export function TaskBranchOverlays({
         <TaskPickerDialog
           open
           onOpenChange={(open) => {
-            if (!open) onClosePicker();
+            if (!open) {
+              cancelResolve();
+              onClosePicker();
+            }
           }}
           title={picker.kind === 'attach' ? h.subtaskAttachExistingTitle : h.parentChange}
           mode={picker.kind === 'attach' ? 'multiple' : 'single'}
@@ -145,7 +194,7 @@ export function TaskBranchOverlays({
               () => setConfirming(null),
             );
           } else {
-            onAttach(confirming.taskIds, () => setConfirming(null));
+            onAttach(confirming.targetParentId, confirming.taskIds, () => setConfirming(null));
           }
         }}
       />

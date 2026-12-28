@@ -10,7 +10,10 @@ import { cascadeSubtasksNodeMove } from './task-branch.js';
 import type { TaskCreationScope } from './task-creation-scope.service.js';
 import type { TaskEditBody } from './task-edit.service.js';
 import type { TaskFieldsWriter } from './task-fields.writer.js';
-import type { LockedProjectState } from './task-project-move.guard.js';
+import {
+  assertSecretProjectFolderAccess,
+  type LockedProjectState,
+} from './task-project-move.guard.js';
 import { cascadeSubtasksPlaceMove } from './task-reparent.helper.js';
 import type { TasksQueryService } from './tasks-query.service.js';
 import type { TasksRepository } from './tasks.repository.js';
@@ -56,6 +59,7 @@ export async function prepareReparentBeforeTx(params: {
     systemState: string;
   };
   body: TaskEditBody;
+  projects: ProjectReader;
   viewer: Viewer | undefined;
   assertCanEditParent: (
     user: AuthUser,
@@ -64,7 +68,7 @@ export async function prepareReparentBeforeTx(params: {
     viewer?: Viewer,
   ) => Promise<ReparentParentSnap>;
 }): Promise<PreparedReparent> {
-  const { user, id, row, body, viewer, assertCanEditParent } = params;
+  const { user, id, row, body, projects, viewer, assertCanEditParent } = params;
   if (body.parentId === id) {
     throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
   }
@@ -83,11 +87,17 @@ export async function prepareReparentBeforeTx(params: {
           'Project must match the new parent task',
         );
       }
-      if (body.nodeId !== undefined && body.nodeId !== nextParentSnap.nodeId) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Folder must match the new parent task',
-        );
+      if (body.nodeId !== undefined) {
+        // Для закрытого проекта сначала проверяем членство в проекте (без оракула `nodeId` #1794/#1965).
+        if (nextParentSnap.projectId) {
+          await assertSecretProjectFolderAccess(projects, user, nextParentSnap.projectId);
+        }
+        if (body.nodeId !== nextParentSnap.nodeId) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            'Folder must match the new parent task',
+          );
+        }
       }
     }
     if (row.parentId) {

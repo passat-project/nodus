@@ -127,7 +127,15 @@ export function TaskParentField({
     <>
       <TaskPickerDialog
         open={pickerOpen}
-        onOpenChange={setPickerOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            seqRef.current += 1;
+            abortRef.current?.abort();
+            abortRef.current = null;
+            setResolving(false);
+          }
+          setPickerOpen(nextOpen);
+        }}
         title={task.parentId ? h.parentChange : h.parentPick}
         mode="single"
         projectId={task.project?.id ?? null}

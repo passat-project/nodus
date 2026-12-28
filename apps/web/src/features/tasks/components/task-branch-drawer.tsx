@@ -91,8 +91,7 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
       if (taskId === currentId) onResetRoot?.(currentId);
     },
   });
-  const attachTargetId = picker?.kind === 'attach' ? picker.targetNode.id : currentId;
-  const attachSubtasks = useAttachSubtasks(attachTargetId);
+  const attachSubtasks = useAttachSubtasks(currentId);
 
   const expandNode = useCallback((id: string) => {
     setCollapsed((prev) => {
@@ -294,7 +293,9 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
         attachPending={attachSubtasks.isPending}
         onClosePicker={() => setPicker(null)}
         onReparent={(vars, onDone) => reparent.mutate(vars, { onSuccess: () => onDone?.() })}
-        onAttach={(taskIds, onDone) => attachSubtasks.mutate(taskIds, { onSuccess: onDone })}
+        onAttach={(targetParentId, taskIds, onDone) =>
+          attachSubtasks.mutate({ parentId: targetParentId, taskIds }, { onSuccess: onDone })
+        }
       />
     </div>
   );
