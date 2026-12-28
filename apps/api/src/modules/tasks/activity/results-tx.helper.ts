@@ -13,7 +13,7 @@ import type { EventBus } from '../../../core/events/event-bus.js';
 import type { ChatMessageAccess } from '../../chat/message-access.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import type { TaskProjectRights } from '../access/task-project-rights.js';
 import { assertTaskVisibleInTx } from '../attachments/task-attachments-privacy.helper.js';
 import type { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
@@ -83,7 +83,11 @@ export async function loadLockedTaskForResult(
   const roles = deps.projectRights
     ? await deps.projectRights.supplement(baseRoles, user.id, task.projectId, tx)
     : baseRoles;
-  const access = taskAccess(roles, user.permissions, { systemState: task.systemState });
+  const accessOpts =
+    typeof deps.projectRights?.accessOptions === 'function'
+      ? await deps.projectRights.accessOptions(user, task, undefined, tx)
+      : buildTaskAccessOptions(task);
+  const access = taskAccess(roles, user.permissions, accessOpts);
   return { task, access };
 }
 

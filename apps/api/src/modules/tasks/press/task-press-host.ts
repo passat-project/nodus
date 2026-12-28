@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   customFieldIdOfKey,
+  isFinalState,
   pressEntryResultOf,
   ui,
   type AuthUser,
@@ -34,7 +35,12 @@ import {
   type ProjectChatReader,
   type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  taskAccess,
+} from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TimeService } from '../time/time.service.js';
@@ -104,8 +110,15 @@ export class TaskPressHost implements WorkflowPressHost {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, task.projectId, tx)
       : baseRoles;
-    const access = taskAccess(roles, user.permissions);
-    return access.canEdit || access.canEditCustomFields;
+    const accessOpts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, task, undefined, tx)
+        : buildTaskAccessOptions(task);
+    const access = taskAccess(roles, user.permissions, accessOpts);
+    // Управлять раундом сбора отметок (возврат/исключение) может владелец (`canEdit`)
+    // либо ответственный активной задачи, но НЕ соисполнитель (иначе соисполнитель
+    // мог бы исключить других участников сбора и обойти кворум, #1961).
+    return access.canEdit || (!isFinalState(task.systemState) && roles.has('assignee'));
   }
 
   async sourcePeople(

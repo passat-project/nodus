@@ -145,5 +145,11 @@ describe('checkProjectFeedAccess (#1711)', () => {
     await expect(
       executeJoinFromFeed({ conversations, taskChat, taskChatService } as never, ACTOR, 'c-task'),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Конфиденциальная задача / секретный проект (denied в confidentialTaskIds): 404 без утечки метаданных.
+    taskChat.confidentialTaskIds.mockResolvedValueOnce(new Set(['t-1']));
+    await expect(
+      loadReadableConversationRow({ conversations, taskChat } as never, 'c-task', ACTOR),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 });

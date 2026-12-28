@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PAGINATION_MAX_LIMIT, type ConversationListItem, type Paginated } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { useConversations } from './chat-queries.js';
 
@@ -39,10 +39,30 @@ export function useConversationLookup(conversationId: string, enabled: boolean) 
           );
           return hit;
         }
-        if (!result.nextCursor) return null;
+        if (!result.nextCursor) break;
         cursor = result.nextCursor;
       }
-      return null;
+      // Fallback для прямых ссылок `/chat/<id>` на тихий чат видимой задачи
+      // или чужое обсуждение из «Ленты» проекта (#1961): строки нет в списке
+      // «моих» чатов, но `GET /chat/conversations/:id` отдаёт `readOnly: true`.
+      // `readOnly`-строку НЕ дописываем в кэш списка «моих» бесед.
+      try {
+        const direct = await api<ConversationListItem>(`/chat/conversations/${conversationId}`);
+        if (!direct || typeof direct.id !== 'string') return null;
+        if (!direct.readOnly) {
+          queryClient.setQueryData<Paginated<ConversationListItem>>(
+            chatKeys.conversations(),
+            (old) => {
+              if (!old || old.items.some((c) => c.id === direct.id)) return old;
+              return { ...old, items: [...old.items, direct] };
+            },
+          );
+        }
+        return direct;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
     },
     enabled: enabled && conversationId.length > 0,
     retry: false,
@@ -114,9 +134,10 @@ export function useActiveConversation(
   }, [lookup.isSuccess, lookup.isError, conversationId]);
   // Дописанная в первую страницу строка живёт до ближайшего рефеча списка —
   // возвращаем её, чтобы просмотры/модерация/тред видели беседу (#225).
+  // `readOnly`-беседы (тихий просмотр задачи, #1961) в список «моих» не дописываем.
   const hit = lookup.data;
   useEffect(() => {
-    if (!hit) return;
+    if (!hit || hit.readOnly) return;
     queryClient.setQueryData<Paginated<ConversationListItem>>(chatKeys.conversations(), (old) => {
       if (!old || old.items.some((c) => c.id === hit.id)) return old;
       return { ...old, items: [...old.items, hit] };

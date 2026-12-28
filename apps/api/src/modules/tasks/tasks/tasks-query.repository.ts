@@ -248,6 +248,8 @@ export class TasksQueryRepository {
         assigneeId: true,
         projectId: true,
         systemState: true,
+        confidential: true,
+        typeId: true,
         participants: true,
       },
     });

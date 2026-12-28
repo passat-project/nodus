@@ -360,7 +360,13 @@ describe('TaskFieldsWriter: фактическая смена срока (#996)'
     expect(kit.eventBus.emit).toHaveBeenCalledWith(
       {},
       'task.participants_changed',
-      expect.objectContaining({ added: ['bob'], removed: [] }),
+      expect.objectContaining({
+        title: 'Т',
+        projectId: null,
+        added: [{ userId: 'bob', role: 'observer' }],
+        removed: [],
+        silent: true,
+      }),
       expect.anything(),
     );
 

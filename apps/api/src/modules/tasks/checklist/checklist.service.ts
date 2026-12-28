@@ -14,7 +14,12 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, isTaskInDepartment, taskAccess } from '../access/task-access.js';
+import {
+  actorRoles,
+  audienceIds,
+  buildTaskAccessOptions,
+  taskAccess,
+} from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
@@ -46,13 +51,13 @@ export class ChecklistService {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
+    const opts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
     return {
       row,
-      access: taskAccess(roles, user.permissions, {
-        systemState: row.systemState,
-        inActorDepartment: isTaskInDepartment(row, viewer?.departmentPeerIds),
-        confidential: row.confidential,
-      }),
+      access: taskAccess(roles, user.permissions, opts),
     };
   }
 

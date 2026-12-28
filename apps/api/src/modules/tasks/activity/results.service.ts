@@ -27,7 +27,7 @@ import {
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
@@ -304,6 +304,8 @@ export class ResultsService {
       assigneeId: string;
       projectId: string | null;
       systemState: string;
+      confidential?: boolean;
+      typeId?: string | null;
       participants: readonly { userId: string; role: string }[];
     },
   ) {
@@ -311,6 +313,10 @@ export class ResultsService {
     const roles = this.projectRights
       ? await this.projectRights.supplement(baseRoles, user.id, row.projectId)
       : baseRoles;
-    return taskAccess(roles, user.permissions, { systemState: row.systemState });
+    const opts =
+      typeof this.projectRights?.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row)
+        : buildTaskAccessOptions(row);
+    return taskAccess(roles, user.permissions, opts);
   }
 }

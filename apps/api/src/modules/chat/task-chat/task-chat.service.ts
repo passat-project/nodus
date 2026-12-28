@@ -306,10 +306,13 @@ export class TaskChatService {
       : null;
     if (!roster) throw DomainException.notFound('Task not found');
     const isMember = roster.members.some((member) => member.userId === user.id);
-    // Defense-in-depth (#1961): для не-участника беседы конфиденциальная задача
-    // или задача закрытого проекта (без прямого членства) не раскрывается.
-    if (!isMember && this.tasks.confidentialTaskIds) {
-      const denied = await this.tasks.confidentialTaskIds([taskId]);
+    // Defense-in-depth (#1961, fail-closed): для не-участника беседы конфиденциальная
+    // задача или задача закрытого проекта не раскрывается (исключение — решающий шага).
+    if (!isMember) {
+      const denied =
+        typeof this.tasks.confidentialTaskIds === 'function'
+          ? await this.tasks.confidentialTaskIds([taskId])
+          : new Set([taskId]);
       if (denied.has(taskId)) {
         const isDecider = await this.tasks.isDecider(taskId, user.id);
         if (!isDecider) throw DomainException.notFound('Task not found');

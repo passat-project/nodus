@@ -19,7 +19,7 @@ import { InlineAddRow } from './inline-add-row.js';
  * вердикт «огромные широкие пункты»): галочка, текст, крестик удаления по
  * ховеру; прогресс — короткой линией у заголовка; добавление — строкой в
  * самом списке (Enter — следующий пункт, Esc — выйти), без поля-«кирпича».
- * Состав правит canEdit, отмечает canCheck (соисполнители тоже).
+ * Состав правит canEditChecklist, отмечает canCheck (ответственный и соисполнители, #1961).
  */
 export function TaskChecklist({ task }: { task: TaskDetail }) {
   const addItem = useAddChecklistItem(task.id);

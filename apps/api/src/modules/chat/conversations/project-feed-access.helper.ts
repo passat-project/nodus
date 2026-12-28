@@ -33,7 +33,11 @@ export interface ProjectFeedAccessDeps {
   projects?: Pick<ProjectChatReader, 'canView' | 'roster'>;
   taskChat?: Pick<
     TaskChatReader,
-    'confidentialTaskIds' | 'canView' | 'projectIdAndClosed' | 'isPublicToProject'
+    | 'confidentialTaskIds'
+    | 'canView'
+    | 'projectIdAndClosed'
+    | 'isPublicToProject'
+    | 'canJoinQuietly'
   >;
   letterChat?: Pick<
     LetterChatReader,
@@ -84,9 +88,14 @@ export async function checkProjectFeedAccess(
     }
     const entity = await deps.taskChat.projectIdAndClosed?.(conv.taskId);
     if (!entity || entity.projectId !== conv.projectId) return { allowed: false, canJoin: false };
+    const canJoin = !entity.closed
+      ? typeof deps.taskChat.canJoinQuietly === 'function'
+        ? await deps.taskChat.canJoinQuietly(conv.taskId, actor, conv.projectId)
+        : true
+      : false;
     return {
       allowed: true,
-      canJoin: !entity.closed,
+      canJoin,
       projectId: conv.projectId,
       entityType: 'task',
       entityId: conv.taskId,
@@ -161,17 +170,24 @@ async function checkTaskQuietReadAccess(
   taskId: string,
   actor: ProjectFeedViewerActor,
 ): Promise<ProjectFeedAccessResult> {
-  if (!deps.taskChat?.canView || !(await deps.taskChat.canView(taskId, actor))) {
+  // Fail-closed (#1961): без `confidentialTaskIds` или при попадании в конфиденциальные/
+  // удалённые/секретные проекты тихий доступ не-участнику закрыт — строго согласовано с
+  // `resolveConversationReadAccess` и `TaskChatService.openForUser` (200 vs 404).
+  if (!deps.taskChat?.canView || typeof deps.taskChat.confidentialTaskIds !== 'function') {
+    return { allowed: false, canJoin: false };
+  }
+  const denied = await deps.taskChat.confidentialTaskIds([taskId]);
+  if (denied.has(taskId)) {
+    return { allowed: false, canJoin: false };
+  }
+  if (!(await deps.taskChat.canView(taskId, actor))) {
     return { allowed: false, canJoin: false };
   }
   const entity = await deps.taskChat.projectIdAndClosed?.(taskId);
-  let canJoin = Boolean(entity && !entity.closed);
-  // `confidentialTaskIds` включает конфиденциальные задачи И задачи закрытых проектов:
-  // в тихом режиме (вне «Ленты» проекта) подключение наблюдателем к ним закрыто (W3-06).
-  if (canJoin && deps.taskChat.confidentialTaskIds) {
-    const denied = await deps.taskChat.confidentialTaskIds([taskId]);
-    if (denied.has(taskId)) canJoin = false;
-  }
+  const canJoin =
+    typeof deps.taskChat.canJoinQuietly === 'function'
+      ? await deps.taskChat.canJoinQuietly(taskId, actor)
+      : Boolean(entity && !entity.closed);
   return {
     allowed: true,
     canJoin,

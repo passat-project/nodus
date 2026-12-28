@@ -15,7 +15,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, isTaskInDepartment, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -126,11 +126,11 @@ export class TaskEditService {
       user.id,
       row.projectId,
     );
-    const access = taskAccess(roles, user.permissions, {
-      systemState: row.systemState,
-      inActorDepartment: isTaskInDepartment(row, viewer?.departmentPeerIds),
-      confidential: row.confidential,
-    });
+    const accessOpts =
+      typeof this.projectRights.accessOptions === 'function'
+        ? await this.projectRights.accessOptions(user, row, viewer)
+        : buildTaskAccessOptions(row, viewer);
+    const access = taskAccess(roles, user.permissions, accessOpts);
     const fields = FIELD_KEYS.filter((k) => body[k] !== undefined);
     const hasCustomFields =
       body.customFields !== undefined && Object.keys(body.customFields).length > 0;
@@ -198,11 +198,11 @@ export class TaskEditService {
         fresh.projectId,
         tx,
       );
-      const freshAccess = taskAccess(freshRoles, user.permissions, {
-        systemState: fresh.systemState,
-        inActorDepartment: isTaskInDepartment(fresh, viewer?.departmentPeerIds),
-        confidential: fresh.confidential,
-      });
+      const freshOpts =
+        typeof this.projectRights.accessOptions === 'function'
+          ? await this.projectRights.accessOptions(user, fresh, viewer, tx)
+          : buildTaskAccessOptions(fresh, viewer);
+      const freshAccess = taskAccess(freshRoles, user.permissions, freshOpts);
       assertTaskEditPermissions(freshAccess, effectiveBody, hasCustomFields);
       await verifyReparentInTx({
         tx,

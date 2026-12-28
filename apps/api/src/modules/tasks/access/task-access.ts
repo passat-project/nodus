@@ -24,6 +24,43 @@ export interface TaskAccessOptions {
   inActorDepartment?: boolean;
   /** Конфиденциальная задача не открывается правами отдела (`task.edit_department`/`task.delete_department`). */
   confidential?: boolean;
+  /** Тип задачи ограничен (`restricted`) и не разрешён ролью актора — права отдела не действуют (#1961). */
+  restrictedForActor?: boolean;
+  /** Задача в секретном проекте, где актор — наблюдатель или внешний гость (без рабочей роли проекта) — права отдела не действуют (#1961). */
+  secretProjectReadOnly?: boolean;
+}
+
+/** Есть ли у пользователя права изменения/удаления задач своего отдела (`task.edit_department`/`task.delete_department`). */
+export function hasDepartmentWritePermission(permissions: readonly string[]): boolean {
+  return (
+    permissions.includes(Permission.TASK_EDIT_DEPARTMENT) ||
+    permissions.includes(Permission.TASK_DELETE_DEPARTMENT)
+  );
+}
+
+/** Собирает полный объект `TaskAccessOptions` по строке задачи и контексту `viewer` (#1961). */
+export function buildTaskAccessOptions(
+  task: TaskRoleFacts & {
+    systemState?: string;
+    confidential?: boolean;
+    typeId?: string | null;
+  },
+  viewer?: {
+    departmentPeerIds?: readonly string[];
+    restrictedTypeIds?: readonly string[];
+  },
+  secretProjectReadOnly = false,
+): TaskAccessOptions {
+  const restrictedForActor = Boolean(
+    task.typeId && viewer?.restrictedTypeIds?.includes(task.typeId),
+  );
+  return {
+    ...(task.systemState !== undefined ? { systemState: task.systemState } : {}),
+    inActorDepartment: isTaskInDepartment(task, viewer?.departmentPeerIds),
+    ...(task.confidential !== undefined ? { confidential: task.confidential } : {}),
+    restrictedForActor,
+    secretProjectReadOnly,
+  };
 }
 
 /** Проверяет, принадлежит ли задача подразделению актора (постановщик, ответственный
@@ -57,8 +94,18 @@ export function taskAccess(
 ): TaskAccess {
   const isClosed = opts?.systemState ? isFinalState(opts.systemState) : false;
   const manageAny = permissions.includes(Permission.TASK_MANAGE_ANY);
-  const deptScope = Boolean(opts?.inActorDepartment) && !opts?.confidential;
-  const deptEdit = deptScope && permissions.includes(Permission.TASK_EDIT_DEPARTMENT);
+  // Права отдела не обходят конфиденциальность, ограниченный тип (`restricted`) и
+  // read-only участие в секретном проекте; правка закрытых задач отдела подчиняется
+  // тому же праву `task.creator_edit_closed`, что и у постановщика (#1961).
+  const deptScope =
+    Boolean(opts?.inActorDepartment) &&
+    !opts?.confidential &&
+    !opts?.restrictedForActor &&
+    !opts?.secretProjectReadOnly;
+  const deptEdit =
+    deptScope &&
+    permissions.includes(Permission.TASK_EDIT_DEPARTMENT) &&
+    (!isClosed || permissions.includes(Permission.TASK_CREATOR_EDIT_CLOSED));
   const deptDelete = deptScope && permissions.includes(Permission.TASK_DELETE_DEPARTMENT);
 
   const isCreator = roles.has('creator');

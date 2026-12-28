@@ -161,6 +161,7 @@ export function visibleTasksWhere(
   }
   if (
     viewer.permissions.includes(Permission.TASK_VIEW_DEPARTMENT) &&
+    !viewer.permissions.includes(Permission.TASK_VIEW_ALL) &&
     viewer.departmentPeerIds &&
     viewer.departmentPeerIds.length > 0
   ) {
@@ -308,6 +309,7 @@ export function visibleTasksSql(viewer: Viewer, scope: 'mine' | 'all', t = 't'):
   }
   if (
     viewer.permissions.includes(Permission.TASK_VIEW_DEPARTMENT) &&
+    !viewer.permissions.includes(Permission.TASK_VIEW_ALL) &&
     viewer.departmentPeerIds &&
     viewer.departmentPeerIds.length > 0
   ) {
@@ -361,8 +363,11 @@ export class ViewerResolver {
       opts?.freshProjects && typeof this.projects.freshViewScopeFor === 'function'
         ? this.projects.freshViewScopeFor(user)
         : this.projects.viewScopeFor(user);
+    const hasViewAll = user.permissions.includes(Permission.TASK_VIEW_ALL);
+    const hasManageAny = user.permissions.includes(Permission.TASK_MANAGE_ANY);
     const needDeptPeers =
       typeof this.org.departmentColleagueIds === 'function' &&
+      !(hasViewAll && hasManageAny) &&
       (user.permissions.includes(Permission.TASK_VIEW_DEPARTMENT) ||
         user.permissions.includes(Permission.TASK_EDIT_DEPARTMENT) ||
         user.permissions.includes(Permission.TASK_DELETE_DEPARTMENT));

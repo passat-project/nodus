@@ -215,7 +215,14 @@ export async function emitTaskFieldWriteEvents(params: {
     await eventBus.emit(
       tx,
       TASK_EVENTS.PARTICIPANTS_CHANGED,
-      { ...base, added: [actorId], removed: [] },
+      {
+        ...base,
+        title: after.title,
+        projectId: after.projectId ?? null,
+        added: [{ userId: actorId, role: 'observer' as const }],
+        removed: [],
+        silent: true,
+      },
       meta,
     );
   }

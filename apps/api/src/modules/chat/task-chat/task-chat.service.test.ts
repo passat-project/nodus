@@ -49,6 +49,7 @@ function setup(opts: {
     refs: vi.fn(),
     searchIds: vi.fn().mockResolvedValue([]),
     canView: vi.fn().mockResolvedValue(opts.canView ?? true),
+    confidentialTaskIds: vi.fn().mockResolvedValue(new Set<string>()),
     isDecider: vi.fn().mockResolvedValue(false),
     deciderTaskIds: vi.fn().mockResolvedValue([]),
     canInviteObservers: vi.fn().mockResolvedValue(false),

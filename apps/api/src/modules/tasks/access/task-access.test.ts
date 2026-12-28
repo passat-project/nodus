@@ -150,6 +150,40 @@ describe('task-access', () => {
       canEdit: false,
       canDelete: false,
     });
+    // Ограниченный тип, read-only закрытый проект и закрытая задача (без creator_edit_closed)
+    // не открываются правами отдела (#1961).
+    expect(
+      taskAccess(new Set(), [Permission.TASK_EDIT_DEPARTMENT, Permission.TASK_DELETE_DEPARTMENT], {
+        inActorDepartment: true,
+        confidential: false,
+        restrictedForActor: true,
+      }),
+    ).toMatchObject({ canEdit: false, canDelete: false });
+    expect(
+      taskAccess(new Set(), [Permission.TASK_EDIT_DEPARTMENT, Permission.TASK_DELETE_DEPARTMENT], {
+        inActorDepartment: true,
+        confidential: false,
+        secretProjectReadOnly: true,
+      }),
+    ).toMatchObject({ canEdit: false, canDelete: false });
+    expect(
+      taskAccess(new Set(), [Permission.TASK_EDIT_DEPARTMENT], {
+        inActorDepartment: true,
+        confidential: false,
+        systemState: 'closed',
+      }).canEdit,
+    ).toBe(false);
+    expect(
+      taskAccess(
+        new Set(),
+        [Permission.TASK_EDIT_DEPARTMENT, Permission.TASK_CREATOR_EDIT_CLOSED],
+        {
+          inActorDepartment: true,
+          confidential: false,
+          systemState: 'closed',
+        },
+      ).canEdit,
+    ).toBe(true);
     const adminAccess = taskAccess(new Set(), [Permission.TASK_MANAGE_ANY]);
     expect({ ...adminAccess, delegateAsObserver: true }).not.toEqual(
       expect.objectContaining({ canEdit: false }),

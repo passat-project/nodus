@@ -5,19 +5,27 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem, Paginated } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { useActiveConversation, useConversationLookup } from './chat-queries.js';
 
 /**
- * #225: deep-link на беседу за пределами первой страницы списка — поиск по
- * страницам scope=all (по 100), а не «Выберите беседу». Потолок — 5 страниц;
- * при уже загруженной беседе запрос не уходит.
+ * #225, #1961: deep-link на беседу за пределами первой страницы списка — поиск по
+ * страницам scope=all (по 100), а при отсутствии в списке — fallback
+ * `GET /chat/conversations/:id` (тихий чат видимой задачи / «Лента» проекта).
  */
 
 vi.mock('../api-client.js', () => ({
   api: vi.fn(),
-  ApiError: class ApiError extends Error {},
+  ApiError: class ApiError extends Error {
+    constructor(
+      public readonly code: string,
+      message: string,
+      public readonly status: number,
+    ) {
+      super(message);
+    }
+  },
 }));
 
 const conv = (id: string): ConversationListItem =>
@@ -60,21 +68,45 @@ describe('useConversationLookup (#225)', () => {
     expect(vi.mocked(api).mock.calls[1]?.[0]).toBe('/chat/conversations?limit=100&cursor=c1');
   });
 
-  it('беседы нет ни на одной странице — null', async () => {
-    vi.mocked(api).mockResolvedValueOnce(page([conv('a')], null));
+  it('беседы нет ни на одной странице и прямой GET отдаёт 404 — null', async () => {
+    vi.mocked(api)
+      .mockResolvedValueOnce(page([conv('a')], null))
+      .mockRejectedValueOnce(new ApiError('NOT_FOUND', 'Not found', 404));
     const { result } = renderLookup('target');
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toBeNull();
+    expect(vi.mocked(api)).toHaveBeenLastCalledWith('/chat/conversations/target');
   });
 
-  it('потолок — 5 страниц, дальше не листает', async () => {
-    vi.mocked(api).mockResolvedValue(page([conv('a')], 'c'));
+  it('тихий чат задачи (readOnly) резолвится через fallback GET /chat/conversations/:id и не дописывается в список «моих» (#1961)', async () => {
+    const quiet = { ...conv('target'), type: 'task' as const, readOnly: true, canJoin: true };
+    vi.mocked(api)
+      .mockResolvedValueOnce(page([conv('a')], null))
+      .mockResolvedValueOnce(quiet);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatKeys.conversations(), page([conv('a')], null));
+    const { result } = renderLookup('target', true, client);
+
+    await waitFor(() => expect(result.current.data?.id).toBe('target'));
+    expect(result.current.data?.readOnly).toBe(true);
+    const list = client.getQueryData<Paginated<ConversationListItem>>(chatKeys.conversations());
+    expect(list?.items.map((c) => c.id)).toEqual(['a']);
+  });
+
+  it('потолок — 5 страниц списка, дальше не листает (плюс 1 fallback GET /:id)', async () => {
+    vi.mocked(api).mockImplementation(async (url: string) => {
+      if (url === '/chat/conversations/target') throw new ApiError('NOT_FOUND', 'Not found', 404);
+      return page([conv('a')], 'c');
+    });
     const { result } = renderLookup('target');
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toBeNull();
-    expect(vi.mocked(api)).toHaveBeenCalledTimes(5);
+    const listCalls = vi
+      .mocked(api)
+      .mock.calls.filter(([url]) => url.startsWith('/chat/conversations?'));
+    expect(listCalls).toHaveLength(5);
   });
 
   it('найденная беседа дописывается в первую страницу списка', async () => {

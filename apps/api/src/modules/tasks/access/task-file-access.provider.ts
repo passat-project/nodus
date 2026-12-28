@@ -17,7 +17,7 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { loadSecretProjectIdsFailClosed } from '../attachments/task-attachments-privacy.helper.js';
-import { actorRoles, taskAccess } from './task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from './task-access.js';
 import { TaskProjectRights } from './task-project-rights.js';
 import { ViewerResolver, visibleTasksWhere } from './task-visibility.js';
 
@@ -80,7 +80,11 @@ export class TaskFileAccess implements FileAccessContributor {
     for (const link of visibleLinks) {
       const baseRoles = actorRoles(link.task, userId);
       const roles = await this.projectRights.supplement(baseRoles, userId, link.task.projectId);
-      const access = taskAccess(roles, permissions, { systemState: link.task.systemState });
+      const accessOpts =
+        typeof this.projectRights.accessOptions === 'function'
+          ? await this.projectRights.accessOptions({ id: userId, permissions }, link.task, viewer)
+          : buildTaskAccessOptions(link.task, viewer);
+      const access = taskAccess(roles, permissions, accessOpts);
       if (access.canUploadAttachments) {
         canEdit = true;
         break;

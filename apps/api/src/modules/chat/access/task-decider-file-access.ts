@@ -43,26 +43,37 @@ export class TaskDeciderFileAccess implements FileAccessContributor {
     const taskIds = await this.repository.taskIdsByFileId(fileId);
     if (taskIds.length === 0) return null;
 
-    let cachedPermissions: readonly string[] | undefined;
-    const confidentialSet =
-      typeof this.tasks.confidentialTaskIds === 'function'
-        ? await this.tasks.confidentialTaskIds(taskIds)
-        : new Set<string>();
+    // 1. Сначала батчевая проверка тихих зрителей для неконфиденциальных задач (#1961):
+    //    избегаем N+1 и лишних `isDecider` на каждое открытие вложения. Fail-closed при отсутствии `confidentialTaskIds`.
+    if (
+      typeof this.tasks.confidentialTaskIds === 'function' &&
+      (typeof this.tasks.canViewMany === 'function' || typeof this.tasks.canView === 'function')
+    ) {
+      const confidentialSet = await this.tasks.confidentialTaskIds(taskIds);
+      const nonConfidentialIds = taskIds.filter((id) => !confidentialSet.has(id));
+      if (nonConfidentialIds.length > 0) {
+        const permissions =
+          typeof this.roles?.effectivePermissions === 'function'
+            ? await this.roles.effectivePermissions(userId, undefined, { fresh: true })
+            : [];
+        const actor = { id: userId, permissions };
+        if (typeof this.tasks.canViewMany === 'function') {
+          const visible = await this.tasks.canViewMany(nonConfidentialIds, actor);
+          if (visible.size > 0) return { canView: true, canEdit: false };
+        } else {
+          for (const taskId of nonConfidentialIds) {
+            if (await this.tasks.canView!(taskId, actor)) {
+              return { canView: true, canEdit: false };
+            }
+          }
+        }
+      }
+    }
 
+    // 2. Фолбэк для решающих текущего шага (`isDecider`, #433).
     for (const taskId of taskIds) {
       if (await this.tasks.isDecider(taskId, userId)) {
         return { canView: true, canEdit: false };
-      }
-      if (!confidentialSet.has(taskId) && typeof this.tasks.canView === 'function') {
-        if (cachedPermissions === undefined) {
-          cachedPermissions =
-            typeof this.roles?.effectivePermissions === 'function'
-              ? await this.roles.effectivePermissions(userId, undefined, { fresh: true })
-              : [];
-        }
-        if (await this.tasks.canView(taskId, { id: userId, permissions: cachedPermissions })) {
-          return { canView: true, canEdit: false };
-        }
       }
     }
     return null;

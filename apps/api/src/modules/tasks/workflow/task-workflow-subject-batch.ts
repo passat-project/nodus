@@ -12,7 +12,7 @@ import type {
   OpenRoundBatchState,
   WorkflowPress,
 } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import type { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import type { TaskDeciders } from '../access/task-deciders.service.js';
 import type { TaskFactsRepository } from '../tasks/task-facts.repository.js';
@@ -202,7 +202,7 @@ export async function buildTaskSubjectsBatch(
           pressState.completedStageId === task.stageId && pressState.completedStageActorParticipant,
         ) || Boolean(pressState.inOpenPress);
 
-    const access = taskAccess(roles, actor.permissions);
+    const access = taskAccess(roles, actor.permissions, buildTaskAccessOptions(task));
     result.set(task.id, {
       workflowId: task.workflowId,
       typeId: task.typeId,

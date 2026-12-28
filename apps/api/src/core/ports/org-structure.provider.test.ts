@@ -164,7 +164,7 @@ describe('OrgStructureProvider.subordinateIds (W17-29)', () => {
 });
 
 describe('OrgStructureProvider.departmentColleagueIds (#1961)', () => {
-  it('возвращает активных сотрудников и руководителя того же управленческого отдела', async () => {
+  it('возвращает активных сотрудников того же управленческого отдела без head_id другого отдела', async () => {
     const { provider, prisma } = make();
     prisma.$queryRaw.mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }] as never);
 
@@ -177,6 +177,6 @@ describe('OrgStructureProvider.departmentColleagueIds (#1961)', () => {
     const sql = callArg.sql ?? (callArg.strings ?? []).join('?');
     expect(sql).toContain("d.kind = 'management'");
     expect(sql).toContain("u.status = 'active'");
-    expect(sql).toContain('md.head_id');
+    expect(sql).not.toContain('md.head_id');
   });
 });

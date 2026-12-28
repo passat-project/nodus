@@ -39,7 +39,7 @@ import type { RegistryReader } from '../../registries/ports/registry-reader.port
 import type { SavedViewReader } from '../../views/ports/saved-view-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { actorRoles, isTaskInDepartment, taskAccess } from '../access/task-access.js';
+import { actorRoles, buildTaskAccessOptions, taskAccess } from '../access/task-access.js';
 import type { TaskProjectRights } from '../access/task-project-rights.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { hydrateTaskResultFiles, toTaskResultDto } from '../activity/result-files.helper.js';
@@ -134,11 +134,11 @@ export async function assembleTaskDetail(
   const roles = deps.projectRights
     ? await deps.projectRights.supplement(baseRoles, user.id, row.projectId)
     : baseRoles;
-  const baseAccess = taskAccess(roles, user.permissions, {
-    systemState: row.systemState,
-    inActorDepartment: isTaskInDepartment(row, viewer.departmentPeerIds),
-    confidential: row.confidential,
-  });
+  const accessOpts =
+    typeof deps.projectRights?.accessOptions === 'function'
+      ? await deps.projectRights.accessOptions(user, row, viewer)
+      : buildTaskAccessOptions(row, viewer);
+  const baseAccess = taskAccess(roles, user.permissions, accessOpts);
   const lockKeys = detailLockKeys(row.fieldLocks, boundFieldIds);
   const refs = await deps.mapper.refs([
     ...deps.mapper.userIdsOf([row as unknown as TaskListRow, ...children]),
@@ -270,7 +270,7 @@ export async function assembleTaskDetail(
       (key) => {
         if (key.startsWith('cf.')) return access.canEditCustomFields;
         if (key === 'assignee') return access.canDelegate;
-        if (key === 'participants') return access.canManageParticipants;
+        if (key === 'coexecutors' || key === 'observers') return access.canManageParticipants;
         return access.canEdit;
       },
       (uid) => deps.mapper.ref(refs, uid),
@@ -279,12 +279,14 @@ export async function assembleTaskDetail(
     nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
     access,
     attachments,
+    // Управлять раундом сбора отметок (возврат/исключение) может владелец (`canEdit`)
+    // либо ответственный активной задачи, но НЕ соисполнитель (защита кворума, #1961).
     press: await deps.press.viewForRecord(
       'task',
       full.id,
       full.stageId,
       user.id,
-      access.canEdit || access.canEditCustomFields,
+      access.canEdit || (!isFinalState(row.systemState) && roles.has('assignee')),
     ),
     createdAt: full.createdAt.toISOString(),
   };

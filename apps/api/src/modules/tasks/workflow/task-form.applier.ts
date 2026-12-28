@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- применение полей, времени, итогов и замков окна перехода в одной транзакции движка (#380, #496, #1961) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
@@ -36,8 +37,8 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
-import { TaskProjectRights } from '../access/task-project-rights.js';
+import { actorRoles, audienceIds } from '../access/task-access.js';
+import { resolveTaskAccess, TaskProjectRights } from '../access/task-project-rights.js';
 import { ResultRevisions } from '../activity/result-revisions.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
@@ -98,7 +99,14 @@ export class TaskFormApplier {
           tx,
         )
       : actorRoles(task, actor.id);
-    let access = taskAccess(initialRoles, actor.permissions);
+    let access = await resolveTaskAccess(
+      this.projectRights,
+      actor,
+      initialRoles,
+      task,
+      undefined,
+      tx,
+    );
     const fields: Record<string, { from: unknown; to: unknown }> = {};
     let timeEntryId: string | null = null;
     let result: WorkflowFormApplied['result'] = null;
@@ -257,7 +265,14 @@ export class TaskFormApplier {
               tx,
             )
           : actorRoles(fresh, actor.id);
-        access = taskAccess(freshRoles, actor.permissions);
+        access = await resolveTaskAccess(
+          this.projectRights,
+          actor,
+          freshRoles,
+          fresh,
+          undefined,
+          tx,
+        );
       }
     }
 

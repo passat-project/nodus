@@ -82,8 +82,9 @@ export class OrgStructureProvider implements OrgStructureReader {
     );
   }
 
-  /** Все активные сотрудники управленческого подразделения сотрудника (включая
-   *  руководителя этого отдела) для прав `task.view_department` / `edit_department` (#1961). */
+  /** Все активные сотрудники управленческого подразделения пользователя
+   *  (`u.department_id = my_dept.id`; `head_id` из другого отдела намеренно не
+   *  включается, чтобы не расширять доступ на задачи вышестоящих руководителей, #1961). */
   async departmentColleagueIds(userId: string): Promise<string[]> {
     return getOrLoadOrgRoleCache(
       this.prisma,
@@ -91,7 +92,7 @@ export class OrgStructureProvider implements OrgStructureReader {
       async () => {
         const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
           WITH my_dept AS (
-            SELECT d.id, d.head_id
+            SELECT d.id
             FROM users u
             JOIN departments d ON d.id = u.department_id
             WHERE u.id = ${userId}::uuid
@@ -100,9 +101,6 @@ export class OrgStructureProvider implements OrgStructureReader {
           )
           SELECT u.id FROM users u
           WHERE u.status = 'active' AND u.department_id IN (SELECT id FROM my_dept)
-          UNION
-          SELECT u.id FROM my_dept md
-          JOIN users u ON u.id = md.head_id AND u.status = 'active'
         `);
         return rows.map((r) => r.id);
       },

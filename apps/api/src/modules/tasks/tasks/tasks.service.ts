@@ -19,9 +19,9 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import { actorRoles, isTaskInDepartment, taskAccess } from '../access/task-access.js';
+import { actorRoles } from '../access/task-access.js';
 import type { Viewer } from '../access/task-visibility.js';
-import { TaskProjectRights } from '../access/task-project-rights.js';
+import { resolveTaskAccess, TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -124,13 +124,15 @@ export class TasksService {
       parent.projectId,
       tx,
     );
-    if (
-      !taskAccess(roles, user.permissions, {
-        systemState: parent.systemState,
-        inActorDepartment: isTaskInDepartment(parent, viewer?.departmentPeerIds),
-        confidential: parent.confidential,
-      }).canCreateSubtask
-    ) {
+    const parentAccess = await resolveTaskAccess(
+      this.projectRights,
+      user,
+      roles,
+      parent,
+      viewer,
+      tx,
+    );
+    if (!parentAccess.canCreateSubtask) {
       throw DomainException.forbidden('Parent task edit not allowed');
     }
     return parent;
@@ -274,14 +276,8 @@ export class TasksService {
       user.id,
       row.projectId,
     );
-    if (
-      !taskAccess(roles, user.permissions, {
-        systemState: row.systemState,
-        inActorDepartment: isTaskInDepartment(row, viewer?.departmentPeerIds),
-        confidential: row.confidential,
-      }).canDelete
-    )
-      throw DomainException.forbidden('Only creator can delete task');
+    const preAccess = await resolveTaskAccess(this.projectRights, user, roles, row, viewer);
+    if (!preAccess.canDelete) throw DomainException.forbidden('Only creator can delete task');
     await runTaskTx(this.txRunner, async (tx) => {
       // Единый порядок блокировок (#541, W3-13): проект → дерево → задача.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
@@ -305,14 +301,21 @@ export class TasksService {
         fresh.projectId,
         tx,
       );
-      if (
-        !taskAccess(freshRoles, user.permissions, {
-          systemState: 'systemState' in fresh ? fresh.systemState : row.systemState,
-          inActorDepartment: isTaskInDepartment(fresh, viewer?.departmentPeerIds),
-          confidential: 'confidential' in fresh ? fresh.confidential : row.confidential,
-        }).canDelete
-      )
-        throw DomainException.forbidden('Only creator can delete task');
+      const freshTaskMeta = {
+        ...fresh,
+        systemState: 'systemState' in fresh ? fresh.systemState : row.systemState,
+        confidential: 'confidential' in fresh ? fresh.confidential : row.confidential,
+        typeId: 'typeId' in fresh ? fresh.typeId : row.typeId,
+      };
+      const freshAccess = await resolveTaskAccess(
+        this.projectRights,
+        user,
+        freshRoles,
+        freshTaskMeta,
+        viewer,
+        tx,
+      );
+      if (!freshAccess.canDelete) throw DomainException.forbidden('Only creator can delete task');
       await finalizeSoftDeleteInTx({
         tx,
         repo: this.repo,
