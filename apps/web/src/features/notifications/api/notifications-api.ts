@@ -161,18 +161,18 @@ function isPageData(value: CachedListData): value is NotificationPage {
   return value !== undefined && 'items' in value && Array.isArray(value.items);
 }
 
-function findPriorityInCache(
+function findMetaInCache(
   lists: Array<[readonly unknown[], CachedListData]>,
   id: string,
-): Notification['priority'] | null {
+): { priority: Notification['priority']; kind: Notification['kind'] } | null {
   for (const [, data] of lists) {
     if (isPageData(data)) {
       const hit = data.items.find((n) => n.id === id);
-      if (hit) return hit.priority;
+      if (hit) return { priority: hit.priority, kind: hit.kind };
     } else if (isInfiniteData(data)) {
       for (const page of data.pages) {
         const hit = page.items.find((n) => n.id === id);
-        if (hit) return hit.priority;
+        if (hit) return { priority: hit.priority, kind: hit.kind };
       }
     }
   }
@@ -186,7 +186,7 @@ function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
   const lists = queryClient.getQueriesData<CachedListData>({
     queryKey: notificationsKeys.all,
   });
-  const priority = findPriorityInCache(lists, id);
+  const meta = findMetaInCache(lists, id);
   const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
   for (const [key, data] of lists) {
     if (!data || isHistoryKey(key)) continue;
@@ -205,14 +205,17 @@ function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
       } satisfies InfiniteData<NotificationPage>);
     }
   }
-  if (summary && priority) {
+  if (summary && meta) {
     queryClient.setQueryData(notificationsKeys.summary(), {
       ...summary,
-      attention: Math.max(0, summary.attention - (priority === 'low' ? 0 : 1)),
-      urgent: Math.max(0, summary.urgent - (priority === 'urgent' ? 1 : 0)),
-      high: Math.max(0, summary.high - (priority === 'high' ? 1 : 0)),
-      medium: Math.max(0, summary.medium - (priority === 'medium' ? 1 : 0)),
-      low: Math.max(0, summary.low - (priority === 'low' ? 1 : 0)),
+      attention: Math.max(0, summary.attention - (meta.priority === 'low' ? 0 : 1)),
+      urgent: Math.max(0, summary.urgent - (meta.priority === 'urgent' ? 1 : 0)),
+      high: Math.max(0, summary.high - (meta.priority === 'high' ? 1 : 0)),
+      medium: Math.max(0, summary.medium - (meta.priority === 'medium' ? 1 : 0)),
+      low: Math.max(0, summary.low - (meta.priority === 'low' ? 1 : 0)),
+      ...(summary.mentions !== undefined
+        ? { mentions: Math.max(0, summary.mentions - (meta.kind === 'chat.mention' ? 1 : 0)) }
+        : {}),
     } satisfies NotificationSummary);
   }
   return { lists, summary };

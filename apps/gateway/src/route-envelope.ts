@@ -150,10 +150,11 @@ export async function routeEnvelope(
     return;
   }
 
-  // Отсутствия (#1097/#1485): broadcast-инвалидация уходит в presence без `actorId`.
+  // Отсутствия (#1097/#1485): broadcast-инвалидация уходит в presence без `actorId` и `originTabId`.
   if (ABSENCE_BROADCAST.has(envelope.type)) {
     const anon: RealtimeEnvelope = { ...envelope };
     delete (anon as Partial<RealtimeEnvelope>).actorId;
+    delete (anon as Partial<RealtimeEnvelope>).originTabId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anon);
     return;
   }
@@ -189,9 +190,10 @@ export async function routeEnvelope(
     if (typeof payload.revision === 'number') safePayload.revision = payload.revision;
     const safeEnvelope: RealtimeEnvelope = { ...envelope, payload: safePayload };
     if (payload.realtimeBroadcast === true) {
-      // При широковещательной рассылке в presence обезличиваем envelope: убираем actorId (SEC #1466).
+      // При широковещательной рассылке в presence обезличиваем envelope: убираем actorId и originTabId (SEC #1466).
       const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
       delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+      delete (anonEnvelope as Partial<RealtimeEnvelope>).originTabId;
       io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
     } else {
       emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));

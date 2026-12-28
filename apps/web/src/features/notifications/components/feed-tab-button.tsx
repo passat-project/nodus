@@ -26,7 +26,8 @@ export function FeedTabButton({
 }: {
   tab: FeedTab;
   active: boolean;
-  count: number;
+  /** Точный счётчик вкладки; `undefined` скрывает бейдж, если полный итог не загружен (история/пагинация, #1967). */
+  count?: number;
   onSelect: () => void;
   onRename?: () => void;
   onDelete?: () => void;
@@ -44,7 +45,9 @@ export function FeedTabButton({
       )}
     >
       {tab.label}
-      <span className="ml-1.5 font-mono tabular-nums opacity-70">{count}</span>
+      {count !== undefined ? (
+        <span className="ml-1.5 font-mono tabular-nums opacity-70">{count}</span>
+      ) : null}
     </button>
   );
   if (onRename === undefined && onHide === undefined) return button;

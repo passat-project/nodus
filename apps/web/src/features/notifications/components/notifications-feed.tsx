@@ -1,6 +1,6 @@
 import { CheckCheck, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { Notification } from '@nodus/contracts';
+import type { Notification, NotificationSummary } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
@@ -8,7 +8,7 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { groupNotifications, sortAttentionGroups } from '../model/group-notifications.js';
 import { useOpenNotification } from '../model/open-notification.js';
-import { ensureActiveTab, resolveTabs } from '../model/feed-tabs.js';
+import { computeFeedTabCounts, ensureActiveTab, resolveTabs } from '../model/feed-tabs.js';
 import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
 import { FeedTabButton } from './feed-tab-button.js';
 import { LoadMoreButton, UnreadFeedBody } from './notifications-feed-body.js';
@@ -33,6 +33,7 @@ export type NotificationsFeedMode = 'unread' | 'history';
  */
 export function NotificationsFeed({
   mode,
+  summary,
   attentionItems,
   backgroundItems,
   historyItems,
@@ -50,6 +51,8 @@ export function NotificationsFeed({
   onLoadMoreHistory,
 }: {
   mode: NotificationsFeedMode;
+  /** Точная серверная сводка непрочитанных для стабильных счётчиков системных вкладок (#1967). */
+  summary?: NotificationSummary;
   attentionItems: Notification[];
   backgroundItems: Notification[];
   historyItems: Notification[];
@@ -84,13 +87,23 @@ export function NotificationsFeed({
     () => [...attentionItems, ...backgroundItems],
     [attentionItems, backgroundItems],
   );
-  const baseItems = mode === 'unread' ? unreadSource : historyItems;
 
-  const counts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of tabs) map.set(t.id, baseItems.filter((n) => t.match(n)).length);
-    return map;
-  }, [tabs, baseItems]);
+  // Счётчики вкладок: в «Новых» опираемся на серверную сводку (0 прыжков при «Показать ещё»),
+  // в «Истории» и при неполных страницах не показываем заниженные числа (#1967).
+  const counts = useMemo(
+    () =>
+      computeFeedTabCounts({
+        mode,
+        tabs,
+        customTabs: custom,
+        summary,
+        unreadItems: unreadSource,
+        searching,
+        hasMoreAttention,
+        hasMoreBackground,
+      }),
+    [mode, tabs, custom, summary, unreadSource, searching, hasMoreAttention, hasMoreBackground],
+  );
 
   const tabFilteredUnread = useMemo(() => {
     const source = activeId === 'all' ? unreadSource : unreadSource.filter((n) => active.match(n));
@@ -137,7 +150,7 @@ export function NotificationsFeed({
               key={t.id}
               tab={t}
               active={t.id === activeId}
-              count={counts.get(t.id) ?? 0}
+              count={counts.get(t.id)}
               onSelect={() => setTab(t.id)}
               onRename={t.system === null ? () => openSettings(t.id) : undefined}
               onDelete={t.system === null ? () => removeTab(t.id) : undefined}

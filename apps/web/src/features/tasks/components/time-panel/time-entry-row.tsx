@@ -92,8 +92,9 @@ export function TimeEntryRow({
   }
 
   if (editing) {
+    const errKind = timeEntryError(draft);
     const err =
-      submitAttempted || timeEntryError(draft) === 'limit' || timeEntryError(draft) === 'future'
+      submitAttempted || errKind === 'limit' || errKind === 'future' || errKind === 'comment'
         ? timeEntryErrorMessage(draft)
         : null;
     return (

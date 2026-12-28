@@ -6,6 +6,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { DOMAIN_EVENTS_STREAM, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { PrismaService } from '../database/prisma.service.js';
+import { ORIGIN_TAB_PAYLOAD_KEY } from '../http/client-tab-context.js';
 import { isWorkersDisabled } from '../redis/bullmq-helpers.js';
 import { REDIS_CLIENT } from '../redis/redis.module.js';
 import {
@@ -118,12 +119,14 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
 
       const pipeline = this.redis.multi();
       for (const row of readyRows) {
+        const { payload: cleanPayload, originTabId } = extractOriginTabId(row.payload);
         const envelope: RealtimeEnvelope = {
           type: row.type,
-          payload: row.payload,
+          payload: cleanPayload,
           seq: Number(row.seq),
           ts: row.createdAt.toISOString(),
           ...(row.actorId ? { actorId: row.actorId } : {}),
+          ...(originTabId ? { originTabId } : {}),
         };
         pipeline.xadd(
           DOMAIN_EVENTS_STREAM,
@@ -223,4 +226,26 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
       if (timer) clearTimeout(timer);
     }
   }
+}
+
+/**
+ * Извлекает служебную метку вкладки-инициатора `_originTabId` из JSONB-полезной
+ * нагрузки outbox-события и возвращает очищенный payload + `originTabId` для
+ * верхнего уровня `RealtimeEnvelope` (#1967).
+ */
+function extractOriginTabId(rawPayload: unknown): { payload: unknown; originTabId?: string } {
+  if (rawPayload === null || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+    return { payload: rawPayload };
+  }
+  const record = rawPayload as Record<string, unknown>;
+  if (!(ORIGIN_TAB_PAYLOAD_KEY in record)) {
+    return { payload: rawPayload };
+  }
+  const originTabId =
+    typeof record[ORIGIN_TAB_PAYLOAD_KEY] === 'string' && record[ORIGIN_TAB_PAYLOAD_KEY].length > 0
+      ? record[ORIGIN_TAB_PAYLOAD_KEY]
+      : undefined;
+  const clean = { ...record };
+  delete clean[ORIGIN_TAB_PAYLOAD_KEY];
+  return { payload: clean, originTabId };
 }

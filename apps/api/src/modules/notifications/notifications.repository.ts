@@ -161,24 +161,33 @@ export class NotificationsRepository {
     return { rows: rows.slice(0, query.limit), hasMore: rows.length > query.limit };
   }
 
-  /** Сводка «число + точка» (индикация; G4-деградация — пустая сводка). */
+  /** Сводка «число + точка» (индикация + точные счётчики вкладок Центра, #1967). */
   async summary(userId: string): Promise<{
     urgent: number;
     high: number;
     medium: number;
     low: number;
+    mentions: number;
   }> {
-    const rows = await this.prisma.$queryRaw<{ priority: string; count: bigint }[]>(Prisma.sql`
-      SELECT priority, count(*) AS count FROM notifications
+    const rows = await this.prisma.$queryRaw<
+      { urgent: bigint; high: bigint; medium: bigint; low: bigint; mentions: bigint }[]
+    >(Prisma.sql`
+      SELECT
+        count(*) FILTER (WHERE priority = 'urgent') AS urgent,
+        count(*) FILTER (WHERE priority = 'high') AS high,
+        count(*) FILTER (WHERE priority = 'medium') AS medium,
+        count(*) FILTER (WHERE priority = 'low') AS low,
+        count(*) FILTER (WHERE kind = 'chat.mention') AS mentions
+      FROM notifications
       WHERE user_id = ${userId}::uuid AND read_at IS NULL AND ${this.messageAliveGuard}
-      GROUP BY priority
     `);
-    const byPriority = new Map(rows.map((r) => [r.priority, Number(r.count)]));
+    const row = rows[0];
     return {
-      urgent: byPriority.get('urgent') ?? 0,
-      high: byPriority.get('high') ?? 0,
-      medium: byPriority.get('medium') ?? 0,
-      low: byPriority.get('low') ?? 0,
+      urgent: Number(row?.urgent ?? 0),
+      high: Number(row?.high ?? 0),
+      medium: Number(row?.medium ?? 0),
+      low: Number(row?.low ?? 0),
+      mentions: Number(row?.mentions ?? 0),
     };
   }
 

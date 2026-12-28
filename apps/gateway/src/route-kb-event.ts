@@ -30,6 +30,7 @@ export function routeKbEvent(
   if (payload.realtimeBroadcast === true) {
     const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
     delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+    delete (anonEnvelope as Partial<RealtimeEnvelope>).originTabId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
   } else {
     emitToUserRooms(io, safeEnvelope, memberIdsOf(payload.audience));

@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import { AutomationContext } from '../automation/automation-context.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
+import { ClientTabContext, ORIGIN_TAB_PAYLOAD_KEY } from '../http/client-tab-context.js';
 
 /** Метаданные события (не часть payload). */
 export interface EmitEventMeta {
@@ -24,6 +25,10 @@ export interface EmitEventMeta {
  * Изменения, сделанные шагом кнопки или правилом (#634/#448), получают
  * отметку источника `payload.via` из `AutomationContext` — писатели модулей
  * о ней не знают. Явный `via` в payload не перезаписывается.
+ *
+ * Прямые HTTP-мутации из вкладки браузера (вне автоматизации) получают
+ * служебную метку `_originTabId` из `ClientTabContext` (#1967), которую
+ * `RedisStreamPublisher` поднимает в `RealtimeEnvelope.originTabId`.
  */
 @Injectable()
 export class EventBus {
@@ -34,7 +39,11 @@ export class EventBus {
     meta: EmitEventMeta = {},
   ): Promise<void> {
     const via = AutomationContext.current();
-    const body = via && !('via' in payload) ? { ...payload, via } : payload;
+    const originTabId = via ? undefined : ClientTabContext.current();
+    let body = via && !('via' in payload) ? { ...payload, via } : payload;
+    if (originTabId && !(ORIGIN_TAB_PAYLOAD_KEY in body)) {
+      body = { ...body, [ORIGIN_TAB_PAYLOAD_KEY]: originTabId };
+    }
     await tx.event.create({
       data: {
         type,

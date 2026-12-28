@@ -27,6 +27,7 @@ export function routeResourceEvent(
   if (!safePayload) return;
   const anonEnvelope: RealtimeEnvelope = { ...envelope, payload: safePayload };
   delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+  delete (anonEnvelope as Partial<RealtimeEnvelope>).originTabId;
   io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
 }
 
@@ -107,6 +108,7 @@ export function routeCalendarEvent(
   ) {
     const anonEnvelope: RealtimeEnvelope = { ...safeEnvelope };
     delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+    delete (anonEnvelope as Partial<RealtimeEnvelope>).originTabId;
     io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
     // При снятии флага «Событие компании» уведомляем адресную `audience` флагом `inAudience: true`,
     // чтобы счётчики приглашений обновились только у приглашённых без шторма `PRESENCE_ROOM`.

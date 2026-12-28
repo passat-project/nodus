@@ -288,6 +288,7 @@ export const tasksStrings = {
   timeLogged: 'Запись добавлена',
   timeByTimer: 'Записано таймером',
   timeFutureDate: 'Нельзя выбрать будущую дату',
+  timeCommentTooLong: 'Комментарий — не более 500 символов',
   timeInvalidHoursMinutes: 'Укажите часы (0–24) или минуты (1–59), суммарно не более 24 ч',
   timerSwitched: 'Остановлен таймер задачи №',
   /** Результат / Итог (#311, #1848). */

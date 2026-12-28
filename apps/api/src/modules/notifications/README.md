@@ -35,7 +35,7 @@ NotificationPriority>` не даст собрать код без строки.
 ## Контракты
 
 - `@nodus/contracts/notifications/`: `notificationSchema` (строка журнала),
-  `notificationSummarySchema` (число+точка), `listNotificationsQuerySchema`
+  `notificationSummarySchema` (число+точка + `mentions` для точных счётчиков вкладок Центра, #1967), `listNotificationsQuerySchema`
   (фильтры пилюль + q + afterSeq-дельта), `urgentPolicySchema` (остаток
   дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND).
 - События: `notification.dispatch_requested` (одиночная доставка/повтор; snapshot для

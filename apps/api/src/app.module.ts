@@ -11,6 +11,7 @@ import { FeatureFlagsModule } from './core/feature-flags/feature-flags.module.js
 import { FeatureFlagGuard } from './core/guards/feature-flag.guard.js';
 import { PermissionGuard } from './core/guards/permission.guard.js';
 import { AuditInterceptor } from './core/interceptors/audit.interceptor.js';
+import { ClientTabInterceptor } from './core/interceptors/client-tab.interceptor.js';
 import { IdempotencyInterceptor } from './core/interceptors/idempotency.interceptor.js';
 import { LoggingModule } from './core/logging/logging.module.js';
 import { CoreMailModule } from './core/mail/core-mail.module.js';
@@ -130,8 +131,9 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     { provide: APP_GUARD, useExisting: JwtAuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_GUARD, useClass: FeatureFlagGuard },
-    // Порядок интерсепторов: идемпотентность внешний (replay не плодит аудит),
-    // аудит внутренний (пишет только реально исполненные действия).
+    // Порядок интерсепторов: контекст вкладки самый внешний (ALS до конца запроса),
+    // идемпотентность перед аудитом (replay не плодит аудит), аудит внутренний.
+    { provide: APP_INTERCEPTOR, useClass: ClientTabInterceptor },
     { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
   ],

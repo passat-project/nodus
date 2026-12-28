@@ -26,6 +26,10 @@ export const DOMAIN_EVENTS_STREAM = 'nodus:domain:events';
  * второй раунд не нужен, #1051) от правки коллеги по той же задаче в те же
  * две секунды. Системные события (таймеры, почта, автоматика) автора не
  * имеют — поле отсутствует, клиент их не гасит.
+ *
+ * originTabId — идентификатор вкладки браузера, отправившей мутацию (#1967):
+ * позволяет отличать локальное эхо текущей вкладки от одновременной правки
+ * того же пользователя в другой вкладке (не гасит WS-инвалидацию второй вкладки).
  */
 export const realtimeEnvelopeSchema = z.object({
   type: z.string().min(1),
@@ -33,6 +37,7 @@ export const realtimeEnvelopeSchema = z.object({
   seq: z.number().int().nonnegative(),
   ts: z.iso.datetime(),
   actorId: z.string().min(1).optional(),
+  originTabId: z.string().min(1).optional(),
 });
 export type RealtimeEnvelope = z.infer<typeof realtimeEnvelopeSchema>;
 

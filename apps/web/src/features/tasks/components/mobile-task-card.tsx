@@ -208,6 +208,7 @@ export function MobileTaskCard({
           onToggleBranch={() => setMobileTab(firstSubtasksTabId)}
           onFileRemoved={onCloseFile}
           onOpenChat={showChat ? () => setMobileTab('chat') : undefined}
+          onOpenTime={layout.blockVisible('time') ? () => setMobileTab('timer') : undefined}
         />
       );
     }

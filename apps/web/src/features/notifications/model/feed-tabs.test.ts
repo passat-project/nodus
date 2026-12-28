@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { notificationTabsEnvelopeSchema } from '../../../shared/lib/persist-zod.js';
 
 import {
+  computeFeedTabCounts,
   ensureActiveTab,
   isSystemTabId,
   isValidTabName,
@@ -155,5 +156,50 @@ describe('tabs-prefs-store: CRUD + persist-валидация', () => {
     // catch([]) на hiddenSystem: невалидное значение → дефолт (Все всегда видна)
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.hiddenSystem).toEqual([]);
+  });
+});
+
+describe('computeFeedTabCounts (#1967): стабильные счётчики при пагинации и в Истории', () => {
+  it('в режиме «Новые» системные вкладки и кастомные по приоритетам берут точные числа из серверной сводки', () => {
+    const custom = [TAB_POSTS, TAB_IMPORTANT];
+    const tabs = resolveTabs(custom, []);
+    const counts = computeFeedTabCounts({
+      mode: 'unread',
+      tabs,
+      customTabs: custom,
+      summary: { attention: 62, urgent: 5, high: 33, medium: 24, low: 8, mentions: 11 },
+      // Загружена только 1-я страница (меньше сводки)
+      unreadItems: [notif('chat.mention', 'high')],
+      searching: false,
+      hasMoreAttention: true,
+      hasMoreBackground: false,
+    });
+
+    expect(counts.get('all')).toBe(70);
+    expect(counts.get('urgent')).toBe(5);
+    expect(counts.get('high')).toBe(33);
+    expect(counts.get('mentions')).toBe(11);
+    // Кастомная по приоритетам urgent+high — точная из сводки
+    expect(counts.get('t2')).toBe(38);
+    // Кастомная по kind при незагруженном attention — скрыта, чтобы не врать
+    expect(counts.get('t1')).toBeUndefined();
+  });
+
+  it('в режиме «История» счётчики вкладок скрыты, чтобы не показывать ложный итог по первой странице', () => {
+    const tabs = resolveTabs([], []);
+    const counts = computeFeedTabCounts({
+      mode: 'history',
+      tabs,
+      customTabs: [],
+      summary: { attention: 62, urgent: 5, high: 33, medium: 24, low: 0, mentions: 10 },
+      unreadItems: [notif('chat.mention', 'high')],
+      searching: false,
+      hasMoreAttention: false,
+      hasMoreBackground: false,
+    });
+
+    for (const tab of tabs) {
+      expect(counts.get(tab.id)).toBeUndefined();
+    }
   });
 });

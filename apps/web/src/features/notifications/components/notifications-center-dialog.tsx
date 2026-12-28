@@ -182,10 +182,13 @@ export function NotificationsCenterDialog() {
             ) : (
               <NotificationsFeed
                 mode={mode}
+                summary={summary.data}
                 attentionItems={attentionItems}
                 backgroundItems={backgroundItems}
                 historyItems={historyItems}
-                backgroundTotal={summary.data?.low ?? 0}
+                backgroundTotal={
+                  debouncedQuery.length > 0 ? backgroundItems.length : (summary.data?.low ?? 0)
+                }
                 loading={loading}
                 searching={debouncedQuery.length > 0}
                 hasMoreAttention={Boolean(attention.hasNextPage)}
