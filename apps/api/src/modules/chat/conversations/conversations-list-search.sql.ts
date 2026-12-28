@@ -1,4 +1,5 @@
 import { Prisma } from '../../../generated/prisma/client.js';
+import { buildSmartSearchSql } from '../../../core/search/smart-search-sql.js';
 
 /**
  * SQL-фильтры поиска и исключения уволенных для списка бесед (#956, #1196, #1686).
@@ -45,12 +46,13 @@ export function buildConversationSearchSql(
   extraSelect: Prisma.Sql;
   rankExpr: Prisma.Sql;
 } {
-  const like = `%${opts.searchTitle}%`;
   const searchUserIds = opts.searchUserIds ?? [];
   const searchDirectUserIds = opts.searchDirectUserIds ?? searchUserIds;
   const searchTaskIds = opts.searchTaskIds ?? [];
   const searchLetterIds = opts.searchLetterIds ?? [];
-  const directParts: Prisma.Sql[] = [Prisma.sql`c.title ILIKE ${like}`];
+  const directParts: Prisma.Sql[] = [
+    buildSmartSearchSql(opts.searchTitle, [{ expr: Prisma.sql`c.title`, compact: true }]),
+  ];
   // «Избранное» (direct с собой, #171): title в БД NULL, название отображается из i18n (#1800).
   if (opts.searchNotes) {
     directParts.push(

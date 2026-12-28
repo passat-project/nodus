@@ -42,6 +42,7 @@ export async function trySearchLayoutFallback(
   baseParams: SearchSqlParams,
   needCounterparties: boolean,
   signal?: AbortSignal,
+  opts?: { skipConversationSubstring?: boolean },
 ): Promise<SearchLayoutFallbackMatch | null> {
   if (signal?.aborted) return null;
   const flipped = getLayoutFallbackQuery(baseParams.q);
@@ -71,7 +72,32 @@ export async function trySearchLayoutFallback(
     throw error;
   }
 
-  const counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
+  let counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
+  if (
+    !opts?.skipConversationSubstring &&
+    sumFacetCounts(counts, baseParams.enabledTypes) === 0 &&
+    baseParams.conversationId &&
+    deps.repo.searchConversationSubstring &&
+    !signal?.aborted
+  ) {
+    const flippedHasExact = deps.repo.hasExactSearchTerms
+      ? await deps.repo.hasExactSearchTerms(flipped)
+      : true;
+    if (flippedHasExact && !signal?.aborted) {
+      try {
+        const subPage = await deps.repo.searchConversationSubstring(fallbackParams);
+        const subCounts = new Map(subPage.counts.map((row) => [row.source_type, row.cnt]));
+        if (sumFacetCounts(subCounts, baseParams.enabledTypes) > 0) {
+          page = subPage;
+          counts = subCounts;
+        }
+      } catch (error) {
+        if (!(error instanceof DomainException && error.code === ErrorCode.SEARCH_TIMEOUT)) {
+          throw error;
+        }
+      }
+    }
+  }
   if (sumFacetCounts(counts, baseParams.enabledTypes) === 0) return null;
 
   return { page, counts, correctedQuery: flipped };

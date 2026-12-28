@@ -88,9 +88,18 @@ describe('buildTaskFeedFilters', () => {
     expect(byNodeWithoutHidden).toContainEqual({ nodeId: 'n-1' });
   });
 
-  it('не добавляет числовой фильтр для нечислового поиска или числа сверх INT4', () => {
+  it('не добавляет числовой фильтр для нечислового поиска или числа сверх INT4 и сохраняет букву ё', () => {
     const filters = buildTaskFeedFilters(makeQuery({ search: '99999999999' }), 'u-1', now);
-    const searchClause = filters[0] as { OR: Array<Record<string, unknown>> };
-    expect(searchClause.OR.some((item) => 'number' in item)).toBe(false);
+    expect(filters).toEqual([{ title: { contains: '99999999999', mode: 'insensitive' } }]);
+
+    const yoFilters = buildTaskFeedFilters(makeQuery({ search: 'Расчёт Семёнова' }), 'u-1', now);
+    expect(yoFilters).toEqual([
+      {
+        AND: [
+          { title: { contains: 'Расчёт', mode: 'insensitive' } },
+          { title: { contains: 'Семёнова', mode: 'insensitive' } },
+        ],
+      },
+    ]);
   });
 });

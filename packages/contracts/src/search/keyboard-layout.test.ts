@@ -7,6 +7,7 @@ import {
   getLayoutFallbackQuery,
   matchesSmartSearch,
   matchesWithLayout,
+  prepareSmartSearchTokens,
   searchLayoutVariants,
 } from './keyboard-layout.js';
 
@@ -188,6 +189,15 @@ describe('keyboard-layout (QWERTY ↔ ЙЦУКЕН)', () => {
       expect(filterSmartSearch(projects, '5023 pfgflysq', (p) => p.name).map((p) => p.id)).toEqual([
         'p1',
       ]);
+    });
+    it('prepareSmartSearchTokens нормализует ё→е, отбрасывает одиночные разделители и ограничивает число токенов (#1964)', () => {
+      expect(prepareSmartSearchTokens('  ')).toEqual([]);
+      expect(prepareSmartSearchTokens('08-25 — Семёнов')).toEqual([
+        { raw: '08-25', compact: '0825' },
+        { raw: 'семенов', compact: 'семенов' },
+      ]);
+      expect(prepareSmartSearchTokens('---')).toEqual([{ raw: '---', compact: '' }]);
+      expect(prepareSmartSearchTokens('a b c d e f g h i j', 3)).toHaveLength(3);
     });
   });
 });

@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { filterWithLayoutFallback, isMultipleCustomField, ui } from '@nodus/contracts';
+import { filterSmartSearch, isMultipleCustomField, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useDepartmentsList } from '../../api/departments-list.js';
@@ -51,10 +51,8 @@ export function DepartmentEditor(props: EditorProps) {
 
   const baseList =
     effectiveTab === 'selected' ? departments.filter((d) => selected.has(d.id)) : departments;
-  // Локальная фильтрация отделов с поддержкой автосмены раскладки.
-  const visible = filterWithLayoutFallback(baseList, query, (d, q) =>
-    d.name.toLowerCase().includes(q),
-  );
+  // Умная фильтрация отделов: многословность, ё↔е, раскладка (#1964).
+  const visible = filterSmartSearch(baseList, query, (d) => d.name);
 
   function toggle(id: string) {
     const matched = departments.find((d) => d.id === id);

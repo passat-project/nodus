@@ -82,10 +82,23 @@ vi.mock('./task-card-data-panel.js', () => ({
   ),
 }));
 vi.mock('./task-card-side-tabs.js', () => ({
-  TaskCardSideTabs: ({ onToggleAbout }: { onToggleAbout: () => void }) => (
-    <button type="button" onClick={onToggleAbout}>
-      о задаче
-    </button>
+  TaskCardSideTabs: ({
+    onToggleAbout,
+    onOpenSearch,
+  }: {
+    onToggleAbout: () => void;
+    onOpenSearch?: () => void;
+  }) => (
+    <>
+      <button type="button" onClick={onToggleAbout}>
+        о задаче
+      </button>
+      {onOpenSearch ? (
+        <button type="button" onClick={onOpenSearch}>
+          поиск в чате
+        </button>
+      ) : null}
+    </>
   ),
   useTaskCardSourceTabs: () => ({
     relatedTasks: [],
@@ -96,6 +109,26 @@ vi.mock('./task-card-side-tabs.js', () => ({
 }));
 vi.mock('./task-branch-drawer.js', () => ({ TaskBranchDrawer: () => <div>ветка</div> }));
 vi.mock('./task-about-drawer.js', () => ({ TaskAboutDrawer: () => <div>о задаче</div> }));
+vi.mock('../../../shared/chat/chat-search-panel.js', () => ({
+  ChatSearchPanel: ({
+    active,
+    onBack,
+    onClose,
+  }: {
+    active: boolean;
+    onBack: () => void;
+    onClose: () => void;
+  }) => (
+    <div data-testid="task-chat-search" data-active={String(active)}>
+      <button type="button" onClick={onBack}>
+        назад из поиска
+      </button>
+      <button type="button" onClick={onClose}>
+        закрыть поиск
+      </button>
+    </div>
+  ),
+}));
 vi.mock('./task-card-skeleton.js', () => ({ TaskCardSkeleton: () => <div>скелетон</div> }));
 
 afterEach(() => {
@@ -187,6 +220,20 @@ describe('карточка задачи', () => {
       rerender(<TaskCard taskId="task-1" />);
       expect(screen.getByText(errorMessages[ErrorCode.NOT_FOUND])).not.toBeNull();
       expect(screen.queryByTestId('task-panel-compact')).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('открывает поиск по сообщениям чата в правой колонке и закрывает его (#1964)', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    try {
+      render(<TaskCard taskId="task-1" />);
+      fireEvent.click(screen.getByRole('button', { name: 'поиск в чате' }));
+      expect(screen.getByTestId('task-chat-search').dataset.active).toBe('true');
+
+      fireEvent.click(screen.getByRole('button', { name: 'закрыть поиск' }));
+      expect(screen.getByTestId('task-chat-search').dataset.active).toBe('false');
     } finally {
       spy.mockRestore();
     }

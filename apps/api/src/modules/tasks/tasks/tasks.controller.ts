@@ -114,9 +114,11 @@ export class TasksController {
     @Query({ schema: listTasksQuerySchema, pipes: [new ZodValidationPipe(listTasksQuerySchema)] })
     q: ListTasksQuery,
   ): Promise<ListResult<TaskListItem>> {
-    // Расширение (#435): любой из filter/sort/group/totals переключает список
-    // на ext-конвейер; без них — прежний путь (структурно совместим).
-    return hasListExt(q) ? this.ext.list(user, q) : this.query.list(user, q);
+    // Расширение (#435, #1964): ext-параметры или текстовый `search` идут через
+    // ext-конвейер с единым умным SQL-поиском (ё↔е, многословность, шифры без дефисов).
+    return hasListExt(q) || Boolean(q.search?.trim())
+      ? this.ext.list(user, q)
+      : this.query.list(user, q);
   }
 
   @Get('counters')

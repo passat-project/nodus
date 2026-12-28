@@ -131,10 +131,16 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
 
 - Окно поиска — веб-фича `apps/web/src/features/search/` (P1), пункта в левой
   рейке нет (решение владельца Д2).
-- Поиск внутри открытого чата (#956) — клиентская панель мессенджера поверх
-  ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
-  `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
-  записей/закладок (без серверного поиска сообщений).
+- Поиск внутри открытого чата (#956, #1964) — клиентская панель мессенджера и
+  карточек задач/писем/проектов/сотрудников поверх ЭТОГО API (`types=message&conversationId=…`);
+  серверная часть здесь, UI — `shared/chat/chat-search-panel.tsx`. При вводе ≥ 2 символов в
+  «Избранном» серверный поиск также ищет по всей истории собственных записей и закладок (а
+  `conversationLabel` подписывает личную беседу `isSelfNotes` как «Избранное»).
+- **Стоп-префиксы, подстроковый fallback внутри беседы и ускорение широких запросов (#1695, #1964):**
+  - `buildWordsPrefixSqlExpr` (`search-query-tsq.sql.ts`) сохраняет префиксный поиск для последних токенов длиной ≥ 3, совпавших со стоп-словами словаря `russian` (`раз` → _разработка_, `про` → _проект_, `под` → _подпись_), подставляя `COALESCE(NULLIF(to_tsquery('russian', last), ''::tsquery), to_tsquery('simple', last))` без выдачи самих одиночных стоп-слов; если запрос целиком из стоп-слов (`hasExactSearchTerms === false`) и FTS вернул `0`, отдаётся `hint: 'stopwords'`.
+  - `buildCountsSql` (`search-query-counts.sql.ts`) разносит `doc_fts_matches`, `doc_exact_matches`, `doc_trgm_matches` и `doc_cp_matches` в отдельные CTE с `UNION ALL` (исключая пересчёт `to_tsvector()` на CPU при `BitmapOr` на 1.7M+ строк), а `fts_leg` (`search-query.sql.ts`) при `sort='newest'` отбирает топ-300 по `source_created_at DESC` ДО `ts_rank_cd` и при `ftsMatches > 3000` (`capFtsCandidates`) ограничивает скан до `LIMIT 3000` перед `ts_rank_cd`.
+  - `searchConversationSubstring` (`search-query-conversation-substring.sql.ts`) срабатывает только внутри одной беседы (`conversationId`), когда FTS вернул `0` для значимого запроса (`hasExactSearchTerms === true`), и находит подстроки внутри слов (`etrov` в `i.petrov@example.com`, куски шифров) с нормализацией `ё ↔ е` и строгим `baseFilter`.
+  - Единый хелпер умного поиска для серверных списков (`core/search/smart-search-sql.ts`) и общая грамматика токенов `prepareSmartSearchTokens` (`@nodus/contracts`) унифицируют многословный поиск, `ё ↔ е` и игнорирование разделителей в шифрах/номерах между API и клиентскими пикерами (`filterSmartSearch`).
 - **Поиск по содержимому вложений и OCR (#1246, #1250, #1281, #1774):** `LetterSearchSourceProvider`,
   `MessageSearchSourceProvider` и `KbSearchSourceProvider` подмешивают выжимки первых
   страниц через порт `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную

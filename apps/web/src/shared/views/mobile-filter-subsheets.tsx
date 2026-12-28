@@ -1,7 +1,7 @@
 import { Search, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
-  filterWithLayoutFallback,
+  filterSmartSearch,
   filtersStrings,
   listsStrings,
   ui,
@@ -45,11 +45,7 @@ export function MobileAddFieldSheet<T>({
 
   const eligible = useMemo(() => {
     const visibleDefs = defs.filter((d) => !d.hidden);
-    return q
-      ? filterWithLayoutFallback(visibleDefs, q, (d, needle) =>
-          d.label.toLowerCase().includes(needle),
-        )
-      : visibleDefs;
+    return q ? filterSmartSearch(visibleDefs, q, (d) => d.label) : visibleDefs;
   }, [defs, q]);
   const systemDefs = useMemo(() => eligible.filter((d) => !d.id.startsWith('cf.')), [eligible]);
   const customDefs = useMemo(() => eligible.filter((d) => d.id.startsWith('cf.')), [eligible]);

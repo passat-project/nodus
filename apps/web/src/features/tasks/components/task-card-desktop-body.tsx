@@ -56,6 +56,12 @@ export interface TaskCardDesktopBodyProps {
   tabs: TaskTabsState;
   conversation?: ConversationListItem;
   aboutOpen: boolean;
+  /** Открыт ли поиск по сообщениям беседы задачи (#1964). */
+  searchOpen: boolean;
+  /** Запрошена ли правая колонка (для «О задаче» или поиска). */
+  panelRequested: boolean;
+  /** Активный вид правой колонки (`files` = «О задаче», `search` = поиск). */
+  panelView: 'files' | 'search';
   aboutMounted: boolean;
   aboutWidth: number;
   aboutRendered: boolean;
@@ -70,6 +76,10 @@ export interface TaskCardDesktopBodyProps {
   onAddCustomTab: React.ComponentProps<typeof TaskCardSideTabs>['onAddCustomTab'];
   onRemoveCustomTab: React.ComponentProps<typeof TaskCardSideTabs>['onRemoveCustomTab'];
   onToggleAbout: () => void;
+  /** Открыть поиск по сообщениям чата задачи (#1964). */
+  onOpenSearch: () => void;
+  /** Вернуться из поиска к панели «О задаче» (#1964). */
+  onSearchBack: () => void;
   onCloseAbout: () => void;
   openChat?: () => void;
 }
@@ -102,6 +112,9 @@ export function TaskCardDesktopBody({
   tabs,
   conversation,
   aboutOpen,
+  searchOpen,
+  panelRequested,
+  panelView,
   aboutMounted,
   aboutWidth,
   aboutRendered,
@@ -116,6 +129,8 @@ export function TaskCardDesktopBody({
   onAddCustomTab,
   onRemoveCustomTab,
   onToggleAbout,
+  onOpenSearch,
+  onSearchBack,
   onCloseAbout,
   openChat,
 }: TaskCardDesktopBodyProps) {
@@ -168,7 +183,8 @@ export function TaskCardDesktopBody({
           relatedTasks={relatedTasks}
           tabs={tabs}
           conversation={conversation}
-          aboutOpen={aboutOpen}
+          aboutOpen={aboutOpen && !searchOpen}
+          searchOpen={searchOpen}
           showAbout
           state={state}
           groupW={groupW}
@@ -183,7 +199,7 @@ export function TaskCardDesktopBody({
                 : CARD_TAB_WIDTH.chatMin
               : CARD_TAB_WIDTH.groupMin
           }
-          hintText={aboutOpen && !aboutRendered ? PANEL_HIDDEN_HINT : undefined}
+          hintText={panelRequested && !aboutRendered ? PANEL_HIDDEN_HINT : undefined}
           layoutButton={
             <CardLayoutButton
               groupCount={state.groups.length}
@@ -201,6 +217,7 @@ export function TaskCardDesktopBody({
           onAddCustomTab={onAddCustomTab}
           onRemoveCustomTab={onRemoveCustomTab}
           onToggleAbout={onToggleAbout}
+          onOpenSearch={onOpenSearch}
         />
       </div>
 
@@ -210,6 +227,10 @@ export function TaskCardDesktopBody({
         animateWidth={animateWidth}
         width={aboutWidth}
         task={task}
+        conversationId={conversation?.id ?? null}
+        view={panelView}
+        overFiles={aboutOpen}
+        onSearchBack={onSearchBack}
         onJumpToChat={openChat}
         onClose={onCloseAbout}
       />

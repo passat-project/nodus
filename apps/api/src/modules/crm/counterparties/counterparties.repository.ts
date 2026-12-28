@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { buildSmartSearchSql } from '../../../core/search/smart-search-sql.js';
 import {
   countJsonbMultiValuesSql,
   normalizeJsonbSingleValuesSql,
@@ -89,34 +90,23 @@ export class CounterpartiesRepository {
     after: CounterpartyCursor | null,
     limit: number,
   ): Promise<CounterpartyRow[]> {
-    if (filter.extraFilter) {
+    const search = filter.search?.trim();
+    if (filter.extraFilter || search) {
       return this.prisma.$queryRaw<CounterpartyRow[]>(
         buildCounterpartyPageSql(
           {
-            search: filter.search,
+            search,
             includeArchived: filter.includeArchived,
-            extraFilter: filter.extraFilter,
+            extraFilter: filter.extraFilter ?? Prisma.sql`true`,
           },
           after,
           limit,
         ),
       );
     }
-    const search = filter.search?.trim();
-    const pattern = search ? escapeLike(search) : '';
-    // Поиск по УНП включаем только при цифрах в запросе: название цифр не
-    // содержит, лишнее условие лишь мешает планировщику (GIN-триграммы).
-    const searchWhere: Prisma.CounterpartyWhereInput[] = search
-      ? [
-          { shortName: { contains: pattern, mode: 'insensitive' } },
-          { fullName: { contains: pattern, mode: 'insensitive' } },
-          ...(/\d/u.test(search) ? [{ unp: { contains: pattern } }] : []),
-        ]
-      : [];
     return this.prisma.counterparty.findMany({
       where: {
         ...(filter.includeArchived ? {} : { archivedAt: null }),
-        ...(searchWhere.length > 0 ? { OR: searchWhere } : {}),
         ...(after
           ? {
               AND: [
@@ -276,20 +266,20 @@ export class CounterpartiesRepository {
     `);
   }
 
-  /** Id живых контрагентов по подстроке названия (#55, поиск писем). */
+  /** Id живых контрагентов по умному многословному поиску названия (ё↔е, без кавычек/дефисов, #55, #1964). */
   async searchIds(query: string, limit: number): Promise<string[]> {
-    const rows = await this.prisma.counterparty.findMany({
-      where: {
-        archivedAt: null,
-        OR: [
-          { shortName: { contains: escapeLike(query), mode: 'insensitive' } },
-          { fullName: { contains: escapeLike(query), mode: 'insensitive' } },
-        ],
-      },
-      orderBy: [{ shortName: 'asc' }, { id: 'asc' }],
-      take: limit,
-      select: { id: true },
-    });
+    const predicate = buildSmartSearchSql(query, [
+      { expr: Prisma.sql`short_name`, compact: true },
+      { expr: Prisma.sql`full_name`, compact: true },
+    ]);
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id::text AS id
+      FROM counterparties
+      WHERE archived_at IS NULL
+        AND ${predicate}
+      ORDER BY short_name ASC, id ASC
+      LIMIT ${limit}::int
+    `);
     return rows.map((row) => row.id);
   }
 

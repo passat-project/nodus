@@ -12,7 +12,7 @@ import {
   restateProjectsByStage,
   type LockedProjectRow,
 } from './projects-queries.helper.js';
-import { buildProjectVisibleWhere } from './projects-where.helper.js';
+import { buildProjectVisibleSql, buildProjectVisibleWhere } from './projects-where.helper.js';
 import {
   projectSelect,
   type ProjectFieldsPatch,
@@ -64,6 +64,22 @@ export class ProjectsRepository {
   async portfolioCounts(
     filter: ProjectListFilter,
   ): Promise<{ portfolioId: string | null; status: string; count: number }[]> {
+    // При наличии `search` считаем через `buildProjectVisibleSql` для 100% совпадения с умным поиском (#1964).
+    if (filter.search) {
+      const rows = await this.prisma.$queryRaw<
+        { portfolio_id: string | null; status: string; count: number }[]
+      >(Prisma.sql`
+        SELECT p.portfolio_id, p.status, count(*)::int AS count
+        FROM projects p
+        WHERE ${buildProjectVisibleSql(filter)}
+        GROUP BY p.portfolio_id, p.status
+      `);
+      return rows.map((row) => ({
+        portfolioId: row.portfolio_id,
+        status: row.status,
+        count: row.count,
+      }));
+    }
     const rows = await this.prisma.project.groupBy({
       by: ['portfolioId', 'status'],
       where: this.visibleWhere(filter),

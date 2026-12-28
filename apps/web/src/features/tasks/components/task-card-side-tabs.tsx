@@ -20,6 +20,7 @@ import {
   useCardSourceTabs,
   type CardSourceTabsBundle,
 } from '../../../shared/card-tabs/use-card-source-tabs.js';
+import { ChatSearchToggle } from '../../../shared/chat/chat-panel-toggle.js';
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import { CardTabAreas } from '../../../shared/ui/entity-card/card-tab-areas.js';
@@ -48,6 +49,7 @@ export function TaskCardSideTabs({
   tabs,
   conversation,
   aboutOpen,
+  searchOpen = false,
   showAbout,
   state,
   groupW,
@@ -63,6 +65,7 @@ export function TaskCardSideTabs({
   onAddCustomTab,
   onRemoveCustomTab,
   onToggleAbout,
+  onOpenSearch,
 }: {
   task: TaskDetail;
   host?: CardTabHostContext;
@@ -71,6 +74,8 @@ export function TaskCardSideTabs({
   tabs: TaskTabsState;
   conversation?: ConversationListItem;
   aboutOpen: boolean;
+  /** Панель задачи открыта в режиме поиска по сообщениям (#1964). */
+  searchOpen?: boolean;
   showAbout: boolean;
   state: CardTabsState;
   groupW: number[];
@@ -88,6 +93,8 @@ export function TaskCardSideTabs({
   onAddCustomTab?: (tab: PinnedCardTab, groupId?: string) => void;
   onRemoveCustomTab?: (runtimeTabId: string) => void;
   onToggleAbout: () => void;
+  /** Открыть поиск по сообщениям беседы задачи (#1964). */
+  onOpenSearch?: () => void;
 }) {
   const openFullscreen = useViewerStore((s) => s.open);
   const stripTabs: CardTabDef[] = [
@@ -172,27 +179,35 @@ export function TaskCardSideTabs({
           if (fileId) onClose(fileId);
         }}
         canHideTab={() => false}
-        actions={(group: CardTabGroup) =>
-          group.id === lastGroupId ? (
+        actions={(group: CardTabGroup) => {
+          const showSearch = Boolean(conversation && onOpenSearch && group.active === 'chat');
+          const showTaskActions = group.id === lastGroupId;
+          if (!showSearch && !showTaskActions) return null;
+          return (
             <>
-              <TaskCardMenu task={task} />
-              {showAbout ? (
-                <button
-                  type="button"
-                  onClick={onToggleAbout}
-                  aria-label={ui.tasks.aboutTask}
-                  title={ui.tasks.aboutTask}
-                  className={cn(
-                    'shrink-0 rounded-lg p-2 transition-colors hover:bg-accent',
-                    aboutOpen ? 'text-foreground' : 'text-muted-foreground',
-                  )}
-                >
-                  <Info className="size-4" strokeWidth={1.75} />
-                </button>
+              {showSearch ? <ChatSearchToggle active={searchOpen} onOpen={onOpenSearch!} /> : null}
+              {showTaskActions ? (
+                <>
+                  <TaskCardMenu task={task} />
+                  {showAbout ? (
+                    <button
+                      type="button"
+                      onClick={onToggleAbout}
+                      aria-label={ui.tasks.aboutTask}
+                      title={ui.tasks.aboutTask}
+                      className={cn(
+                        'shrink-0 rounded-lg p-2 transition-colors hover:bg-accent',
+                        aboutOpen ? 'text-foreground' : 'text-muted-foreground',
+                      )}
+                    >
+                      <Info className="size-4" strokeWidth={1.75} />
+                    </button>
+                  ) : null}
+                </>
               ) : null}
             </>
-          ) : null
-        }
+          );
+        }}
       />
     </div>
   );

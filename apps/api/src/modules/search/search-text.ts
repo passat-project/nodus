@@ -95,16 +95,23 @@ export function buildPrefixTsQuery(query: string, minPrefixLength = 2): string |
 export function snippetAround(text: string, query: string, radius = 80): string {
   const clean = sanitizeSearchText(text).replace(/\s+/gu, ' ').trim();
   if (clean === '') return '';
+  const cleanNormalized = clean.toLowerCase().replaceAll('ё', 'е');
   let at = -1;
   let length = 0;
   for (const token of query.trim().split(/\s+/u)) {
     if (token.length < 2) continue;
-    // Поиск по исходной строке через экранированный RegExp `iu` исключает сдвиг координат при `İ → i\u0307` (#1269).
-    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Поиск по исходной строке через экранированный RegExp `iu` с учётом `ё ↔ е` (#1269, #1964).
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[её]/giu, '[её]');
     const match = new RegExp(escaped, 'iu').exec(clean);
     if (match && match.index >= 0 && (at < 0 || match.index < at)) {
       at = match.index;
       length = match[0].length;
+    } else if (at < 0) {
+      const idx = cleanNormalized.indexOf(token.toLowerCase().replaceAll('ё', 'е'));
+      if (idx >= 0) {
+        at = idx;
+        length = token.length;
+      }
     }
   }
   let start = at < 0 ? 0 : Math.max(0, at - radius);

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { filterWithLayoutFallback, ui } from '@nodus/contracts';
+import { filterSmartSearch, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 
@@ -33,14 +33,8 @@ export function ChatMessagePicker({
         // их пустыми строками «—» в списке сообщений (#965).
         m.attachments.length === 0,
     );
-    // Фильтрация сообщений чата с поддержкой смены раскладки клавиатуры.
-    return filterWithLayoutFallback(
-      base,
-      search,
-      (m, needle) =>
-        m.text.toLowerCase().includes(needle) ||
-        m.author.displayName.toLowerCase().includes(needle),
-    )
+    // Умная фильтрация сообщений чата: многословность, ё↔е, раскладка (#1964).
+    return filterSmartSearch(base, search, (m) => `${m.author.displayName} ${m.text}`)
       .slice()
       .reverse();
   }, [data, search]);

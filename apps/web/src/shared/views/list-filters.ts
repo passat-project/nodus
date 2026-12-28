@@ -1,5 +1,5 @@
 import {
-  filterWithLayoutFallback,
+  filterSmartSearch,
   filtersStrings,
   isActorToken,
   type ActorToken,
@@ -271,9 +271,7 @@ export function applyListFilters<T>(
       : [...items];
   const trimmed = query.trim();
   if (!trimmed || !searchText) return byDefs;
-  return filterWithLayoutFallback(byDefs, trimmed, (item, q) =>
-    searchText(item).toLowerCase().includes(q),
-  );
+  return filterSmartSearch(byDefs, trimmed, searchText);
 }
 
 /** Число активных фильтров. */

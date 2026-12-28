@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { statesOfPhase, type ListTasksQuery } from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
+import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  buildSmartSearchSql,
+  parseTaskNumberQuery,
+} from '../../../core/search/smart-search-sql.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { buildTaskFeedFilters } from './task-feed-filters.js';
@@ -263,21 +266,20 @@ export class TasksQueryRepository {
    *  по названию сущности. Видимость здесь не фильтруется — chat выдаёт только
    *  беседы, где пользователь состоит, поэтому утечки нет. */
   async findIdsBySearch(query: string, limit: number): Promise<string[]> {
-    const n = Number(query.replace(/^ПП-/i, ''));
-    const needle = escapeLikePattern(query);
-    const rows = await this.prisma.task.findMany({
-      where: {
-        deletedAt: null,
-        OR: [
-          { title: { contains: needle, mode: 'insensitive' } },
-          // Верхняя граница INT4 (PostgreSQL integer) предотвращает 500 при поиске длинных чисел (УНП/телефон).
-          ...(Number.isSafeInteger(n) && n > 0 && n <= 2_147_483_647 ? [{ number: n }] : []),
-        ],
-      },
-      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-      take: limit,
-      select: { id: true },
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const n = parseTaskNumberQuery(trimmed);
+    const predicate = buildSmartSearchSql(trimmed, [{ expr: Prisma.sql`title`, compact: true }], {
+      extraWholeQueryPredicate: n !== null ? Prisma.sql`number = ${n}::int` : null,
     });
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id::text AS id
+      FROM tasks
+      WHERE deleted_at IS NULL
+        AND ${predicate}
+      ORDER BY updated_at DESC, id DESC
+      LIMIT ${limit}::int
+    `);
     return rows.map((row) => row.id);
   }
 
