@@ -294,8 +294,10 @@ export function useFilterWorkspaceState({
     if (serverSyncedScopeRef.current !== effectiveScopeKey || isNewAdminEpoch) {
       serverSyncedScopeRef.current = effectiveScopeKey;
       lastDefaultsEpochRef.current = currentEpoch;
-      if (!userTouchedRef.current || isNewAdminEpoch) syncPin(true);
-      return;
+      if (!userTouchedRef.current || isNewAdminEpoch) {
+        syncPin(true);
+        return;
+      }
     }
 
     if (!activeViewId) return;
@@ -309,13 +311,16 @@ export function useFilterWorkspaceState({
       return;
     }
     const nextSig = savedViewContentSig(activeView);
-    if (
-      appliedViewSigRef.current &&
+    if (!appliedViewSigRef.current) {
+      // Первое обнаружение вида после восстановления `activeViewId` из URL:
+      // применяем его колонки/ext-настройки и фиксируем подпись (#1970).
+      applySavedViewInternal(activeView);
+    } else if (
       appliedViewSigRef.current.id === activeView.id &&
       appliedViewSigRef.current.sig !== nextSig
     ) {
       applySavedViewInternal(activeView);
-    } else if (!appliedViewSigRef.current || appliedViewSigRef.current.id !== activeView.id) {
+    } else if (appliedViewSigRef.current.id !== activeView.id) {
       appliedViewSigRef.current = { id: activeView.id, sig: nextSig };
     }
   }, [

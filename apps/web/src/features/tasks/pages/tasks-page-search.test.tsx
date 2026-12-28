@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов страницы «Задачи»: серверный поиск, per-type виды, URL-синхронизация и защита от чужих маршрутов (#956, #1925, #1970) */
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,12 +35,13 @@ const {
   stagesCalls: [] as Record<string, unknown>[],
   countersState: { data: undefined as { actionRequired: number; overdue: number } | undefined },
   viewState: {
+    pathname: '/tasks',
     view: 'list',
     type: undefined as string | undefined,
     role: undefined as string | undefined,
     q: undefined as string | undefined,
   },
-  widthState: { below: false },
+  widthState: { width: 1600 },
   extState: {
     group: undefined as { field: string } | undefined,
     totals: [] as { fn: string; field?: string }[],
@@ -75,6 +77,10 @@ vi.mock('@tanstack/react-router', () => ({
     ...(viewState.role ? { role: viewState.role } : {}),
     ...(viewState.q ? { q: viewState.q } : {}),
   }),
+  useRouterState: (opts?: { select?: (s: { location: { pathname: string } }) => unknown }) => {
+    const state = { location: { pathname: viewState.pathname } };
+    return opts?.select ? opts.select(state) : state;
+  },
   useNavigate: () => navigateMock,
 }));
 vi.mock('../components/task-list.js', () => ({
@@ -126,7 +132,7 @@ vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
 vi.mock('../../../shared/ui/use-element-width.js', () => ({
-  useElementWidthBelow: () => ({ ref: { current: null }, below: widthState.below }),
+  useElementWidth: () => widthState.width,
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({
   useTaskStages: (args: Record<string, unknown>) => {
@@ -191,11 +197,12 @@ beforeEach(() => {
     closedSliceDays: null,
     exceedsUrlLimit: false,
   };
+  viewState.pathname = '/tasks';
   viewState.view = 'list';
   viewState.type = undefined;
   viewState.role = undefined;
   viewState.q = undefined;
-  widthState.below = false;
+  widthState.width = 1600;
   extState.group = undefined;
   extState.totals = [];
 });
@@ -220,7 +227,7 @@ describe('TasksPage — серверный поиск (#956)', () => {
   });
 
   it('на узкой шапке переключатель роли переносится во вторую строку (#1870)', () => {
-    widthState.below = true;
+    widthState.width = 1280;
     render(<TasksPage />);
 
     expect(
@@ -297,7 +304,7 @@ describe('TasksPage — серверный поиск (#956)', () => {
 
     // Клик по «Требует действия» из per-type режима сбрасывает тип и применяет scope после смены viewKey.
     countersState.data = { actionRequired: 3, overdue: 2 };
-    widthState.below = true;
+    widthState.width = 1280;
     rerender(<TasksPage />);
     const attentionBtn = screen.getByRole('button', {
       name: new RegExp(ui.tasks.summaryAttention),
@@ -328,5 +335,27 @@ describe('TasksPage — серверный поиск (#956)', () => {
     onResetFilters?.();
     expect(toolbar.setQuery).toHaveBeenCalledWith('');
     expect(toolbar.resetAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('не вызывает navigate и игнорирует чужой search при уходе с /tasks и на неактивной вкладке пейджера (#1466, #1970)', () => {
+    // 1. Уход с `/tasks` на `/letters?role=observer&q=письмо`: чужой search не применяется, navigate не зовётся.
+    viewState.pathname = '/letters';
+    viewState.role = 'observer';
+    viewState.q = 'письмо';
+    toolbar.query = 'Смета';
+    render(<TasksPage />);
+
+    expect(listProps.current?.role).toBeUndefined();
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    // 2. На `/tasks`, но вкладка мобильного пейджера неактивна (`isActiveTab={false}`): URL не трогаем.
+    cleanup();
+    navigateMock.mockReset();
+    viewState.pathname = '/tasks';
+    viewState.role = 'creator';
+    render(<TasksPage isActiveTab={false} />);
+
+    expect(listProps.current?.role).toBeUndefined();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });

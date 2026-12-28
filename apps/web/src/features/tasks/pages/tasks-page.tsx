@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useNavigate, useRouterState, useSearch } from '@tanstack/react-router';
 import type { TaskListMode } from '@nodus/contracts';
 
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { MyTaskRole } from '../components/task-mode-switch.js';
 import { parseTasksUrlState } from '../lib/tasks-url-state.js';
+import { isTasksPathname } from '../lib/use-tasks-url-sync.js';
 import { TasksSection } from './tasks-section.js';
 
 /** Задачи (#438, #1925, #1970): единый селект роли «Все мои ▾» (Делаю / Поручил /
@@ -22,22 +23,32 @@ export function TasksPage({
 } = {}) {
   const isMobile = useIsMobile();
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const search = useSearch({ strict: false }) as Record<string, unknown>;
+  // Синхронизируемся с URL только пока активен маршрут задач и активна вкладка пейджера (#1466, #1970).
+  const isTasksRoute = isTasksPathname(pathname, isMobile);
+  const urlSyncEnabled = isActiveTab && isTasksRoute;
+  const urlSyncEnabledRef = useRef(urlSyncEnabled);
+  urlSyncEnabledRef.current = urlSyncEnabled;
+
   // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
   const view = isMobile ? 'list' : search.view === 'list' ? 'list' : 'kanban';
   const [mode, setMode] = useState<TaskListMode>('all_mine');
   // Выбранные тип и роль читаются из URL и синхронизируются обратно (`replace: true`),
   // чтобы переживать переключение «Канбан ↔ Список» и F5 (#1925, #1970).
-  const urlState = useMemo(() => parseTasksUrlState(search), [search]);
-  const [prevUrlRole, setPrevUrlRole] = useState(urlState.role);
-  const [role, setRole] = useState<MyTaskRole | undefined>(urlState.role);
-  if (prevUrlRole !== urlState.role) {
+  const urlState = useMemo(
+    () => (urlSyncEnabled ? parseTasksUrlState(search) : null),
+    [search, urlSyncEnabled],
+  );
+  const [prevUrlRole, setPrevUrlRole] = useState<MyTaskRole | undefined>(urlState?.role);
+  const [role, setRole] = useState<MyTaskRole | undefined>(urlState?.role);
+  if (urlState && prevUrlRole !== urlState.role) {
     setPrevUrlRole(urlState.role);
     setRole(urlState.role);
   }
-  const [prevUrlTypeId, setPrevUrlTypeId] = useState(urlState.typeId);
-  const [selectedTypeId, setSelectedTypeId] = useState<string | undefined>(urlState.typeId);
-  if (prevUrlTypeId !== urlState.typeId) {
+  const [prevUrlTypeId, setPrevUrlTypeId] = useState<string | undefined>(urlState?.typeId);
+  const [selectedTypeId, setSelectedTypeId] = useState<string | undefined>(urlState?.typeId);
+  if (urlState && prevUrlTypeId !== urlState.typeId) {
     setPrevUrlTypeId(urlState.typeId);
     setSelectedTypeId(urlState.typeId);
   }
@@ -46,6 +57,7 @@ export function TasksPage({
   const handleChangeRole = useCallback(
     (next: MyTaskRole | undefined) => {
       setRole(next);
+      if (!urlSyncEnabledRef.current) return;
       void navigate({
         to: '.',
         search: (prev) => ({ ...(prev as Record<string, unknown>), role: next }),
@@ -59,6 +71,7 @@ export function TasksPage({
   const handleChangeTypeId = useCallback(
     (next: string | undefined) => {
       setSelectedTypeId(next);
+      if (!urlSyncEnabledRef.current) return;
       void navigate({
         to: '.',
         search: (prev) => ({
@@ -85,6 +98,8 @@ export function TasksPage({
         mode={mode}
         role={role}
         selectedTypeId={selectedTypeId}
+        initialSearch={urlSyncEnabled ? search : undefined}
+        urlSyncEnabled={urlSyncEnabled}
         onChangeMode={setMode}
         onChangeRole={handleChangeRole}
         onChangeTypeId={handleChangeTypeId}

@@ -51,7 +51,7 @@ export function TaskList({
   filter,
   onCreate,
   onShowAllMine,
-  hasActiveFilters = false,
+  hasActiveFilters,
   onResetFilters,
   scope = 'mine',
   mode,
@@ -219,19 +219,18 @@ export function TaskList({
   );
 
   // На мобильном (< 768px) показываем чистый одноколоночный список карточек
-  // вместо широкой горизонтальной таблицы (#1283).
+  // вместо широкой горизонтальной таблицы (#1283). Ошибку сети и признак фильтров
+  // пробрасываем без сырого перебора `filter.state` (иначе `{ closedSlice: '14' }` ломал онбординг, #1970).
   if (isMobile) {
-    const hasFilters = Boolean(
-      hasActiveFilters ||
-      search ||
-      typeId ||
-      (filter && Object.values(filter.state).some((v) => v !== undefined && v !== '')),
-    );
+    const hasFilters =
+      hasActiveFilters !== undefined ? hasActiveFilters : Boolean(search || typeId);
     return (
       <MobileTaskCardList
         tasks={visible.map((row) => row.task)}
         isLoading={isLoading}
         isFetchingNextPage={isFetchingNextPage}
+        isError={isError}
+        onRetry={() => void refetch()}
         hasFilters={hasFilters}
         mode={mode}
         onOpenTask={(id) => openCard({ kind: 'task', id })}
@@ -269,8 +268,10 @@ export function TaskList({
     );
   }
 
+  const effectiveHasActiveFilters = hasActiveFilters ?? false;
   const showEmpty =
-    visible.length === 0 && (hasActiveFilters || Boolean(onCreate) || mode === 'my_actions');
+    visible.length === 0 &&
+    (effectiveHasActiveFilters || Boolean(onCreate) || mode === 'my_actions');
 
   return (
     // Островок массовых действий живёт ВНЕ скролл-контейнера таблицы:
@@ -364,7 +365,7 @@ export function TaskList({
         >
           <TasksEmpty
             mode={mode}
-            filtered={hasActiveFilters}
+            filtered={effectiveHasActiveFilters}
             onCreate={onCreate}
             onShowAllMine={onShowAllMine}
             onResetFilters={onResetFilters}

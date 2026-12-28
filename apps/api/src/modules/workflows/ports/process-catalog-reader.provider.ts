@@ -33,7 +33,6 @@ import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
 import { parseReadOnlyFields, WorkflowRepository } from '../workflow/workflow.repository.js';
-import { computeStageBulkTransitionMap } from './stage-bulk-transitions.helper.js';
 import { StageCatalogCache } from './stage-catalog-cache.js';
 import {
   checkTypeVisibleFor,
@@ -205,22 +204,9 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         category: opts.category,
         ...(opts.viewerId ? { actorId: opts.viewerId } : {}),
       });
-      if (typeof this.workflows.load === 'function') {
-        const loaded = await this.workflows.load(type.workflowId);
-        const bulkMap = computeStageBulkTransitionMap(loaded.stages, loaded.transitions);
-        return loaded.stages.map((s) => ({
-          ...s,
-          archivedAt: null,
-          readOnlyFields: s.readOnlyFields ?? [],
-          ...(bulkMap.get(s.id) ?? {}),
-          typeId: type.id,
-          typeName: type.name,
-        }));
-      }
-      const stages = await this.workflows.findStages(type.workflowId);
+      const stages = await this.stageCache.getWorkflowStagesWithBulkMeta(type.workflowId);
       return stages.map((s) => ({
         ...s,
-        readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
         typeId: type.id,
         typeName: type.name,
       }));

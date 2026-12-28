@@ -86,6 +86,86 @@ describe('tasks-url-state (#1970)', () => {
     expect(isTasksFilterSearchInSync({ q: 'Другое', f: 'clear' }, cleared)).toBe(false);
   });
 
+  it('поддерживает значения, распарсенные defaultParseSearch (числовой q, объектные f и ft) (#1970)', () => {
+    const validTree = {
+      kind: 'group',
+      logic: 'and',
+      items: [{ kind: 'rule', field: 'priority', op: 'eq', value: 'high' }],
+    };
+    const parsed = parseTasksUrlState({
+      q: 42,
+      f: { priority: 'high', deadline: { from: '2026-12-01', to: '2026-12-31' } },
+      ft: validTree,
+    });
+    expect(parsed.query).toBe('42');
+    expect(parsed.filters).toEqual({
+      priority: 'high',
+      deadline: { from: '2026-12-01', to: '2026-12-31' },
+    });
+    expect(parsed.advancedTree).toEqual(validTree);
+
+    // isTasksFilterSearchInSync считает числовой q и объектные f/ft синхронизированными без цикла navigate.
+    expect(
+      isTasksFilterSearchInSync(
+        { q: 42, f: { priority: 'high' } },
+        {
+          q: '42',
+          f: JSON.stringify({ priority: 'high' }),
+          preset: undefined,
+          viewId: undefined,
+          ft: undefined,
+        },
+      ),
+    ).toBe(true);
+    expect(
+      isTasksFilterSearchInSync(
+        { q: 42, ft: validTree },
+        {
+          q: '42',
+          f: undefined,
+          preset: undefined,
+          viewId: undefined,
+          ft: JSON.stringify(validTree),
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it('отклоняет невалидный ft по filterGroupSchema, опасные ключи и битые labels в f, а также превышение лимита байт (#1970)', () => {
+    // Битое дерево с неизвестным оператором и лишними полями отклоняется filterGroupSchema.
+    const badTree = parseTasksUrlState({
+      ft: JSON.stringify({
+        kind: 'group',
+        logic: 'and',
+        items: [{ kind: 'rule', field: 'title', op: 'sql_inject', value: 'x' }],
+      }),
+    });
+    expect(badTree.advancedTree).toBeNull();
+    expect(badTree.hasFilterOverride).toBe(false);
+
+    // Попытка prototype pollution и нестроковых labels в f отбрасывается.
+    const malicious = parseTasksUrlState({
+      f: '{"__proto__":{"polluted":"yes"},"constructor":"bad","prototype":"bad","assignee":{"__cond":true,"op":"eq","value":"u1","labels":{"u1":{"nested":1}}},"priority":"urgent"}',
+    });
+    expect(Object.prototype).not.toHaveProperty('polluted');
+    expect(Object.keys(malicious.filters)).toEqual(['priority']);
+    expect(malicious.filters).toEqual({ priority: 'urgent' });
+
+    // Если в f были только опасные/невалидные ключи — это не считается явным сбросом фильтров.
+    const onlyBad = parseTasksUrlState({
+      f: '{"__proto__":"x","constructor":"y"}',
+    });
+    expect(onlyBad.hasFilterOverride).toBe(false);
+    expect(onlyBad.filters).toEqual({});
+
+    // Превышение MAX_URL_JSON_BYTES для объектного f безопасно игнорируется.
+    const oversized = parseTasksUrlState({
+      f: { note: 'x'.repeat(5000) },
+    });
+    expect(oversized.hasFilterOverride).toBe(false);
+    expect(oversized.filters).toEqual({});
+  });
+
   it('hasNarrowingTaskFilters отделяет онбординг и «Мои действия» от сужающих фильтров/поиска/роли', () => {
     const base = {
       search: '',

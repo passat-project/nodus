@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов выгрузки CSV задач: маскировка закрытых проектов, creator и поиск с fallback раскладки (#1794, #1916, #1970) */
 import type { AuthUser } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -271,7 +272,8 @@ describe('TaskListExportSource (closed project folder masking)', () => {
       projects as never,
     );
 
-    // Проверка count с fallback раскладки: `Cvtnf` → `Смета`.
+    // Проверка count с fallback раскладки: `Cvtnf` → `Смета` (умный поиск приводит токены к нижнему регистру,
+    // а `viewers.resolve` вызывается ровно 1 раз даже при fallback!).
     const total = await source.count(actor, {
       entity: 'task',
       scope: { kind: 'journal' },
@@ -280,11 +282,13 @@ describe('TaskListExportSource (closed project folder masking)', () => {
       search: 'Cvtnf',
     });
     expect(total).toBe(1);
+    expect(viewers.resolve).toHaveBeenCalledTimes(1);
     expect(capturedWheres).toHaveLength(2);
-    expect(capturedWheres[0]!.values).toContain('%Cvtnf%');
-    expect(capturedWheres[1]!.values).toContain('%Смета%');
+    expect(capturedWheres[0]!.values).toContain('%cvtnf%');
+    expect(capturedWheres[1]!.values).toContain('%смета%');
 
-    // Проверка rows с fallback раскладки и номером ПП-42.
+    // Проверка rows с fallback раскладки: `viewers.resolve` вызывается ровно один раз на вызов `rows`.
+    viewers.resolve.mockClear();
     const exported: Array<{ id: string; values: Record<string, string | number | null> }> = [];
     for await (const row of source.rows(actor, {
       entity: 'task',
@@ -295,6 +299,7 @@ describe('TaskListExportSource (closed project folder masking)', () => {
     })) {
       exported.push(row);
     }
+    expect(viewers.resolve).toHaveBeenCalledTimes(1);
     expect(exported).toHaveLength(1);
     expect(exported[0]!.values.title).toBe('Смета по объекту');
 

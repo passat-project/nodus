@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- рабочая секция журнала задач: шапка, фильтры, CSV, список/канбан (#435, #1925, #1970) */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { taskJournalViewKey, ui } from '@nodus/contracts';
@@ -38,16 +38,20 @@ import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
 import {
   aggregateTaskStageCounts,
-  buildQueueToggleFilters,
   buildTaskExportBody,
   buildTaskJournalColumnsBridge,
   buildTaskJournalExtBridge,
   excludeTaskTypeFromServerTree,
   hideTypeDefWhenScoped,
   resolveJournalAllTypesStagesParams,
-  resolveJournalEffectiveMode,
   resolveJournalRole,
 } from '../lib/task-journal-helpers.js';
+import {
+  resolveWorkspaceTaskScopes,
+  useTaskJournalScope,
+  type ApplyTaskScopeHandler,
+  type ManualJournalScope,
+} from '../lib/use-task-journal-scope.js';
 import { hasNarrowingTaskFilters } from '../lib/tasks-url-state.js';
 import {
   useInitialTasksWorkspaceState,
@@ -56,7 +60,7 @@ import {
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
 import { TaskTypePicker } from '../components/task-type-picker.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { useElementWidthBelow } from '../../../shared/ui/use-element-width.js';
+import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';
 import { TasksSectionBody } from './tasks-section-body.js';
@@ -67,6 +71,8 @@ export function TasksSection({
   mode,
   role: desktopRole,
   selectedTypeId,
+  initialSearch,
+  urlSyncEnabled,
   onChangeMode,
   onChangeRole,
   onChangeTypeId,
@@ -77,6 +83,10 @@ export function TasksSection({
   mode: TaskListMode;
   role?: MyTaskRole;
   selectedTypeId?: string;
+  /** Стартовые search-параметры маршрута для разового восстановления фильтров (#1970). */
+  initialSearch?: Record<string, unknown>;
+  /** Разрешена ли синхронизация фильтров с URL (активен `/tasks` и активна вкладка пейджера). */
+  urlSyncEnabled: boolean;
   onChangeMode: (next: TaskListMode) => void;
   onChangeRole: (next: MyTaskRole | undefined) => void;
   onChangeTypeId: (next: string | undefined) => void;
@@ -129,7 +139,14 @@ export function TasksSection({
   );
   // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи» (#433, #438).
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
-  const initialWorkspaceState = useInitialTasksWorkspaceState(presets);
+  const initialWorkspaceState = useInitialTasksWorkspaceState(presets, initialSearch);
+  const [manualScope, setManualScope] = useState<ManualJournalScope | null>(null);
+  const applyExplicitTaskScopeRef = useRef<ApplyTaskScopeHandler>(() => undefined);
+  const workspaceTaskScopes = resolveWorkspaceTaskScopes(
+    manualScope,
+    mode,
+    isMobile ? undefined : desktopRole,
+  );
   const toolbar = useFilterWorkspace({
     viewKey,
     entity: 'task',
@@ -139,9 +156,13 @@ export function TasksSection({
     excludeFromServerTree,
     columnsBridge,
     extBridge,
+    ...workspaceTaskScopes,
+    onApplyTaskScope: (nextScope, target) => applyExplicitTaskScopeRef.current(nextScope, target),
     initialState: initialWorkspaceState,
   });
   useSyncTasksFiltersToUrl({
+    enabled: urlSyncEnabled,
+    isMobile,
     query: toolbar.query,
     filters: toolbar.filters,
     activeBuiltinId: toolbar.activeBuiltinId,
@@ -149,31 +170,46 @@ export function TasksSection({
     advancedTree: toolbar.advancedTree,
     isUserTouched: Boolean(toolbar.isUserTouched),
   });
-  // Отложенное применение `my_actions`/`my_overdue` после сброса per-type `selectedTypeId`,
-  // чтобы эффект смены `scopeKey` в `useFilterWorkspaceState` не затёр свежевключённую кнопку (#1925).
-  const pendingScopeRef = useRef<'my_actions' | 'my_overdue' | null>(null);
-  useEffect(() => {
-    if (!selectedTypeId && pendingScopeRef.current) {
-      const scope = pendingScopeRef.current;
-      pendingScopeRef.current = null;
-      toolbar.setFilters({ scope });
-    }
-  }, [selectedTypeId, toolbar]);
   // При масштабе `--ui-scale: 1.25` строка шапки со счётчиками и ролью требует ~1400px;
-  // на 1024/1280/1360/1440px переносим правую группу во вторую строку, а при очень узкой
-  // шапке (< 820px, напр. 1024px с развёрнутой рейкой) переносим и селект типа, чтобы
-  // чип фильтра и поле поиска всегда оставались читаемыми (#1970).
-  const { ref: headerRef, below: narrowHeader } = useElementWidthBelow<HTMLDivElement>(1400);
-  const { ref: compactProbeRef, below: veryNarrowHeader } =
-    useElementWidthBelow<HTMLDivElement>(820);
+  // единый ResizeObserver на шапке (`useElementWidth`) переносит правую группу при `< 1400px`,
+  // а при очень узкой шапке (`< 820px`, напр. 1024px с развёрнутой рейкой) — и селект типа (#1970).
+  const headerRef = useRef<HTMLDivElement>(null);
+  const headerWidth = useElementWidth(headerRef);
+  const narrowHeader = headerWidth > 0 && headerWidth < 1400;
+  const veryNarrowHeader = headerWidth > 0 && headerWidth < 820;
   const splitHeader = !isMobile && narrowHeader;
   const splitTypePicker = !isMobile && veryNarrowHeader;
   const role = resolveJournalRole(isMobile, desktopRole, toolbar.filters.role);
-  const allAvailableActive = toolbar.filters.scope === 'all';
-  const attentionActive = toolbar.filters.scope === 'my_actions';
-  const overdueActive = toolbar.filters.scope === 'my_overdue';
   const deciderActive = toolbar.filters.role === 'decider';
-  const effectiveMode = resolveJournalEffectiveMode(toolbar.filters.scope, mode);
+  const {
+    effectiveMode,
+    attentionActive,
+    overdueActive,
+    handleChangeMode,
+    applyExplicitTaskScope,
+    toggleAttention,
+    toggleOverdue,
+  } = useTaskJournalScope({
+    baseMode: mode,
+    role,
+    deciderActive,
+    selectedTypeId,
+    filters: toolbar.filters,
+    activeViewId: toolbar.activeViewId,
+    activeBuiltinId: toolbar.activeBuiltinId,
+    activeViewTaskScope: toolbar.activeViewTaskScope,
+    fullTree: toolbar.serverFilter.fullTree,
+    manualScope,
+    setManualScope,
+    onChangeMode,
+    onChangeRole,
+    onChangeTypeId,
+    setFilter: toolbar.setFilter,
+    setFilters: toolbar.setFilters,
+  });
+  useEffect(() => {
+    applyExplicitTaskScopeRef.current = applyExplicitTaskScope;
+  }, [applyExplicitTaskScope]);
   const { data: taskCounters } = useTaskCounters();
   const filterTypeId =
     selectedTypeId ??
@@ -211,13 +247,6 @@ export function TasksSection({
     [allTypeStages],
   );
 
-  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные» / «Требует действия» / «Просрочено». */
-  const handleChangeMode = (next: TaskListMode) => {
-    if (allAvailableActive || attentionActive || overdueActive) {
-      toolbar.setFilter('scope', undefined);
-    }
-    onChangeMode(next);
-  };
   // Серверный поиск (#956): debounce 250 мс, как у писем.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const { data: definitions } = useCustomFieldDefinitions('task');
@@ -252,25 +281,6 @@ export function TasksSection({
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
       : null;
 
-  const toggleAttention = () => {
-    if (attentionActive) return toolbar.setFilter('scope', undefined);
-    if (selectedTypeId) {
-      pendingScopeRef.current = 'my_actions';
-      onChangeTypeId(undefined);
-      return;
-    }
-    toolbar.setFilters(buildQueueToggleFilters(toolbar.filters, 'my_actions'));
-  };
-  const toggleOverdue = () => {
-    if (overdueActive) return toolbar.setFilter('scope', undefined);
-    onChangeRole(undefined);
-    if (selectedTypeId) {
-      pendingScopeRef.current = 'my_overdue';
-      onChangeTypeId(undefined);
-      return;
-    }
-    toolbar.setFilters(buildQueueToggleFilters(toolbar.filters, 'my_overdue'));
-  };
   /** Переключение выбранного типа задач в верхнем селекте: меняет per-type viewKey и URL (#1925, #1970). */
   const handleSelectType = (nextTypeId: string | undefined) => {
     if (!nextTypeId && toolbar.filters.type !== undefined) {
@@ -282,6 +292,7 @@ export function TasksSection({
   const handleResetFilters = () => {
     toolbar.setQuery('');
     toolbar.resetAll();
+    setManualScope(null);
     onChangeMode('all_mine');
     onChangeRole(undefined);
     if (selectedTypeId) onChangeTypeId(undefined);
@@ -359,10 +370,7 @@ export function TasksSection({
   return (
     <>
       <div
-        ref={(node) => {
-          headerRef.current = node;
-          compactProbeRef.current = node;
-        }}
+        ref={headerRef}
         className={cn('flex shrink-0 items-center', isMobile ? 'block' : 'h-14 gap-3 px-6')}
       >
         {!isMobile ? (

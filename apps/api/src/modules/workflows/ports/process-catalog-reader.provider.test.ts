@@ -138,58 +138,55 @@ describe('ProcessCatalogReader (#428)', () => {
     ]);
   });
 
-  it('stagesCatalog с typeId вычисляет bulkDirectFromStageIds и bulkFormOnlyFromStageIds (#1970)', async () => {
+  it('stagesCatalog с typeId вычисляет bulkDirectFromStageIds и bulkFormOnlyFromStageIds через findTransitionsForBulk с кэшем (#1970)', async () => {
     const sNew = stage('00000000-0000-4000-8000-000000000001');
     const sWork = { ...stage('00000000-0000-4000-8000-000000000002'), systemState: 'active' };
     const sPaused = { ...stage('00000000-0000-4000-8000-000000000003'), systemState: 'paused' };
     const sPostponed = { ...stage('00000000-0000-4000-8000-000000000004'), systemState: 'paused' };
     const sCancelled = { ...stage('00000000-0000-4000-8000-000000000005'), systemState: 'closed' };
     const { reader, workflows } = setup();
-    (workflows as Record<string, unknown>).load = vi.fn(async () => ({
-      id: 'wf-1',
-      stages: [sNew, sWork, sPaused, sPostponed, sCancelled],
-      transitions: [
-        // Прямой переход без формы: Ожидает → В работе.
-        {
-          id: 'tr-start',
-          fromStageId: sNew.id,
-          toStageId: sWork.id,
-          form: { enabled: false, sections: [] },
-          rules: { conditions: [], validators: [], steps: [] },
+    workflows.findStages.mockResolvedValue([sNew, sWork, sPaused, sPostponed, sCancelled]);
+    const findTransitionsForBulk = vi.fn(async () => [
+      // Прямой переход без формы: Ожидает → В работе.
+      {
+        id: 'tr-start',
+        fromStageId: sNew.id,
+        toStageId: sWork.id,
+        form: { enabled: false, sections: [] },
+        rules: { conditions: [], validators: [], steps: [] },
+      },
+      // Переход с обязательной формой: В работе → Приостановлена.
+      {
+        id: 'tr-pause',
+        fromStageId: sWork.id,
+        toStageId: sPaused.id,
+        form: {
+          enabled: true,
+          sections: [{ kind: 'comment', label: 'Причина', required: true }],
         },
-        // Переход с обязательной формой: В работе → Приостановлена.
-        {
-          id: 'tr-pause',
-          fromStageId: sWork.id,
-          toStageId: sPaused.id,
-          form: {
-            enabled: true,
-            sections: [{ kind: 'comment', label: 'Причина', required: true }],
-          },
-          rules: { conditions: [], validators: [], steps: [] },
+        rules: { conditions: [], validators: [], steps: [] },
+      },
+      // Прямой переход без формы: Приостановлена → Отложена.
+      {
+        id: 'tr-postpone',
+        fromStageId: sPaused.id,
+        toStageId: sPostponed.id,
+        form: { enabled: false, sections: [] },
+        rules: { conditions: [], validators: [], steps: [] },
+      },
+      // Глобальный переход с обязательной формой: Любая → Отменена.
+      {
+        id: 'tr-cancel',
+        fromStageId: null,
+        toStageId: sCancelled.id,
+        form: {
+          enabled: true,
+          sections: [{ kind: 'comment', label: 'Причина отмены', required: true }],
         },
-        // Прямой переход без формы: Приостановлена → Отложена.
-        {
-          id: 'tr-postpone',
-          fromStageId: sPaused.id,
-          toStageId: sPostponed.id,
-          form: { enabled: false, sections: [] },
-          rules: { conditions: [], validators: [], steps: [] },
-        },
-        // Глобальный переход с обязательной формой: Любая → Отменена.
-        {
-          id: 'tr-cancel',
-          fromStageId: null,
-          toStageId: sCancelled.id,
-          form: {
-            enabled: true,
-            sections: [{ kind: 'comment', label: 'Причина отмены', required: true }],
-          },
-          rules: { conditions: [], validators: [], steps: [] },
-        },
-      ],
-      actions: [],
-    }));
+        rules: { conditions: [], validators: [], steps: [] },
+      },
+    ]);
+    (workflows as Record<string, unknown>).findTransitionsForBulk = findTransitionsForBulk;
 
     const catalog = await reader.stagesCatalog({ typeId: TYPE.id, category: 'task' });
     const byId = new Map(catalog.map((item) => [item.id, item]));
@@ -206,6 +203,18 @@ describe('ProcessCatalogReader (#428)', () => {
       sPaused.id,
       sPostponed.id,
     ]);
+    expect(findTransitionsForBulk).toHaveBeenCalledTimes(1);
+
+    // Повторный вызов обслуживается из StageCatalogCache без повторных запросов в БД.
+    await reader.stagesCatalog({ typeId: TYPE.id, category: 'task' });
+    expect(findTransitionsForBulk).toHaveBeenCalledTimes(1);
+    expect(workflows.findStages).toHaveBeenCalledTimes(1);
+
+    // После инвалидации кэша (публикация маршрута) переходы перечитываются заново.
+    reader.invalidateStageFlagsCache();
+    await reader.stagesCatalog({ typeId: TYPE.id, category: 'task' });
+    expect(findTransitionsForBulk).toHaveBeenCalledTimes(2);
+    expect(workflows.findStages).toHaveBeenCalledTimes(2);
   });
 
   it('taskVisibilityScope и isTypeVisibleFor учитывают restricted-тип и выбранные роли (#437)', async () => {

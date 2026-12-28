@@ -62,13 +62,12 @@ export class TaskListExportSource implements ListExportSource {
   }
 
   async count(actor: AuthUser, query: ListExportQuery): Promise<number> {
-    const { where } = await this.exportWhere(actor, query);
-    const total = await this.repo.count(where);
+    const prepared = await this.prepareExportContext(actor, query);
+    const total = await this.repo.count(prepared.buildWhere(query.search));
     if (total > 0 || !query.search) return total;
     const flipped = getLayoutFallbackQuery(query.search);
     if (!flipped) return total;
-    const fallback = await this.exportWhere(actor, { ...query, search: flipped });
-    return this.repo.count(fallback.where);
+    return this.repo.count(prepared.buildWhere(flipped));
   }
 
   async *rows(
@@ -78,35 +77,39 @@ export class TaskListExportSource implements ListExportSource {
   ): AsyncGenerator<ListExportRow, void, void> {
     const sorts: ListSort[] =
       query.sort.length > 0 ? query.sort : [{ field: 'number', dir: 'desc' }];
-    let resolved = await this.exportWhere(actor, query);
+    const prepared = await this.prepareExportContext(actor, query);
+    let where = prepared.buildWhere(query.search);
     let cursor: ListExtCursor | undefined;
-    let firstPage = await this.repo.exportPage(resolved.where, sorts, cursor, chunk, resolved.ctx);
-    // Fallback по раскладке клавиатуры (паритет с TasksQueryService, #1807, #1970).
+    let firstPage = await this.repo.exportPage(where, sorts, cursor, chunk, prepared.ctx);
+    // Fallback по раскладке клавиатуры (паритет с TasksQueryService, #1807, #1970):
+    // переиспользуем базовый WHERE и `viewers.resolve()` без повторных запросов к БД.
     if (firstPage.rows.length === 0 && query.search) {
       const flipped = getLayoutFallbackQuery(query.search);
       if (flipped) {
-        resolved = await this.exportWhere(actor, { ...query, search: flipped });
-        firstPage = await this.repo.exportPage(resolved.where, sorts, cursor, chunk, resolved.ctx);
+        where = prepared.buildWhere(flipped);
+        firstPage = await this.repo.exportPage(where, sorts, cursor, chunk, prepared.ctx);
       }
     }
     if (firstPage.rows.length === 0) return;
-    yield* await this.hydrateChunk(actor, firstPage.rows, resolved.defOf);
+    yield* await this.hydrateChunk(actor, firstPage.rows, prepared.defOf);
     cursor = firstPage.next ?? undefined;
     while (cursor) {
-      const page = await this.repo.exportPage(resolved.where, sorts, cursor, chunk, resolved.ctx);
+      const page = await this.repo.exportPage(where, sorts, cursor, chunk, prepared.ctx);
       if (page.rows.length === 0) break;
-      yield* await this.hydrateChunk(actor, page.rows, resolved.defOf);
+      yield* await this.hydrateChunk(actor, page.rows, prepared.defOf);
       cursor = page.next ?? undefined;
     }
   }
 
-  /** WHERE выгрузки: видимость «всё видимое мне» + неснимаемая рамка (проект
-   * или тип) + предикаты фильтра (#635). */
-  private async exportWhere(
+  /**
+   * Готовит неизменный базовый WHERE (видимость + рамка + фильтры), SQL-контекст и реестр атрибутов
+   * один раз на запрос и возвращает построитель `buildWhere(search?)` для первичного запроса и fallback (#1970).
+   */
+  private async prepareExportContext(
     actor: AuthUser,
     query: ListExportQuery,
   ): Promise<{
-    where: Prisma.Sql;
+    buildWhere: (search?: string) => Prisma.Sql;
     ctx: ListSqlContext;
     defOf: Map<string, CustomFieldDefinition>;
   }> {
@@ -118,24 +121,24 @@ export class TaskListExportSource implements ListExportSource {
     const defOf = new Map(defs.map((d) => [d.id, d]));
     // Маскируем скрытые закрытые проекты и в контексте SQL-фильтра/сортировки выгрузки (#1794).
     const ctx = taskListSqlContext(defOf, viewer.hiddenProjectIds);
-    const parts: Prisma.Sql[] = [visibleTasksSql(viewer, 'all')];
+    const baseParts: Prisma.Sql[] = [visibleTasksSql(viewer, 'all')];
     if (query.scope.kind === 'project') {
       // Рамка скрытого закрытого проекта для внешнего участника даёт пустой набор (#1794).
-      parts.push(
+      baseParts.push(
         viewer.hiddenProjectIds.includes(query.scope.projectId)
           ? Prisma.sql`FALSE`
           : Prisma.sql`t.project_id = ${query.scope.projectId}::uuid`,
       );
     }
     if (query.scope.kind === 'type_default') {
-      parts.push(Prisma.sql`t.type_id = ${query.scope.typeId}::uuid`);
+      baseParts.push(Prisma.sql`t.type_id = ${query.scope.typeId}::uuid`);
     }
     const stageIdx = buildStageFlagIndex(stageFlags);
     if (query.filter.length > 0) {
-      parts.push(filterSql(query.filter, ctx, stageIdx));
+      baseParts.push(filterSql(query.filter, ctx, stageIdx));
     }
     if (query.filterTrees && query.filterTrees.length > 0) {
-      parts.push(
+      baseParts.push(
         filterTreeSql(
           query.filterTrees,
           taskFilterSqlSpec(defOf, stageIdx, viewer.hiddenProjectIds),
@@ -145,11 +148,12 @@ export class TaskListExportSource implements ListExportSource {
         ),
       );
     }
-    const trimmedSearch = query.search?.trim();
-    if (trimmedSearch) {
-      parts.push(buildTaskSearchSql(trimmedSearch));
-    }
-    return { where: Prisma.join(parts, ' AND '), ctx, defOf };
+    const buildWhere = (search?: string): Prisma.Sql => {
+      const trimmedSearch = search?.trim();
+      const parts = trimmedSearch ? [...baseParts, buildTaskSearchSql(trimmedSearch)] : baseParts;
+      return Prisma.join(parts, ' AND ');
+    };
+    return { buildWhere, ctx, defOf };
   }
 
   /** Имена ссылок одним батчем на порцию; значения — показательные. */

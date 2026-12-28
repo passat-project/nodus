@@ -10,6 +10,10 @@ export interface MobileTaskCardListProps {
   isLoading: boolean;
   /** Идёт ли догрузка следующей страницы. */
   isFetchingNextPage: boolean;
+  /** Ошибка загрузки списка задач (#1970). */
+  isError?: boolean;
+  /** Повторный запрос при ошибке загрузки (#1970). */
+  onRetry?: () => void;
   /** Применены ли фильтры или поиск. */
   hasFilters: boolean;
   /** Режим журнала («Мои действия» / «Все мои» / «Все»). */
@@ -36,6 +40,8 @@ export function MobileTaskCardList({
   tasks,
   isLoading,
   isFetchingNextPage,
+  isError = false,
+  onRetry,
   hasFilters,
   mode,
   onOpenTask,
@@ -50,6 +56,8 @@ export function MobileTaskCardList({
       tasks={tasks}
       isLoading={isLoading}
       isFetchingNextPage={isFetchingNextPage}
+      isError={isError}
+      onRetry={onRetry}
       onOpenTask={onOpenTask}
       containerRef={containerRef}
       sentinelRef={sentinelRef}
