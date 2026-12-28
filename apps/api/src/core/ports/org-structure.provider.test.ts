@@ -179,4 +179,20 @@ describe('OrgStructureProvider.departmentColleagueIds (#1961)', () => {
     expect(sql).toContain("u.status = 'active'");
     expect(sql).not.toContain('md.head_id');
   });
+
+  it('при переданном tx обходит кэш и читает строго через tx, не обращаясь к пулу prisma', async () => {
+    const { provider, prisma } = make();
+    prisma.$queryRaw.mockResolvedValue([{ id: 'u-cached' }] as never);
+    // Сначала прогреваем кэш обычным вызовом.
+    await expect(provider.departmentColleagueIds('u-1')).resolves.toEqual(['u-cached']);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+
+    const txQuery = vi.fn().mockResolvedValue([{ id: 'u-tx' }]);
+    const tx = { $queryRaw: txQuery } as unknown as Parameters<
+      OrgStructureProvider['departmentColleagueIds']
+    >[1];
+    await expect(provider.departmentColleagueIds('u-1', tx)).resolves.toEqual(['u-tx']);
+    expect(txQuery).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+  });
 });

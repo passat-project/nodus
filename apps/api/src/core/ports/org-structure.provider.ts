@@ -85,29 +85,26 @@ export class OrgStructureProvider implements OrgStructureReader {
   /** Все активные сотрудники управленческого подразделения пользователя
    *  (`u.department_id = my_dept.id`; `head_id` из другого отдела намеренно не
    *  включается, чтобы не расширять доступ на задачи вышестоящих руководителей, #1961).
-   *  При промахе кэша внутри транзакции использует переданный `tx`, не занимая второе
-   *  соединение из пула Prisma. */
+   *  При переданном `tx` обходит кэш (как `departmentOf`/`departmentAncestorIds`),
+   *  чтобы не делить `inFlight` с пулом `this.prisma` и не кэшировать незакоммиченный снимок. */
   async departmentColleagueIds(userId: string, tx?: TransactionClient): Promise<string[]> {
-    return getOrLoadOrgRoleCache(
-      this.prisma,
-      `org:peers:${userId}`,
-      async () => {
-        const rows = await this.db(tx).$queryRaw<{ id: string }[]>(Prisma.sql`
-          WITH my_dept AS (
-            SELECT d.id
-            FROM users u
-            JOIN departments d ON d.id = u.department_id
-            WHERE u.id = ${userId}::uuid
-              AND d.is_active
-              AND d.kind = 'management'
-          )
-          SELECT u.id FROM users u
-          WHERE u.status = 'active' AND u.department_id IN (SELECT id FROM my_dept)
-        `);
-        return rows.map((r) => r.id);
-      },
-      (ids) => [...ids],
-    );
+    const load = async (): Promise<string[]> => {
+      const rows = await this.db(tx).$queryRaw<{ id: string }[]>(Prisma.sql`
+        WITH my_dept AS (
+          SELECT d.id
+          FROM users u
+          JOIN departments d ON d.id = u.department_id
+          WHERE u.id = ${userId}::uuid
+            AND d.is_active
+            AND d.kind = 'management'
+        )
+        SELECT u.id FROM users u
+        WHERE u.status = 'active' AND u.department_id IN (SELECT id FROM my_dept)
+      `);
+      return rows.map((r) => r.id);
+    };
+    if (tx) return load();
+    return getOrLoadOrgRoleCache(this.prisma, `org:peers:${userId}`, load, (ids) => [...ids]);
   }
 
   /** Управленческое подразделение сотрудника: юридические (`kind='legal'`)
