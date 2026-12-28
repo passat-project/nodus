@@ -23,8 +23,8 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
 import {
-  emitCascadeTaskPlaceMoveFromArgs,
-  type CascadePlaceEmitArgs,
+  emitCascadeTaskPlaceMoveBatchFromArgs,
+  type CascadePlaceBatchArgs,
 } from './task-reparent.helper.js';
 import { assertTaskRequiredFieldsKept } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
@@ -364,7 +364,7 @@ export class TaskFieldsWriter {
     );
   }
 
-  emitCascadePlaceMove(a: CascadePlaceEmitArgs) {
-    return emitCascadeTaskPlaceMoveFromArgs(this.repo, this.eventBus, a, this.projects);
+  emitCascadePlaceMoveBatch(a: CascadePlaceBatchArgs) {
+    return emitCascadeTaskPlaceMoveBatchFromArgs(this.repo, this.eventBus, a, this.projects);
   }
 }

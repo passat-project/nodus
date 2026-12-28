@@ -22,6 +22,33 @@ export interface PendingReparentMove {
   externalNames: string[];
 }
 
+/** Объединяет два `AbortSignal` (от TanStack Query и от жизненного цикла компонента). */
+function combineAbortSignals(
+  a?: AbortSignal,
+  b?: AbortSignal,
+): { signal: AbortSignal | undefined; cleanup: () => void } {
+  if (!a) return { signal: b, cleanup: () => undefined };
+  if (!b) return { signal: a, cleanup: () => undefined };
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([a, b]), cleanup: () => undefined };
+  }
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  if (a.aborted || b.aborted) {
+    ctrl.abort();
+    return { signal: ctrl.signal, cleanup: () => undefined };
+  }
+  a.addEventListener('abort', onAbort, { once: true });
+  b.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      a.removeEventListener('abort', onAbort);
+      b.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
 /**
  * Проверяет, нужно ли подтверждение перед сменой родителя (Вариант А, #1965):
  * если проект задачи отличается от проекта нового родителя (включая переход в «Без проекта»),
@@ -53,8 +80,14 @@ export async function resolveReparentConfirmation(params: {
     try {
       const ids = await queryClient.fetchQuery({
         queryKey: projectsKeys.memberIds(targetProjectId),
-        queryFn: ({ signal: qSignal }) =>
-          fetchAllProjectMemberIds(targetProjectId, qSignal ?? signal),
+        queryFn: async ({ signal: qSignal }) => {
+          const combined = combineAbortSignals(qSignal, signal);
+          try {
+            return await fetchAllProjectMemberIds(targetProjectId, combined.signal);
+          } finally {
+            combined.cleanup();
+          }
+        },
         staleTime: 30_000,
       });
       if (signal?.aborted) return null;

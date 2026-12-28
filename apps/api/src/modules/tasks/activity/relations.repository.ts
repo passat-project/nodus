@@ -29,7 +29,7 @@ export class RelationsRepository {
     return this.prisma.taskRelation.findMany({
       where: { fromTaskId: taskId, toTask: visible },
       include: { toTask: ref },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: RELATIONS_LIST_LIMIT,
     });
   }
@@ -39,7 +39,7 @@ export class RelationsRepository {
     return this.prisma.taskRelation.findMany({
       where: { toTaskId: taskId, fromTask: visible },
       include: { fromTask: ref },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: RELATIONS_LIST_LIMIT,
     });
   }

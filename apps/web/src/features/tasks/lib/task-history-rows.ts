@@ -63,10 +63,14 @@ function parentHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
   }
   const nextLabel = formatTaskRef(nextRef);
   const hasPrev = prevRaw !== undefined && prevRaw !== null;
-  const prefix = hasPrev ? h.historyParentChanged : h.historyParentSet;
+  const text = nextLabel
+    ? `${hasPrev ? h.historyParentChanged : h.historyParentSet} ${nextLabel}`
+    : hasPrev
+      ? h.historyParentChangedHidden
+      : h.historyParentSetHidden;
   return {
     id: item.id,
-    text: nextLabel ? `${prefix} ${nextLabel}` : prefix,
+    text,
     at: item.createdAt,
     actor,
   };

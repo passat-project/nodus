@@ -203,9 +203,18 @@ export class RelationsService {
           );
           if (!freshOther) throw DomainException.notFound('Relation not found');
         }
+        const kind = (found.kind ?? 'relates') as TaskRelationKind;
+        // Для ориентированных зависимостей (`blocks`/`precedes`) удаление требует `canEdit`
+        // на обеих живых сторонах — симметрично `add` (защита W3-23, #1965).
+        if (
+          freshOther &&
+          isOrderRelationKind(kind) &&
+          !(await this.canEditTask(user, freshOther, tx))
+        ) {
+          throw DomainException.forbidden('Relation change not allowed');
+        }
         const removed = await this.repo.removeOfTask(tx, relationId, taskId);
         if (!removed) throw DomainException.notFound('Relation not found');
-        const kind = (found.kind ?? removed.kind ?? 'relates') as TaskRelationKind;
         await this.emit(tx, user.id, freshRow, {
           action: 'removed',
           kind,
@@ -239,6 +248,13 @@ export class RelationsService {
         if (!visibleOther) throw DomainException.notFound('Relation not found');
       }
       const kind = (removed.kind ?? 'relates') as TaskRelationKind;
+      if (
+        visibleOther &&
+        isOrderRelationKind(kind) &&
+        !(await this.canEditTask(user, visibleOther, tx))
+      ) {
+        throw DomainException.forbidden('Relation change not allowed');
+      }
       await this.emit(tx, user.id, row, {
         action: 'removed',
         kind,

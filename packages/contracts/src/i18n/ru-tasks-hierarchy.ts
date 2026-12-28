@@ -9,10 +9,7 @@ export const taskHierarchyStrings = {
   parentPick: 'Выбрать родительскую задачу',
   parentChange: 'Сменить родителя',
   parentDetach: 'Сделать самостоятельной',
-  parentOpen: 'Открыть родительскую задачу',
   parentClosedHint: 'У закрытой задачи нельзя менять родителя — сначала верните её в работу',
-  parentParentClosedHint:
-    'Родительская задача закрыта — сначала верните её в работу, чтобы изменить связь',
   parentUpdated: 'Родительская задача обновлена',
   parentDetached: 'Задача стала самостоятельной',
 
@@ -42,7 +39,7 @@ export const taskHierarchyStrings = {
   pickerConfirmAttach: 'Привязать',
   pickerConfirmRelate: 'Связать',
   pickerNoProject: 'Без проекта',
-  pickerClosedBadge: 'Закрыта',
+  pickerMaxSelectedHint: 'Максимум 50 задач за один раз',
 
   /** Диалог подтверждения переноса ветки в другой проект / без проекта. */
   reparentMoveTitle: 'Перенести задачу в другой проект?',
@@ -74,7 +71,9 @@ export const taskHierarchyStrings = {
 
   /** Строки журнала «История» задачи. */
   historyParentSet: 'Родительская задача:',
+  historyParentSetHidden: 'Указана родительская задача',
   historyParentChanged: 'Сменён родитель на',
+  historyParentChangedHidden: 'Сменена родительская задача',
   historyParentDetached: 'Откреплена от родительской задачи',
   historyRelationAdded: 'Добавлена связь',
   historyRelationRemoved: 'Удалена связь',

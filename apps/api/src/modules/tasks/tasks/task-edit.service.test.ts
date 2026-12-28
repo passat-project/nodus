@@ -299,6 +299,24 @@ describe('TaskEditService.update: смена родителя, закрытые 
       expect.anything(),
     );
   });
+
+  it('отклоняет попытку передать расходящийся projectId при смене родителя (422 VALIDATION_FAILED)', async () => {
+    const kit = setup({
+      row: { systemState: 'active', parentId: null, projectId: 'p-old', nodeId: null } as never,
+    });
+    const tasksSvc = (
+      kit.service as unknown as { tasks: { assertCanEditParent: ReturnType<typeof vi.fn> } }
+    ).tasks;
+    tasksSvc.assertCanEditParent.mockResolvedValue({
+      projectId: 'p-new',
+      nodeId: 'n-new',
+      systemState: 'active',
+    });
+
+    await expect(
+      kit.service.update(USER, 't1', { parentId: 'parent-1', projectId: 'p-old' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
 });
 
 function service0(kit: ReturnType<typeof setup>) {

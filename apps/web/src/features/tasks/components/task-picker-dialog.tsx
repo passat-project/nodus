@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { FolderKanban, Lock, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FolderKanban, Search } from 'lucide-react';
 import { ui, type TaskListItem, type TaskRelationKind } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
 import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 import { Input } from '@nodus/ui/components/input';
@@ -15,11 +14,11 @@ import {
 } from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { withoutPatronymic } from '../../../shared/lib/format.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
-import { TaskStatusBadge } from '../../../shared/ui/task-status-badge.js';
-import { TaskTypeIcon } from '../../../shared/ui/task-type-icon.js';
 import { useTaskPickerSearch } from '../api/task-hierarchy-api.js';
+import { TaskPickerRow } from './task-picker-row.js';
+
+/** Верхний предел мультивыбора задач за один проход (защита от шторма запросов, #1965). */
+export const MAX_PICKER_MULTI_SELECT = 50;
 
 const RELATION_KIND_OPTIONS: readonly { value: TaskRelationKind; label: string }[] = [
   { value: 'relates', label: ui.tasks.hierarchy.relationKinds.relates },
@@ -76,10 +75,14 @@ export function TaskPickerDialog({
   const [onlyCurrentProject, setOnlyCurrentProject] = useState(Boolean(projectId));
   const [selectedMap, setSelectedMap] = useState<Map<string, TaskListItem>>(() => new Map());
   const [relationKind, setRelationKind] = useState<TaskRelationKind>('relates');
+  const prevOpenRef = useRef(false);
 
-  // Сброс фильтров и выделения при каждом открытии окна.
+  // Сброс фильтров и выделения строго на фронте открытия `false → true`, чтобы смена
+  // `projectId` по WS не стирала ввод и чекбоксы в уже открытом диалоге (#1965).
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
     setQuery('');
     setOnlyCurrentProject(Boolean(projectId));
     setSelectedMap(new Map());
@@ -105,13 +108,17 @@ export function TaskPickerDialog({
   function toggleTask(task: TaskListItem) {
     setSelectedMap((prev) => {
       const next = new Map(prev);
-      if (next.has(task.id)) next.delete(task.id);
-      else next.set(task.id, task);
+      if (next.has(task.id)) {
+        next.delete(task.id);
+      } else if (next.size < MAX_PICKER_MULTI_SELECT) {
+        next.set(task.id, task);
+      }
       return next;
     });
   }
 
   function handleRowClick(task: TaskListItem) {
+    if (pending) return;
     if (mode === 'single') {
       onPickSingle?.(task);
       return;
@@ -231,66 +238,20 @@ export function TaskPickerDialog({
             <div className="flex flex-col gap-0.5">
               {items.map((task) => {
                 const checked = selectedMap.has(task.id);
+                const limitReached =
+                  mode === 'multiple' && !checked && selectedCount >= MAX_PICKER_MULTI_SELECT;
+                const rowDisabled = (mode === 'single' && pending) || limitReached;
                 return (
-                  <div
+                  <TaskPickerRow
                     key={task.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleRowClick(task)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleRowClick(task);
-                      }
-                    }}
-                    className={cn(
-                      'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:bg-accent focus-visible:outline-none',
-                      checked ? 'bg-accent/70' : 'hover:bg-accent/60',
-                    )}
-                  >
-                    {mode === 'multiple' ? (
-                      <Checkbox
-                        checked={checked}
-                        aria-label={task.title}
-                        onClick={(e) => e.stopPropagation()}
-                        onCheckedChange={() => toggleTask(task)}
-                      />
-                    ) : null}
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted/60">
-                      <TaskTypeIcon type={task.type} className="size-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5">
-                        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                          № {task.number}
-                        </span>
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {task.title}
-                        </span>
-                      </span>
-                      <span className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-                        {task.project?.visibility === 'secret' ? (
-                          <Lock className="size-[0.6rem] shrink-0" strokeWidth={1.75} />
-                        ) : null}
-                        <span className="truncate">
-                          {task.project ? task.project.name : h.pickerNoProject}
-                        </span>
-                      </span>
-                    </span>
-                    {task.assignee ? (
-                      <span
-                        title={withoutPatronymic(task.assignee.displayName)}
-                        className="shrink-0"
-                      >
-                        <PersonAvatar
-                          name={task.assignee.displayName}
-                          avatarUrl={task.assignee.avatarUrl}
-                          className="size-6"
-                        />
-                      </span>
-                    ) : null}
-                    <TaskStatusBadge stage={task.stage} />
-                  </div>
+                    task={task}
+                    mode={mode}
+                    checked={checked}
+                    disabled={rowDisabled}
+                    pending={pending}
+                    onSelect={() => handleRowClick(task)}
+                    onToggle={() => toggleTask(task)}
+                  />
                 );
               })}
             </div>
@@ -301,7 +262,11 @@ export function TaskPickerDialog({
         {mode === 'multiple' ? (
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-4 py-3">
             <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              {selectedCount > 0 ? `${h.pickerSelectedCount} ${selectedCount}` : ''}
+              {selectedCount >= MAX_PICKER_MULTI_SELECT
+                ? `${h.pickerSelectedCount} ${selectedCount}/${MAX_PICKER_MULTI_SELECT} · ${h.pickerMaxSelectedHint}`
+                : selectedCount > 0
+                  ? `${h.pickerSelectedCount} ${selectedCount}`
+                  : ''}
             </span>
             <div className="flex items-center gap-2">
               <Button

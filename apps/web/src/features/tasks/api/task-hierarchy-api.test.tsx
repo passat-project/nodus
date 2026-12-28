@@ -44,6 +44,7 @@ import { ApiError } from '../../../shared/api-client.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import {
   canReparentTaskDetail,
+  moveNodeInBranch,
   relationKindLabel,
   useAddTaskRelations,
   useAttachSubtasks,
@@ -238,5 +239,45 @@ describe('useAddTaskRelations и useRemoveTaskRelation (#1965)', () => {
       ui.tasks.hierarchy.relationKinds.duplicatedBy,
     );
     expect(relationKindLabel('precedes', 'out')).toBe(ui.tasks.hierarchy.relationKinds.precedes);
+
+    const branch = {
+      root: {
+        id: 'r',
+        number: 1,
+        title: 'Корень',
+        hidden: false,
+        systemState: 'active',
+        stageColor: 'info',
+        stageName: 'В работе',
+        children: [
+          {
+            id: 'a',
+            number: 2,
+            title: 'A',
+            hidden: false,
+            systemState: 'active',
+            stageColor: 'info',
+            stageName: 'В работе',
+            children: [],
+          },
+          {
+            id: 'b',
+            number: 3,
+            title: 'B',
+            hidden: false,
+            systemState: 'active',
+            stageColor: 'info',
+            stageName: 'В работе',
+            children: [],
+          },
+        ],
+      },
+    } as never;
+    const moved = moveNodeInBranch(branch, 'b', 'a');
+    expect(moved.root.children.map((c) => c.id)).toEqual(['a']);
+    expect(moved.root.children[0]?.children.map((c) => c.id)).toEqual(['b']);
+    const detached = moveNodeInBranch(moved, 'b', null);
+    expect(detached.root.children[0]?.children).toEqual([]);
+    expect(moveNodeInBranch(branch, 'r', 'a')).toBe(branch);
   });
 });

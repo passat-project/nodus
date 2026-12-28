@@ -89,4 +89,32 @@ describe('routeTaskEvent: маскировка nodeId/previousNodeId в WS (#179
     expect(sent.payload).not.toHaveProperty('taskId');
     expect(sent.payload).not.toHaveProperty('number');
   });
+
+  it('при task.relation_changed вырезает relatedTaskId, relatedTaskNumber, action и kind (#1965)', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(io, store, {
+      type: 'task.relation_changed',
+      actorId: USER_B,
+      payload: {
+        taskId: 't-open',
+        number: 12,
+        action: 'added',
+        kind: 'relates',
+        relatedTaskId: 't-secret',
+        relatedTaskNumber: 99,
+        audience: [USER_A],
+      },
+      seq: 5,
+      ts: '2026-12-28T12:00:00.000Z',
+    });
+
+    expect(calls).toHaveLength(1);
+    const payload = calls[0]!.envelope.payload as Record<string, unknown>;
+    expect(payload).toEqual({ taskId: 't-open', number: 12 });
+    expect(payload).not.toHaveProperty('relatedTaskId');
+    expect(payload).not.toHaveProperty('relatedTaskNumber');
+    expect(payload).not.toHaveProperty('action');
+    expect(payload).not.toHaveProperty('kind');
+  });
 });

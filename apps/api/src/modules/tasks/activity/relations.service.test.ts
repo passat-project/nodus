@@ -230,6 +230,16 @@ describe('RelationsService', () => {
     });
   });
 
+  it('удаление blocks/precedes без canEdit второй стороны запрещено (403, симметрия add/remove, #1965)', async () => {
+    const kit = setup({ fromTaskId: 't1', toTaskId: 't2', kind: 'blocks' } as never, {
+      t2: roster('t2', 8, 'other', { creatorId: 'other' }),
+    });
+    await expect(kit.service.remove(USER, 't1', 'r1')).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+    expect(kit.repo.removeOfTask).not.toHaveBeenCalled();
+  });
+
   it('hydrateTaskRelations батч-обогащает стадии, типы, ответственного и срок', async () => {
     const deadline = new Date('2026-12-30T10:00:00.000Z');
     const items = await hydrateTaskRelations(

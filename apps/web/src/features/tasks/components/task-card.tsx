@@ -218,7 +218,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
             <TaskBranchDrawer
               rootId={branchNav.rootId}
               currentId={taskId}
-              currentTask={task}
+              currentTask={task && task.id === taskId && !isNotFound ? task : undefined}
               canBack={branchNav.history.length > 0}
               activeTab={branchNav.activeTab}
               onTabChange={branchNav.setActiveTab}

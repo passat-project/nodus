@@ -5,6 +5,7 @@ import {
   ui,
   type ErrorCode,
   type Paginated,
+  type TaskBranch,
   type TaskDetail,
   type TaskListItem,
   type TaskRelation,
@@ -17,12 +18,21 @@ import { projectsKeys } from '../../../shared/api/projects-list.js';
 import {
   invalidateAfterTaskMutation,
   invalidateAllTasksNow,
+  invalidateKanbanColumnsHolding,
   invalidateNow,
-  invalidateParentTaskGates,
+  stampRecentInvalidation,
 } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { fieldLockedText } from '../../../shared/forms/field-lock-ui.js';
 import { secretProjectMembersText } from '../../../shared/tasks/secret-project-members.js';
+import { moveNodeInBranch } from './task-hierarchy-tree.js';
+
+export {
+  canReparentTaskDetail,
+  collectTaskTreeIds,
+  moveNodeInBranch,
+  relationKindLabel,
+} from './task-hierarchy-tree.js';
 
 /** Формирует человекочитаемое сообщение ошибки при смене родителя или привязке подзадачи. */
 function reparentErrorMessage(error: unknown): string {
@@ -32,8 +42,8 @@ function reparentErrorMessage(error: unknown): string {
 
 /**
  * Поиск доступных задач для большого окна выбора (`TaskPickerDialog`, #1965):
- * запрашивает `GET /tasks?scope=all` (сразу при открытии и при вводе с дебаунсом 180 мс),
- * чтобы получить полные строки `TaskListItem` со стадией, цветом, проектом и ответственным.
+ * запрашивает `GET /tasks?scope=all` (с дебаунсом 180 мс и отменой устаревших запросов
+ * через `AbortSignal` от TanStack Query).
  */
 export function useTaskPickerSearch({
   query,
@@ -58,7 +68,7 @@ export function useTaskPickerSearch({
 
   return useQuery({
     queryKey: [...tasksKeys.search(debounced), 'picker', projectId ?? 'all'] as const,
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         scope: 'all',
         view: 'list',
@@ -66,7 +76,7 @@ export function useTaskPickerSearch({
       });
       if (debounced) params.set('search', debounced);
       if (projectId) params.set('projectId', projectId);
-      return api<Paginated<TaskListItem>>(`/tasks?${params.toString()}`);
+      return api<Paginated<TaskListItem>>(`/tasks?${params.toString()}`, { signal });
     },
     enabled,
     placeholderData: keepPreviousData,
@@ -76,7 +86,8 @@ export function useTaskPickerSearch({
 
 /**
  * Смена родителя или открепление задачи (`PATCH /tasks/:id { parentId }`, #1965):
- * обновляет кэш самой задачи, старого и нового родителя, веток, списков и структуры проекта.
+ * оптимистично обновляет дерево `branchAll()` и карточку `detail` с полным откатом при ошибке (I4),
+ * а в `onSettled` делает ровно один раунд дедуплицированных инвалидаций (включая кэш пикера).
  */
 export function useReparentTask(options?: {
   onSuccess?: (result: { taskId: string; nextParentId: string | null }) => void;
@@ -91,7 +102,39 @@ export function useReparentTask(options?: {
       parentId: string | null;
       previousParentId?: string | null;
     }) => api<TaskListItem>(`/tasks/${taskId}`, { method: 'PATCH', body: { parentId } }),
-    onError: (error) => {
+    onMutate: async (vars) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: tasksKeys.branchAll() }),
+        queryClient.cancelQueries({ queryKey: tasksKeys.detail(vars.taskId) }),
+      ]);
+      const prevBranches = queryClient.getQueriesData<TaskBranch>({
+        queryKey: tasksKeys.branchAll(),
+      });
+      for (const [key, branch] of prevBranches) {
+        if (!branch) continue;
+        const nextBranch = moveNodeInBranch(branch, vars.taskId, vars.parentId);
+        if (nextBranch !== branch) queryClient.setQueryData(key, nextBranch);
+      }
+      const prevDetail = queryClient.getQueryData<TaskDetail>(tasksKeys.detail(vars.taskId));
+      if (prevDetail && vars.parentId === null) {
+        queryClient.setQueryData<TaskDetail>(tasksKeys.detail(vars.taskId), {
+          ...prevDetail,
+          parentId: null,
+          parentNumber: null,
+          parentTitle: null,
+        });
+      }
+      return { prevBranches, prevDetail };
+    },
+    onError: (error, vars, context) => {
+      if (context?.prevBranches) {
+        for (const [key, branch] of context.prevBranches) {
+          queryClient.setQueryData(key, branch);
+        }
+      }
+      if (context?.prevDetail) {
+        queryClient.setQueryData(tasksKeys.detail(vars.taskId), context.prevDetail);
+      }
       toast.error(reparentErrorMessage(error));
     },
     onSuccess: (_server, vars) => {
@@ -103,34 +146,55 @@ export function useReparentTask(options?: {
     onSettled: (_data, error, vars) => {
       if (error) return;
       invalidateAfterTaskMutation(queryClient, vars.taskId, { structure: true });
-      invalidateParentTaskGates(queryClient, vars.previousParentId);
-      invalidateParentTaskGates(queryClient, vars.parentId);
+      // Дедуплицированная инвалидация гейтов старого и нового родителя без повторных `branchAll()`/`structures()`.
+      const affectedParents = [
+        ...new Set(
+          [vars.previousParentId, vars.parentId].filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      for (const pid of affectedParents) {
+        void invalidateNow(queryClient, tasksKeys.detail(pid));
+        void invalidateNow(queryClient, tasksKeys.transitions(pid));
+        void invalidateNow(queryClient, tasksKeys.actions(pid));
+        queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', pid] });
+      }
+      if (affectedParents.length > 0) {
+        invalidateKanbanColumnsHolding(queryClient, affectedParents);
+      }
       void invalidateNow(queryClient, tasksKeys.branchAll());
       void invalidateNow(queryClient, tasksKeys.listPages());
-      void invalidateNow(queryClient, projectsKeys.structures());
+      void invalidateNow(queryClient, [...tasksKeys.all, 'search']);
     },
   });
 }
 
 /**
  * Привязка одной или нескольких существующих задач как подзадач `parentId` (#1965):
- * каждая задача перепривязывается через `PATCH /tasks/:childId { parentId }`,
- * чтобы сервер проверил права, циклы и перенёс ветку в проект/папку родителя.
+ * отправляет `PATCH /tasks/:childId { parentId }` строго последовательно (concurrency = 1,
+ * чтобы не выжечь пул PostgreSQL на глобальном `lockTree`) и фиксирует `sourceParentId`
+ * в `onMutate` (защита от смены пропса до ответа сервера).
  */
 export function useAttachSubtasks(parentId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (taskIds: readonly string[]) => {
-      const settled = await Promise.allSettled(
-        taskIds.map((childId) =>
-          api<TaskListItem>(`/tasks/${childId}`, { method: 'PATCH', body: { parentId } }),
-        ),
-      );
-      const okCount = settled.filter((r) => r.status === 'fulfilled').length;
-      const firstError = settled.find((r) => r.status === 'rejected') as
-        PromiseRejectedResult | undefined;
-      return { okCount, total: taskIds.length, firstError: firstError?.reason };
+      const targetParentId = parentId;
+      let okCount = 0;
+      let firstError: unknown;
+      for (const childId of taskIds) {
+        try {
+          await api<TaskListItem>(`/tasks/${childId}`, {
+            method: 'PATCH',
+            body: { parentId: targetParentId },
+          });
+          okCount += 1;
+        } catch (error) {
+          if (firstError === undefined) firstError = error;
+        }
+      }
+      return { sourceParentId: targetParentId, okCount, total: taskIds.length, firstError };
     },
+    onMutate: () => ({ sourceParentId: parentId }),
     onSuccess: ({ okCount, total, firstError }) => {
       if (okCount === total) {
         toast.success(
@@ -146,8 +210,9 @@ export function useAttachSubtasks(parentId: string) {
         toast.error(reparentErrorMessage(firstError));
       }
     },
-    onSettled: () => {
-      invalidateParentTaskGates(queryClient, parentId);
+    onSettled: (data, _error, _vars, context) => {
+      const sourceParentId = data?.sourceParentId ?? context?.sourceParentId ?? parentId;
+      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', sourceParentId] });
       invalidateAllTasksNow(queryClient);
       void invalidateNow(queryClient, projectsKeys.structures());
     },
@@ -165,12 +230,13 @@ export function useAddTaskRelations(taskId: string) {
       toTaskIds: readonly string[];
       kind: TaskRelationKind;
     }) => {
+      const sourceTaskId = taskId;
       let lastPage: Paginated<TaskRelation> | null = null;
       let okCount = 0;
       let firstError: unknown;
       for (const toTaskId of toTaskIds) {
         try {
-          lastPage = await api<Paginated<TaskRelation>>(`/tasks/${taskId}/relations`, {
+          lastPage = await api<Paginated<TaskRelation>>(`/tasks/${sourceTaskId}/relations`, {
             method: 'POST',
             body: { toTaskId, kind },
           });
@@ -180,11 +246,14 @@ export function useAddTaskRelations(taskId: string) {
         }
       }
       if (okCount === 0 && firstError !== undefined) throw firstError;
-      return { lastPage, okCount, total: toTaskIds.length, firstError };
+      return { sourceTaskId, lastPage, okCount, total: toTaskIds.length, firstError };
     },
-    onSuccess: ({ lastPage, okCount, total, firstError }, vars) => {
+    onSuccess: ({ sourceTaskId, lastPage, okCount, total, firstError }, vars) => {
       if (lastPage) {
-        queryClient.setQueryData(tasksKeys.relations(taskId), lastPage);
+        const relKey = tasksKeys.relations(sourceTaskId);
+        queryClient.setQueryData(relKey, lastPage);
+        // Метка недавнего обновления гасит лишний рефетч от WS-эха собственного `task.relation_changed`.
+        stampRecentInvalidation(relKey);
       }
       if (okCount === total) {
         toast.success(
@@ -201,7 +270,7 @@ export function useAddTaskRelations(taskId: string) {
         void invalidateNow(queryClient, tasksKeys.relations(otherId));
         void invalidateNow(queryClient, tasksKeys.history(otherId));
       }
-      void invalidateNow(queryClient, tasksKeys.history(taskId));
+      void invalidateNow(queryClient, tasksKeys.history(sourceTaskId));
     },
     onError: (error) => {
       toast.error(reparentErrorMessage(error));
@@ -216,92 +285,38 @@ export function useRemoveTaskRelation(taskId: string) {
     mutationFn: ({ relationId }: { relationId: string; otherTaskId?: string }) =>
       api<void>(`/tasks/${taskId}/relations/${relationId}`, { method: 'DELETE' }),
     onMutate: async ({ relationId }) => {
-      await queryClient.cancelQueries({ queryKey: tasksKeys.relations(taskId) });
+      const sourceTaskId = taskId;
+      await queryClient.cancelQueries({ queryKey: tasksKeys.relations(sourceTaskId) });
       const previous = queryClient.getQueryData<Paginated<TaskRelation>>(
-        tasksKeys.relations(taskId),
+        tasksKeys.relations(sourceTaskId),
       );
       if (previous) {
-        queryClient.setQueryData<Paginated<TaskRelation>>(tasksKeys.relations(taskId), {
+        queryClient.setQueryData<Paginated<TaskRelation>>(tasksKeys.relations(sourceTaskId), {
           ...previous,
           items: previous.items.filter((item) => item.id !== relationId),
         });
       }
-      return { previous };
+      return { previous, sourceTaskId };
     },
     onError: (error, _vars, context) => {
+      const sourceTaskId = context?.sourceTaskId ?? taskId;
       if (context?.previous) {
-        queryClient.setQueryData(tasksKeys.relations(taskId), context.previous);
+        queryClient.setQueryData(tasksKeys.relations(sourceTaskId), context.previous);
       }
       toast.error(reparentErrorMessage(error));
     },
-    onSuccess: (_data, vars) => {
+    onSuccess: (_data, vars, context) => {
+      const sourceTaskId = context?.sourceTaskId ?? taskId;
       toast.success(ui.tasks.hierarchy.relationRemoved);
-      void invalidateNow(queryClient, tasksKeys.history(taskId));
+      void invalidateNow(queryClient, tasksKeys.history(sourceTaskId));
       if (vars.otherTaskId) {
         void invalidateNow(queryClient, tasksKeys.relations(vars.otherTaskId));
         void invalidateNow(queryClient, tasksKeys.history(vars.otherTaskId));
       }
     },
-    onSettled: () => {
-      void invalidateNow(queryClient, tasksKeys.relations(taskId));
+    onSettled: (_data, _error, _vars, context) => {
+      const sourceTaskId = context?.sourceTaskId ?? taskId;
+      void invalidateNow(queryClient, tasksKeys.relations(sourceTaskId));
     },
   });
-}
-
-/** Возвращает человекочитаемую подпись типа связи с учётом направления (`out` / `in`). */
-export function relationKindLabel(kind: TaskRelationKind, direction: 'out' | 'in'): string {
-  const k = ui.tasks.hierarchy.relationKinds;
-  switch (kind) {
-    case 'relates':
-      return k.relates;
-    case 'blocks':
-      return direction === 'out' ? k.blocks : k.blockedBy;
-    case 'precedes':
-      return direction === 'out' ? k.precedes : k.follows;
-    case 'duplicates':
-      return direction === 'out' ? k.duplicates : k.duplicatedBy;
-  }
-}
-
-/** Собирает ID прямых и известных из кэша ветки подзадач/предков (помощник для `excludeIds`). */
-export function collectTaskTreeIds(
-  root:
-    { id: string; children: readonly { id: string; children: readonly unknown[] }[] } | undefined,
-  targetId: string,
-): { descendants: Set<string>; ancestors: Set<string> } {
-  const descendants = new Set<string>();
-  const ancestors = new Set<string>();
-  if (!root) return { descendants, ancestors };
-
-  type BranchLike = { id: string; children: readonly BranchLike[] };
-
-  const gatherDown = (node: BranchLike) => {
-    for (const child of node.children) {
-      descendants.add(child.id);
-      gatherDown(child);
-    }
-  };
-
-  const findAndTrace = (node: BranchLike, path: string[]): boolean => {
-    if (node.id === targetId) {
-      for (const id of path) ancestors.add(id);
-      gatherDown(node);
-      return true;
-    }
-    for (const child of node.children) {
-      if (findAndTrace(child, [...path, node.id])) return true;
-    }
-    return false;
-  };
-
-  findAndTrace(root as BranchLike, []);
-  return { descendants, ancestors };
-}
-
-/** Проверяет, запрещена ли смена родителя на уровне самой карточки (закрытая задача или недоступный проект). */
-export function canReparentTaskDetail(task: TaskDetail): boolean {
-  if (!task.access.canEdit) return false;
-  if (task.stage.systemState === 'closed') return false;
-  if (task.project?.accessible === false) return false;
-  return true;
 }

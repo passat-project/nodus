@@ -48,15 +48,19 @@ export async function lockProjectThenTask(
 
 /**
  * Берёт блокировки для `TaskEditService.update` в каноническом порядке:
- * `lockAffectedProjects(id ASC)` → `lockNodeStructure` → `lockTree` → `lockMany/lock` (W3-09, W3-13).
- * Сначала фиксируем строки всех затронутых проектов по `id ASC`, чтобы `lockNodeStructure`
- * (берущий `FOR UPDATE` целевого проекта) никогда не инвертировал порядок между двумя проектами.
+ * `lockAffectedProjects(id ASC)` → `lockNodeStructure` → `lockTree` → `lockMany/lock(id ASC)` (W3-09, W3-13).
+ * При смене родителя после захвата `lockTree` (состав дерева заморожен) собирает
+ * ID живых потомков и блокирует `[id, newParent, oldParent, ...descendants]` одним
+ * вызовом `lockMany` по `id ASC` — исключает AB-BA deadlock с `RelationsService` (#1965).
+ * Проверки видимости и закрытости родителей выполняются позже в `verifyReparentInTx`
+ * под тем же `FOR UPDATE` (исключает 409-оракул по невидимому родителю).
  */
 export async function lockEditTargets(
   tx: TransactionClient,
   deps: {
     projects: ProjectReader;
-    repo: Pick<TasksRepository, 'lock' | 'lockMany' | 'lockTree' | 'findWithParticipants'>;
+    repo: Pick<TasksRepository, 'lock' | 'lockMany' | 'lockTree'> &
+      Partial<Pick<TasksRepository, 'findLiveDescendants'>>;
   },
   id: string,
   row: { projectId: string | null; parentId: string | null },
@@ -66,8 +70,6 @@ export async function lockEditTargets(
     tx: TransactionClient,
     ids: readonly (string | null | undefined)[],
   ) => Promise<Map<string, { visibility: 'open' | 'secret'; status: string }>>,
-  onClosedParent: (parentId: string) => Error,
-  onMissingParent: () => Error,
   extraProjectIds: readonly (string | null | undefined)[] = [],
 ) {
   const lockedProjects = await lockProjects(deps.projects, tx, [
@@ -81,37 +83,18 @@ export async function lockEditTargets(
   }
   const reparenting = body.parentId !== undefined && body.parentId !== row.parentId;
   if (body.parentId !== undefined || body.nodeId !== undefined) await deps.repo.lockTree(tx);
+  let descendantIds: string[] = [];
+  if (reparenting && body.parentId && typeof deps.repo.findLiveDescendants === 'function') {
+    descendantIds = (await deps.repo.findLiveDescendants(tx, id)).map((d) => d.id);
+  }
   const taskIdsToLock = [
     id,
     ...(reparenting && body.parentId ? [body.parentId] : []),
     ...(reparenting && row.parentId ? [row.parentId] : []),
+    ...descendantIds,
   ];
   if (taskIdsToLock.length > 1 && typeof deps.repo.lockMany === 'function') {
     await deps.repo.lockMany(tx, taskIdsToLock);
-    if (typeof deps.repo.findWithParticipants === 'function') {
-      if (reparenting && body.parentId) {
-        const freshParent = await deps.repo
-          .findWithParticipants(body.parentId, tx)
-          .catch(() => null);
-        if (!freshParent || ('deletedAt' in freshParent && freshParent.deletedAt != null)) {
-          throw onMissingParent();
-        }
-        if (freshParent.systemState === 'closed') throw onClosedParent(body.parentId);
-      }
-      // Запрет открепления подзадачи от уже закрытого старого родителя (перепроверка под FOR UPDATE, #1965).
-      if (reparenting && row.parentId) {
-        const freshOldParent = await deps.repo
-          .findWithParticipants(row.parentId, tx)
-          .catch(() => null);
-        if (
-          freshOldParent &&
-          !('deletedAt' in freshOldParent && freshOldParent.deletedAt != null) &&
-          freshOldParent.systemState === 'closed'
-        ) {
-          throw onClosedParent(row.parentId);
-        }
-      }
-    }
   } else {
     await deps.repo.lock(tx, id);
   }

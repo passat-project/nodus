@@ -279,12 +279,20 @@ describe('Хелперы иерархии и история (#1965)', () => {
         },
         createdAt: '2026-12-28T10:02:00Z',
       },
+      {
+        id: 'h4',
+        type: TASK_EVENTS.UPDATED,
+        actor: { id: 'u1', displayName: 'Алиса', avatarUrl: null },
+        payload: { fields: ['parentId'], previousParentId: 'p1' },
+        createdAt: '2026-12-28T10:03:00Z',
+      },
     ]);
 
     expect(rows.map((r) => r.text)).toEqual([
       `${ui.tasks.hierarchy.historyParentChanged} № 12 · Новая главная`,
       `${ui.tasks.hierarchy.historyParentDetached} № 12 · Новая главная`,
       `${ui.tasks.hierarchy.historyRelationAdded} (${ui.tasks.hierarchy.relationKinds.relates}): № 9 · Смежная`,
+      ui.tasks.hierarchy.historyParentChangedHidden,
     ]);
   });
 });

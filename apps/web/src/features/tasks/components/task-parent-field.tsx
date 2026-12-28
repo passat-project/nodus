@@ -35,6 +35,7 @@ export function TaskParentField({
 }) {
   const queryClient = useQueryClient();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const [pendingMove, setPendingMove] = useState<PendingReparentMove | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
@@ -77,28 +78,33 @@ export function TaskParentField({
   }, [queryClient, task.id, task.parentId, task.subtasks, pickerOpen]);
 
   async function handlePickParent(targetParent: TaskListItem) {
+    if (resolving || reparent.isPending) return;
     const seq = ++seqRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-
-    const confirm = await resolveReparentConfirmation({
-      queryClient,
-      task,
-      targetParent,
-      signal: controller.signal,
-    });
-    if (controller.signal.aborted || seqRef.current !== seq) return;
-    if (confirm) {
-      setPickerOpen(false);
-      setPendingMove(confirm);
-      return;
+    setResolving(true);
+    try {
+      const confirm = await resolveReparentConfirmation({
+        queryClient,
+        task,
+        targetParent,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || seqRef.current !== seq) return;
+      if (confirm) {
+        setPickerOpen(false);
+        setPendingMove(confirm);
+        return;
+      }
+      reparent.mutate({
+        taskId: task.id,
+        parentId: targetParent.id,
+        previousParentId: task.parentId,
+      });
+    } finally {
+      if (seqRef.current === seq) setResolving(false);
     }
-    reparent.mutate({
-      taskId: task.id,
-      parentId: targetParent.id,
-      previousParentId: task.parentId,
-    });
   }
 
   function handleDetach() {
@@ -127,7 +133,7 @@ export function TaskParentField({
         projectId={task.project?.id ?? null}
         excludeIds={excludeIds}
         excludeClosed
-        pending={reparent.isPending}
+        pending={reparent.isPending || resolving}
         onPickSingle={(picked) => void handlePickParent(picked)}
       />
       <TaskReparentConfirmDialog

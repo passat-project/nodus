@@ -75,6 +75,20 @@ export async function prepareReparentBeforeTx(params: {
     if (body.parentId) {
       nextParentSnap = await assertCanEditParent(user, body.parentId, undefined, viewer);
       if (nextParentSnap.systemState === 'closed') throw closedParentError(body.parentId);
+      // Явно переданные `projectId`/`nodeId` не могут расходиться с местом нового родителя (#1965):
+      // иначе прямой API-вызов `{ parentId, projectId: row.projectId }` обошёл бы наследование места и гварды.
+      if (body.projectId !== undefined && body.projectId !== nextParentSnap.projectId) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Project must match the new parent task',
+        );
+      }
+      if (body.nodeId !== undefined && body.nodeId !== nextParentSnap.nodeId) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Folder must match the new parent task',
+        );
+      }
     }
     if (row.parentId) {
       const oldParent = await assertCanEditParent(user, row.parentId, undefined, viewer);
@@ -82,7 +96,7 @@ export async function prepareReparentBeforeTx(params: {
     }
   }
   const effectiveBody: TaskEditBody =
-    reparenting && nextParentSnap && body.projectId === undefined
+    reparenting && nextParentSnap
       ? {
           ...body,
           ...(nextParentSnap.projectId !== row.projectId
@@ -174,15 +188,12 @@ export async function runSubtasksPlaceCascade(args: {
         (await deps.projectRights.supplement(new Set(), user.id, pid, tx)).has('creator'),
       assertMembers: deps.assertMembers,
       ...(visibleIds ? { visibleIds } : {}),
-      emitMoved: (innerTx, cid, prevPid, nextPid, prevNid, nextNid) =>
-        deps.writer.emitCascadePlaceMove({
+      emitMovedBatch: (innerTx, moves) =>
+        deps.writer.emitCascadePlaceMoveBatch({
           tx: innerTx,
           actor: user,
-          taskId: cid,
-          prevPid,
-          nextPid,
-          prevNid,
-          nextNid,
+          targetProjectId,
+          moves,
         }),
     });
   } else if (

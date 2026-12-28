@@ -46,13 +46,14 @@ describe('HistoryService — очистка служебных полей адр
     expect(payload).not.toHaveProperty('previousNodeId');
   });
 
-  it('обогащает видимые parentId/relatedTaskId и вырезает невидимые без утечки (#1965)', async () => {
+  it('обогащает видимые parentId/relatedTaskId, скрывает связи с невидимыми и чистит parentId на всех типах (#1965)', async () => {
     const query = {
       visibleRow: vi.fn(async () => ({ id: 't-1' })),
       visibleTaskRefs: vi.fn(
         async () =>
           new Map([
             ['t-parent-visible', { id: 't-parent-visible', number: 15, title: 'Родитель' }],
+            ['t-rel-visible', { id: 't-rel-visible', number: 20, title: 'Видимая связь' }],
           ]),
       ),
     };
@@ -60,7 +61,7 @@ describe('HistoryService — очистка служебных полей адр
       pageTaskEvents: vi.fn(async () => [
         {
           id: 'ev-parent',
-          seq: 12n,
+          seq: 14n,
           type: 'task.updated',
           actorId: 'u-1',
           payload: {
@@ -72,8 +73,8 @@ describe('HistoryService — очистка служебных полей адр
           createdAt: new Date('2026-12-28T10:00:00Z'),
         },
         {
-          id: 'ev-rel',
-          seq: 11n,
+          id: 'ev-rel-secret',
+          seq: 13n,
           type: 'task.relation_changed',
           actorId: 'u-1',
           payload: {
@@ -83,7 +84,43 @@ describe('HistoryService — очистка служебных полей адр
             relatedTaskId: 't-rel-secret',
             relatedTaskNumber: 99,
           },
+          createdAt: new Date('2026-12-28T09:55:00Z'),
+        },
+        {
+          id: 'ev-rel-visible',
+          seq: 12n,
+          type: 'task.relation_changed',
+          actorId: 'u-1',
+          payload: {
+            taskId: 't-1',
+            action: 'added',
+            kind: 'relates',
+            relatedTaskId: 't-rel-visible',
+            relatedTaskNumber: 20,
+          },
           createdAt: new Date('2026-12-28T09:50:00Z'),
+        },
+        {
+          id: 'ev-created',
+          seq: 11n,
+          type: 'task.created',
+          actorId: 'u-1',
+          payload: {
+            taskId: 't-1',
+            parentId: 't-parent-secret',
+          },
+          createdAt: new Date('2026-12-28T09:40:00Z'),
+        },
+        {
+          id: 'ev-rel-legacy',
+          seq: 10n,
+          type: 'task.relation_changed',
+          actorId: 'u-1',
+          payload: {
+            taskId: 't-1',
+            relatedTaskNumber: 77,
+          },
+          createdAt: new Date('2026-12-28T09:30:00Z'),
         },
       ]),
     };
@@ -93,13 +130,24 @@ describe('HistoryService — очистка служебных полей адр
 
     const service = new HistoryService(repo as never, query as never, profiles as never);
     const result = await service.list(USER, 't-1', undefined, 20);
+    // Скрытая связь (`ev-rel-secret`) полностью исключена из выдачи.
+    expect(result.items.map((i) => i.id)).toEqual([
+      'ev-parent',
+      'ev-rel-visible',
+      'ev-created',
+      'ev-rel-legacy',
+    ]);
     expect(result.items[0]!.payload).toMatchObject({
       parentId: 't-parent-visible',
       parentRef: { id: 't-parent-visible', number: 15, title: 'Родитель' },
     });
     expect(result.items[0]!.payload).not.toHaveProperty('previousParentId');
     expect(result.items[0]!.payload).not.toHaveProperty('previousParentRef');
-    expect(result.items[1]!.payload).not.toHaveProperty('relatedTaskId');
-    expect(result.items[1]!.payload).not.toHaveProperty('relatedTaskRef');
+    expect(result.items[1]!.payload).toMatchObject({
+      relatedTaskId: 't-rel-visible',
+      relatedTaskRef: { id: 't-rel-visible', number: 20, title: 'Видимая связь' },
+    });
+    expect(result.items[2]!.payload).not.toHaveProperty('parentId');
+    expect(result.items[3]!.payload).not.toHaveProperty('relatedTaskNumber');
   });
 });

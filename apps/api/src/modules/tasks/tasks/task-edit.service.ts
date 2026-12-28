@@ -24,7 +24,6 @@ import {
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
 import {
   applyTaskEditFields,
-  closedParentError,
   closedTaskReparentError,
   prepareReparentBeforeTx,
   resolveTargetPlace,
@@ -149,13 +148,14 @@ export class TaskEditService {
         row,
         effectiveBody,
         lockAffectedProjects,
-        closedParentError,
-        () => DomainException.notFound('Parent task not found'),
         descendantProjectIds,
       );
       const fresh = await this.query.visibleRow(user, id, tx, viewer);
       if (fresh.projectId !== row.projectId) {
         throw DomainException.conflict('Task project changed, retry');
+      }
+      if (reparenting && (fresh.parentId !== row.parentId || fresh.nodeId !== row.nodeId)) {
+        throw DomainException.conflict('Task parent changed concurrently');
       }
       if (reparenting && fresh.systemState === 'closed') throw closedTaskReparentError(id);
       const freshRoles = await this.projectRights.supplement(

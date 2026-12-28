@@ -19,10 +19,12 @@ export function routeTaskEvent(
     ? payload.deciderIds.filter((id): id is string => typeof id === 'string')
     : [];
   const primaryRecipients = new Set([...memberIdsOf(payload.audience), ...deciderIds]);
-  // В WS-доставке `task.*` вырезаем `nodeId` и `previousNodeId` (#1794):
-  // клиентская инвалидация их не читает, а доменное outbox-событие сохраняет их
-  // для бэкенд-подписчиков (индикаторы папок, формулы, реестры).
+  // В WS-доставке `task.*` вырезаем `nodeId` и `previousNodeId` (#1794),
+  // а для `task.relation_changed` — метаданные связанной задачи (`relatedTaskId`,
+  // `relatedTaskNumber`, `action`, `kind`, #1965), чтобы не раскрывать скрытую/секретную
+  // вторую сторону участникам открытой карточки (клиент читает только `taskId`).
   let primaryEnvelope = envelope;
+  const isRelationChanged = envelope.type === TASK_EVENTS.RELATION_CHANGED;
   const isHiddenTimerStopped =
     envelope.type === TASK_EVENTS.TIMER_STOPPED &&
     envelope.payload &&
@@ -31,11 +33,20 @@ export function routeTaskEvent(
   if (
     envelope.payload &&
     typeof envelope.payload === 'object' &&
-    ('nodeId' in envelope.payload || 'previousNodeId' in envelope.payload || isHiddenTimerStopped)
+    ('nodeId' in envelope.payload ||
+      'previousNodeId' in envelope.payload ||
+      isRelationChanged ||
+      isHiddenTimerStopped)
   ) {
     const clean = { ...(envelope.payload as Record<string, unknown>) };
     delete clean.nodeId;
     delete clean.previousNodeId;
+    if (isRelationChanged) {
+      delete clean.relatedTaskId;
+      delete clean.relatedTaskNumber;
+      delete clean.action;
+      delete clean.kind;
+    }
     if (isHiddenTimerStopped) {
       delete clean.taskId;
       delete clean.number;

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { TaskBranchNode, TaskDetail } from '@nodus/contracts';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -21,16 +21,12 @@ import {
   TaskBranchNodeRow,
   type BranchNodeActions,
 } from './task-branch-node.js';
+import { TaskBranchOverlays, type ActiveBranchPicker } from './task-branch-overlays.js';
 import {
   TaskBranchHeader,
   TaskBranchInlineAdd,
   TaskBranchRelationsTab,
 } from './task-branch-parts.js';
-import { TaskPickerDialog } from './task-picker-dialog.js';
-
-type ActivePickerState =
-  | { kind: 'attach'; targetNode: TaskBranchNode }
-  | { kind: 'reparent'; targetNode: TaskBranchNode; previousParentId: string | null };
 
 /** Панель-навигатор — левый «центр навигации» карточки задачи (#365, #1879, #1965):
  *  вкладка «Подзадачи» (дерево с ПКМ-меню, быстрым «+» и drag-and-drop)
@@ -63,16 +59,22 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   const { data: branch, error: branchError } = useTaskBranch(rootId);
   const isBranchRevoked =
     branchError instanceof ApiError && (branchError.status === 404 || branchError.status === 403);
-  // Если открытая задача оказалась за пределами загруженной ветки (например, после перехода
-  // по связанной задаче или «← Назад» после открепления) — автоматически перестраиваем корень (#1965).
+  // Если корень ветки стал недоступен (403/404) или открытая задача оказалась за пределами
+  // загруженной ветки — автоматически перестраиваем корень на `currentId` (#1965).
   useEffect(() => {
-    if (!branch?.root || !onResetRoot || rootId === currentId) return;
+    if (!onResetRoot || rootId === currentId) return;
+    if (isBranchRevoked) {
+      onResetRoot(currentId);
+      return;
+    }
+    if (!branch?.root) return;
     const containsCurrent = (node: TaskBranchNode): boolean =>
       node.id === currentId || node.children.some(containsCurrent);
     if (!containsCurrent(branch.root)) {
       onResetRoot(currentId);
     }
-  }, [branch?.root, currentId, onResetRoot, rootId]);
+  }, [branch?.root, currentId, isBranchRevoked, onResetRoot, rootId]);
+
   const quick = useQuickCreate();
   const [ownTab, setOwnTab] = useState<TaskBranchTab>('subtasks');
   const tab = fixedTab ?? activeTab ?? ownTab;
@@ -81,7 +83,7 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [picker, setPicker] = useState<ActivePickerState | null>(null);
+  const [picker, setPicker] = useState<ActiveBranchPicker | null>(null);
 
   const reparent = useReparentTask({
     onSuccess: ({ taskId }) => {
@@ -101,14 +103,16 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
     });
   }, []);
 
-  const dndEnabled = !fixedTab;
+  const dndEnabled = !fixedTab && !reparent.isPending;
   const dnd = useBranchDnd({
     root: branch?.root,
     enabled: dndEnabled,
     collapsed,
     onExpand: expandNode,
-    onReparent: (taskId, nextParentId, previousParentId) =>
-      reparent.mutate({ taskId, parentId: nextParentId, previousParentId }),
+    onReparent: (taskId, nextParentId, previousParentId) => {
+      if (reparent.isPending) return;
+      reparent.mutate({ taskId, parentId: nextParentId, previousParentId });
+    },
   });
 
   function openTask(id: string) {
@@ -149,6 +153,7 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
       onChangeParent: (node, parentId) =>
         setPicker({ kind: 'reparent', targetNode: node, previousParentId: parentId }),
       onMakeStandalone: (node, parentId) => {
+        if (reparent.isPending) return;
         reparent.mutate({ taskId: node.id, parentId: null, previousParentId: parentId });
       },
     }),
@@ -216,8 +221,6 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
     );
   }
 
-  const h = ui.tasks.hierarchy;
-
   return (
     <div
       className={cn(
@@ -283,36 +286,16 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
         />
       )}
 
-      {picker ? (
-        <TaskPickerDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setPicker(null);
-          }}
-          title={picker.kind === 'attach' ? h.subtaskAttachExistingTitle : h.parentChange}
-          mode={picker.kind === 'attach' ? 'multiple' : 'single'}
-          projectId={currentTask?.project?.id ?? null}
-          excludeIds={pickerExcludeIds}
-          excludeClosed
-          confirmLabel={h.pickerConfirmAttach}
-          pending={picker.kind === 'attach' ? attachSubtasks.isPending : reparent.isPending}
-          onPickSingle={(picked) => {
-            if (picker.kind !== 'reparent') return;
-            reparent.mutate({
-              taskId: picker.targetNode.id,
-              parentId: picked.id,
-              previousParentId: picker.previousParentId,
-            });
-          }}
-          onPickMultiple={(picked) => {
-            if (picker.kind !== 'attach') return;
-            attachSubtasks.mutate(
-              picked.map((t) => t.id),
-              { onSuccess: () => setPicker(null) },
-            );
-          }}
-        />
-      ) : null}
+      <TaskBranchOverlays
+        picker={picker}
+        currentTask={currentTask}
+        excludeIds={pickerExcludeIds}
+        reparentPending={reparent.isPending}
+        attachPending={attachSubtasks.isPending}
+        onClosePicker={() => setPicker(null)}
+        onReparent={(vars, onDone) => reparent.mutate(vars, { onSuccess: () => onDone?.() })}
+        onAttach={(taskIds, onDone) => attachSubtasks.mutate(taskIds, { onSuccess: onDone })}
+      />
     </div>
   );
 });

@@ -25,6 +25,7 @@ import {
   queryIsDescendant,
   queryLiveAncestorId,
   queryParticipantsByTaskIds,
+  syncTimeEntriesProjectMany,
   updateTasksPlaceBulk,
   type LiveTaskDescendantRow,
 } from './tasks-tree.queries.js';
@@ -355,8 +356,9 @@ export class TasksRepository {
       await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
   }
 
-  /** Массово обновляет проект/папку у подзадач и читает участников батчем (#1965). */
+  /** Массово обновляет проект/папку и списания времени у подзадач и читает участников батчем (#1965). */
   readonly updatePlaceBulk = updateTasksPlaceBulk;
+  readonly syncTimeEntriesProjectMany = syncTimeEntriesProjectMany;
   readonly findParticipantsByTaskIds = queryParticipantsByTaskIds;
 
   /** Своё время задачи + всех ЖИВЫХ подзадач на любую глубину (#463): один

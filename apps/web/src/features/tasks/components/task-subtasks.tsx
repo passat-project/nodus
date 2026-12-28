@@ -27,6 +27,10 @@ import {
 import { isTempId } from '../lib/temp-records.js';
 import { InlineAddRow } from './inline-add-row.js';
 import { TaskPickerDialog } from './task-picker-dialog.js';
+import {
+  TaskReparentConfirmDialog,
+  type PendingReparentMove,
+} from './task-reparent-confirm-dialog.js';
 
 /**
  * Подзадачи в теле карточки (#311, #1965): плотные строки-«мини-журнал» — №,
@@ -39,6 +43,10 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
   const queryClient = useQueryClient();
   const quick = useQuickCreate();
   const [attachOpen, setAttachOpen] = useState(false);
+  const [pendingAttach, setPendingAttach] = useState<{
+    taskIds: string[];
+    move: PendingReparentMove;
+  } | null>(null);
   const attachSubtasks = useAttachSubtasks(task.id);
   const detachSubtask = useReparentTask();
 
@@ -225,23 +233,52 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
       </div>
 
       {canManage ? (
-        <TaskPickerDialog
-          open={attachOpen}
-          onOpenChange={setAttachOpen}
-          title={h.subtaskAttachExistingTitle}
-          mode="multiple"
-          projectId={task.project?.id ?? null}
-          excludeIds={excludeIds}
-          excludeClosed
-          confirmLabel={h.pickerConfirmAttach}
-          pending={attachSubtasks.isPending}
-          onPickMultiple={(picked) => {
-            attachSubtasks.mutate(
-              picked.map((t) => t.id),
-              { onSuccess: () => setAttachOpen(false) },
-            );
-          }}
-        />
+        <>
+          <TaskPickerDialog
+            open={attachOpen}
+            onOpenChange={setAttachOpen}
+            title={h.subtaskAttachExistingTitle}
+            mode="multiple"
+            projectId={task.project?.id ?? null}
+            excludeIds={excludeIds}
+            excludeClosed
+            confirmLabel={h.pickerConfirmAttach}
+            pending={attachSubtasks.isPending}
+            onPickMultiple={(picked) => {
+              const targetProjectId = task.project?.id ?? null;
+              const crossProject = picked.some((t) => (t.project?.id ?? null) !== targetProjectId);
+              if (crossProject) {
+                setAttachOpen(false);
+                setPendingAttach({
+                  taskIds: picked.map((t) => t.id),
+                  move: {
+                    taskId: task.id,
+                    previousParentId: null,
+                    targetParent: { id: task.id, project: task.project ?? null },
+                    hasSubtasks: true,
+                    externalNames: [],
+                  },
+                });
+                return;
+              }
+              attachSubtasks.mutate(
+                picked.map((t) => t.id),
+                { onSuccess: () => setAttachOpen(false) },
+              );
+            }}
+          />
+          <TaskReparentConfirmDialog
+            pending={pendingAttach?.move ?? null}
+            submitting={attachSubtasks.isPending}
+            onCancel={() => setPendingAttach(null)}
+            onConfirm={() => {
+              if (!pendingAttach) return;
+              attachSubtasks.mutate(pendingAttach.taskIds, {
+                onSuccess: () => setPendingAttach(null),
+              });
+            }}
+          />
+        </>
       ) : null}
     </section>
   );
