@@ -8,7 +8,7 @@ import {
   emptyProjectNodeKeys,
   targetProjectSpaces,
 } from '../chat/conversation-rows.js';
-import { handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
+import { applyWsMessageDeleted, handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
 import { bumpCommentsOnce } from '../tasks/comments-live.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
@@ -133,6 +133,12 @@ export function pushMessageBodyInvalidation(
     const taskId = conversationId ? cachedConversation(queryClient, conversationId)?.task?.id : '';
     if (taskId && messageId) bumpCommentsOnce(taskId, `deleted:${messageId}`, -1);
     skipFeed = handleWsMessageDeleted(payload.messageId);
+    // Локальный патч кэша ленты/тредов/цитат по WS (#1956): выполняется и при `skipFeed`
+    // (эхо своей мутации), чтобы цитаты глубже последних 100 сообщений и надгробие
+    // `lastMessage` обновлялись сразу, пока `skipFeed` подавляет только HTTP-рефетч (#1525).
+    if (conversationId && messageId && typeof payload.obliterated === 'boolean') {
+      applyWsMessageDeleted(queryClient, conversationId, messageId, payload.obliterated);
+    }
   }
   if (!skipFeed && conversationId) {
     batcher.push(chatKeys.messages(conversationId), 'feed');

@@ -67,8 +67,9 @@ export function useDeleteMessage() {
 
     onSuccess: (server, vars) => {
       if (server) {
-        // Сервер оставил надгробие — снимаем пометку бесследного удаления.
-        unmarkMessagesDeleted([vars.messageId]);
+        // Сохраняем пометку `recentlyDeleted` и для надгробия (#1956), чтобы устаревший
+        // in-flight GET /conversations или запоздалое WS-эхо не вернули живой текст.
+        markMessagesDeleted([vars.messageId]);
         upsertMessage(qc, vars.conversationId, server);
       } else {
         markMessagesDeleted([vars.messageId]);
@@ -134,7 +135,9 @@ export function useBatchDeleteMessages() {
         patchConversationLastMessageOnDelete(qc, vars.conversationId, removedSet);
       }
       if (result.tombstones.length > 0) {
-        unmarkMessagesDeleted(result.tombstones.map((m) => m.id));
+        // Сохраняем пометку `recentlyDeleted` и для надгробий (#1956), чтобы устаревший
+        // рефетч списка бесед не перезатёр надгробие живым текстом.
+        markMessagesDeleted(result.tombstones.map((m) => m.id));
         for (const tombstone of result.tombstones) {
           upsertMessage(qc, vars.conversationId, tombstone);
         }

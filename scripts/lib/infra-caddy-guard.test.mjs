@@ -179,4 +179,29 @@ describe('инфраструктура корпоративного хоста (
       'сервис api обязан иметь ротацию max-file >= 5',
     );
   });
+
+  it('infra/nginx/web.conf кэширует /reactions/ с security-заголовками и без SPA-фолбэка (#1956)', () => {
+    const conf = read('infra/nginx/web.conf');
+    const block = conf.match(/location \/reactions\/\s*\{[\s\S]*?\n {2}\}/)?.[0] ?? '';
+    assert.ok(
+      block.length > 0,
+      'отсутствует отдельный location /reactions/ в infra/nginx/web.conf',
+    );
+    assert.ok(
+      block.includes("Cache-Control 'public, max-age=604800, stale-while-revalidate=86400' always"),
+      'location /reactions/ должен кэшировать WebP-реакции на неделю со stale-while-revalidate',
+    );
+    assert.ok(
+      block.includes('try_files $uri =404;'),
+      'location /reactions/ обязан отдавать 404, а не SPA index.html',
+    );
+    for (const hdr of [
+      'Strict-Transport-Security',
+      'X-Content-Type-Options',
+      'X-Frame-Options',
+      'Referrer-Policy',
+    ]) {
+      assert.ok(block.includes(hdr), `location /reactions/ обязан повторять заголовок ${hdr}`);
+    }
+  });
 });

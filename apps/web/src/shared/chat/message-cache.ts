@@ -118,6 +118,9 @@ export function predictTombstone(m: ChatMessage): ChatMessage {
     attachments: [],
     reactions: [],
     reply: null,
+    linkPreview: null,
+    poll: null,
+    urgent: false,
     pinned: false,
     deletedAt: new Date().toISOString(),
   };
