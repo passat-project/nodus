@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
+import { hydrateTaskRelations } from './relations-hydrate.helper.js';
 import { RelationsService } from './relations.service.js';
 
 const TX = { tx: true };
@@ -227,5 +228,72 @@ describe('RelationsService', () => {
     await expect(none.service.remove(USER, 't1', 'r1')).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+  });
+
+  it('hydrateTaskRelations батч-обогащает стадии, типы, ответственного и срок', async () => {
+    const deadline = new Date('2026-12-30T10:00:00.000Z');
+    const items = await hydrateTaskRelations(
+      [
+        {
+          id: 'r1',
+          kind: 'relates',
+          toTask: {
+            id: 't2',
+            number: 12,
+            title: 'Смежная',
+            typeId: 'tp1',
+            stageId: 'st1',
+            assigneeId: 'u1',
+            deadline,
+          },
+        },
+      ],
+      [
+        {
+          id: 'r2',
+          kind: 'blocks',
+          fromTask: {
+            id: 't3',
+            number: 13,
+            title: 'Блокирующая',
+            assigneeId: null,
+            deadline: null,
+          },
+        },
+      ],
+      {
+        stagesByIds: vi.fn(async () => [
+          {
+            id: 'st1',
+            name: 'В работе',
+            color: 'info',
+            systemState: 'active',
+            order: 1,
+            outcome: null,
+          },
+        ]),
+        typeRefs: vi.fn(async () => [
+          {
+            id: 'tp1',
+            code: 'default',
+            name: 'Задача',
+            category: 'task',
+            icon: 'star',
+            color: 'info',
+          },
+        ]),
+      } as never,
+      {
+        findRefs: vi.fn(async () => [{ id: 'u1', displayName: 'Алиса', avatarUrl: null }]),
+      } as never,
+    );
+
+    expect(items).toHaveLength(2);
+    expect(items[0]?.task.stage?.name).toBe('В работе');
+    expect(items[0]?.task.type?.code).toBe('default');
+    expect(items[0]?.task.assignee?.id).toBe('u1');
+    expect(items[0]?.task.dueDate).toBe(deadline.toISOString());
+    expect(items[1]?.direction).toBe('in');
+    expect(items[1]?.task.dueDate).toBeNull();
   });
 });

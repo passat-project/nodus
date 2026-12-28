@@ -33,7 +33,7 @@ type ActivePickerState =
   | { kind: 'reparent'; targetNode: TaskBranchNode; previousParentId: string | null };
 
 /** Панель-навигатор — левый «центр навигации» карточки задачи (#365, #1879, #1965):
- *  вкладка «Подзадачи» (дерево с ПКМ-меню, кнопкой «⋯», быстрым «+» и drag-and-drop)
+ *  вкладка «Подзадачи» (дерево с ПКМ-меню, быстрым «+» и drag-and-drop)
  *  и вкладка «Связи» (просмотр, добавление через `TaskPickerDialog`, удаление). */
 export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   rootId,
