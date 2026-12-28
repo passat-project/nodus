@@ -4,6 +4,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { registerSessionReset } from '../session-reset.js';
 import { chatKeys } from './chat-keys.js';
 import { notifyGalleryMessageDeleted } from './media-lightbox-store.js';
+import { predictTombstone } from './message-cache.js';
 import { useVoicePlayerStore } from './voice/voice-player-store.js';
 import { updateConversationCaches } from './ws-apply-conversations.js';
 
@@ -159,8 +160,105 @@ export function handleWsMessageDeleted(messageId: unknown): boolean {
 }
 
 /**
- * Если устаревший серверный ответ принёс свежеудалённое `lastMessage`, пока кэш
- * уже откатился на предыдущее (или `null`), возвращает исправленную строку беседы (#1525).
+ * Локально применяет WS-событие `chat.message_deleted` ко всем кэшам ленты, тредов
+ * и списка бесед (#1956): сообщение мгновенно исчезает (`obliterated: true`) или
+ * превращается в надгробие (`obliterated: false`) без ожидания `GET /messages`,
+ * включая догруженную историю глубже последних 100 сообщений и моменты сетевых сбоев.
+ */
+export function applyWsMessageDeleted(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string,
+  obliterated: boolean,
+): void {
+  // До прохода по кэшам определяем корень треда, если удаляется живой ответ
+  // (порядок обхода ленты и открытых тредов в QueryCache не гарантирован).
+  let decrementedRootId: string | null = null;
+  for (const [, data] of queryClient.getQueriesData<Paginated<ChatMessage>>({
+    queryKey: chatKeys.messages(conversationId),
+  })) {
+    const target = data?.items.find((m) => m.id === messageId);
+    if (target?.threadRootId && target.deletedAt === null) {
+      decrementedRootId = target.threadRootId;
+      break;
+    }
+  }
+  queryClient.setQueriesData<Paginated<ChatMessage>>(
+    { queryKey: chatKeys.messages(conversationId) },
+    (old) => {
+      if (!old) return old;
+      let touched = false;
+      const nextItems: ChatMessage[] = [];
+      for (const m of old.items) {
+        if (m.id === messageId) {
+          if (obliterated) {
+            touched = true;
+            continue;
+          }
+          if (m.deletedAt === null) {
+            touched = true;
+            nextItems.push(predictTombstone(m));
+            continue;
+          }
+          nextItems.push(m);
+          continue;
+        }
+        if (
+          m.reply?.id === messageId &&
+          (!m.reply.deleted || m.reply.obliterated !== obliterated)
+        ) {
+          touched = true;
+          nextItems.push({
+            ...m,
+            reply: {
+              ...m.reply,
+              text: '',
+              quoteText: null,
+              attachmentKind: null,
+              voiceDurationMs: null,
+              stickerUrl: null,
+              stickerEmoji: null,
+              stickerMime: null,
+              deleted: true,
+              obliterated,
+            },
+          });
+          continue;
+        }
+        nextItems.push(m);
+      }
+      if (decrementedRootId) {
+        for (let i = 0; i < nextItems.length; i += 1) {
+          const item = nextItems[i]!;
+          if (item.id === decrementedRootId && item.threadRepliesCount > 0) {
+            touched = true;
+            nextItems[i] = { ...item, threadRepliesCount: item.threadRepliesCount - 1 };
+          }
+        }
+      }
+      return touched ? { ...old, items: nextItems } : old;
+    },
+  );
+
+  if (obliterated) {
+    // Обновляем превью на предыдущее сообщение только если лента есть в кэше;
+    // для неоткрытой беседы не затираем lastMessage в null — его принесёт рефетч списка.
+    if (queryClient.getQueryData(chatKeys.messages(conversationId)) !== undefined) {
+      patchConversationLastMessageOnDelete(queryClient, conversationId, new Set([messageId]));
+    }
+  } else {
+    updateConversationCaches(queryClient, conversationId, (conversation) => {
+      const last = conversation.lastMessage;
+      if (!last || last.id !== messageId || last.deletedAt !== null) return conversation;
+      return { ...conversation, lastMessage: predictTombstone(last) };
+    });
+  }
+}
+
+/**
+ * Если устаревший серверный ответ принёс живое свежеудалённое `lastMessage`, пока кэш
+ * уже откатился на предыдущее (или `null`) либо превратил его в надгробие, возвращает
+ * исправленную строку беседы (#1525, #1956).
  */
 export function keepRolledBackLastMessage<
   T extends {
@@ -172,7 +270,13 @@ export function keepRolledBackLastMessage<
   if (!cached || !incoming || incoming.deletedAt !== null || !isMessageDeleted(incoming.id)) {
     return null;
   }
-  if (cached.lastMessage && isMessageDeleted(cached.lastMessage.id)) return null;
+  if (
+    cached.lastMessage &&
+    cached.lastMessage.deletedAt === null &&
+    isMessageDeleted(cached.lastMessage.id)
+  ) {
+    return null;
+  }
   return { ...row, lastMessage: cached.lastMessage, lastActivityAt: cached.lastActivityAt };
 }
 
