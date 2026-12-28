@@ -150,4 +150,64 @@ describe('useUpdateTask: канон оптимистичной правки по
     });
     expect(client.getQueryData<TaskDetail>(tasksKeys.detail(TASK_ID))?.project?.id).toBe('p-1');
   });
+
+  it('выбор нового проекта оптимистично обновляет карточку и журнал, не шлёт optimisticProject в API и откатывается при ошибке (#1968)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = tasksKeys.listPages();
+    const initialProject = {
+      id: 'p-1',
+      code: 'П-1',
+      name: 'Старый проект',
+      color: 'blue' as const,
+    };
+    const nextProject = { id: 'p-2', code: 'П-2', name: 'Новый проект', color: 'green' as const };
+    client.setQueryData<TaskDetail>(tasksKeys.detail(TASK_ID), {
+      ...row,
+      description: '',
+      project: initialProject,
+      nodeId: 'n-1',
+      nodeRef: { id: 'n-1', name: 'АР', kindName: 'Комплект', color: 'blue', icon: 'folder' },
+    } as unknown as TaskDetail);
+    client.setQueryData(listKey, pagesOf({ ...row, project: initialProject } as TaskListItem));
+
+    let sentBody: unknown;
+    const gate = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          sentBody = JSON.parse(String(init.body));
+          return gate.promise;
+        }
+        return jsonResponse(200, {});
+      }),
+    );
+
+    const { result } = renderHook(() => useUpdateTask(TASK_ID), { wrapper: makeWrapper(client) });
+    await act(async () => {
+      result.current.mutate({ projectId: 'p-2', optimisticProject: nextProject });
+    });
+
+    const optDetail = client.getQueryData<TaskDetail>(tasksKeys.detail(TASK_ID));
+    expect(optDetail?.project?.id).toBe('p-2');
+    expect(optDetail?.project?.name).toBe('Новый проект');
+    expect(optDetail?.nodeId).toBeNull();
+    expect(optDetail?.nodeRef).toBeNull();
+    expect(
+      client.getQueryData<InfiniteData<Paginated<TaskListItem>>>(listKey)?.pages[0]?.items[0]
+        ?.project?.id,
+    ).toBe('p-2');
+    expect(sentBody).toEqual({ projectId: 'p-2' });
+
+    await act(async () => {
+      gate.resolve(jsonResponse(500, { code: 'INTERNAL_ERROR', message: 'fail' }));
+    });
+    await waitFor(() => {
+      expect(client.getQueryData<TaskDetail>(tasksKeys.detail(TASK_ID))?.project?.id).toBe('p-1');
+    });
+    expect(
+      client.getQueryData<InfiniteData<Paginated<TaskListItem>>>(listKey)?.pages[0]?.items[0]
+        ?.project?.id,
+    ).toBe('p-1');
+  });
 });

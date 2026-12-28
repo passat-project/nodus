@@ -10,7 +10,10 @@ import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-so
 import { CardBranchSplitter } from '../../../shared/ui/entity-card/card-branch-slot.js';
 import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
-import { PANEL_HIDDEN_HINT } from '../../../shared/ui/entity-card/card-width-hint.js';
+import {
+  BRANCH_HIDDEN_HINT,
+  PANEL_HIDDEN_HINT,
+} from '../../../shared/ui/entity-card/card-width-hint.js';
 import {
   mergeAllGroups,
   splitActiveTab,
@@ -157,6 +160,7 @@ export function TaskCardDesktopBody({
           onOpenSubtask={onNavigateInCard}
           showBranch={showBranch}
           branchOpen={branchOpen}
+          branchRendered={branchRendered}
           onToggleBranch={onToggleBranch}
           onFileRemoved={onCloseFile}
           actionBarRef={actionBarRef}
@@ -199,7 +203,13 @@ export function TaskCardDesktopBody({
                 : CARD_TAB_WIDTH.chatMin
               : CARD_TAB_WIDTH.groupMin
           }
-          hintText={panelRequested && !aboutRendered ? PANEL_HIDDEN_HINT : undefined}
+          hintText={
+            panelRequested && !aboutRendered
+              ? PANEL_HIDDEN_HINT
+              : branchOpen && !branchRendered
+                ? BRANCH_HIDDEN_HINT
+                : undefined
+          }
           layoutButton={
             <CardLayoutButton
               groupCount={state.groups.length}

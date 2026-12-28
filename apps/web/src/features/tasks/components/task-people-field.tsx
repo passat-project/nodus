@@ -1,6 +1,12 @@
 import { Plus, X } from 'lucide-react';
-import { useState } from 'react';
-import type { TaskDetail, TaskFieldLock, TaskParticipantRole, UserRef } from '@nodus/contracts';
+import { useRef, useState } from 'react';
+import type {
+  TaskDetail,
+  TaskFieldLock,
+  TaskParticipantRole,
+  UserListItem,
+  UserRef,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -59,34 +65,71 @@ export function TaskPeopleField({
   const [pendingExternal, setPendingExternal] = useState<{
     userId: string;
     displayName: string;
+    user?: UserRef;
   } | null>(null);
+  /** Защита от двойного клика по крестику удаления участника: синхронный Set отсекает
+   *  второй клик в том же кадре до завершения `onMutate` и не шлёт повторный `DELETE` (#1968). */
+  const removingIdsRef = useRef(new Set<string>());
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
 
-  /** Добавляет или снимает участника задачи с учётом замка поля. */
-  function commitToggle(userId: string, displayName?: string, exists = false) {
+  /** Снимает участника с защитой от повторного клика по `userId`. */
+  function commitRemove(userId: string) {
+    if (removingIdsRef.current.has(userId)) return;
     request((reason) => {
-      if (exists) remove.mutate({ userId, ...(reason ? { lockReason: reason } : {}) });
-      else
-        add.mutate({
-          userId,
-          role,
-          ...(displayName ? { userName: displayName } : {}),
-          ...(reason ? { lockReason: reason } : {}),
-        });
+      if (removingIdsRef.current.has(userId)) return;
+      removingIdsRef.current.add(userId);
+      setRemovingIds(new Set(removingIdsRef.current));
+      remove.mutate(
+        { userId, ...(reason ? { lockReason: reason } : {}) },
+        {
+          onSettled: () => {
+            removingIdsRef.current.delete(userId);
+            setRemovingIds(new Set(removingIdsRef.current));
+          },
+        },
+      );
     });
   }
 
-  function toggle(userId: string, user?: { displayName: string }) {
+  /** Добавляет или снимает участника задачи с учётом замка поля. */
+  function commitToggle(userId: string, displayName?: string, exists = false, user?: UserRef) {
+    if (exists) {
+      commitRemove(userId);
+      return;
+    }
+    request((reason) => {
+      add.mutate({
+        userId,
+        role,
+        ...(displayName ? { userName: displayName } : {}),
+        ...(user ? { user } : {}),
+        ...(reason ? { lockReason: reason } : {}),
+      });
+    });
+  }
+
+  function toggle(userId: string, user?: UserListItem) {
     const exists = people.some((p) => p.id === userId);
+    const userRef: UserRef | undefined =
+      user && 'id' in user && 'avatarUrl' in user
+        ? {
+            id: user.id,
+            displayName: user.displayName,
+            avatarUrl: user.avatarUrl,
+            status: user.status,
+          }
+        : undefined;
     if (!exists && projectContext && !projectContext.memberIds.has(userId)) {
       // Закрываем пикер до открытия модального подтверждения — без наложения двух слоёв Radix (#1794).
       setPickerOpen(false);
       setPendingExternal({
         userId,
         displayName: user?.displayName ?? userId,
+        user: userRef,
       });
       return;
     }
-    commitToggle(userId, user?.displayName, exists);
+    commitToggle(userId, user?.displayName, exists, userRef);
   }
 
   return (
@@ -96,12 +139,10 @@ export function TaskPeopleField({
         <PersonChip
           key={p.id}
           person={p}
+          removing={removingIds.has(p.id)}
           onRemove={
             canManage || (role === 'observer' && p.id === meId)
-              ? () =>
-                  request((reason) =>
-                    remove.mutate({ userId: p.id, ...(reason ? { lockReason: reason } : {}) }),
-                  )
+              ? () => commitRemove(p.id)
               : undefined
           }
         />
@@ -144,7 +185,7 @@ export function TaskPeopleField({
             if (!pendingExternal) return;
             const next = pendingExternal;
             setPendingExternal(null);
-            commitToggle(next.userId, next.displayName, false);
+            commitToggle(next.userId, next.displayName, false, next.user);
           }}
         />
       ) : null}
@@ -173,16 +214,18 @@ export function TaskAssigneeField({
   const [pendingExternal, setPendingExternal] = useState<{
     userId: string;
     displayName: string;
+    user?: UserRef;
   } | null>(null);
   const current = task.assignee ? <PersonChip person={task.assignee} /> : ui.common.notSet;
   if (!canEdit) return <>{current}</>;
 
-  /** Назначает нового ответственного с учётом замка поля. */
-  function commitAssignee(userId: string, displayName?: string) {
+  /** Назначает нового ответственного с учётом замка поля и оптимистичного UserRef (I4, #1968). */
+  function commitAssignee(userId: string, displayName?: string, user?: UserRef) {
     request((reason) =>
       setAssignee.mutate({
         assigneeId: userId,
         ...(displayName ? { userName: displayName } : {}),
+        ...(user ? { user } : {}),
         ...(reason ? { lockReason: reason } : {}),
       }),
     );
@@ -195,14 +238,24 @@ export function TaskAssigneeField({
         projectContext={projectContext}
         onToggle={(userId, user) => {
           if (userId === task.assignee?.id) return;
+          const userRef: UserRef | undefined =
+            user && 'id' in user && 'avatarUrl' in user
+              ? {
+                  id: user.id,
+                  displayName: user.displayName,
+                  avatarUrl: user.avatarUrl,
+                  status: user.status,
+                }
+              : undefined;
           if (projectContext && !projectContext.memberIds.has(userId)) {
             setPendingExternal({
               userId,
               displayName: user?.displayName ?? userId,
+              user: userRef,
             });
             return;
           }
-          commitAssignee(userId, user?.displayName);
+          commitAssignee(userId, user?.displayName, userRef);
         }}
         ariaLabel={ui.tasks.assignee}
         width="inline"
@@ -225,7 +278,7 @@ export function TaskAssigneeField({
             if (!pendingExternal) return;
             const next = pendingExternal;
             setPendingExternal(null);
-            commitAssignee(next.userId, next.displayName);
+            commitAssignee(next.userId, next.displayName, next.user);
           }}
         />
       ) : null}
@@ -233,7 +286,15 @@ export function TaskAssigneeField({
   );
 }
 
-function PersonChip({ person, onRemove }: { person: UserRef; onRemove?: () => void }) {
+function PersonChip({
+  person,
+  onRemove,
+  removing = false,
+}: {
+  person: UserRef;
+  onRemove?: () => void;
+  removing?: boolean;
+}) {
   const deactivated = isDeactivatedUser(person);
   return (
     <span className="group/chip inline-flex min-h-6 min-w-0 max-w-full items-center gap-2 rounded-md text-sm">
@@ -256,9 +317,10 @@ function PersonChip({ person, onRemove }: { person: UserRef; onRemove?: () => vo
       {onRemove ? (
         <button
           type="button"
+          disabled={removing}
           onClick={onRemove}
           aria-label={`${ui.common.remove}: ${person.displayName}`}
-          className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/chip:opacity-100 hover:text-foreground focus-visible:opacity-100 max-md:opacity-100"
+          className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/chip:opacity-100 hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 max-md:opacity-100"
         >
           <X className="size-3" strokeWidth={1.75} />
         </button>

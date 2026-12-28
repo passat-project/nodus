@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filtersStrings, ui } from '@nodus/contracts';
 
 const h = vi.hoisted(() => ({ isMobile: true }));
@@ -16,6 +16,12 @@ import { ListToolbar } from './list-toolbar.js';
 import { useListToolbar } from './use-list-toolbar.js';
 import { MobileJournalTools } from './mobile-journal-tools.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
+
+// Прогреваем ленивый импорт MobileFilterSheet до первого теста, чтобы под нагрузкой
+// `test:coverage` он не упирался в 5-секундный таймаут `findByRole` (флаки-фикс, #1968).
+beforeAll(async () => {
+  await import('./mobile-filter-panel.js');
+});
 
 interface TestItem {
   stage: string;
