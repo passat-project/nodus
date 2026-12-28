@@ -118,7 +118,9 @@ describe('gateFixableBy и splitTransitionBlockers (#380, #1441)', () => {
       ],
     });
 
-    // Ответственный/соисполнитель без `canEdit`, но с `canEditCustomFields` и `canDelegate` (#1961):
+    // Ответственный/соисполнитель без `canEdit`, но с `canEditCustomFields` (#1961):
+    // поля, явно выведенные админом в окно разрешённого перехода, доступны рабочему участнику,
+    // а наблюдателю (без `canEdit` и `canEditCustomFields`) — нет.
     const worker = {
       canEdit: false,
       canEditCustomFields: true,
@@ -127,10 +129,13 @@ describe('gateFixableBy и splitTransitionBlockers (#380, #1441)', () => {
       canCheck: true,
     };
     expect(
-      canFixGateReason({ kind: 'fields_required', fields: ['cf.123', 'assignee'] }, worker),
+      canFixGateReason(
+        { kind: 'fields_required', fields: ['cf.123', 'deadline', 'assignee'] },
+        worker,
+      ),
     ).toBe(true);
     expect(
-      canFixGateReason({ kind: 'fields_required', fields: ['cf.123', 'deadline'] }, worker),
+      canFixGateReason({ kind: 'fields_required', fields: ['cf.123', 'deadline'] }, observer),
     ).toBe(false);
   });
 });

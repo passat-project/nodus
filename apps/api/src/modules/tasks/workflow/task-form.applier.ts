@@ -115,16 +115,28 @@ export class TaskFormApplier {
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
     // просто не применяем (иначе 403 на пустом месте). Гранулярно (#1961):
-    // описание/срок/план → `canEdit`, ответственный → `canDelegate`,
-    // кастомные атрибуты → `canEditCustomFields`. Автоматизация (#634) пишет всё.
-    const canApplyCore = access.canEdit || Boolean(meta?.automation);
-    const canApplyAssignee = access.canDelegate || Boolean(meta?.automation);
+    // - системные поля, явно выведенные админом в окно разрешённого перехода (`writableKeys`),
+    //   доступны рабочему участнику задачи (`canEditCustomFields`), чтобы маршруты с
+    //   окнами не ломались при выключенном `task.assignee_edit`;
+    // - вне `writableKeys`: шапка → `canEdit`, ответственный → `canDelegate`,
+    //   кастомные атрибуты → `canEditCustomFields`; автоматизация (#634) пишет всё.
+    const canWriteCore = (key: string) =>
+      access.canEdit ||
+      Boolean(meta?.automation) ||
+      (access.canEditCustomFields && Boolean(meta?.writableKeys?.has(key)));
+    const canApplyAssignee =
+      access.canDelegate ||
+      Boolean(meta?.automation) ||
+      (access.canEditCustomFields && Boolean(meta?.writableKeys?.has('assignee')));
     const canApplyCustom = access.canEditCustomFields || Boolean(meta?.automation);
-    if (input.fields && (canApplyCore || canApplyAssignee || canApplyCustom)) {
+    if (
+      input.fields &&
+      (access.canEdit || canApplyAssignee || canApplyCustom || Boolean(meta?.automation))
+    ) {
       const patch: TaskFieldsWrite = {};
       const keys: string[] = [];
       if (
-        canApplyCore &&
+        canWriteCore('description') &&
         input.fields.description !== undefined &&
         input.fields.description !== task.description
       ) {
@@ -132,7 +144,7 @@ export class TaskFormApplier {
         keys.push('description');
         fields.description = { from: task.description, to: input.fields.description };
       }
-      if (canApplyCore && input.fields.deadline !== undefined) {
+      if (canWriteCore('deadline') && input.fields.deadline !== undefined) {
         // null — человек очистил срок в окне; пустая строка контрактом не
         // допускается, поэтому `undefined` остаётся «не трогали».
         const to =
@@ -145,7 +157,7 @@ export class TaskFormApplier {
         }
       }
       if (
-        canApplyCore &&
+        canWriteCore('plannedMinutes') &&
         input.fields.plannedMinutes !== undefined &&
         input.fields.plannedMinutes !== task.plannedMinutes
       ) {
@@ -211,6 +223,9 @@ export class TaskFormApplier {
         // — 422 `FIELD_LOCKED`; причины окно не спрашивает (её даёт PATCH).
         const written = await this.writer.apply(tx, actor, task, patch, keys, {
           ...(meta ? { writableKeys: meta.writableKeys } : {}),
+          ...(patch.assigneeId !== undefined && meta?.writableKeys?.has('assignee')
+            ? { skipDelegateObserver: true }
+            : {}),
         });
         for (const change of written.customFieldChanges) {
           fields[`cf.${change.fieldId}`] = { from: change.from, to: change.to };

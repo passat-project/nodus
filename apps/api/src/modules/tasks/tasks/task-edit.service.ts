@@ -131,9 +131,17 @@ export class TaskEditService {
         ? await this.projectRights.accessOptions(user, row, viewer)
         : buildTaskAccessOptions(row, viewer);
     const access = taskAccess(roles, user.permissions, accessOpts);
-    const fields = FIELD_KEYS.filter((k) => body[k] !== undefined);
     const hasCustomFields =
       body.customFields !== undefined && Object.keys(body.customFields).length > 0;
+    // Закрытую задачу нельзя перепривязать/открепить от родителя независимо от прав (#1965):
+    // проверяем до правки полей, чтобы клиент получил доменный 409 TASK_CLOSED_REPARENT.
+    if (
+      body.parentId !== undefined &&
+      body.parentId !== row.parentId &&
+      row.systemState === 'closed'
+    ) {
+      throw closedTaskReparentError(id);
+    }
     assertTaskEditPermissions(access, body, hasCustomFields);
     if (body.assigneeId) {
       await this.tasks.assertActiveUsers([body.assigneeId]);
@@ -284,7 +292,7 @@ export class TaskEditService {
           fresh,
           body.stageId,
           body.index,
-          freshAccess.canEdit || freshAccess.canEditCustomFields,
+          freshAccess.canEdit || freshAccess.canEditCustomFields || freshRoles.has('creator'),
         );
       // #438: синхронный пересчёт держателей «Моих действий» в транзакции правки
       // (смена ответственного, кастомных полей решающего или стадии).

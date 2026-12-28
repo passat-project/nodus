@@ -119,6 +119,10 @@ export class TaskFieldsWriter {
       /** Причина ручной правки закреплённого (3..500): только PATCH карточки
        *  и участники; окно кнопки причины не спрашивает. */
       lockReason?: string;
+      /** Не добавлять прежнего ответственного наблюдателем при передаче через окно
+       *  кнопки перехода маршрута (#741, #1961): там передача по процессу выводит
+       *  исполнителя из задачи, в отличие от ручного делегирования в карточке. */
+      skipDelegateObserver?: boolean;
     } = {},
   ): Promise<{ customFieldChanges: RegistryFieldChange[] }> {
     const reparent = patch.parentId !== undefined;
@@ -227,8 +231,9 @@ export class TaskFieldsWriter {
       // Новый ответственный перестаёт быть соисполнителем/наблюдателем.
       await this.participantsRepo.remove(tx, row.id, newAssigneeId);
       // Делегирование (#1961): когда сам ответственный (не постановщик) передаёт
-      // задачу другому, он автоматически остаётся в наблюдателях, если ещё не участник.
+      // задачу другому через карточку, он автоматически остаётся в наблюдателях, если ещё не участник.
       if (
+        !opts.skipDelegateObserver &&
         actor.id === before.assigneeId &&
         actor.id !== before.creatorId &&
         !before.participants.some((p) => p.userId === actor.id) &&

@@ -221,10 +221,11 @@ export interface TransitionWindowAccess {
   canCheck: boolean;
 }
 
-/** Проверяет право актора редактировать конкретный ключ поля в окне перехода (#1961). */
+/** Проверяет право актора редактировать конкретный ключ поля в окне перехода (#1961).
+ *  Поля, явно выведенные администратором в окно разрешённого перехода, доступны любому
+ *  рабочему участнику задачи (`canEdit || canEditCustomFields`); наблюдателю — запрещены. */
 export function canEditWindowField(key: string, access: TransitionWindowAccess): boolean {
-  if (access.canEdit) return true;
-  if (key.startsWith('cf.')) return Boolean(access.canEditCustomFields);
+  if (access.canEdit || access.canEditCustomFields) return true;
   if (key === 'assignee') return Boolean(access.canDelegate);
   return false;
 }

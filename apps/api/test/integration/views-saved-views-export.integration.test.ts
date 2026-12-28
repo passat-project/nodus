@@ -37,6 +37,7 @@ describe.skipIf(!process.env.DATABASE_URL)('виды и выгрузка (#435)'
           permissions: [
             Permission.PROJECT_CREATE,
             Permission.TASK_CREATE,
+            Permission.TASK_EXPORT,
             Permission.WORKFLOW_MANAGE,
           ],
         },
