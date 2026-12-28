@@ -188,7 +188,7 @@ describe('UI-стандарт #1195 — автостражи', () => {
     ).toEqual([1]);
     expect(
       opticalCenterTruncateOffenders(
-        "<span\n  className={cn('min-w-0 truncate',\n    'optical-center')}\n>x</span>",
+        "<span\n  className={cn(\n    // комментарий с guard'ом\n    'min-w-0 truncate',\n    'optical-center',\n  )}\n>x</span>",
       ),
     ).toEqual([2]);
     expect(
@@ -292,9 +292,20 @@ function opticalCenterTruncateOffenders(source: string): number[] {
       let quote: string | null = null;
       for (let i = start; i < source.length; i += 1) {
         const ch = source[i];
+        const next = source[i + 1];
         if (quote) {
           if (ch === '\\') i += 1;
           else if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '/' && next === '/') {
+          const lineEnd = source.indexOf('\n', i);
+          i = lineEnd === -1 ? source.length : lineEnd;
+          continue;
+        }
+        if (ch === '/' && next === '*') {
+          const commentEnd = source.indexOf('*/', i + 2);
+          i = commentEnd === -1 ? source.length : commentEnd + 1;
           continue;
         }
         if (ch === '"' || ch === "'" || ch === '`') quote = ch;

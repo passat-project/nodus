@@ -23,10 +23,10 @@ describe('RichTextEditorFallback (#1978)', () => {
     expect(screen.getByTestId('rt-footer')).toBeTruthy();
   });
 
-  it('при непустом значении показывает текст вместо плейсхолдера и поддерживает preload', () => {
+  it('при непустом значении показывает текст вместо плейсхолдера и поддерживает preload', async () => {
     render(<RichTextEditorFallback value="Готовый текст" placeholder="Опишите задачу" />);
     expect(screen.getByText('Готовый текст')).toBeTruthy();
     expect(screen.queryByText('Опишите задачу')).toBeNull();
-    expect(() => preloadRichTextEditor()).not.toThrow();
+    await expect(preloadRichTextEditor()).resolves.toBeUndefined();
   });
 });

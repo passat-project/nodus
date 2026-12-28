@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import { preloadRichTextEditor } from '../rich-text/rich-text-editor.js';
 import type { TaskCreatePrefill } from './task-create-draft.js';
 import { useTaskCreateStore } from './task-create-store.js';
 import { TaskCreateWindow } from './task-create-window.js';
@@ -15,23 +14,6 @@ export function TaskCreateHost() {
   const close = useTaskCreateStore((s) => s.close);
   const [last, setLast] = useState<TaskCreatePrefill | null>(null);
   const isOpen = prefill !== null;
-
-  // Фоновый прогрев ленивого чанка Tiptap после простоя главной нити (#1978):
-  // не увеличивает стартовый бандл, но к клику «Создать» тулбар и плейсхолдер готовы мгновенно.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (win.requestIdleCallback && win.cancelIdleCallback) {
-      const id = win.requestIdleCallback(() => preloadRichTextEditor(), { timeout: 2000 });
-      return () => win.cancelIdleCallback?.(id);
-    }
-    const timer = window.setTimeout(() => preloadRichTextEditor(), 1500);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   // Новое открытие — новый экземпляр окна: дочерние контролы (RichTextEditor,
   // чипы, чек-лист) монтируются с чистым черновиком, а не получают старый
   // через колбэки прошлого рендера (#1279). Закрытие key не меняет — окно

@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { Suspense, type ComponentType, type ReactNode } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 export interface RichTextEditorProps {
@@ -27,18 +27,45 @@ export interface RichTextEditorProps {
   className?: string;
 }
 
-/** Загружает ленивый чанк Tiptap-редактора (кешируется модульной системой браузера). */
-function loadRichTextEditor() {
-  return import('./rich-text-editor-impl.js').then((m) => ({ default: m.RichTextEditorImpl }));
+type EditorModule = { default: ComponentType<RichTextEditorProps> };
+
+/** Синхронный кэш загруженного компонента редактора (паттерн `page-loader.ts`, #1978):
+ *  после фонового прогрева рендерится синхронно без `<Suspense>`-промаргивания и без смены дерева. */
+let loadedEditor: ComponentType<RichTextEditorProps> | undefined;
+let pendingEditor: Promise<EditorModule> | undefined;
+
+/** Загружает ленивый чанк Tiptap-редактора; при ошибке сбрасывает `pendingEditor` для повторной попытки. */
+function loadRichTextEditor(): Promise<EditorModule> {
+  pendingEditor ??= import('./rich-text-editor-impl.js').then(
+    (m) => {
+      loadedEditor = m.RichTextEditorImpl;
+      return { default: m.RichTextEditorImpl };
+    },
+    (error: unknown) => {
+      pendingEditor = undefined;
+      throw error;
+    },
+  );
+  return pendingEditor;
 }
 
-/** Ленивая загрузка Tiptap-редактора (#1431): снимает ProseMirror/Tiptap со стартового чанка. */
-const LazyRichTextEditor = lazy(loadRichTextEditor);
+/** Внутренний синхронно-кэшируемый компонент внутри постоянной границы `<Suspense>` (#1978):
+ *  до загрузки бросает промис, после загрузки рендерит редактор напрямую (без перемонтирования). */
+function CachedRichTextEditor(props: RichTextEditorProps) {
+  if (!loadedEditor) {
+    throw loadRichTextEditor();
+  }
+  const Editor = loadedEditor;
+  return <Editor {...props} />;
+}
 
-/** Прогрев чанка редактора по наведению/фокусу на кнопку создания (#1978):
- *  к моменту клика Tiptap уже в памяти, и панель инструментов появляется в первый же кадр. */
-export function preloadRichTextEditor(): void {
-  void loadRichTextEditor();
+/** Безопасная предзагрузка чанка редактора для фонового конвейера `module-warmup.ts` (#1978):
+ *  вызывается под `withBackgroundPreload`, заполняет синхронный кэш `loadedEditor`, ошибки глотает. */
+export function preloadRichTextEditor(): Promise<void> {
+  return loadRichTextEditor().then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /** Статичный 1-в-1 по геометрии fallback редактора на время загрузки чанка (#1978):
@@ -93,7 +120,7 @@ export function RichTextEditor(props: RichTextEditorProps) {
         />
       }
     >
-      <LazyRichTextEditor {...props} />
+      <CachedRichTextEditor {...props} />
     </Suspense>
   );
 }
