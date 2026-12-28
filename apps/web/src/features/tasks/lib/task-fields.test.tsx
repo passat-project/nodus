@@ -77,6 +77,10 @@ function renderTitle(ctx: CellContext = {}) {
 afterEach(cleanup);
 
 describe('taskListFields: значок типа в названии (#670) и колонка типа (#1532)', () => {
+  it('колонка названия гибкая и сжимается при переполнении списка', () => {
+    expect(titleOf().flex).toBe(true);
+  });
+
   it('колонка «Тип» есть в реестре и скрыта по умолчанию (#1532)', () => {
     const typeColumn = taskListFields.find((field) => field.id === 'type');
     expect(typeColumn).toBeTruthy();

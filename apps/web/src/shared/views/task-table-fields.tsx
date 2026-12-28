@@ -65,6 +65,7 @@ export function makeTaskTableFields({
       defaultWidth: 340,
       minWidth: 160,
       maxWidth: 640,
+      flex: true,
       locked: true,
       render: (task) => (
         <>
