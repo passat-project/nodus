@@ -10,6 +10,7 @@ import type { MembershipStore, UserStatusReader } from './membership.ts';
 import { PresenceTracker, type PresenceOnlineStore } from './presence.ts';
 import { LocalRevocationCache, type TokenRevokedChecker } from './revoked.ts';
 import { registerRoomHandlers, sessionRoom, userRoom } from './rooms.ts';
+import { AUTH_REVOKED_EVENT } from './route-revocation-events.ts';
 import { TypingThrottler } from './typing.ts';
 
 /** Период проверки истечения `exp` на открытых WS-сокетах (30 с, W1-04). */
@@ -152,6 +153,7 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       }
       // TOCTOU-проверка после входа в комнаты: если отзыв пришёл, пока сокет ещё не был в комнате, рвём сразу.
       if (localRevocations.isRevoked(userId, issuedAtSeconds, sid)) {
+        socket.emit(AUTH_REVOKED_EVENT, { reason: 'access_revoked' });
         socket.disconnect(true);
         return;
       }

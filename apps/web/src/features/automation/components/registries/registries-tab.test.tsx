@@ -146,4 +146,17 @@ describe('вкладка «Реестры» (#636)', () => {
     expect(screen.getByTestId('registry-table').textContent).toBe('Сводка проектов');
     expect(mocks.tableMounts).toEqual([REGISTRY_FIXTURE.id, second.id]);
   });
+
+  it('не дублирует ключи RegistryTableView и RegistrySettingsDialog у выбранного реестра', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      renderTab();
+      const duplicateKeyWarnings = errorSpy.mock.calls.filter((args) =>
+        String(args[0]).includes('same key'),
+      );
+      expect(duplicateKeyWarnings).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

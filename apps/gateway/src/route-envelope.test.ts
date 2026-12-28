@@ -522,10 +522,13 @@ describe('routeEnvelope', () => {
     expect(calls.map((c) => [c.room, c.type])).toEqual([
       ['presence', 'directory.user.created'],
       ['presence', 'directory.position.updated'],
+      [`user:${USER_B}`, 'auth:revoked'],
       ['presence', 'directory.user.deactivated'],
     ]);
     for (const call of calls) {
-      expect(call.envelope.payload).toEqual({});
+      expect(call.type === 'auth:revoked' ? call.envelope : call.envelope.payload).toEqual(
+        call.type === 'auth:revoked' ? { reason: 'user_deactivated' } : {},
+      );
     }
     expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
     expect(disconnectSockets).toHaveBeenCalledWith(true);

@@ -13,6 +13,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
+import { meetingResourceInputKey } from './meeting-resources-linked.helper.js';
 import {
   parseMeetingResources,
   parseRecurrenceRule,
@@ -87,13 +88,17 @@ export function parseMergedMeetingBody(
   return preserveCompanyRsvp ? { ...parsed.data, attendeeIds: baseAttendees } : parsed.data;
 }
 
-/** Сравнивает два набора ресурсов встречи на предмет необходимости перебронирования. */
+/** Сравнивает два набора ресурсов встречи по составу (порядок не важен). */
 export function sameMeetingResources(
   a: readonly CreateMeetingBody['resources'][number][],
   b: readonly CreateMeetingBody['resources'][number][],
 ): boolean {
   if (a.length !== b.length) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  const keys = (list: readonly CreateMeetingBody['resources'][number][]) =>
+    list.map(meetingResourceInputKey).sort();
+  const keysA = keys(a);
+  const keysB = keys(b);
+  return keysA.every((key, index) => key === keysB[index]);
 }
 
 /** Формирует поля исключения одиночного вхождения (`scope: 'this'`) для upsert. */
@@ -177,21 +182,44 @@ export async function assertValidNewAttendees(
   }
 }
 
+/** Делит ресурсы вхождения на бронируемые и ранее пропущенные (их не резервируем повторно). */
+export function splitSkippedResources<T extends { resourceId: string }>(
+  resources: readonly T[],
+  skipped: ReadonlySet<string>,
+): { toReserve: T[]; preservedSkippedIds: string[] } {
+  const toReserve: T[] = [];
+  const preservedSkippedIds: string[] = [];
+  for (const resource of resources) {
+    if (skipped.has(resource.resourceId)) preservedSkippedIds.push(resource.resourceId);
+    else toReserve.push(resource);
+  }
+  return { toReserve, preservedSkippedIds };
+}
+
 /** Фиксирует пропущенные при `conflictPolicy: 'skip'` ресурсы в исключениях встречи. */
 export async function persistSkippedResourcesTx(
   repo: MeetingsRepository,
   tx: TransactionClient,
   eventId: string,
   skippedByOccurrence: ReadonlyMap<string, string[]>,
+  existingExceptions: ReadonlyArray<{
+    occurrenceStart: Date;
+    skippedResourceIds: readonly string[];
+  }> = [],
 ): Promise<void> {
+  const existingByOccurrence = new Map(
+    existingExceptions.map((ex) => [ex.occurrenceStart.toISOString(), ex.skippedResourceIds]),
+  );
   for (const [occIso, resourceIds] of skippedByOccurrence) {
     if (resourceIds.length === 0) continue;
+    // При точечной пересборке сохраняем ранее пропущенные ресурсы этого вхождения.
+    const merged = [...new Set([...(existingByOccurrence.get(occIso) ?? []), ...resourceIds])];
     const occDate = new Date(occIso);
     await repo.upsertException(
       eventId,
       occDate,
-      { id: randomUUID(), eventId, occurrenceStart: occDate, skippedResourceIds: resourceIds },
-      { skippedResourceIds: resourceIds },
+      { id: randomUUID(), eventId, occurrenceStart: occDate, skippedResourceIds: merged },
+      { skippedResourceIds: merged },
       tx,
     );
   }

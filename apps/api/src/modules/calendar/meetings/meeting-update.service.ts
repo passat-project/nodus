@@ -28,6 +28,7 @@ import {
   applyFollowingSplitTx,
   applyMasterOrSingleUpdateTx,
 } from './meeting-update-series.helper.js';
+import { splitSingleSkippedResources } from './meeting-update-split.helper.js';
 import { computeMeetingAccessRevoked } from './meeting-access-revoked.helper.js';
 import {
   assertValidNewAttendees,
@@ -199,6 +200,14 @@ export class MeetingUpdateService {
             event.id,
             (k) => Date.parse(k) === stampDate.getTime(),
           );
+          // Правка названия/описания одного вхождения не должна заново упираться
+          // в конфликт ресурса, который уже был пропущен при `conflictPolicy: 'skip'`.
+          const { toReserve, preservedSkippedIds } = splitSingleSkippedResources(
+            nextBody.resources,
+            current,
+            patch.resources !== undefined,
+            timeOrRuleChanged,
+          );
           const { skippedByOccurrence } = await this.resourceSync.reserveForOccurrencesTx(tx, {
             user,
             actor,
@@ -213,17 +222,20 @@ export class MeetingUpdateService {
                 period: { startsAt: nextBody.startsAt, endsAt: nextBody.endsAt },
               },
             ],
-            resources: nextBody.resources,
+            resources: toReserve,
             conflictPolicy,
             lockedMap,
           });
+          const skippedResourceIds = [
+            ...new Set([...preservedSkippedIds, ...(skippedByOccurrence.get(stamp) ?? [])]),
+          ];
           const prevEx = event.exceptions.find(
             (e) => e.occurrenceStart.getTime() === stampDate.getTime(),
           );
           const overrideData = buildSingleOccurrenceOverride({
             nextBody,
             nextAttendeeIds,
-            skippedResourceIds: skippedByOccurrence.get(stamp) ?? [],
+            skippedResourceIds,
             timeOrRuleChanged,
             prevOverrideRsvpJson: prevEx?.overrideRsvpJson,
           });

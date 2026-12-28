@@ -23,7 +23,11 @@ import {
   type CalendarControls,
   type MeetingView,
 } from '../../lib/meeting-calendar.js';
-import { MEETING_LIST, meetingPresets } from '../../lib/meeting-filters.js';
+import {
+  MEETING_LIST,
+  meetingPresets,
+  meetingSearchPlaceholder,
+} from '../../lib/meeting-filters.js';
 import { meetingColumns } from './meeting-list.js';
 import { useCalendarSearch } from './calendar-search.js';
 
@@ -158,7 +162,7 @@ export function CalendarToolbar({
           workspace={toolbar}
           defs={filterDefs}
           builtinPresets={meetingPresets}
-          searchPlaceholder={canRead ? t.search : t.meetingSearch}
+          searchPlaceholder={meetingSearchPlaceholder(canRead, narrow)}
           searchAssist={assist}
           left={create}
           mobileInlineStart={create}

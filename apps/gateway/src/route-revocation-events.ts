@@ -25,6 +25,18 @@ export const USER_SESSION_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSION_REVOKED;
 /** Смена прав или состава роли (SEC-18): клиенты обязаны перепройти хендшейк со свежим JWT. */
 export const ROLE_ACCESS_CHANGED_EVENT = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
 
+/** Жёсткий отзыв доступа: клиент обязан локально выйти без попытки refresh. */
+export const AUTH_REVOKED_EVENT = 'auth:revoked';
+
+/** Причина жёсткого отзыва для клиентского `auth:revoked`. */
+function hardRevokedReason(envelopeType: string): string {
+  if (envelopeType === USER_DEACTIVATED_EVENT) return 'user_deactivated';
+  if (envelopeType === USER_PASSWORD_RESET_ISSUED_EVENT) return 'password_reset';
+  if (envelopeType === USER_PASSWORD_CHANGED_EVENT) return 'password_changed';
+  if (envelopeType === USER_SESSIONS_REVOKED_EVENT) return 'sessions_revoked';
+  return 'access_revoked';
+}
+
 /**
  * Обрабатывает события отзыва сессий, деактивации и смены прав роли:
  * обновляет локальный стоп-лист `localRevocations` (W1-07), уведомляет
@@ -42,8 +54,10 @@ export function routeRevocationEvent(
   // рвём только сокеты в `session:<sid>`, не затрагивая остальные устройства.
   if (envelope.type === USER_SESSION_REVOKED_EVENT) {
     if (typeof payload.sessionId === 'string') {
+      const room = sessionRoom(payload.sessionId);
       localRevocations?.markSessionRevoked(payload.sessionId);
-      io.in(sessionRoom(payload.sessionId)).disconnectSockets(true);
+      io.to(room).emit(AUTH_REVOKED_EVENT, { reason: 'session_revoked' });
+      io.in(room).disconnectSockets(true);
     }
     return true;
   }
@@ -63,15 +77,21 @@ export function routeRevocationEvent(
       if (Array.isArray(payload.revokedSessionIds)) {
         for (const sid of payload.revokedSessionIds) {
           if (typeof sid === 'string' && sid.length > 0) {
+            const sidRoom = sessionRoom(sid);
             localRevocations?.markSessionRevoked(sid);
-            io.in(sessionRoom(sid)).disconnectSockets(true);
+            io.to(sidRoom).emit(AUTH_REVOKED_EVENT, { reason: 'session_revoked' });
+            io.in(sidRoom).disconnectSockets(true);
           }
         }
       }
       localRevocations?.markUserRevoked(payload.userId, isSoftReauth ? eventSec - 1 : eventSec + 5);
       const room = userRoom(payload.userId);
-      if (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true) {
+      const allowReauthSessions =
+        envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true;
+      if (allowReauthSessions) {
         io.to(room).emit('auth:reauth', { reason: 'password_changed' });
+      } else {
+        io.to(room).emit(AUTH_REVOKED_EVENT, { reason: hardRevokedReason(envelope.type) });
       }
       io.in(room).disconnectSockets(true);
       // Если пользователь был в grace-окне без живых сокетов — немедленно гасим статус и Redis-ключ (#1844).

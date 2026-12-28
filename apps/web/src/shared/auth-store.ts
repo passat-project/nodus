@@ -21,6 +21,8 @@ interface AuthState {
   /** Логин: токены + карточка me. */
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Принудительный локальный выход по событию сервера `auth:revoked` (без запроса к API). */
+  forceLogout: () => void;
   /** Прозрачное обновление access по refresh-cookie; false — обновить не
    *  удалось (сессия мертва ИЛИ сервер недоступен — см. isSessionDead). */
   tryRefresh: () => Promise<boolean>;
@@ -132,6 +134,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       resetSessionState(userId);
       broadcastAuthTabMessage({ type: 'logout', userId });
     }
+  },
+
+  forceLogout() {
+    const userId = get().user?.id ?? null;
+    if (get().status === 'anonymous' && get().accessToken === null) return;
+    set(ANONYMOUS);
+    resetSessionState(userId);
+    void unsubscribeLocalWebPush();
+    broadcastAuthTabMessage({ type: 'logout', userId });
   },
 
   async tryRefresh() {

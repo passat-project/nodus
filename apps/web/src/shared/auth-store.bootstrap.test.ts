@@ -100,4 +100,24 @@ describe('useAuthStore.bootstrap: Web Push при 401 на /auth/me (W14-13)', (
     expect(observer.getCurrentResult().isLoading).toBe(false);
     unsubscribe();
   });
+
+  it('forceLogout локально сбрасывает сессию, кэш и Web Push без запроса к API', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 'access-1',
+      user: { id: '11111111-1111-4111-8111-111111111111' } as never,
+    });
+    queryClient.setQueryData(['private'], { secret: 1 });
+
+    useAuthStore.getState().forceLogout();
+
+    expect(useAuthStore.getState().status).toBe('anonymous');
+    expect(useAuthStore.getState().accessToken).toBeNull();
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(queryClient.getQueryData(['private'])).toBeUndefined();
+    expect(h.unsubscribeLocalWebPush).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

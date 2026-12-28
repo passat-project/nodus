@@ -166,4 +166,9 @@ describe('makeTaskTableFields: атрибутные колонки (#632)', () =
       makeTaskTableFields({ definitions: [letter] }).some((f) => f.group === 'attributes'),
     ).toBe(false);
   });
+
+  it('колонка названия гибкая и сжимается при переполнении таблицы', () => {
+    const title = makeTaskTableFields().find((field) => field.id === 'title');
+    expect(title?.flex).toBe(true);
+  });
 });
