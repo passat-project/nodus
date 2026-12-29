@@ -14,6 +14,20 @@ const CONV_SECRET = '00000000-0000-4000-8000-000000000202';
 const CONV_SECRET_2 = '00000000-0000-4000-8000-000000000203';
 const TASK_1 = '00000000-0000-4000-8000-000000000301';
 
+/** Фабрика исходного сообщения пересылки для unit-тестов (#2006). */
+const makeSrc = (id = 'm-src', text = 'hello') => ({
+  id,
+  conversationId: CONV_OPEN,
+  authorId: 'a-1',
+  threadRootId: null,
+  text,
+  textFormat: 'plain' as const,
+  kind: 'message' as const,
+});
+
+/** Тело запроса пересылки из открытой беседы в секретную. */
+const openToSecret = (ids = ['m-src']) => ({ sourceConversationId: CONV_OPEN, messageIds: ids });
+
 /** Собирает `MessageActionsService` с управляемыми моками для тестов AI-контура и изоляции вложений (#2006). */
 function setup(opts: {
   sourceAttachments?: {
@@ -43,17 +57,7 @@ function setup(opts: {
           (async (ids: readonly string[]) => new Map(ids.map((id) => [id, `cloned-${id}`]))),
       );
   const messages = {
-    findForwardSources: vi.fn(async () => [
-      {
-        id: 'm-src',
-        conversationId: CONV_OPEN,
-        authorId: 'a-1',
-        threadRootId: null,
-        text: 'hello',
-        textFormat: 'plain',
-        kind: 'message',
-      },
-    ]),
+    findForwardSources: vi.fn(async () => [makeSrc()]),
     attachmentsFor: vi.fn(async (ids: string[]) => (ids.includes('m-src') ? sourceAtts : [])),
     findExistingByKeys: vi.fn(async () =>
       opts.replay
@@ -221,60 +225,49 @@ describe('MessageActionsService.forward — AiPrivacyContext и изоляция
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('не клонирует вложения при pre-tx replay, чистит клоны при сбое COMMIT и работает fail-closed без clone', async () => {
-    const replayed = setup({
-      sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
-      replay: true,
-    });
-    await replayed.service.forward(
-      ACTOR,
-      CONV_SECRET,
-      { sourceConversationId: CONV_OPEN, messageIds: ['m-src'] },
-      'k-1',
-    );
+  it('не клонирует вложения при pre-tx replay, чистит клоны при сбое/частичном удалении и работает fail-closed без clone', async () => {
+    const oneFile = [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }];
+    const replayed = setup({ sourceAttachments: oneFile, replay: true });
+    await replayed.service.forward(ACTOR, CONV_SECRET, openToSecret(), 'k-1');
     expect(replayed.clone).not.toHaveBeenCalled();
     expect(replayed.remove).not.toHaveBeenCalled();
 
-    const failedCommit = setup({
-      sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
-      failCommit: true,
-    });
+    const failedCommit = setup({ sourceAttachments: oneFile, failCommit: true });
     await expect(
-      failedCommit.service.forward(
-        ACTOR,
-        CONV_SECRET,
-        { sourceConversationId: CONV_OPEN, messageIds: ['m-src'] },
-        'commit-fail',
-      ),
+      failedCommit.service.forward(ACTOR, CONV_SECRET, openToSecret(), 'commit-fail'),
     ).rejects.toThrow('commit failed');
     expect(failedCommit.remove).toHaveBeenCalledWith(['cloned-f-1']);
 
-    const failed = setup({
-      sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
-      failInsert: true,
-    });
+    const failed = setup({ sourceAttachments: oneFile, failInsert: true });
     await expect(
-      failed.service.forward(
-        ACTOR,
-        CONV_SECRET,
-        { sourceConversationId: CONV_OPEN, messageIds: ['m-src'] },
-        'fail-1',
-      ),
+      failed.service.forward(ACTOR, CONV_SECRET, openToSecret(), 'fail-1'),
     ).rejects.toThrow('insert boom');
     expect(failed.remove).toHaveBeenCalledWith(['cloned-f-1']);
 
-    const noClone = setup({
-      sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
-      omitClone: true,
-    });
+    const noClone = setup({ sourceAttachments: oneFile, omitClone: true });
     await expect(
-      noClone.service.forward(
-        ACTOR,
-        CONV_SECRET,
-        { sourceConversationId: CONV_OPEN, messageIds: ['m-src'] },
-        'no-clone',
-      ),
+      noClone.service.forward(ACTOR, CONV_SECRET, openToSecret(), 'no-clone'),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN });
+
+    // Частичное удаление сообщения пачки до tx: неиспользованный клон удаляется в finally.
+    const twoAtts = [
+      { id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-kept' },
+      { id: 'a2', messageId: 'm-vanished', kind: 'file', fileId: 'f-vanished' },
+    ];
+    const partial = setup({ sourceAttachments: twoAtts });
+    partial.messages.findForwardSources
+      .mockResolvedValueOnce([makeSrc('m-src', 'kept'), makeSrc('m-vanished', 'gone')])
+      .mockResolvedValueOnce([makeSrc('m-src', 'kept')]);
+    partial.messages.attachmentsFor.mockImplementation(async (ids: string[]) =>
+      twoAtts.filter((a) => ids.includes(a.messageId)),
+    );
+    await partial.service.forward(
+      ACTOR,
+      CONV_SECRET,
+      openToSecret(['m-src', 'm-vanished']),
+      'partial-1',
+    );
+    expect(partial.remove).toHaveBeenCalledWith(['cloned-f-vanished']);
   });
 
   it('повторяет транзакцию при устаревшем conversations.project_id и захватывает FOR SHARE на обнаруженный проект', async () => {

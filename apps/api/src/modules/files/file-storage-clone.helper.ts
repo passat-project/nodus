@@ -12,7 +12,7 @@ import type {
   FileStorageContent,
   FileStorageSaveInput,
 } from '../../core/ports/file-storage.port.js';
-import type { FileObjectRow, FilesRepository } from './files.repository.js';
+import type { CreateFileObjectInput, FileObjectRow, FilesRepository } from './files.repository.js';
 import { safeContentType } from './safe-content-type.js';
 import type { FileBlobRow } from './storage/file-blobs.repository.js';
 
@@ -23,7 +23,7 @@ export const MAX_SYNC_LEGACY_CLONE_BYTES = 50 * 1024 * 1024;
 
 /** Зависимости клонирования `FileObject` для изоляции доменов приватности (ADR-0050, #2006). */
 export interface FileCloneDeps {
-  repository: Pick<FilesRepository, 'findByIds' | 'createWithVersion'>;
+  repository: Pick<FilesRepository, 'findByIds' | 'createManyWithVersions'>;
   blobsRepo: {
     lockActiveByIdsInTx(
       tx: TransactionClient,
@@ -103,6 +103,7 @@ export async function cloneFileObjects(
       const batchResult = await deps.txRunner.run(async (tx: TransactionClient) => {
         const lockedBlobs = await deps.blobsRepo.lockActiveByIdsInTx(tx, casBlobIds);
         const batchCloned = new Map<string, string>();
+        const toInsert: CreateFileObjectInput[] = [];
         const missed: FileObjectRow[] = [];
         for (const row of casCandidates) {
           if (row.derivedFrom !== null && !batchCloned.has(row.derivedFrom)) {
@@ -118,23 +119,21 @@ export async function cloneFileObjects(
             continue;
           }
           const newId = randomUUID();
-          await deps.repository.createWithVersion(
-            {
-              id: newId,
-              ownerId,
-              bucket: blob.bucket,
-              key: blob.storageKey,
-              blobId: blob.id,
-              name: safeFileName(row.name),
-              mime: safeContentType(row.mime),
-              size: row.size,
-              derivedFrom:
-                row.derivedFrom !== null ? (batchCloned.get(row.derivedFrom) ?? null) : null,
-            },
-            tx,
-          );
+          toInsert.push({
+            id: newId,
+            ownerId,
+            bucket: blob.bucket,
+            key: blob.storageKey,
+            blobId: blob.id,
+            name: safeFileName(row.name),
+            mime: safeContentType(row.mime),
+            size: row.size,
+            derivedFrom:
+              row.derivedFrom !== null ? (batchCloned.get(row.derivedFrom) ?? null) : null,
+          });
           batchCloned.set(row.id, newId);
         }
+        await deps.repository.createManyWithVersions(toInsert, tx);
         return { batchCloned, missed };
       });
       for (const [oldId, newId] of batchResult.batchCloned) {

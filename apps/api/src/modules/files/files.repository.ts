@@ -59,6 +59,19 @@ export interface FileVersionRow {
 const FILE_META_CACHE_TTL_MS = 60_000;
 const FILE_META_CACHE_MAX = 2_000;
 
+/** Входные данные для создания `FileObject` + `FileVersion` v1. */
+export interface CreateFileObjectInput {
+  id: string;
+  ownerId: string;
+  bucket: string;
+  key: string;
+  blobId?: string | null;
+  name: string;
+  mime: string;
+  size: number;
+  derivedFrom?: string | null;
+}
+
 @Injectable()
 export class FilesRepository {
   private readonly metaCache = new Map<string, { row: FileObjectRow; expiresAt: number }>();
@@ -69,22 +82,12 @@ export class FilesRepository {
 
   /** FileObject + FileVersion v1 в одной транзакции (совместимо с внешней tx CAS #1504). */
   async createWithVersion(
-    row: {
-      id: string;
-      ownerId: string;
-      bucket: string;
-      key: string;
-      blobId?: string | null;
-      name: string;
-      mime: string;
-      size: number;
-      derivedFrom?: string | null;
-    },
+    row: CreateFileObjectInput,
     tx?: TransactionClient,
   ): Promise<FileObjectRow> {
     const db = tx ?? this.prisma;
     const blobId = row.blobId ?? null;
-    const created = await db.fileObject.create({
+    return db.fileObject.create({
       data: {
         id: row.id,
         ownerId: row.ownerId,
@@ -98,17 +101,44 @@ export class FilesRepository {
         scanStatus: 'pending',
         derivedFrom: row.derivedFrom ?? null,
         versions: {
-          create: {
-            version: 1,
-            key: row.key,
-            blobId,
-            size: row.size,
-            mime: row.mime,
-          },
+          create: { version: 1, key: row.key, blobId, size: row.size, mime: row.mime },
         },
       },
     });
-    return created;
+  }
+
+  /** Батчевая вставка `FileObject` + `FileVersion` v1 двумя запросами (`createMany`) внутри `tx` (#2006). */
+  async createManyWithVersions(
+    rows: readonly CreateFileObjectInput[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    const db = tx ?? this.prisma;
+    await db.fileObject.createMany({
+      data: rows.map((row) => ({
+        id: row.id,
+        ownerId: row.ownerId,
+        bucket: row.bucket,
+        key: row.key,
+        blobId: row.blobId ?? null,
+        version: 1,
+        name: row.name,
+        mime: row.mime,
+        size: row.size,
+        scanStatus: 'pending',
+        derivedFrom: row.derivedFrom ?? null,
+      })),
+    });
+    await db.fileVersion.createMany({
+      data: rows.map((row) => ({
+        fileObjectId: row.id,
+        version: 1,
+        key: row.key,
+        blobId: row.blobId ?? null,
+        size: row.size,
+        mime: row.mime,
+      })),
+    });
   }
 
   /** Возвращает SHA-256 контентного блоба для раннего дедупа PDF/OCR (#1504). */

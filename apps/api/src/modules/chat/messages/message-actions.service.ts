@@ -130,7 +130,7 @@ export class MessageActionsService {
     let extraProjectIds: readonly string[] = [];
     let forceIsolate = false;
     const clonedFileIds = new Map<string, string>();
-    let committedWithClones = false;
+    let committedCloneIds: ReadonlySet<string> = new Set();
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const freshClones = await prepareForwardClonedAttachments({
@@ -171,7 +171,7 @@ export class MessageActionsService {
             );
             if (replayed) {
               await assertAiVisible(tx);
-              return { result: replayed, usedClones: false };
+              return { result: replayed, usedCloneIds: new Set<string>() };
             }
 
             if (!(await this.conversations.findMembership(body.sourceConversationId, userId, tx))) {
@@ -258,7 +258,9 @@ export class MessageActionsService {
               },
               tx,
             );
-            if (inserted.kind === 'raced') return { result: inserted.result, usedClones: false };
+            if (inserted.kind === 'raced') {
+              return { result: inserted.result, usedCloneIds: new Set<string>() };
+            }
 
             const finalized = await finalizeForwardedBatch(
               {
@@ -284,10 +286,16 @@ export class MessageActionsService {
               },
               tx,
             );
-            return { result: finalized, usedClones: isolateAttachments && clonedFileIds.size > 0 };
+            const usedCloneIds = new Set<string>();
+            if (perMessageFileIdMap) {
+              for (const msgMap of perMessageFileIdMap.values()) {
+                for (const id of msgMap.values()) usedCloneIds.add(id);
+              }
+            }
+            return { result: finalized, usedCloneIds };
           });
-          // Флаг выставляется строго ПОСЛЕ успешного COMMIT транзакции (#2006).
-          committedWithClones = txOutcome.usedClones;
+          // Набор реально привязанных клонов фиксируется строго ПОСЛЕ успешного COMMIT (#2006).
+          committedCloneIds = txOutcome.usedCloneIds;
           return txOutcome.result;
         } catch (err) {
           if (attempt === 0 && err instanceof ForwardPrivacyRetryError) {
@@ -303,11 +311,12 @@ export class MessageActionsService {
       }
       throw DomainException.conflict('Forward failed after retry');
     } finally {
-      if (!committedWithClones) {
-        await cleanupOrphanedForwardClones(this.fileStorage, clonedFileIds, (meta, msg) =>
-          this.logger?.warn(meta, msg),
-        );
-      }
+      await cleanupOrphanedForwardClones(
+        this.fileStorage,
+        clonedFileIds,
+        committedCloneIds,
+        (meta, msg) => this.logger?.warn(meta, msg),
+      );
     }
   }
 }

@@ -8,6 +8,7 @@ import {
   type FileCloneDeps,
 } from './file-storage-clone.helper.js';
 import { FileStorageProvider } from './file-storage.provider.js';
+import { FilesRepository, type CreateFileObjectInput } from './files.repository.js';
 
 /** Создаёт тестовую строку `FileObjectRow`. */
 function makeFile(
@@ -56,8 +57,10 @@ const mockLockActiveBlobs = () =>
   });
 
 describe('cloneFileObjects — батч-CAS, карантин derivedFrom и защита стримов (#2006)', () => {
-  it('клонирует CAS-файлы и миниатюры в ОДНОЙ транзакции без S3 I/O с перепривязкой derivedFrom', async () => {
-    const createWithVersion = vi.fn(async (row) => row);
+  it('клонирует CAS-файлы и миниатюры в ОДНОЙ транзакции одним батчем createManyWithVersions с перепривязкой derivedFrom', async () => {
+    const createManyWithVersions = vi.fn<(rows: readonly CreateFileObjectInput[]) => Promise<void>>(
+      async () => {},
+    );
     const txRun = vi.fn(async (fn: (tx: never) => Promise<unknown>) => fn({} as never));
     const deps: FileCloneDeps = {
       repository: {
@@ -79,7 +82,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
             size: 2048,
           }),
         ]),
-        createWithVersion: createWithVersion as never,
+        createManyWithVersions,
       },
       blobsRepo: { lockActiveByIdsInTx: mockLockActiveBlobs() },
       txRunner: { run: txRun as never },
@@ -92,18 +95,20 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
 
     expect(map.size).toBe(2);
     expect(txRun).toHaveBeenCalledTimes(1);
+    expect(createManyWithVersions).toHaveBeenCalledTimes(1);
     expect(deps.get).not.toHaveBeenCalled();
     expect(deps.save).not.toHaveBeenCalled();
-    const firstCall = createWithVersion.mock.calls[0]![0];
-    const secondCall = createWithVersion.mock.calls[1]![0];
-    expect(firstCall.id).toBe(map.get('img-1'));
-    expect(firstCall.ownerId).toBe('owner-new');
-    expect(firstCall.derivedFrom).toBeNull();
-    expect(secondCall.id).toBe(map.get('thumb-1'));
-    expect(secondCall.derivedFrom).toBe(map.get('img-1'));
+    const batch = createManyWithVersions.mock.calls[0]![0];
+    expect(batch).toHaveLength(2);
+    expect(batch[0]!.id).toBe(map.get('img-1'));
+    expect(batch[0]!.ownerId).toBe('owner-new');
+    expect(batch[0]!.derivedFrom).toBeNull();
+    expect(batch[1]!.id).toBe(map.get('thumb-1'));
+    expect(batch[1]!.derivedFrom).toBe(map.get('img-1'));
   });
 
   it('не клонирует миниатюру (derivedFrom) заражённого или отсутствующего корня (защита карантина)', async () => {
+    const createManyWithVersions = vi.fn(async () => undefined);
     const deps: FileCloneDeps = {
       repository: {
         findByIds: vi.fn(async () => [
@@ -111,7 +116,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
           makeFile({ id: 'thumb-of-infected', blobId: 'b-t1', derivedFrom: 'infected-root' }),
           makeFile({ id: 'thumb-orphan', blobId: 'b-t2', derivedFrom: 'deleted-root' }),
         ]),
-        createWithVersion: vi.fn(async (r) => r) as never,
+        createManyWithVersions,
       },
       blobsRepo: { lockActiveByIdsInTx: mockLockActiveBlobs() },
       txRunner: { run: async (fn) => fn({} as never) },
@@ -126,7 +131,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
       'owner-new',
     );
     expect(map.size).toBe(0);
-    expect(deps.repository.createWithVersion).not.toHaveBeenCalled();
+    expect(createManyWithVersions).toHaveBeenCalledWith([], expect.anything());
   });
 
   it('клонирует legacy-файл через get → save, разрушает поток при сбое save и соблюдает лимит объёма', async () => {
@@ -137,7 +142,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
         findByIds: vi.fn(async () => [
           makeFile({ id: 'legacy-1', blobId: null, name: 'old.docx' }),
         ]),
-        createWithVersion: vi.fn() as never,
+        createManyWithVersions: vi.fn(async () => undefined),
       },
       blobsRepo: { lockActiveByIdsInTx: vi.fn(async () => new Map()) },
       txRunner: { run: async (fn) => fn({} as never) },
@@ -182,7 +187,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
         findByIds: vi.fn(async () => [
           makeFile({ id: 'huge-1', blobId: null, size: MAX_SYNC_LEGACY_CLONE_BYTES + 1 }),
         ]),
-        createWithVersion: vi.fn() as never,
+        createManyWithVersions: vi.fn(async () => undefined),
       },
     };
     await expect(cloneFileObjects(hugeDeps, ['huge-1'], 'owner-new')).rejects.toMatchObject({
@@ -201,7 +206,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
           makeFile({ id: 'f-1', blobId: 'b-1' }),
           makeFile({ id: 'f-2', blobId: null }),
         ]),
-        createWithVersion: vi.fn(async (r) => r) as never,
+        createManyWithVersions: vi.fn(async () => undefined),
       },
       blobsRepo: { lockActiveByIdsInTx: mockLockActiveBlobs() },
       txRunner: { run: async (fn) => fn({} as never) },
@@ -221,7 +226,7 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
       {} as never,
       {
         findByIds: vi.fn(async () => [makeFile({ id: 'f-1', blobId: 'b-1' })]),
-        createWithVersion: vi.fn(async (r) => r),
+        createManyWithVersions: vi.fn(async () => undefined),
       } as never,
       {} as never,
       { bucket: 'nodus' } as never,
@@ -234,5 +239,44 @@ describe('cloneFileObjects — батч-CAS, карантин derivedFrom и з�
     const map = await provider.clone(['f-1'], 'u-new');
     expect(map.has('f-1')).toBe(true);
     expect(map.get('f-1')).not.toBe('f-1');
+
+    // FilesRepository.createManyWithVersions вставляет объекты и версии ровно 2 запросами createMany.
+    const fileObjectCreateMany = vi.fn(async () => ({ count: 2 }));
+    const fileVersionCreateMany = vi.fn(async () => ({ count: 2 }));
+    const repo = new FilesRepository({} as never);
+    const tx = {
+      fileObject: { createMany: fileObjectCreateMany },
+      fileVersion: { createMany: fileVersionCreateMany },
+    } as never;
+    await repo.createManyWithVersions([], tx);
+    expect(fileObjectCreateMany).not.toHaveBeenCalled();
+    await repo.createManyWithVersions(
+      [
+        {
+          id: 'new-1',
+          ownerId: 'u-1',
+          bucket: 'nodus',
+          key: 'k-1',
+          blobId: 'b-1',
+          name: 'a.pdf',
+          mime: 'application/pdf',
+          size: 10,
+        },
+        {
+          id: 'new-2',
+          ownerId: 'u-1',
+          bucket: 'nodus',
+          key: 'k-2',
+          blobId: 'b-2',
+          name: 't.webp',
+          mime: 'image/webp',
+          size: 5,
+          derivedFrom: 'new-1',
+        },
+      ],
+      tx,
+    );
+    expect(fileObjectCreateMany).toHaveBeenCalledTimes(1);
+    expect(fileVersionCreateMany).toHaveBeenCalledTimes(1);
   });
 });

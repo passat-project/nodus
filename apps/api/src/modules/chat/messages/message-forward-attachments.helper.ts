@@ -288,14 +288,16 @@ export async function finalizeForwardedBatch(
   return { rows: [...created], members };
 }
 
-/** Компенсационное удаление созданных клонов после отката или replay пересылки с логированием `warn` (#2006). */
+/** Компенсационное удаление не привязанных к коммиту клонов после отката, replay или частичного удаления пачки (#2006). */
 export async function cleanupOrphanedForwardClones(
   fileStorage: Pick<FileStorage, 'remove'> | undefined,
   clonedFileIds: ReadonlyMap<string, string>,
+  committedCloneIds: ReadonlySet<string>,
   warn?: (meta: Record<string, unknown>, message: string) => void,
 ): Promise<void> {
   if (clonedFileIds.size === 0 || !fileStorage?.remove) return;
-  const orphanedIds = [...clonedFileIds.values()];
+  const orphanedIds = [...clonedFileIds.values()].filter((id) => !committedCloneIds.has(id));
+  if (orphanedIds.length === 0) return;
   await fileStorage.remove(orphanedIds).catch((cleanupErr: unknown) => {
     warn?.(
       { err: cleanupErr, orphanedCount: orphanedIds.length, orphanedIds },
