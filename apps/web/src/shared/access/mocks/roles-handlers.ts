@@ -2,6 +2,7 @@ import { delay, http, HttpResponse } from 'msw';
 import type { Permission, Role, RoleMembers } from '@nodus/contracts';
 import {
   ErrorCode,
+  isServerManagedPermission,
   Permission as PermissionCatalog,
   SystemRole,
   createRoleSchema,
@@ -83,14 +84,16 @@ function withPermission(role: Role, permission: Permission, granted: boolean): R
 
 const can = (permission: Permission) => getMockActor().permissions.includes(permission);
 
-/** Права, делегируемые владельцем `core.admin` (зеркало `ADMIN_DELEGABLE_PERMISSIONS`, #1918). */
+/** Права, делегируемые владельцем `core.admin` (зеркало `ADMIN_DELEGABLE_PERMISSIONS`, #2018). */
 const ADMIN_DELEGABLE = new Set<Permission>([
   PermissionCatalog.ABSENCE_APPROVE,
   PermissionCatalog.CORRESPONDENCE_REGISTER,
-  PermissionCatalog.CORRESPONDENCE_VIEW_CONFIDENTIAL,
   PermissionCatalog.PROJECT_CHANNEL_POST,
-  PermissionCatalog.PROJECT_VIEW_SECRET,
 ]);
+
+/** Серверные права надзора, запрещённые к назначению через API/UI (#2018). */
+const serverManaged = (permissions: readonly Permission[]) =>
+  permissions.filter((permission) => isServerManagedPermission(permission));
 
 /** Права, которых нет у актора (защита от эскалации, Р5; core.admin делегирует права из `ADMIN_DELEGABLE`). */
 const notHeld = (permissions: readonly Permission[]) =>
@@ -127,6 +130,14 @@ async function togglePermission(params: Record<string, unknown>, granted: boolea
   }
   const role = await loadRole(params.id);
   if (role instanceof Response) return role;
+  if (granted && isServerManagedPermission(permission)) {
+    return error(
+      ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+      'Permission is managed by server configuration',
+      403,
+      { permissions: [permission] },
+    );
+  }
   if (granted && notHeld([permission]).length > 0) {
     return error(ErrorCode.ROLE_PERMISSION_NOT_HELD, 'Permission is not held by actor', 403, {
       permissions: [permission],
@@ -183,6 +194,15 @@ export const rolesHandlers = [
     if (!can(PermissionCatalog.ROLE_MANAGE)) return error(ErrorCode.FORBIDDEN, 'Forbidden', 403);
     const parsed = createRoleSchema.safeParse(await request.json());
     if (!parsed.success) return validation();
+    const managed = serverManaged(parsed.data.permissions);
+    if (managed.length > 0) {
+      return error(
+        ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+        'Permission is managed by server configuration',
+        403,
+        { permissions: managed },
+      );
+    }
     const missing = notHeld(parsed.data.permissions);
     if (missing.length > 0) {
       return error(ErrorCode.ROLE_PERMISSION_NOT_HELD, 'Permissions are not held by actor', 403, {
@@ -219,6 +239,15 @@ export const rolesHandlers = [
         });
       }
       const added = parsed.data.permissions.filter((p) => !role.permissions.includes(p));
+      const managed = serverManaged(added);
+      if (managed.length > 0) {
+        return error(
+          ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+          'Permission is managed by server configuration',
+          403,
+          { permissions: managed },
+        );
+      }
       if (notHeld(added).length > 0) {
         return error(ErrorCode.ROLE_PERMISSION_NOT_HELD, 'Not held by actor', 403, {
           permissions: notHeld(added),

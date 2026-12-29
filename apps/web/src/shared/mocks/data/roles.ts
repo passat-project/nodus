@@ -1,4 +1,4 @@
-import { Permission, type Role } from '@nodus/contracts';
+import { isServerManagedPermission, Permission, type Role } from '@nodus/contracts';
 
 import { demoDepartments } from './departments.js';
 import { departmentIds } from './org-ids.js';
@@ -24,13 +24,13 @@ const baseRoles: RoleBase[] = [
     name: 'Администратор',
     description: 'Полный доступ к порталу',
     isSystem: true,
-    // Секретные проекты, публикация в канал проекта и операционные очереди
-    // кадров/канцелярии — НЕ в дефолте админа (#52, #1485, #1757).
+    // Секретные/конфиденциальные права (серверный надзор, #2018), публикация в канал проекта
+    // и операционные очереди кадров/канцелярии — НЕ в дефолте админа (#52, #1485, #1757, F1).
     // Зеркало `all-permissions.ts`.
     permissions: sorted(
       ...Object.values(Permission).filter(
         (permission) =>
-          permission !== Permission.PROJECT_VIEW_SECRET &&
+          !isServerManagedPermission(permission) &&
           permission !== Permission.PROJECT_CHANNEL_POST &&
           permission !== Permission.ABSENCE_APPROVE &&
           permission !== Permission.CORRESPONDENCE_REGISTER,

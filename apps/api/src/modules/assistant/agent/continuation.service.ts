@@ -372,7 +372,13 @@ export class AssistantContinuationService implements OnModuleInit {
       if (!active.includes(userId)) return null;
     }
     if (this.roles) {
-      const perms = await this.roles.effectivePermissions(userId, undefined, { fresh: true });
+      // Защита от фоновой эскалации (#2018): если запрос ассистента стартовал вне режима админа,
+      // не подмешиваем права роли `admin` на продолжении.
+      const wasAdminMode = fallbackPermissions.includes(Permission.CORE_ADMIN);
+      const perms = await this.roles.effectivePermissions(userId, undefined, {
+        fresh: true,
+        excludeAdmin: !wasAdminMode,
+      });
       if (!perms.includes(Permission.ASSISTANT_USE)) return null;
       return perms;
     }

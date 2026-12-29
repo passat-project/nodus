@@ -46,11 +46,15 @@ describe('каталог прав и миграции', () => {
 
   it('каждое право Permission доезжает до прода миграцией role_permissions', () => {
     const granted = grantedPermissions();
-    /** Права, намеренно не выданные ни одной роли по умолчанию (#52:
-     *  project.channel.post — пишут руководство проекта + точечная выдача в
-     *  матрице, Slack announcement-паттерн; #461: конфиденциальные письма —
-     *  «никто, даже админ» В3). Список только сокращается. */
-    const ungrantedByDesign = new Set(['project.channel.post', 'correspondence.view_confidential']);
+    /** Права, намеренно не выданные ни одной роли в БД по умолчанию (#52, #461, #2018):
+     *  - `project.channel.post` — руководство проекта + точечная выдача в матрице;
+     *  - `project.view_secret` и `correspondence.view_confidential` — строго серверный `.env`
+     *    (`ADMIN_SUPERVISION_EMAILS` внутри режима администратора). */
+    const ungrantedByDesign = new Set([
+      'project.channel.post',
+      'project.view_secret',
+      'correspondence.view_confidential',
+    ]);
     const missing = Object.values(Permission).filter(
       (permission) => !granted.has(permission) && !ungrantedByDesign.has(permission),
     );

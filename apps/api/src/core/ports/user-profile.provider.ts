@@ -76,6 +76,30 @@ export class UserProfileProvider implements UserProfileReader {
     }));
   }
 
+  /** Возвращает email сотрудника для проверки серверного надзора в фоновых воркерах (#2018). */
+  async findEmailById(userId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await (tx ?? this.prisma).user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    return row?.email ?? null;
+  }
+
+  /** Проверяет наличие активного окна `admin_elevated_until > now` среди живых сессий пользователя (#2018). */
+  async hasActiveAdminMode(userId: string, tx?: TransactionClient): Promise<boolean> {
+    const now = new Date();
+    const row = await (tx ?? this.prisma).session.findFirst({
+      where: {
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        adminElevatedUntil: { gt: now },
+      },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
   /** Умный многословный поиск активных сотрудников по ФИО (любой порядок слов + ё↔е, #1964). */
   async searchByDisplayName(query: string, limit: number): Promise<UserRef[]> {
     const predicate = buildSmartSearchSql(query, [{ expr: Prisma.sql`display_name` }]);

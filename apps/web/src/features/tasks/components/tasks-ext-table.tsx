@@ -13,7 +13,7 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { taskRowValue } from '../../../shared/views/list-ext/list-field-values.js';
 import {
-  listFieldOfColumn,
+  sortableListFieldOfColumn,
   type ListExtParams,
 } from '../../../shared/views/list-ext/list-ext-query.js';
 import { useGroupKeyLabeler } from '../../../shared/views/list-ext/use-list-lookups.js';
@@ -177,8 +177,9 @@ export function TasksExtTable({
       ext={{
         serverSort,
         onServerSortCycle: (fieldId) =>
-          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'task')),
-        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'task') !== null,
+          ext.cycleColumnSort(fieldId, (id) => sortableListFieldOfColumn(id, 'task')),
+        isServerSortable: (field: { id: string }) =>
+          sortableListFieldOfColumn(field.id, 'task') !== null,
         groups: extParams.group
           ? {
               buckets: data?.pages[0]?.groups ?? [],

@@ -83,6 +83,9 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /views/export/:id': LIST_EXPORT,
   'GET /auth/me': SELF,
   'GET /auth/sessions': SELF,
+  'POST /auth/admin-mode/enable':
+    'временный «Режим администратора» (#2018): субъект — сам пользователь, проверка роли admin в БД, пароля и ADMIN_ALLOWED_CIDRS внутри AdminModeService',
+  'POST /auth/admin-mode/disable': SELF,
   'POST /observability/rum':
     'self-hosted телеметрия Web Vitals любого вошедшего сотрудника в pino-лог (без БД, лимит 30 батчей/мин, #1432)',
   // Личные настройки (#745): субъект — сам сотрудник, userId только из

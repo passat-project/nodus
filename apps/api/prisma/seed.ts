@@ -1,4 +1,3 @@
-/* eslint-disable nodus-internal/max-lines-warn -- единый атомарный сид ролей/структуры/пользователей (#1961): разнос по модулям усложнил бы порядок зависимостей */
 /**
  * > 355 строк — осознанное превышение ориентира I5: единый атомарный сид
  * > (роли → должности → отделы → люди → канал) читается как один сценарий;
@@ -85,15 +84,9 @@ async function main(): Promise<void> {
   const adminRole = await ensureRole({
     code: 'admin',
     name: 'Администратор',
-    description: 'Полный доступ к порталу',
+    description: 'Полный доступ к порталу (активируется через режим администратора)',
     permissions: GRANTED_ADMIN_PERMISSIONS,
     syncPermissions: true,
-  });
-  const supervisionRole = await ensureRole({
-    code: 'system-supervision',
-    name: 'Системный надзор',
-    description: 'Видит секретные проекты вне участия (служебная учётка)',
-    permissions: ['project.view_secret'],
   });
   const headRole = await ensureRole({
     code: 'head',
@@ -269,7 +262,7 @@ async function main(): Promise<void> {
     return record;
   }
 
-  // Системный админ (владелец): без отдела, полные права.
+  // Системный админ (владелец): без отдела, роль admin + базовая employee для работы вне режима админа (#2018).
   const admin = await user({
     email: 'admin@nodus.by',
     passwordHash: adminHash,
@@ -279,12 +272,10 @@ async function main(): Promise<void> {
     firstName: 'Системный',
     roleId: adminRole.id,
   });
-  // Системный надзор (#52): учётка Системного Администратора видит секретные
-  // проекты (модель Битрикс-суперадмина; на проде — назначение матрицей).
   await prisma.userRole.upsert({
-    where: { userId_roleId: { userId: admin.id, roleId: supervisionRole.id } },
+    where: { userId_roleId: { userId: admin.id, roleId: employeeRole.id } },
     update: {},
-    create: { userId: admin.id, roleId: supervisionRole.id },
+    create: { userId: admin.id, roleId: employeeRole.id },
   });
 
   // Пилотная группа: все в Группе BIM-технологий, у группы — руководитель.

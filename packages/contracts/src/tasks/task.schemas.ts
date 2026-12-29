@@ -8,6 +8,17 @@ import {
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
+import { taskAwaitingSchema } from './task-awaiting.schemas.js';
+export {
+  taskAwaitingEntryStateSchema,
+  taskAwaitingMemberSchema,
+  taskAwaitingModeSchema,
+  taskAwaitingSchema,
+  type TaskAwaitingEntryState,
+  type TaskAwaitingMember,
+  type TaskAwaitingMode,
+  type TaskAwaitingSummary,
+} from './task-awaiting.schemas.js';
 import { lockReasonSchema, taskFieldLockSchema } from '../forms/field-lock.js';
 import { filterTreeQueryParam } from '../lists/filter-query.schemas.js';
 import {
@@ -129,6 +140,8 @@ export const taskListItemSchema = z.object({
   decidedAt: z.iso.datetime().nullable().optional(),
   /** Главная кнопка-действие текущего пользователя для карточки канбана (#438). */
   primaryAction: taskPrimaryActionSchema.nullable().optional(),
+  /** Сводка ожидающих решения по текущему шагу процесса (#2018). */
+  awaiting: taskAwaitingSchema.nullable().optional(),
   updatedAt: z.iso.datetime(),
 });
 

@@ -1,22 +1,26 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { DIRECTORY_EVENTS, ErrorCode, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, type AuthUser } from '@nodus/contracts';
 
 import { AuditRepository } from '../../core/audit/audit.repository.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
-import { companyTimeZone } from '../../core/time/company-time.js';
 import { AUTH_PROVIDER, type AuthProvider } from './auth-provider.js';
 import { AuthRepository, type SessionRow } from './auth.repository.js';
+import { changeUserPassword, issueGraceRefreshTokens } from './auth-password-change.helper.js';
 import {
   bestEffortRevokeUser,
+  classifyPresentedRefreshHash,
   issueSessionTokens,
+  loadMeAuthUser,
+  loadRefreshIdentity,
   mapActiveSessionRow,
   matchesSessionRefreshHash,
   refreshExpiryDate,
+  revokeAllUserSessionsWithOutbox,
+  revokeSingleSessionWithOutbox,
   sessionInvalidError,
-  toAuthUser,
   type IssuedSession,
 } from './auth-session.helper.js';
 
@@ -31,6 +35,7 @@ import {
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { RefreshGraceCacheService } from './refresh-grace-cache.service.js';
 import { TokenService } from './token.service.js';
+import { AdminModeService } from './admin-mode.service.js';
 
 /** Окно «гонки» для предыдущего refresh-токена (мультитаб/ретрай — не взлом). */
 const REUSE_LEEWAY_MS = 10_000;
@@ -59,6 +64,7 @@ export class AuthService {
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly txRunner?: TransactionRunner,
     @Optional() private readonly refreshGraceCache?: RefreshGraceCacheService,
+    @Optional() private readonly adminMode?: AdminModeService,
   ) {}
 
   async login(
@@ -136,11 +142,18 @@ export class AuthService {
 
       // Статус перечитывается на КАЖДОЙ попытке: деактивация между проигрышем
       // CAS и повтором не должна выпустить access-токен (security-ревью #317).
-      const identity = await this.identityLoader.load(session.userId);
-      if (!identity || identity.status !== 'active') {
+      const resolved = await loadRefreshIdentity({
+        session,
+        ip,
+        userAgent,
+        identityLoader: this.identityLoader,
+        adminMode: this.adminMode,
+      });
+      if (!resolved) {
         await this.revokeSingleSession(session.userId, session.id);
         throw sessionInvalidError();
       }
+      const { identity, tokenOpts } = resolved;
 
       if (mode === 'grace') {
         const cachedRefresh = await this.refreshGraceCache?.get(
@@ -148,61 +161,70 @@ export class AuthService {
           presentedHash,
           session.refreshTokenHash,
         );
-        // Сессия жива (выигравший запрос уже выдал новую cookie) — не стираем cookie.
         if (!cachedRefresh) throw sessionInvalidError(true);
-        return issueSessionTokens(this.tokenService, session.id, cachedRefresh, identity);
+        return issueGraceRefreshTokens({
+          session,
+          cachedRefresh,
+          identity,
+          tokenOpts,
+          authRepository: this.authRepository,
+          identityLoader: this.identityLoader,
+          tokenService: this.tokenService,
+        });
       }
 
       // Пишем grace-кэш ДО CAS: ключ `sid:prevHash:newHash` уникален, окно гонки PG↔Redis равно нулю.
       await this.refreshGraceCache?.set(session.id, session.refreshTokenHash, hash, token);
-      const rotated = await this.authRepository.rotateSessionIfCurrent(
-        session.id,
-        session.refreshTokenHash,
-        hash,
-        refreshExpiryDate(this.tokenService.config.refreshTtlDays),
-      );
+      const nextExpiry = refreshExpiryDate(this.tokenService.config.refreshTtlDays);
+      const rotated = tokenOpts?.adminModeUntil
+        ? await this.authRepository.rotateSessionIfCurrent(
+            session.id,
+            session.refreshTokenHash,
+            hash,
+            nextExpiry,
+            undefined,
+            tokenOpts.adminModeUntil,
+          )
+        : await this.authRepository.rotateSessionIfCurrent(
+            session.id,
+            session.refreshTokenHash,
+            hash,
+            nextExpiry,
+          );
       if (!rotated) continue;
 
-      return issueSessionTokens(this.tokenService, session.id, token, identity);
+      return issueSessionTokens(this.tokenService, session.id, token, identity, tokenOpts);
     }
     // Сверх потолка — отказ этому запросу без очистки cookie (сессия жива, cookie выдал выигравший).
     throw sessionInvalidError(true);
   }
 
-  /**
-   * Классифицирует предъявленный refresh-токен: `'current'` (штатная ротация),
-   * `'grace'` (предыдущий токен в пределах leeway 10 с — идемпотентный ответ из кэша),
-   * либо отзыв всей сессии при reuse за пределами окна (компрометация).
-   */
   private async classifyRefreshToken(
     session: SessionRow,
     presentedHash: string,
     ip: string,
     userAgent: string | null,
   ): Promise<'current' | 'grace'> {
-    if (
-      session.previousRefreshTokenHash &&
-      this.tokenService.hashesEqual(presentedHash, session.previousRefreshTokenHash)
-    ) {
-      const rotatedAgoMs = Date.now() - session.updatedAt.getTime();
-      if (rotatedAgoMs > REUSE_LEEWAY_MS) {
-        await this.revokeSingleSession(session.userId, session.id);
-        await this.audit.append({
-          actorId: session.userId,
-          action: 'auth.session_reuse_detected',
-          entityType: 'session',
-          entityId: session.id,
-          ip,
-          userAgent: userAgent ?? undefined,
-        });
-        throw sessionInvalidError();
-      }
-      return 'grace';
+    const kind = classifyPresentedRefreshHash(
+      this.tokenService,
+      session,
+      presentedHash,
+      REUSE_LEEWAY_MS,
+    );
+    if (kind === 'reuse') {
+      await this.revokeSingleSession(session.userId, session.id);
+      await this.audit.append({
+        actorId: session.userId,
+        action: 'auth.session_reuse_detected',
+        entityType: 'session',
+        entityId: session.id,
+        ip,
+        userAgent: userAgent ?? undefined,
+      });
+      throw sessionInvalidError();
     }
-    if (this.tokenService.hashesEqual(presentedHash, session.refreshTokenHash)) {
-      return 'current';
-    }
-    throw sessionInvalidError();
+    if (kind === 'invalid') throw sessionInvalidError();
+    return kind;
   }
 
   /** Logout: отзыв сессии в БД, стоп-листе `sid` Redis и разрыв её WS-сокета (W1-04). */
@@ -218,20 +240,12 @@ export class AuthService {
   }
 
   async logoutAll(userId: string): Promise<void> {
-    const revokedIds =
-      this.txRunner && this.eventBus
-        ? await this.txRunner.run(async (tx) => {
-            const ids = (await this.authRepository.revokeAllSessions(userId, undefined, tx)) ?? [];
-            await this.eventBus!.emit(
-              tx,
-              DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-              { userId, revokedSessionIds: ids },
-              { actorId: userId, aggregateType: 'user', aggregateId: userId },
-            );
-            return ids;
-          })
-        : ((await this.authRepository.revokeAllSessions(userId)) ?? []);
-    // Best-effort после коммита: при сбое Redis критичный outbox-обработчик допишет стоп-лист с ретраями.
+    const revokedIds = await revokeAllUserSessionsWithOutbox({
+      userId,
+      authRepository: this.authRepository,
+      txRunner: this.txRunner,
+      eventBus: this.eventBus,
+    });
     await bestEffortRevokeUser(this.revokedUsers, userId, revokedIds);
   }
 
@@ -251,102 +265,61 @@ export class AuthService {
       throw new DomainException(ErrorCode.CONFLICT, 'Use logout to end the current session');
     }
     const session = await this.authRepository.findSessionById(normalizedId);
-    if (!session || session.userId !== userId) {
-      throw DomainException.notFound('Session not found');
-    }
+    if (!session || session.userId !== userId) throw DomainException.notFound('Session not found');
     await this.revokeSingleSession(userId, session.id);
   }
 
   /** Смена пароля: атомарное обновление пароля, отзыв остальных сессий и событие в outbox. */
-  async changePassword(
+  changePassword(
     userId: string,
     oldPassword: string,
     newPassword: string,
     currentSessionId: string | null,
   ): Promise<void> {
-    const profile = await this.authRepository.findProfileById(userId);
-    const credentials = profile
-      ? await this.authRepository.findCredentialsByEmail(profile.email)
-      : null;
-    if (!credentials || credentials.passwordHash === null) {
-      throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
-    }
-    if (!(await this.passwordService.verify(credentials.passwordHash, oldPassword))) {
-      throw new DomainException(ErrorCode.AUTH_INVALID_CREDENTIALS, 'Invalid password');
-    }
-    const hash = await this.passwordService.hash(newPassword);
-    const revokedIds = this.txRunner
-      ? await this.txRunner.run(async (tx) => {
-          await this.authRepository.updatePassword(userId, hash, tx);
-          const ids =
-            (await this.authRepository.revokeAllSessions(
-              userId,
-              currentSessionId ?? undefined,
-              tx,
-            )) ?? [];
-          if (this.eventBus) {
-            await this.eventBus.emit(
-              tx,
-              DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-              { userId, allowReauth: Boolean(currentSessionId), revokedSessionIds: ids },
-              { actorId: userId, aggregateType: 'user', aggregateId: userId },
-            );
-          }
-          return ids;
-        })
-      : await (async () => {
-          await this.authRepository.updatePassword(userId, hash);
-          return (
-            (await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined)) ??
-            []
-          );
-        })();
-    // SEC-06 / W1-03: best-effort после коммита — чужие сессии уже отозваны по sid,
-    // при наличии текущей сессии отсечка -1 с сохраняет её, без текущей — +5 с.
-    await bestEffortRevokeUser(this.revokedUsers, userId, revokedIds, {
-      marginSeconds: currentSessionId ? -1 : 5,
+    return changeUserPassword({
+      userId,
+      oldPassword,
+      newPassword,
+      currentSessionId,
+      authRepository: this.authRepository,
+      passwordService: this.passwordService,
+      txRunner: this.txRunner,
+      eventBus: this.eventBus,
+      revokedUsers: this.revokedUsers,
     });
   }
 
-  /** Отзывает одиночную сессию в БД + outbox `USER_SESSION_REVOKED` + стоп-лист `sid` в Redis (W1-04). */
-  private async revokeSingleSession(userId: string, sessionId: string): Promise<void> {
-    if (this.txRunner && this.eventBus) {
-      await this.txRunner.run(async (tx) => {
-        await this.authRepository.revokeSession(sessionId, tx);
-        await this.eventBus!.emit(
-          tx,
-          DIRECTORY_EVENTS.USER_SESSION_REVOKED,
-          { userId, sessionId },
-          { actorId: userId, aggregateType: 'session', aggregateId: sessionId },
-        );
-      });
-    } else {
-      await this.authRepository.revokeSession(sessionId);
-    }
-    if (this.revokedUsers) {
-      // Best-effort: при сбое Redis сессия уже отозвана в БД, а isRevokedInDb проверит revokedAt.
-      await this.revokedUsers.revokeSession(sessionId).catch(() => undefined);
-    }
+  private revokeSingleSession(userId: string, sessionId: string): Promise<void> {
+    return revokeSingleSessionWithOutbox({
+      userId,
+      sessionId,
+      authRepository: this.authRepository,
+      txRunner: this.txRunner,
+      eventBus: this.eventBus,
+      revokedUsers: this.revokedUsers,
+    });
   }
 
-  /** Карточка текущего пользователя: свежие права + включённые модули
-   *  (Р14 #52) + подписанный URL своего аватара (#1299). */
-  async getMe(userId: string): Promise<AuthUser> {
-    const identity = await this.identityLoader.load(userId);
-    if (!identity || identity.status !== 'active') throw DomainException.unauthenticated();
-    const avatarUrl = identity.avatarFileId
-      ? this.signedUrls.fileContentUrl(identity.avatarFileId, { bucketSeconds: AVATAR_BUCKET })
-      : null;
-    return {
-      ...toAuthUser(identity),
-      modules: await this.featureFlags.enabledModules(),
-      companyTimezone: companyTimeZone(),
-      departmentId: identity.departmentId ?? null,
-      avatarUrl,
-    };
+  getMe(
+    userId: string,
+    sessionId: string | null = null,
+    ip = '',
+    userAgent: string | null = null,
+  ): Promise<AuthUser> {
+    return loadMeAuthUser({
+      userId,
+      sessionId,
+      ip,
+      userAgent,
+      avatarBucketSeconds: AVATAR_BUCKET,
+      identityLoader: this.identityLoader,
+      authRepository: this.authRepository,
+      featureFlags: this.featureFlags,
+      signedUrls: this.signedUrls,
+      adminMode: this.adminMode,
+    });
   }
 
-  /** Записывает событие неуспешного входа в журнал аудита. */
   private appendLoginAudit(
     action: string,
     details: Record<string, unknown>,

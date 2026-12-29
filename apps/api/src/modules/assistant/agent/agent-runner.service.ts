@@ -35,7 +35,7 @@ import {
   failRun,
   type ActiveRun,
 } from './run-failure.js';
-import { claimAndStartRun, prepareRunContext } from './run-setup.js';
+import { claimAndStartRun, prepareRunContext, runClean } from './run-setup.js';
 import { executeToolCallsForRun } from './run-tool-context.js';
 
 export {
@@ -134,11 +134,11 @@ export class AgentRunnerService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Запуск без ожидания: HTTP-ответ уже ушёл (202), результат — в SSE. */
+  /** Запуск без ожидания: чистый слот ALS с сохранением clientIp для fastify.inject (#2018). */
   start(params: RunParams): void {
-    void this.execute(params).catch((error: unknown) => {
-      this.logger.error({ err: error, runId: params.runId }, 'Agent run crashed');
-    });
+    const onError = (err: unknown) =>
+      this.logger.error({ err, runId: params.runId }, 'Agent run crashed');
+    runClean(() => this.execute(params), onError);
   }
 
   isActive(runId: string): boolean {

@@ -15,10 +15,11 @@
 - `saved-views.repository.ts` / `saved-views.service.ts` — таблица `saved_views`, четыре уровня
   (`personal` / `project` / `type_default` / `company`) и четыре рамки (`journal` / `project` /
   `type_default` / `registry`). Уровень `company` создаётся/меняется/удаляется строго с ролью
-  `SystemRole.ADMIN` (проверка через `ROLE_MEMBERSHIP_READER.effectiveRoles`) и виден всем
-  сотрудникам портала. Колонка `view_key` добавлена миграцией `20261231100000_universal_filters_core`,
+  `SystemRole.ADMIN` (проверка через `ROLE_MEMBERSHIP_READER.effectiveRoles`, который учитывает
+  активный «Режим администратора» #2018) и виден всем сотрудникам портала. Колонка `view_key` добавлена миграцией `20261231100000_universal_filters_core`,
   а `filterTree`, `includeColumns` и опциональный `taskScope` (`'mine' | 'all'`, #1962) хранятся
-  внутри JSONB-колонки `config_json`.
+  внутри JSONB-колонки `config_json`. В списке задач поддержана колонка и фильтр `awaiting`
+  («Ожидает решения», #2018 — без серверной сортировки/группировки, включая CSV-выгрузку).
 - `filter-defaults.service.ts` — таблицы `user_filter_prefs` (личные видимые поля `visible_fields_json`,
   закрепление скрепкой `pinned_view_id`/`pinned_builtin_id` и эпохи `pinned_epoch`/`fields_epoch`)
   и `company_filter_defaults` (дефолты компании по `view_key`, команда «Применить для всех»,

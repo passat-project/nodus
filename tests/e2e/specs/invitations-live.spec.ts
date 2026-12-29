@@ -31,7 +31,17 @@ test.describe('приглашение по ссылке (#101, живой API)',
 
     const adminLogin = await login(admin, ADMIN_EMAIL, ADMIN_PASSWORD);
     expect(adminLogin.ok()).toBe(true);
-    const adminToken = (await adminLogin.json()).accessToken as string;
+    const baseAdminToken = (await adminLogin.json()).accessToken as string;
+    // Создание приглашений и сброс пароля требуют активного режима администратора (#2018).
+    const elevate = await admin.post('/api/v1/auth/admin-mode/enable', {
+      data: { password: ADMIN_PASSWORD },
+      headers: {
+        Authorization: `Bearer ${baseAdminToken}`,
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+    });
+    expect(elevate.status()).toBe(200);
+    const adminToken = (await elevate.json()).accessToken as string;
     const auth = { Authorization: `Bearer ${adminToken}` };
 
     // Справочники для обязательных полей приглашения.

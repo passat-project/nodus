@@ -12,6 +12,12 @@ export interface VerifiedAccessTokenPayload {
   permissions: readonly string[];
   sid?: string;
   iat?: number;
+  /** Признак активного «Режима администратора» в токене (#2018). */
+  adm?: true;
+  /** Момент окончания режима администратора (unix seconds, #2018). */
+  admExp?: number;
+  /** Признак серверного надзора в активном режиме администратора (#2018). */
+  admSup?: true;
 }
 
 export interface RequestVerifiedTokenCache {

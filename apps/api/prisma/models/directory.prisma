@@ -262,8 +262,11 @@ model Session {
   previousRefreshTokenHash String?   @map("previous_refresh_token_hash")
   userAgent                String?   @map("user_agent")
   ip                       String?
-  expiresAt                DateTime  @map("expires_at") @db.Timestamptz()
-  revokedAt                DateTime? @map("revoked_at") @db.Timestamptz()
+  expiresAt          DateTime  @map("expires_at") @db.Timestamptz()
+  revokedAt          DateTime? @map("revoked_at") @db.Timestamptz()
+  /// Момент окончания активного «Режима администратора» на этой сессии (#2018);
+  /// NULL — обычный рабочий режим без прав роли `admin`.
+  adminElevatedUntil DateTime? @map("admin_elevated_until") @db.Timestamptz()
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()

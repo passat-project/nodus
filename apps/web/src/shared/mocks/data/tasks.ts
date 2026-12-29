@@ -37,6 +37,16 @@ export * from './task-items.js';
  *  этого модуля карта значений ещё не готова — читается при первом
  *  обращении обработчика, когда весь мир загружен. */
 for (const task of demoTasks) {
+  if (task.id === tid(1)) {
+    task.awaiting = {
+      mode: 'single',
+      required: 1,
+      pressed: 0,
+      total: 1,
+      label: 'Согласовать',
+      members: [{ user: userRef(userIds.shaiderova), state: 'waiting' }],
+    };
+  }
   Object.defineProperty(task, 'customFields', {
     get: () => demoTaskCustomFields[task.id] ?? {},
     // Сеттер — часть того же ленивого стора: правка значений (PATCH задачи,

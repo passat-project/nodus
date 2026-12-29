@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { parseCidrList } from '../http/cidr-matcher.js';
 import { DATABASE_POOL_DEFAULTS } from './database-pool.config.js';
 import {
   DEFAULT_TRUST_PROXY,
@@ -12,6 +13,7 @@ import {
   unquoteOrUndefined,
   validateProdEnv,
 } from './env-helpers.js';
+import { searchSemanticEnvFields } from './env-search-fields.js';
 
 export { DEFAULT_TRUST_PROXY, parseBooleanEnv, parseTrustProxy };
 
@@ -55,6 +57,31 @@ const envSchema = z
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).default(30),
     /** Secure-флаг refresh-cookie; по умолчанию — NODE_ENV=production. */
     COOKIE_SECURE: z.preprocess(emptyToUndefined, z.stringbool().optional()),
+    /**
+     * Доверенные подсети/IP для включения и работы «Режима администратора» (#2018):
+     * CSV из IPv4/IPv6 CIDR или одиночных IP (например `172.16.0.0/12,10.0.0.0/8`).
+     * Пустая строка разрешает включение с любого IP (dev/песочница; в production — warning).
+     */
+    ADMIN_ALLOWED_CIDRS: z
+      .string()
+      .optional()
+      .default('')
+      .superRefine((raw, ctx) => {
+        const parsed = parseCidrList(raw);
+        if (!parsed.ok) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Некорректный IP/CIDR в ADMIN_ALLOWED_CIDRS: "${parsed.invalid}"`,
+          });
+        }
+      }),
+    /**
+     * Email-адреса администраторов с серверным надзором (#2018): CSV-список.
+     * Только эти сотрудники при активном «Режиме администратора» получают доступ
+     * к чужим закрытым проектам (`project.view_secret`) и конфиденциальным письмам
+     * (`correspondence.view_confidential`). Пусто — надзор никому не выдан.
+     */
+    ADMIN_SUPERVISION_EMAILS: z.string().optional().default(''),
     /** Явное включение публикации OpenAPI (`/api/docs*`); в production выключено по умолчанию (W17-14). */
     OPENAPI_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()),
     /** Общий IP/user rate-limit (запросов/мин). Дефолт 3000 (офис за NAT). */
@@ -241,43 +268,7 @@ const envSchema = z
     OCR_PRIORITY_CHAT_IMAGE: z.coerce.number().int().min(1).max(100).default(20),
     OCR_CHAT_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()).default(true),
     /** Локальный семантический поиск (#1251). */
-    SEARCH_SEMANTIC_ENABLED: z
-      .preprocess(emptyToUndefined, z.stringbool().optional())
-      .default(false),
-    EMBEDDING_BASE_URL: z
-      .preprocess(
-        emptyToUndefined,
-        z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
-      )
-      .default('http://nodus-embed:8081'),
-    EMBEDDING_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
-    EMBEDDING_MODEL: z
-      .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
-      .default('Qwen3-Embedding-4B-Q4_K_M'),
-    EMBEDDING_DIM: z.coerce.number().int().min(64).max(4096).default(1024),
-    EMBEDDING_QUERY_INSTRUCTION: z
-      .preprocess(emptyToUndefined, z.string().max(1000).optional())
-      .default(
-        'Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\\nQuery: ',
-      ),
-    EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
-    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(128).default(2),
-    SEARCH_SEMANTIC_EMBED_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5_000),
-    RERANKER_BASE_URL: z
-      .preprocess(
-        emptyToUndefined,
-        z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
-      )
-      .default('http://nodus-rerank:8082'),
-    RERANKER_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
-    RERANKER_MODEL: z
-      .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
-      .default('bge-reranker-v2-m3-Q8_0'),
-    RERANKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(6_000),
-    SEARCH_EMBED_MAX_BACKFILL_QUEUE: z.coerce.number().int().min(100).max(200_000).default(15_000),
-    SEARCH_EMBED_AUTO_BACKFILL_ENABLED: z
-      .preprocess(emptyToUndefined, z.stringbool().optional())
-      .default(true),
+    ...searchSemanticEnvFields,
     /** Web Push уведомления (#1283). */
     WEB_PUSH_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()).default(false),
     WEB_PUSH_VAPID_PUBLIC_KEY: z.preprocess(emptyToUndefined, z.string().min(32).optional()),

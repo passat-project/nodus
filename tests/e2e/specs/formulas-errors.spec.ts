@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { NIGHT_A } from '../e2e-users.js';
-import { DEMO, formulaCell, LIVE, login, openTaskCard, SKIP_LIVE } from './formulas-helpers.js';
+import {
+  DEMO,
+  enableAdminModeUi,
+  formulaCell,
+  LIVE,
+  login,
+  openTaskCard,
+  SKIP_LIVE,
+} from './formulas-helpers.js';
 
 /**
  * Критерий 4 (#632): ошибка в формуле видна в ячейке и не мешает работать
@@ -16,6 +24,7 @@ test.describe('ошибка формулы не блокирует карточ�
   test('ячейка с ошибкой помечена «!», карточка работает', async ({ page }) => {
     test.setTimeout(120_000);
     await login(page, NIGHT_A);
+    await enableAdminModeUi(page, NIGHT_A);
     const card = await openTaskCard(page, DEMO.tasks.komplektB.id);
 
     const cell = formulaCell(card, DEMO.fields.coefficient.id);

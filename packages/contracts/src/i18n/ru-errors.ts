@@ -19,6 +19,12 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.AUTH_SESSION_INVALID]: 'Сессия завершена, войдите снова',
   [ErrorCode.AUTH_ACCOUNT_NOT_ACTIVATED]:
     'Учётная запись ещё не активирована — откройте ссылку-приглашение',
+  [ErrorCode.AUTH_ADMIN_MODE_FORBIDDEN]: 'У вашей учётной записи нет прав администратора',
+  [ErrorCode.AUTH_ADMIN_MODE_NETWORK_DENIED]:
+    'Режим администратора доступен только из сети компании или через корпоративный VPN',
+  [ErrorCode.AUTH_ADMIN_MODE_EXPIRED]: 'Режим администратора завершён',
+  [ErrorCode.ROLE_PERMISSION_SERVER_MANAGED]:
+    'Это право назначается только администратором сервера в конфигурации развёртывания',
   [ErrorCode.INVITATION_INVALID]: 'Ссылка недействительна или устарела — запросите новую',
   [ErrorCode.INVITATION_EMAIL_MISMATCH]: 'Почта не совпадает с приглашением',
   [ErrorCode.INVITATION_ALREADY_USED]: 'Эта ссылка уже использована',

@@ -1,7 +1,7 @@
-import { Permission, SystemRole, type Role } from '@nodus/contracts';
+import { isServerManagedPermission, Permission, SystemRole, type Role } from '@nodus/contracts';
 
 /**
- * Правила прав ролей (#379, ADR-0034) — чистые функции без I/O: проверяются
+ * Правила прав ролей (#379, #2018, ADR-0034) — чистые функции без I/O: проверяются
  * unit-тестами, сервисы только собирают из них решения. Модель — Kubernetes
  * RBAC: `escalate` (нельзя выдать право, которого нет у тебя) и `bind`
  * (нельзя назначить роль с чужими правами).
@@ -22,18 +22,25 @@ export function isAdminExclusivePermission(permission: Permission): boolean {
 }
 
 /**
- * Права, исключённые из дефолта системной роли «Администратор» (#1485, #1757, #1918),
- * чтобы администратор не видел чужие секретные проекты/письма и не получал чужой шум
- * автоматически. Владелец `core.admin` (с правом управления ролями) вправе делегировать
- * их пользовательским ролям и назначать системные роли (`hr`, `office`, `system-supervision`)
- * без нарушения запрета самоэскалации неадминистраторов и запрета выдачи `core.admin`.
+ * Возвращает права из входного списка, управляемые строго серверным `.env`
+ * (`ADMIN_SUPERVISION_EMAILS`, #2018) — их нельзя назначать ролям через UI/API.
+ */
+export function serverManagedPermissions(permissions: readonly string[]): Permission[] {
+  return uniquePermissions(
+    catalogPermissions(permissions.filter((permission) => isServerManagedPermission(permission))),
+  );
+}
+
+/**
+ * Операционные права, исключённые из дефолта системной роли «Администратор» (#1485, #1757),
+ * которые владелец `core.admin` вправе делегировать пользовательским и профильным системным
+ * ролям (`hr`, `office`). Права серверного надзора (`project.view_secret`,
+ * `correspondence.view_confidential`) сюда НЕ входят (#2018) — они управляются только через `.env`.
  */
 const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([
   Permission.ABSENCE_APPROVE,
   Permission.CORRESPONDENCE_REGISTER,
-  Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
   Permission.PROJECT_CHANNEL_POST,
-  Permission.PROJECT_VIEW_SECRET,
 ]);
 
 /** Права из набора, которых у актора нет (порядок — входной). */

@@ -62,4 +62,31 @@ describe('RoleAccessChangedHandler', () => {
 
     expect(revoked.revoke).not.toHaveBeenCalled();
   });
+
+  it('#2018: при снятии роли admin (reason=membership) сбрасывает admin_elevated_until и Redis', async () => {
+    const revoked = { revoke: vi.fn(), setAdminModeOff: vi.fn() };
+    const authRepo = { clearUserAdminElevatedUntil: vi.fn().mockResolvedValue(['sid-a', 'sid-b']) };
+    const membership = {
+      roleRefs: vi.fn().mockResolvedValue([{ id: 'r-admin', code: 'admin', name: 'Админ' }]),
+      effectiveRoles: vi.fn().mockResolvedValue([{ id: 'r-emp', code: 'employee' }]),
+    };
+    const handler = new RoleAccessChangedHandler(
+      revoked as never,
+      authRepo as never,
+      membership as never,
+    );
+
+    await handler.handle({
+      id: 'e2',
+      type: 'directory.role.access_changed',
+      actorId: 'boss',
+      payload: { roleId: 'r-admin', reason: 'membership', userIds: ['u1'] },
+      createdAt: '2026-12-29T10:00:00.000Z',
+    });
+
+    expect(membership.roleRefs).toHaveBeenCalledWith(['r-admin']);
+    expect(authRepo.clearUserAdminElevatedUntil).toHaveBeenCalledWith('u1');
+    expect(revoked.setAdminModeOff).toHaveBeenCalledWith('sid-a');
+    expect(revoked.setAdminModeOff).toHaveBeenCalledWith('sid-b');
+  });
 });

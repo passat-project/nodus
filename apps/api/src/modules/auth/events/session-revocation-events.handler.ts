@@ -8,12 +8,14 @@ interface SessionRevocationPayload {
   sessionId?: string;
   allowReauth?: boolean;
   revokedSessionIds?: string[];
+  clearAdminModeSessionId?: string;
+  clearedAdminExpSec?: number;
 }
 
 /**
  * Критичный outbox-обработчик отзыва сессий (`USER_SESSION_REVOKED`, `USER_SESSIONS_REVOKED`, W1-04/W1-07):
- * гарантирует запись `revoked-sid:<sid>` и `revoked-before:<userId>` в Redis с ретраями
- * `EventDispatcher` при временном сбое Redis и завершается до fanout в gateway.
+ * гарантирует запись `revoked-sid:<sid>`, `admin-exp:<sid> = 0` (#2018) и `revoked-before:<userId>`
+ * в Redis с ретраями `EventDispatcher` при временном сбое Redis и завершается до fanout в gateway.
  */
 @Injectable()
 export class SessionRevocationEventsHandler implements DomainEventHandler<SessionRevocationPayload> {
@@ -41,6 +43,20 @@ export class SessionRevocationEventsHandler implements DomainEventHandler<Sessio
         : [];
       for (const sid of new Set(revokedIds)) {
         await this.revokedUsers.revokeSession(sid);
+      }
+      if (
+        typeof payload.clearAdminModeSessionId === 'string' &&
+        payload.clearAdminModeSessionId.length > 0 &&
+        typeof payload.clearedAdminExpSec === 'number' &&
+        Number.isFinite(payload.clearedAdminExpSec) &&
+        typeof this.revokedUsers.setAdminModeOffIfBefore === 'function'
+      ) {
+        // Условный сброс по прежнему `admExp`: запоздалый outbox никогда не затрёт
+        // более новое повторное включение режима админа в той же сессии (#2018).
+        await this.revokedUsers.setAdminModeOffIfBefore(
+          payload.clearAdminModeSessionId,
+          payload.clearedAdminExpSec,
+        );
       }
       if (typeof payload.userId === 'string' && payload.userId.length > 0) {
         // При allowReauth=true чужие сессии уже отозваны по sid; -1 с сохраняет текущую сессию.

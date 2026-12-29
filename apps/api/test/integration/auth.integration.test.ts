@@ -1,8 +1,6 @@
 import 'reflect-metadata';
-import fastifyCookie, { type FastifyCookieOptions } from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import type { FastifyPluginCallback } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
@@ -20,7 +18,9 @@ import type { Redis } from 'ioredis';
 import { AppModule } from '../../src/app.module.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
+import { registerCoreFastifyPlugins } from '../../src/core/http/register-fastify-plugins.js';
 import { REDIS_CLIENT } from '../../src/core/redis/redis.module.js';
+import { enableAdminModeForTest } from './admin-mode-test-utils.js';
 import { waitForAudit } from './audit-test-utils.js';
 import { ensureTestDatabase } from './test-db.js';
 
@@ -69,7 +69,7 @@ describe('auth + directory (integration)', () => {
     app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
       logger: false,
     });
-    await app.register(fastifyCookie as FastifyPluginCallback<FastifyCookieOptions>);
+    await registerCoreFastifyPlugins(app);
     app.setGlobalPrefix('api/v1');
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address() as { port: number };
@@ -222,7 +222,8 @@ describe('auth + directory (integration)', () => {
   it('email без учёта регистра (#321): логин в другом регистре, дубль — 409, БД хранит нижний', async () => {
     const shouted = await login(baseUrl, `  ${ADMIN.email.toUpperCase()} `, ADMIN.password);
     expect(shouted.status).toBe(200);
-    const { accessToken } = authTokensSchema.parse(await shouted.json());
+    const { accessToken: baseToken } = authTokensSchema.parse(await shouted.json());
+    const accessToken = await enableAdminModeForTest(baseUrl, baseToken, ADMIN.password);
 
     const email = `case-it-${crypto.randomUUID().slice(0, 8)}@test.nodus.local`;
     const create = (address: string) =>
@@ -265,9 +266,17 @@ describe('auth + directory (integration)', () => {
     const employeeCookie = cookieOf(employeeLogin);
     const employeeTokens = authTokensSchema.parse(await employeeLogin.json());
 
-    // Админ деактивирует сотрудника
+    // Админ деактивирует сотрудника (требуется активный режим администратора #2018)
     const adminLogin = await login(baseUrl, ADMIN.email, ADMIN.password);
-    const adminTokens = authTokensSchema.parse(await adminLogin.json());
+    const adminBaseTokens = authTokensSchema.parse(await adminLogin.json());
+    const adminTokens = {
+      ...adminBaseTokens,
+      accessToken: await enableAdminModeForTest(
+        baseUrl,
+        adminBaseTokens.accessToken,
+        ADMIN.password,
+      ),
+    };
     const list = await fetch(`${baseUrl}/directory/users?search=Воронич`, {
       headers: { authorization: `Bearer ${adminTokens.accessToken}` },
     });

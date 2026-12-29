@@ -169,4 +169,105 @@ describe('RevokedUsersStore', () => {
     const { store: fallbackStore } = makeStore({ status: 'reconnecting', mget: vi.fn() }, repo);
     await expect(fallbackStore.isRevoked('user-1', 1000, 'sid-1')).resolves.toBe(true);
   });
+
+  it('#2018: setAdminModeExp, setAdminModeOff и isAdminSessionValid (позитивный кэш + fallback БД + fail-closed)', async () => {
+    const setFn = vi.fn().mockResolvedValue('OK');
+    const getFn = vi
+      .fn()
+      .mockResolvedValueOnce('1700003600')
+      .mockResolvedValueOnce('1700009999')
+      .mockResolvedValueOnce('0')
+      .mockResolvedValueOnce(null);
+    const futureSec = Math.floor(Date.now() / 1000) + 1800;
+    const repoHit = {
+      findProfileById: vi.fn(),
+      findSessionById: vi.fn(async () => ({
+        id: 'sid-adm',
+        revokedAt: null,
+        adminElevatedUntil: new Date(futureSec * 1000),
+      })),
+    };
+    const { store } = makeStore({ set: setFn, get: getFn }, repoHit);
+
+    await store.setAdminModeExp('SID-ADM', 1700003600);
+    expect(setFn).toHaveBeenCalledWith(
+      'nodus:auth:admin-exp:sid-adm',
+      '1700003600',
+      'EX',
+      expect.any(Number),
+    );
+
+    await store.setAdminModeOff('SID-ADM');
+    expect(setFn).toHaveBeenLastCalledWith(
+      'nodus:auth:admin-exp:sid-adm',
+      '0',
+      'EX',
+      expect.any(Number),
+    );
+
+    const evalFn = vi.fn().mockResolvedValue(1);
+    const { store: luaStore } = makeStore({ eval: evalFn });
+    await luaStore.setAdminModeOffIfBefore('SID-ADM', 1700003600);
+    expect(evalFn).toHaveBeenCalledWith(
+      expect.stringContaining('tonumber(cur) <= tonumber(ARGV[1])'),
+      1,
+      'nodus:auth:admin-exp:sid-adm',
+      '1700003600',
+      expect.any(String),
+    );
+
+    // 1) Совпадение окна в Redis -> valid.
+    await expect(store.isAdminSessionValid('sid-adm', 1700003600)).resolves.toEqual({
+      valid: true,
+      alreadyOff: false,
+    });
+    // 2) Старый adm-токен от предыдущего окна активации -> mismatch (нельзя воскресить!).
+    await expect(store.isAdminSessionValid('sid-adm', 1700003600)).resolves.toEqual({
+      valid: false,
+      alreadyOff: false,
+    });
+    // 3) Явно выключен ('0') -> alreadyOff: true (без лишних записей).
+    await expect(store.isAdminSessionValid('sid-adm', 1700003600)).resolves.toEqual({
+      valid: false,
+      alreadyOff: true,
+    });
+    // 4) Промах Redis (рестарт/очистка) -> fallback на БД с проверкой точного admExp + прогрев Redis.
+    await expect(store.isAdminSessionValid('sid-adm', futureSec)).resolves.toEqual({
+      valid: true,
+      alreadyOff: false,
+    });
+    expect(repoHit.findSessionById).toHaveBeenCalledWith('sid-adm');
+
+    // 5) Fallback на БД при истёкшей сессии -> fail-closed (alreadyOff: true).
+    const repoExpired = {
+      findProfileById: vi.fn(),
+      findSessionById: vi.fn(async () => ({
+        id: 'sid-adm',
+        revokedAt: null,
+        adminElevatedUntil: new Date(Date.now() - 1_000),
+      })),
+    };
+    const { store: expiredFallback } = makeStore(
+      { status: 'reconnecting', get: vi.fn() },
+      repoExpired,
+    );
+    await expect(expiredFallback.isAdminSessionValid('sid-adm', futureSec)).resolves.toEqual({
+      valid: false,
+      alreadyOff: true,
+    });
+
+    // 6) Ошибка БД или отсутствие findSessionById -> fail-closed.
+    const repoBroken = {
+      findProfileById: vi.fn(),
+      findSessionById: vi.fn(async () => Promise.reject(new Error('pg down'))),
+    };
+    const { store: brokenFallback } = makeStore(
+      { status: 'reconnecting', get: vi.fn() },
+      repoBroken,
+    );
+    await expect(brokenFallback.isAdminSessionValid('sid-adm', futureSec)).resolves.toEqual({
+      valid: false,
+      alreadyOff: true,
+    });
+  });
 });

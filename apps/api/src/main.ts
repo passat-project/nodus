@@ -20,6 +20,7 @@ import {
 import { REDIS_COMMAND_TIMEOUT_MS } from './core/redis/redis-command.js';
 import { duplicateRedisClient } from './core/redis/redis-connection.js';
 import { REDIS_CLIENT } from './core/redis/redis.module.js';
+import { AdminModeService } from './modules/auth/admin-mode.service.js';
 import { RevokedUsersStore } from './modules/auth/revoked-users.store.js';
 import { TokenService } from './modules/auth/token.service.js';
 
@@ -48,6 +49,7 @@ async function bootstrap(): Promise<void> {
 
   const tokenService = app.get(TokenService);
   const revokedUsers = app.get(RevokedUsersStore);
+  const adminModeService = app.get(AdminModeService);
   const redis = app.get<Redis>(REDIS_CLIENT);
 
   // Верификация access-JWT с проверкой стоп-листа уволенных/отозванных сессий (W17-14, W17-15)
@@ -127,12 +129,26 @@ async function bootstrap(): Promise<void> {
   }
 
   // OpenAPI из кода (I2, issue #19, W17-14): в production отключён по умолчанию
-  // (включается только явным `OPENAPI_ENABLED=true` и требует `Permission.CORE_ADMIN`).
+  // (включается только явным `OPENAPI_ENABLED=true` и требует активный режим администратора).
   const openApiEnabled = env.OPENAPI_ENABLED ?? env.NODE_ENV !== 'production';
   if (openApiEnabled) {
-    setupOpenApi(app, verifyActiveAccessToken, {
-      requireAdmin: env.NODE_ENV === 'production',
-    });
+    setupOpenApi(
+      app,
+      async (token, request) => {
+        const payload = await verifyActiveAccessToken(token, request);
+        if (payload.adm === true && request) {
+          await adminModeService.verifyActiveAdminToken(
+            payload,
+            request.ip,
+            request.headers['user-agent'] ?? null,
+          );
+        }
+        return payload;
+      },
+      {
+        requireAdmin: env.NODE_ENV === 'production',
+      },
+    );
   }
 
   await app.listen(env.API_PORT, '0.0.0.0');

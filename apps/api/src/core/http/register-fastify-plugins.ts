@@ -4,12 +4,23 @@ import type { FastifyMultipartOptions } from '@fastify/multipart';
 import type { FastifyPluginCallback } from 'fastify';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 
+import { createEmptySecuritySlot, RequestSecurityContext } from './request-security-context.js';
+
 /**
  * Сквозные Fastify-плагины приложения — единая точка для main.ts И
  * интеграционных фикстур (иначе фикстура молча расходится с прод-бутом:
  * #57 — вложения падали 415 без multipart).
  */
 export async function registerCoreFastifyPlugins(app: NestFastifyApplication): Promise<void> {
+  // Изолированный слот режима безопасности на каждый HTTP-запрос через `als.run` (#2018):
+  // без `enterWith()`, единая точка для prod (`main.ts`) и интеграционных фикстур.
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .addHook('onRequest', (request, _reply, done) => {
+      RequestSecurityContext.run(createEmptySecuritySlot(request.ip ?? null), () => done());
+    });
+
   // Refresh-токен — в httpOnly-cookie (auth.controller).
   await app.register(fastifyCookie as FastifyPluginCallback<FastifyCookieOptions>);
 

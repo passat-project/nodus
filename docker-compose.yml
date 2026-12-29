@@ -81,6 +81,10 @@ services:
       # выводится из JWT_SECRET (см. .env.example): без новой обязательной
       # переменной, на проде можно задать отдельный секрет.
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
+      # Временный «Режим администратора» и защищённый серверный надзор (#2018):
+      # доверенные подсети офиса/VPN и список email для закрытых проектов/писем.
+      ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-}
+      ADMIN_SUPERVISION_EMAILS: ${ADMIN_SUPERVISION_EMAILS:-}
       # Файловое хранилище (#57, ADR-0013): api пишет/читает S3 (SILO)
       # сервисной учёткой minio-init (права только на бакет вложений).
       # Дефис-алиас: СЕРВЕР SILO отвергает '_' в Host (400 InvalidRequest на

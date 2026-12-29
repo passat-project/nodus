@@ -44,7 +44,7 @@ describe('access-model (#379)', () => {
     expect(isLockedRole(role({ code: 'head' }))).toBe(false);
   });
 
-  it('canActorGrantPermission: прямое владение и делегирование всех 5 исключённых прав через core.admin (#1918)', () => {
+  it('canActorGrantPermission: прямое владение и делегирование 3 операционных прав; серверные права надзора запрещены (#1918, #2018)', () => {
     expect(canActorGrantPermission([Permission.WORKFLOW_MANAGE], Permission.WORKFLOW_MANAGE)).toBe(
       true,
     );
@@ -53,25 +53,20 @@ describe('access-model (#379)', () => {
     expect(
       canActorGrantPermission([Permission.CORE_ADMIN], Permission.CORRESPONDENCE_REGISTER),
     ).toBe(true);
-    expect(
-      canActorGrantPermission([Permission.CORE_ADMIN], Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL),
-    ).toBe(true);
     expect(canActorGrantPermission([Permission.CORE_ADMIN], Permission.PROJECT_CHANNEL_POST)).toBe(
       true,
     );
+    // Серверные права надзора не выдаются через UI даже при наличии CORE_ADMIN или самого права.
+    expect(
+      canActorGrantPermission([Permission.CORE_ADMIN], Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL),
+    ).toBe(false);
     expect(canActorGrantPermission([Permission.CORE_ADMIN], Permission.PROJECT_VIEW_SECRET)).toBe(
-      true,
-    );
-    // Неадминистратор с role.manage без core.admin не может выдать ни одно из этих прав.
-    expect(canActorGrantPermission([Permission.ROLE_MANAGE], Permission.PROJECT_VIEW_SECRET)).toBe(
       false,
     );
     expect(
-      canActorGrantPermission(
-        [Permission.ROLE_MANAGE],
-        Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
-      ),
+      canActorGrantPermission([Permission.PROJECT_VIEW_SECRET], Permission.PROJECT_VIEW_SECRET),
     ).toBe(false);
+    // Неадминистратор с role.manage без core.admin не может выдать ни одно из делегируемых прав.
     expect(canActorGrantPermission([Permission.ROLE_MANAGE], Permission.PROJECT_CHANNEL_POST)).toBe(
       false,
     );
@@ -141,14 +136,12 @@ describe('access-model (#379)', () => {
       });
       expect(revoke).toEqual({ granted: true, disabled: false });
 
-      // core.admin может выдавать все 5 исключённых из дефолта прав (#1485, #1757, #1918),
+      // core.admin может выдавать 3 делегируемых операционных права (#1485, #1757, #2018),
       // а держатель role.manage без core.admin — нет.
       for (const perm of [
         Permission.ABSENCE_APPROVE,
         Permission.CORRESPONDENCE_REGISTER,
-        Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
         Permission.PROJECT_CHANNEL_POST,
-        Permission.PROJECT_VIEW_SECRET,
       ]) {
         expect(
           roleCell({

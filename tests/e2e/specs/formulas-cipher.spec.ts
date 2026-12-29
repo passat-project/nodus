@@ -4,6 +4,7 @@ import {
   cellOf,
   confirmMovePreview,
   DEMO,
+  enableAdminModeUi,
   enableAttributeColumn,
   LIVE,
   login,
@@ -29,6 +30,7 @@ test.describe('шифр комплекта: формула типа и пере�
   }) => {
     test.setTimeout(180_000);
     await login(page, NIGHT_A);
+    await enableAdminModeUi(page, NIGHT_A);
     const card = await openProjectStructure(page, DEMO.project.id);
 
     // Колонка «Шифр комплекта» — в шестерёнке, группа «Атрибуты» (В5).
@@ -92,6 +94,7 @@ test.describe('шифр комплекта: формула типа и пере�
   test('меню задачи спрашивает превью переноса с диффом шифра', async ({ page }) => {
     test.setTimeout(180_000);
     await login(page, NIGHT_A);
+    await enableAdminModeUi(page, NIGHT_A);
     const card = await openProjectStructure(page, DEMO.project.id);
     // Колонка шифра нужна для проверки «пересчиталось после переноса».
     await enableAttributeColumn(page, card, DEMO.fields.cipher.name);

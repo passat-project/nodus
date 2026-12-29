@@ -1,166 +1,218 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { TaskAwaitingSummary, UserRef } from '@nodus/contracts';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
-import type { TaskListItem } from '@nodus/contracts';
 
-import { useAuthStore } from '../../auth-store.js';
-import { prioritizeViewerFirst } from './board-card-people.js';
-import { BoardTaskCard } from './board-task-card.js';
+import { BoardCardPeopleCluster } from './board-card-people.js';
+import {
+  formatAwaitingRule,
+  isTaskAwaitingOverride,
+  pickAwaitingPrimaryMember,
+  taskAwaitingFieldDefs,
+  TaskAwaitingInlineCell,
+  TaskAwaitingTableCell,
+} from './task-awaiting-hover.js';
 
-/** Тесты блока ролей (`Постановщик › Ответственный`, соисполнители, наблюдатели),
- *  правила «Я — первый», чек-листа и вложений карточки канбана (#1901). */
+const u = (id: string, displayName: string): UserRef => ({ id, displayName, avatarUrl: null });
+const PUZIKOV = u('u-puzikov', 'Пузиков Алексей');
+const SHAIDEROVA = u('u-shaiderova', 'Шайдерова Валерия');
+const DIRECTOR = u('u-director', 'Директор Иван');
+const HELPER = u('u-helper', 'Помощник Олег');
 
-const CREATOR = { id: 'u-creator', displayName: 'Иванов И.', avatarUrl: null };
-const ASSIGNEE = { id: 'u-assignee', displayName: 'Петров П.', avatarUrl: null };
-const CO1 = { id: 'u-co-1', displayName: 'Сидоров С.', avatarUrl: null };
-const CO2 = { id: 'u-co-2', displayName: 'Ночная А.', avatarUrl: null };
-const CO3 = { id: 'u-co-3', displayName: 'Воронич А.', avatarUrl: null };
-const OBS1 = { id: 'u-obs-1', displayName: 'Маторин А.', avatarUrl: null };
-const OBS2 = { id: 'u-obs-2', displayName: 'Ночная А.', avatarUrl: null };
-
-function taskOf(extra: Partial<TaskListItem> = {}): TaskListItem {
-  return {
-    id: '21000000-0000-4000-8000-000000000001',
-    number: 201,
-    title: 'Согласовать АР',
-    type: {
-      id: '31000000-0000-4000-8000-000000000001',
-      code: 'std',
-      name: 'Стандартный',
-      category: 'task',
-      icon: 'square-check',
-      color: 'teal',
-    },
-    stage: {
-      id: '32000000-0000-4000-8000-000000000001',
-      name: 'В работе',
-      order: 0,
-      systemState: 'active',
-      color: 'info',
-      outcome: null,
-    },
-    personalStageId: null,
-    priority: 'normal',
-    deadline: null,
-    creator: CREATOR,
-    assignee: ASSIGNEE,
-    participants: [],
-    observers: [],
-    project: null,
-    parentId: null,
-    nodeId: null,
-    spentMinutes: 0,
-    plannedMinutes: null,
-    commentsCount: 0,
-    attachmentsCount: 0,
-    checklistDone: 0,
-    checklistTotal: 0,
-    source: 'manual',
-    customFields: {},
-    updatedAt: '2026-12-25T09:00:00.000Z',
-    ...extra,
-  };
+function wrap(node: React.ReactElement) {
+  return render(<TooltipProvider>{node}</TooltipProvider>);
 }
 
-afterEach(() => {
-  cleanup();
-  useAuthStore.setState({ user: null });
-});
+describe('BoardCardPeopleCluster и TaskAwaiting (#2018)', () => {
+  afterEach(() => cleanup());
 
-describe('BoardCardPeopleCluster & счетчики карточки (#1901)', () => {
-  it('prioritizeViewerFirst поднимает текущего пользователя первым в списке без мутации исходного массива', () => {
-    const source = [CO1, CO2, CO3];
-    expect(prioritizeViewerFirst(source, 'u-co-2').map((u) => u.id)).toEqual([
-      'u-co-2',
-      'u-co-1',
-      'u-co-3',
-    ]);
-    expect(source.map((u) => u.id)).toEqual(['u-co-1', 'u-co-2', 'u-co-3']);
-    expect(prioritizeViewerFirst(source, null).map((u) => u.id)).toEqual([
-      'u-co-1',
-      'u-co-2',
-      'u-co-3',
-    ]);
+  it('объединяет ответственного и соисполнителей в одну пилюлю; для зрителя-соисполнителя рисует аватар внахлёст', () => {
+    const { container, rerender } = wrap(
+      <BoardCardPeopleCluster
+        creator={DIRECTOR}
+        assignee={PUZIKOV}
+        coexecutors={[SHAIDEROVA, HELPER]}
+        observers={[]}
+        showCreator
+        showAssignee
+        showCoexecutors
+        showObservers={false}
+        viewerId={DIRECTOR.id}
+      />,
+    );
+    const group = container.querySelector('[data-card-assignees-group="true"]');
+    expect(group).not.toBeNull();
+    expect(group?.textContent).toContain('+2');
+    expect(container.querySelector('[data-viewer-overlap="true"]')).toBeNull();
+
+    // Когда текущий пользователь — соисполнитель: свой аватар внахлёст, счётчик +1 (остальные).
+    rerender(
+      <TooltipProvider>
+        <BoardCardPeopleCluster
+          creator={DIRECTOR}
+          assignee={PUZIKOV}
+          coexecutors={[SHAIDEROVA, HELPER]}
+          observers={[]}
+          showCreator
+          showAssignee
+          showCoexecutors
+          showObservers={false}
+          viewerId={SHAIDEROVA.id}
+        />
+      </TooltipProvider>,
+    );
+    expect(container.querySelector('[data-viewer-overlap="true"]')).not.toBeNull();
+    expect(container.querySelector('[data-card-assignees-group="true"]')?.textContent).toContain(
+      '+1',
+    );
   });
 
-  it('рисует Постановщика, Ответственного, соисполнителей (+N), наблюдателей (+N), чек-лист и файлы, поднимая «Я» первым', () => {
-    useAuthStore.setState({
-      user: {
-        id: 'u-obs-2',
-        email: 'night-a@nodus.local',
-        displayName: 'Ночная А.',
-        avatarUrl: null,
-        permissions: [],
-      } as never,
+  it('обычная задача с соисполнителями, где actionHolders = ответственный + соисполнители, НЕ включает янтарный режим согласования', () => {
+    const executorsAwaiting: TaskAwaitingSummary = {
+      mode: 'any',
+      required: 1,
+      pressed: 0,
+      total: 3,
+      label: null,
+      members: [
+        { user: PUZIKOV, state: 'waiting' },
+        { user: SHAIDEROVA, state: 'waiting' },
+        { user: HELPER, state: 'waiting' },
+      ],
+    };
+    expect(isTaskAwaitingOverride(executorsAwaiting, PUZIKOV.id, [SHAIDEROVA.id, HELPER.id])).toBe(
+      false,
+    );
+    const { container } = wrap(
+      <BoardCardPeopleCluster
+        creator={DIRECTOR}
+        assignee={PUZIKOV}
+        coexecutors={[SHAIDEROVA, HELPER]}
+        observers={[]}
+        awaiting={executorsAwaiting}
+        showCreator
+        showAssignee
+        showCoexecutors
+        showObservers={false}
+        viewerId={SHAIDEROVA.id}
+      />,
+    );
+    expect(container.querySelector('[data-card-awaiting="true"]')).toBeNull();
+    expect(container.querySelector('[data-viewer-overlap="true"]')).not.toBeNull();
+  });
+
+  it('на шаге согласования показывает Постановщик › Ожидающий (+N) вместо сам-себе', () => {
+    const awaitingOne: TaskAwaitingSummary = {
+      mode: 'single',
+      required: 1,
+      pressed: 0,
+      total: 1,
+      label: null,
+      members: [{ user: SHAIDEROVA, state: 'waiting' }],
+    };
+    const { container, rerender } = wrap(
+      <BoardCardPeopleCluster
+        creator={PUZIKOV}
+        assignee={PUZIKOV}
+        coexecutors={[]}
+        observers={[]}
+        awaiting={awaitingOne}
+        showCreator
+        showAssignee
+        showCoexecutors={false}
+        showObservers={false}
+        viewerId={PUZIKOV.id}
+      />,
+    );
+    expect(container.querySelector('[data-card-awaiting="true"]')).not.toBeNull();
+
+    const awaitingMany: TaskAwaitingSummary = {
+      mode: 'all',
+      required: 2,
+      pressed: 1,
+      total: 2,
+      label: 'Согласовать',
+      members: [
+        { user: SHAIDEROVA, state: 'pressed' },
+        { user: DIRECTOR, state: 'waiting' },
+      ],
+    };
+    rerender(
+      <TooltipProvider>
+        <BoardCardPeopleCluster
+          creator={PUZIKOV}
+          assignee={PUZIKOV}
+          coexecutors={[]}
+          observers={[]}
+          awaiting={awaitingMany}
+          showCreator
+          showAssignee
+          showCoexecutors={false}
+          showObservers={false}
+          viewerId={PUZIKOV.id}
+        />
+      </TooltipProvider>,
+    );
+    const pill = container.querySelector('[data-card-awaiting="true"]');
+    expect(pill?.textContent).toContain('+1');
+    expect(isTaskAwaitingOverride(awaitingMany, PUZIKOV.id)).toBe(true);
+    expect(formatAwaitingRule(awaitingMany)).toBe('Нужны все · 1 из 2');
+    expect(formatAwaitingRule({ ...awaitingMany, mode: 'single' })).toBe('Ожидает решения');
+    expect(formatAwaitingRule({ ...awaitingMany, mode: 'any' })).toBe('Достаточно одного');
+    expect(formatAwaitingRule({ ...awaitingMany, mode: 'count', required: 2, total: 3 })).toBe(
+      'Нужно 2 из 3 · 1 из 2',
+    );
+    expect(formatAwaitingRule({ ...awaitingMany, mode: 'sequential' })).toBe('По очереди · 1 из 2');
+    expect(pickAwaitingPrimaryMember(awaitingMany, DIRECTOR.id).user.id).toBe(DIRECTOR.id);
+    expect(pickAwaitingPrimaryMember(awaitingMany, PUZIKOV.id).user.id).toBe(DIRECTOR.id);
+  });
+
+  it('TaskAwaitingInlineCell, TaskAwaitingTableCell и taskAwaitingFieldDefs корректно рендерят пустое и активное состояния', () => {
+    const { container, rerender } = wrap(<TaskAwaitingInlineCell awaiting={null} />);
+    expect(container.textContent).toContain('—');
+
+    const awaitingSeq: TaskAwaitingSummary = {
+      mode: 'sequential',
+      required: 3,
+      pressed: 1,
+      total: 3,
+      label: 'Утвердить',
+      members: [
+        { user: SHAIDEROVA, state: 'pressed' },
+        { user: DIRECTOR, state: 'waiting' },
+        { user: HELPER, state: 'queued' },
+      ],
+    };
+    rerender(
+      <TooltipProvider>
+        <TaskAwaitingTableCell
+          awaiting={awaitingSeq}
+          assignee={PUZIKOV}
+          creator={PUZIKOV}
+          showRuleBadge
+        />
+      </TooltipProvider>,
+    );
+    expect(container.textContent).toContain(DIRECTOR.displayName);
+    expect(container.textContent).toContain('+2');
+    expect(container.textContent).toContain('По очереди · 1 из 3');
+
+    const defs = taskAwaitingFieldDefs({
+      awaiting: awaitingSeq,
+      assignee: PUZIKOV,
+      creator: PUZIKOV,
+      participants: [],
     });
-
-    const { container } = render(
-      <TooltipProvider>
-        <BoardTaskCard
-          task={taskOf({
-            participants: [CO1, CO2, CO3],
-            observers: [OBS1, OBS2],
-            checklistDone: 3,
-            checklistTotal: 5,
-            attachmentsCount: 4,
-            commentsCount: 7,
-            spentMinutes: 90,
-          })}
-          isVisible={() => true}
-          onOpen={vi.fn()}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(screen.getByText('3/5')).toBeTruthy();
-    expect(screen.getByText('4')).toBeTruthy();
-    expect(screen.getByText('7')).toBeTruthy();
-
-    const coBlock = container.querySelector('[data-card-coexecutors]')!;
-    expect(coBlock.textContent).toContain('+2');
-
-    const obsBlock = container.querySelector('[data-card-observers]')!;
-    expect(obsBlock.textContent).toContain('+1');
-    // Текущий пользователь (`u-obs-2` — «Ночная А.» → инициалы «НА») показан первым в наблюдателях.
-    expect(obsBlock.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('НА');
-  });
-
-  it('схлопывает Постановщика и Ответственного в одну аватарку при постановке задачи самому себе', () => {
-    const { container } = render(
-      <TooltipProvider>
-        <BoardTaskCard
-          task={taskOf({ creator: CREATOR, assignee: CREATOR })}
-          isVisible={() => true}
-          onOpen={vi.fn()}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(container.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1);
-  });
-
-  it('уважает шестерёнку видимости: скрытие соисполнителей, наблюдателей и чек-листа убирает их блоки', () => {
-    const { container } = render(
-      <TooltipProvider>
-        <BoardTaskCard
-          task={taskOf({
-            participants: [CO1, CO2],
-            observers: [OBS1],
-            checklistDone: 1,
-            checklistTotal: 2,
-            attachmentsCount: 2,
-          })}
-          isVisible={(id) => id === 'assignee'}
-          onOpen={vi.fn()}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(container.querySelector('[data-card-coexecutors]')).toBeNull();
-    expect(container.querySelector('[data-card-observers]')).toBeNull();
-    expect(screen.queryByText('1/2')).toBeNull();
-    expect(screen.queryByText('2')).toBeNull();
-    expect(container.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1);
+    expect(defs).toHaveLength(1);
+    expect(defs[0]?.key).toBe('awaiting');
+    expect(
+      taskAwaitingFieldDefs({
+        awaiting: null,
+        assignee: PUZIKOV,
+        creator: PUZIKOV,
+        participants: [],
+      }),
+    ).toEqual([]);
   });
 });

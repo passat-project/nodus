@@ -1,8 +1,6 @@
 import 'reflect-metadata';
-import fastifyCookie, { type FastifyCookieOptions } from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import type { FastifyPluginCallback } from 'fastify';
 import type { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DIRECTORY_EVENTS, ErrorCode } from '@nodus/contracts';
@@ -10,6 +8,7 @@ import { DIRECTORY_EVENTS, ErrorCode } from '@nodus/contracts';
 import { AppModule } from '../../src/app.module.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
+import { registerCoreFastifyPlugins } from '../../src/core/http/register-fastify-plugins.js';
 import {
   SYSTEM_MAILER,
   type SystemMailer,
@@ -18,6 +17,7 @@ import {
 import { REDIS_CLIENT } from '../../src/core/redis/redis.module.js';
 import { InvitationAcceptService } from '../../src/modules/directory/invitation-accept.service.js';
 import { PasswordResetRequestService } from '../../src/modules/directory/password-reset-request.service.js';
+import { enableAdminModeForTest } from './admin-mode-test-utils.js';
 import { ensureTestDatabase } from './test-db.js';
 
 /**
@@ -116,7 +116,7 @@ describe('самостоятельный сброс пароля «Забыли 
     app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
       logger: false,
     });
-    await app.register(fastifyCookie as FastifyPluginCallback<FastifyCookieOptions>);
+    await registerCoreFastifyPlugins(app);
     app.setGlobalPrefix('api/v1');
     await app.listen(0, '127.0.0.1');
 
@@ -139,7 +139,8 @@ describe('самостоятельный сброс пароля «Забыли 
 
     const login = await postJson('/auth/login', ADMIN);
     expect(login.ok).toBe(true);
-    adminToken = ((await login.json()) as { accessToken: string }).accessToken;
+    const baseAdminToken = ((await login.json()) as { accessToken: string }).accessToken;
+    adminToken = await enableAdminModeForTest(baseUrl, baseAdminToken, ADMIN.password);
 
     const positions = (await (await adminApi('/directory/positions?kind=management')).json()) as {
       id: string;

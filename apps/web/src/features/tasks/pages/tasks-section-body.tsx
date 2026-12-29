@@ -9,7 +9,7 @@ import {
 
 import type { ActiveListFilter, FilterFieldDef } from '../../../shared/views/list-filters.js';
 import {
-  listFieldOfColumn,
+  sortableListFieldOfColumn,
   type ListExtParams,
 } from '../../../shared/views/list-ext/list-ext-query.js';
 import type { ListExtState } from '../../../shared/views/list-ext/use-list-ext.js';
@@ -109,9 +109,9 @@ export function TasksSectionBody({
               extParams={extParams}
               serverSort={serverSort}
               onServerSortCycle={(fieldId) =>
-                ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'task'))
+                ext.cycleColumnSort(fieldId, (id) => sortableListFieldOfColumn(id, 'task'))
               }
-              isServerSortable={(fieldId) => listFieldOfColumn(fieldId, 'task') !== null}
+              isServerSortable={(fieldId) => sortableListFieldOfColumn(fieldId, 'task') !== null}
             />
           )
         ) : (

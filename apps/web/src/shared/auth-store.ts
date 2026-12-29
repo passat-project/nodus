@@ -1,13 +1,26 @@
 import { create } from 'zustand';
-import type { AuthTokens, AuthUser } from '@nodus/contracts';
+import { ui, type AuthTokens, type AuthUser } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 import { api, ApiError } from './api-client.js';
+import {
+  clearSensitiveAdminCache,
+  decodeAccessJwtClaims,
+  handleCrossTabAdminModeTransition,
+  markAdminModeTokenSynced,
+  notifyAdminModeChanged,
+  patchUserFromJwt,
+  resetAdminModeSyncState,
+  runHandleAdminModeExpired,
+  switchAdminMode,
+} from './auth-admin-mode.js';
 import {
   broadcastAuthTabMessage,
   runWithRefreshLock,
   subscribeAuthTabSync,
 } from './auth-tab-sync.js';
 import { setCurrentUserId } from './lib/current-user-id.js';
+import { queryClient } from './lib/query-client.js';
 import { disableWebPush, unsubscribeLocalWebPush } from './lib/web-push.js';
 import { resetSessionState } from './session-reset.js';
 import { preloadAvatarImage } from './ui/avatar-preload.js';
@@ -25,9 +38,15 @@ interface AuthState {
   forceLogout: () => void;
   /** Прозрачное обновление access по refresh-cookie; false — обновить не
    *  удалось (сессия мертва ИЛИ сервер недоступен — см. isSessionDead). */
-  tryRefresh: () => Promise<boolean>;
+  tryRefresh: (options?: { suppressAdminModeToast?: boolean }) => Promise<boolean>;
   /** Перечитать карточку `/auth/me` (актуальные права и модули после `auth:reauth`, #1639). */
   refreshMe: () => Promise<void>;
+  /** Включает «Режим администратора» на 60 минут по текущему паролю (#2018). */
+  enableAdminMode: (password: string) => Promise<void>;
+  /** Немедленно выключает «Режим администратора» в текущей сессии (#2018). */
+  disableAdminMode: () => Promise<void>;
+  /** Мягкое singleflight-понижение прав при `401 AUTH_ADMIN_MODE_EXPIRED` или обнулении таймера (#2018). */
+  handleAdminModeExpired: () => Promise<boolean>;
   /** Точечное обновление карточки вошедшего (#923): правка своего профиля
    *  меняет имя в топбаре без перезагрузки. */
   updateProfile: (patch: Partial<AuthUser>) => void;
@@ -52,31 +71,9 @@ let bootstrapInFlight: Promise<void> | null = null;
 /** Дедуп параллельных перечитываний `/auth/me` в рамках одного `accessToken` (#1639). */
 let refreshMeInFlight: { token: string; promise: Promise<void> } | null = null;
 
-/**
- * Извлекает актуальный массив `permissions` из payload свежевыданного access-JWT (#1639):
- * позволяет мгновенно и без лишнего HTTP-запроса обновить права в UI сразу после
- * `/auth/refresh` (например, при снятии роли «Администратор»). Для не-JWT строк возвращает `null`.
- */
+/** Извлекает `permissions` из payload свежевыданного access-JWT (#1639). */
 export function extractJwtPermissions(token: string): string[] | null {
-  const parts = token.split('.');
-  if (parts.length !== 3 || !parts[1]) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-    const json = new TextDecoder('utf-8').decode(bytes);
-    const parsed = JSON.parse(json) as { permissions?: unknown };
-    if (
-      Array.isArray(parsed.permissions) &&
-      parsed.permissions.every((item): item is string => typeof item === 'string')
-    ) {
-      return parsed.permissions;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return decodeAccessJwtClaims(token)?.permissions ?? null;
 }
 
 /** Сессия МЕРТВА — только ответ сервера 401 (AUTH_SESSION_INVALID /
@@ -130,6 +127,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await disableWebPush().catch(() => undefined);
       await api('/auth/logout', { method: 'POST', auth: false });
     } finally {
+      resetAdminModeSyncState();
       set(ANONYMOUS);
       resetSessionState(userId);
       broadcastAuthTabMessage({ type: 'logout', userId });
@@ -139,13 +137,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   forceLogout() {
     const userId = get().user?.id ?? null;
     if (get().status === 'anonymous' && get().accessToken === null) return;
+    resetAdminModeSyncState();
     set(ANONYMOUS);
     resetSessionState(userId);
     void unsubscribeLocalWebPush();
     broadcastAuthTabMessage({ type: 'logout', userId });
   },
 
-  async tryRefresh() {
+  async tryRefresh(options?: { suppressAdminModeToast?: boolean }) {
     refreshInFlight ??= (async () => {
       const actorId = get().user?.id ?? null;
       const tokenBeforeLock = get().accessToken;
@@ -184,21 +183,48 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               return false;
             }
           }
-          const nextPermissions =
+          const nextUser =
             current.status === 'authenticated' && current.user
-              ? extractJwtPermissions(tokens.accessToken)
+              ? patchUserFromJwt(current.user, tokens.accessToken)
               : null;
+          const wasAdmin = Boolean(current.user?.adminModeUntil);
+          const isNowAdmin = Boolean(nextUser?.adminModeUntil);
+          const supervisionChanged =
+            Boolean(current.user?.adminSupervision) !== Boolean(nextUser?.adminSupervision);
+          const adminModeChanged =
+            current.status === 'authenticated' &&
+            Boolean(nextUser) &&
+            (wasAdmin !== isNowAdmin || supervisionChanged);
           set({
             accessToken: tokens.accessToken,
-            ...(nextPermissions && current.user
-              ? { user: { ...current.user, permissions: nextPermissions } }
-              : {}),
+            ...(nextUser ? { user: nextUser } : {}),
           });
-          broadcastAuthTabMessage({
-            type: 'refreshed',
-            userId: tokens.userId,
-            accessToken: tokens.accessToken,
-          });
+          // Отправляем broadcast ВНУТРИ Web Lock до его освобождения (даже при suppressAdminModeToast),
+          // чтобы остальные вкладки мгновенно получили свежий токен без N лишних POST /auth/refresh (#2018).
+          if (adminModeChanged) {
+            broadcastAuthTabMessage({
+              type: 'admin-mode-changed',
+              userId: tokens.userId,
+              accessToken: tokens.accessToken,
+            });
+            if (!options?.suppressAdminModeToast) {
+              markAdminModeTokenSynced(tokens.accessToken);
+              notifyAdminModeChanged();
+              if (wasAdmin && !isNowAdmin) {
+                clearSensitiveAdminCache();
+                toast.info(ui.auth.adminModeExpiredToast);
+              } else {
+                void queryClient.invalidateQueries();
+              }
+              void get().refreshMe();
+            }
+          } else if (!options?.suppressAdminModeToast) {
+            broadcastAuthTabMessage({
+              type: 'refreshed',
+              userId: tokens.userId,
+              accessToken: tokens.accessToken,
+            });
+          }
           return true;
         });
       } catch (error) {
@@ -250,6 +276,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     entry = { token: accessToken, promise };
     refreshMeInFlight = entry;
     return promise;
+  },
+
+  enableAdminMode(password) {
+    return switchAdminMode({ getState: get, setState: set }, 'enable', password);
+  },
+
+  disableAdminMode() {
+    return switchAdminMode({ getState: get, setState: set }, 'disable');
+  },
+
+  handleAdminModeExpired() {
+    return runHandleAdminModeExpired({ getState: get, setState: set });
   },
 
   async bootstrap() {
@@ -321,9 +359,9 @@ subscribeAuthTabSync((message) => {
     void unsubscribeLocalWebPush();
     return;
   }
-  const nextPermissions = extractJwtPermissions(message.accessToken);
-  useAuthStore.setState({
-    accessToken: message.accessToken,
-    ...(nextPermissions ? { user: { ...current.user, permissions: nextPermissions } } : {}),
-  });
+  const nextUser = patchUserFromJwt(current.user, message.accessToken);
+  useAuthStore.setState({ accessToken: message.accessToken, user: nextUser });
+  handleCrossTabAdminModeTransition(current.user, nextUser, message.accessToken, message.type, () =>
+    useAuthStore.getState().refreshMe(),
+  );
 });

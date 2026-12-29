@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { NIGHT_A } from '../e2e-users.js';
 import {
   DEMO,
+  enableAdminModeUi,
   ensureInitialStage,
   formulaCell,
   LIVE,
@@ -25,6 +26,7 @@ test.describe('подстановка «Изм.» в окне выдачи (кр
   test('поле подставлено формулой и сохраняется значением', async ({ page }) => {
     test.setTimeout(180_000);
     await login(page, NIGHT_A);
+    await enableAdminModeUi(page, NIGHT_A);
     const card = await openTaskCard(page, DEMO.tasks.komplektA.id);
     // Повторный прогон: комплект мог остаться выданным — возвращаем в работу.
     await ensureInitialStage(page, card);

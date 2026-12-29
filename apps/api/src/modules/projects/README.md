@@ -242,7 +242,8 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 
 Права: `project.create` — всем ролям (CROSS JOIN миграцией);
 `project.manage`/`project.setup.manage` — админ; `project.view_secret` —
-роль «Системный надзор»; `project.channel.post` — **никому** по умолчанию,
+серверный надзор через `.env` (`ADMIN_SUPERVISION_EMAILS`) исключительно внутри
+активного «Режима администратора» (#2018, из UI/БД ролей удалено); `project.channel.post` — **никому** по умолчанию,
 включая админа (канал-объявление, паттерн Slack; выдаётся точечно матрицей
 прав; исключение в `all-permissions.ts`).
 

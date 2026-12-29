@@ -16,7 +16,12 @@ import {
   type ListExportStatus,
 } from '@nodus/contracts';
 
-import { assertExportColumns, dedupeExportColumns } from './list-export-columns.js';
+import {
+  assertExportColumns,
+  dedupeExportColumns,
+  hasRequiredExportPermissions,
+  resolveQueuedExportPermissions,
+} from './list-export-columns.js';
 import {
   assertExportScope,
   buildQueuedExportQuery,
@@ -183,29 +188,28 @@ export class ListExportService {
     return { status: 'queued', exportId };
   }
 
-  /** Статус фоновой выгрузки — только её автор (чужая — 404 без оракула). */
+  /** Статус фоновой выгрузки — только её автор и при сохранении привилегированных прав (#2018). */
   async statusOf(user: AuthUser, exportId: string): Promise<ListExportStatus> {
     const row = await this.repo.findById(exportId);
-    if (!row || row.requestedBy !== user.id) {
+    if (
+      !row ||
+      row.requestedBy !== user.id ||
+      !hasRequiredExportPermissions(row.actorJson, user.permissions)
+    ) {
       throw DomainException.notFound('List export not found');
     }
-    switch (row.status) {
-      case 'done':
-        return {
-          status: 'done',
-          fileId: row.fileId!,
-          url: this.signedUrls.fileContentUrl(row.fileId!, {
-            version: 1,
-            ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
-          }),
-        };
-      case 'failed':
-        return { status: 'failed', error: 'export failed' };
-      case 'running':
-        return { status: 'running' };
-      default:
-        return { status: 'queued' };
+    if (row.status === 'done') {
+      return {
+        status: 'done',
+        fileId: row.fileId!,
+        url: this.signedUrls.fileContentUrl(row.fileId!, {
+          version: 1,
+          ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+        }),
+      };
     }
+    if (row.status === 'failed') return { status: 'failed', error: 'export failed' };
+    return { status: row.status === 'running' ? 'running' : 'queued' };
   }
 
   /** Исполнение фоновой задачи (воркер): перепроверяет фичефлаг, активность и права автора. */
@@ -218,17 +222,19 @@ export class ListExportService {
       await this.markFailed(exportId);
       return;
     }
-    if (this.profiles) {
-      const active = await this.profiles.filterActiveUserIds([row.requestedBy]);
-      if (!active.includes(row.requestedBy)) {
-        await this.markFailed(exportId);
-        return;
-      }
+    if (
+      this.profiles &&
+      !(await this.profiles.filterActiveUserIds([row.requestedBy])).includes(row.requestedBy)
+    ) {
+      await this.markFailed(exportId);
+      return;
     }
-    // В фоновом воркере обходим 30-секундный кэш прав (`fresh: true`), чтобы отзыв роли действовал сразу.
-    const permissions = this.roles
-      ? await this.roles.effectivePermissions(row.requestedBy, undefined, { fresh: true })
-      : ((row.actorJson ?? []) as string[]);
+    const permissions = await resolveQueuedExportPermissions(
+      this.roles,
+      row.requestedBy,
+      row.actorJson,
+      this.profiles,
+    );
     const actor: AuthUser = { id: row.requestedBy, permissions } as AuthUser;
     const savedTrees = Array.isArray(row.filterTreeJson)
       ? (row.filterTreeJson as unknown as FilterGroup[])
@@ -267,14 +273,12 @@ export class ListExportService {
   /** Находит провайдер данных экспорта для указанной сущности. */
   private sourceOf(entity: CreateListExportBody['entity']): ListExportSource {
     const source = this.sources.find((s) => s.supports(entity));
-    if (!source) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Export of this entity is not available',
-        { entity },
-      );
-    }
-    return source;
+    if (source) return source;
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Export of this entity is not available',
+      { entity },
+    );
   }
 
   /** Блокирует заказ выгрузки, если модуль сущности выключен фичефлагом (SEC-14, I10). */
@@ -315,9 +319,7 @@ export class ListExportService {
       return { fileId, rowCount };
     } finally {
       if (!readStream.destroyed) readStream.destroy();
-      if (!readStream.closed) {
-        await once(readStream, 'close').catch(() => undefined);
-      }
+      if (!readStream.closed) await once(readStream, 'close').catch(() => undefined);
       await unlink(filePath).catch(() => undefined);
     }
   }

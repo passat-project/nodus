@@ -11,6 +11,7 @@
 
 export type AuthTabMessage =
   | { type: 'refreshed'; userId: string; accessToken: string }
+  | { type: 'admin-mode-changed'; userId: string; accessToken: string }
   | { type: 'logout'; userId: string | null };
 
 const AUTH_CHANNEL_NAME = 'nodus-auth-sync';
@@ -32,12 +33,12 @@ function ensureChannel(): BroadcastChannel | null {
         const data = event.data as Partial<AuthTabMessage> | null;
         if (!data || typeof data !== 'object') return;
         if (
-          data.type === 'refreshed' &&
+          (data.type === 'refreshed' || data.type === 'admin-mode-changed') &&
           typeof data.userId === 'string' &&
           typeof data.accessToken === 'string'
         ) {
           for (const listener of listeners) {
-            listener({ type: 'refreshed', userId: data.userId, accessToken: data.accessToken });
+            listener({ type: data.type, userId: data.userId, accessToken: data.accessToken });
           }
         } else if (data.type === 'logout') {
           const userId = typeof data.userId === 'string' ? data.userId : null;

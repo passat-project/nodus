@@ -84,22 +84,18 @@ await client.query(
 `,
   [[USERS.nightA.email, USERS.nightB.email]],
 );
-// Роль admin: песочница — место приёмки владельца, night-учёткам нужен
-// полный доступ (workflow.manage #378: типы/маршруты/публикация;
-// task.manage_any/override_gate: любые задачи и обход гейтов). БД только
-// nodus_night — публичные пароли админов живут в одноразовой песочнице
-// (security-ревью #247: на проде скрипт не запускается вовсе).
-await client.query(`
-  INSERT INTO user_roles (user_id, role_id)
-  SELECT u.id, r.id FROM users u, roles r
-  WHERE u.email LIKE 'night-%@nodus.local' AND r.code = 'admin'
-  ON CONFLICT DO NOTHING
-`);
-// Страховка ролей/флагов при ручном запуске (обычно сеет prisma/seed).
+// Роли admin + employee: песочница — место приёмки владельца (#2018:
+// employee — обычная работа вне режима админа, admin — право включить режим).
 await client.query(`
   INSERT INTO roles (id, code, name, is_system, created_at, updated_at)
   VALUES (gen_random_uuid(), 'employee', 'Сотрудник', true, now(), now())
   ON CONFLICT (code) DO NOTHING
+`);
+await client.query(`
+  INSERT INTO user_roles (user_id, role_id)
+  SELECT u.id, r.id FROM users u, roles r
+  WHERE u.email LIKE 'night-%@nodus.local' AND r.code IN ('admin', 'employee')
+  ON CONFLICT DO NOTHING
 `);
 await client.query(`
   INSERT INTO role_permissions (role_id, permission)

@@ -1,5 +1,11 @@
 import type { AccessModule, Role } from '@nodus/contracts';
-import { Permission, SystemRole, ui, permissionsOfModule } from '@nodus/contracts';
+import {
+  isServerManagedPermission,
+  Permission,
+  SystemRole,
+  ui,
+  permissionsOfModule,
+} from '@nodus/contracts';
 
 import type { AccessMatrixCell, AccessMatrixRow } from './access-matrix.js';
 
@@ -38,24 +44,23 @@ export function orderColumns(roles: readonly Role[]): Role[] {
 
 /**
  * Права, исключённые из дефолта роли «Администратор», но доступные к делегированию
- * владельцу `core.admin` (зеркало `ADMIN_DELEGABLE_PERMISSIONS` в API, #1485, #1757, #1918).
+ * владельцу `core.admin` (зеркало `ADMIN_DELEGABLE_PERMISSIONS` в API, #1485, #1757, #2018).
+ * Серверные права надзора (`SERVER_MANAGED_PERMISSIONS`) из UI исключены полностью.
  */
 const ADMIN_DELEGABLE_PERMISSIONS: ReadonlySet<Permission> = new Set([
   Permission.ABSENCE_APPROVE,
   Permission.CORRESPONDENCE_REGISTER,
-  Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
   Permission.PROJECT_CHANNEL_POST,
-  Permission.PROJECT_VIEW_SECRET,
 ]);
 
-/** Может ли текущий актор выдать право `permission` роли: право `core.admin`
- *  назначать другим ролям запрещено всегда; остальные права — если актор владеет
- *  ими сам, либо `core.admin` делегирует права из `ADMIN_DELEGABLE_PERMISSIONS`. */
+/** Может ли текущий актор выдать право `permission` роли: `core.admin` и серверные права
+ *  надзора назначать ролям запрещено всегда; остальные права — если актор владеет ими сам,
+ *  либо `core.admin` делегирует права из `ADMIN_DELEGABLE_PERMISSIONS`. */
 export function canActorGrantPermission(
   actorPermissions: readonly string[],
   permission: Permission,
 ): boolean {
-  if (permission === Permission.CORE_ADMIN) return false;
+  if (permission === Permission.CORE_ADMIN || isServerManagedPermission(permission)) return false;
   return (
     actorPermissions.includes(permission) ||
     (actorPermissions.includes(Permission.CORE_ADMIN) &&

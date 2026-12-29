@@ -95,6 +95,32 @@ describe('RolesService: защита core.admin и deleteRole (#1639)', () => {
       expect(roles.addPermission).not.toHaveBeenCalled();
     });
 
+    it('серверные права надзора нельзя выдать даже при CORE_ADMIN → 403 ROLE_PERMISSION_SERVER_MANAGED (#2018)', async () => {
+      membership.effectivePermissions.mockResolvedValue(adminActor.permissions);
+      await expect(
+        service.createRole(
+          {
+            name: 'Надзор',
+            description: null,
+            permissions: [Permission.PROJECT_VIEW_SECRET],
+          },
+          adminActor,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_SERVER_MANAGED });
+
+      roles.findById.mockResolvedValue(roleRecord());
+      await expect(
+        service.setPermission(
+          'role-1',
+          Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+          true,
+          adminActor,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_SERVER_MANAGED });
+      expect(roles.create).not.toHaveBeenCalled();
+      expect(roles.addPermission).not.toHaveBeenCalled();
+    });
+
     it('снятый администратор со старым JWT без role.manage в БД → 403 FORBIDDEN на всех мутациях', async () => {
       membership.effectivePermissions.mockResolvedValue([Permission.DIRECTORY_READ]);
       roles.findById.mockResolvedValue(roleRecord());
@@ -128,6 +154,32 @@ describe('RolesService: защита core.admin и deleteRole (#1639)', () => {
           permissions: [Permission.CORE_ADMIN, Permission.ROLE_MANAGE, Permission.WORKFLOW_MANAGE],
         }),
       ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_NOT_HELD });
+      expect(roles.addPermission).not.toHaveBeenCalled();
+    });
+
+    it('серверные права надзора нельзя выдать даже при CORE_ADMIN → 403 ROLE_PERMISSION_SERVER_MANAGED (#2018)', async () => {
+      membership.effectivePermissions.mockResolvedValue(adminActor.permissions);
+      await expect(
+        service.createRole(
+          {
+            name: 'Надзор',
+            description: null,
+            permissions: [Permission.PROJECT_VIEW_SECRET],
+          },
+          adminActor,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_SERVER_MANAGED });
+
+      roles.findById.mockResolvedValue(roleRecord());
+      await expect(
+        service.setPermission(
+          'role-1',
+          Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+          true,
+          adminActor,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_SERVER_MANAGED });
+      expect(roles.create).not.toHaveBeenCalled();
       expect(roles.addPermission).not.toHaveBeenCalled();
     });
 
