@@ -2,10 +2,16 @@ import { ErrorCode } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { ConversationsRepository } from '../conversations/conversations.repository.js';
+import {
+  loadLettersPrivacyLocked,
+  loadTasksPrivacyLocked,
+  type EntityPrivacyState,
+} from './message-forward-write.helper.js';
 import { isConfidentialConversation } from './messages-send-prepare.js';
 
 /** Тип метаданных беседы из `ConversationsRepository.findTypeAndPermissions`. */
@@ -57,83 +63,9 @@ export interface ForwardPrivacyParams {
   allowRetry?: boolean;
 }
 
-interface EntityPrivacyState {
-  projectId: string | null;
-  confidential: boolean;
-  deleted: boolean;
-}
-
 interface ConversationEval {
   confidential: boolean;
   liveProjectId: string | null;
-}
-
-/** Читает состояния задач под `ORDER BY id ASC FOR SHARE` (с фолбэком для упрощённых unit-моков). */
-async function loadTasksPrivacyLocked(
-  taskIds: readonly string[],
-  taskChat: ForwardPrivacyParams['taskChat'],
-  tx: TransactionClient,
-): Promise<Map<string, EntityPrivacyState>> {
-  const unique = [...new Set(taskIds)].sort();
-  if (unique.length === 0 || !taskChat) return new Map();
-  if (typeof taskChat.forwardPrivacyStates === 'function') {
-    return taskChat.forwardPrivacyStates(unique, tx);
-  }
-  const denied = taskChat.confidentialTaskIds
-    ? await taskChat.confidentialTaskIds(unique, tx)
-    : new Set(unique);
-  const map = new Map<string, EntityPrivacyState>();
-  for (const id of unique) {
-    const st = taskChat.projectIdAndClosed ? await taskChat.projectIdAndClosed(id, tx) : null;
-    if (st)
-      map.set(id, {
-        projectId: st.projectId,
-        confidential: denied.has(id),
-        deleted: st.deleted !== false,
-      });
-    else if (!denied.has(id)) map.set(id, { projectId: null, confidential: false, deleted: false });
-  }
-  return map;
-}
-
-/** Читает состояния писем под `ORDER BY id ASC FOR SHARE` (с фолбэком для упрощённых unit-моков). */
-async function loadLettersPrivacyLocked(
-  letterIds: readonly string[],
-  letterChat: ForwardPrivacyParams['letterChat'],
-  tx: TransactionClient,
-): Promise<Map<string, EntityPrivacyState>> {
-  const unique = [...new Set(letterIds)].sort();
-  if (unique.length === 0 || !letterChat) return new Map();
-  if (typeof letterChat.forwardPrivacyStates === 'function') {
-    return letterChat.forwardPrivacyStates(unique, tx);
-  }
-  const denied = await letterChat.textDeniedLetterIds(unique, tx);
-  const privacyMap = letterChat.letterPrivacyStates
-    ? await letterChat.letterPrivacyStates(unique, tx)
-    : null;
-  const map = new Map<string, EntityPrivacyState>();
-  for (const id of unique) {
-    if (privacyMap) {
-      const st = privacyMap.get(id);
-      if (st) {
-        map.set(id, {
-          projectId: st.projectId,
-          confidential: st.confidential || denied.has(id),
-          deleted: st.deletedAt !== null,
-        });
-      }
-      continue;
-    }
-    const st = letterChat.projectIdAndClosed ? await letterChat.projectIdAndClosed(id, tx) : null;
-    if (st)
-      map.set(id, {
-        projectId: st.projectId,
-        confidential: denied.has(id),
-        deleted: st.deleted !== false,
-      });
-    else if (!denied.has(id)) map.set(id, { projectId: null, confidential: false, deleted: false });
-  }
-  return map;
 }
 
 /** Вспомогательная структура для оценки беседы в `evaluateConversation`. */
@@ -170,8 +102,9 @@ function evaluateConversation(
     };
   }
   if (meta.type === 'project_node') {
-    // Удалённая или закрытая папка (`nodeId === null` / `entityClosed`) не допускает пересылку (#2006).
-    if (!meta.projectId || !meta.nodeId || meta.entityClosed === true) {
+    // Удалённая папка имеет `node_id = NULL` (`ProjectChatRepository.closeDeletedNode`), тогда как
+    // `entity_closed = true` ставится и на живые папки завершённого/архивного проекта (#2006).
+    if (!meta.projectId || !meta.nodeId) {
       return { confidential: true, liveProjectId: null };
     }
     return { confidential: !projectIsOpen(meta.projectId), liveProjectId: meta.projectId };
@@ -231,7 +164,22 @@ export async function assertForwardConversationsAllowed(
   // Фолбэк для старых минимальных unit-моков без `findTypeAndPermissions`.
   if (typeof conversations.findTypeAndPermissions !== 'function') {
     if (params.targetConversationId === params.sourceConversationId) {
-      return { targetConversation: null, sourceConfidential: false, targetConfidential: false };
+      const sameConf = AiPrivacyContext.shouldExcludeConfidential()
+        ? await isConfidentialConversation(
+            conversations,
+            letterChat,
+            taskChat,
+            params.targetConversationId,
+            tx,
+            projectReader,
+          )
+        : false;
+      if (sameConf) throw DomainException.notFound('Conversation not found');
+      return {
+        targetConversation: null,
+        sourceConfidential: sameConf,
+        targetConfidential: sameConf,
+      };
     }
     const sourceConfidential = await isConfidentialConversation(
       conversations,
@@ -241,12 +189,6 @@ export async function assertForwardConversationsAllowed(
       tx,
       projectReader,
     );
-    if (sourceConfidential) {
-      throw new DomainException(
-        ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN,
-        'Forwarding from confidential conversations is forbidden',
-      );
-    }
     const targetConfidential = await isConfidentialConversation(
       conversations,
       letterChat,
@@ -255,6 +197,18 @@ export async function assertForwardConversationsAllowed(
       tx,
       projectReader,
     );
+    if (
+      AiPrivacyContext.shouldExcludeConfidential() &&
+      (sourceConfidential || targetConfidential)
+    ) {
+      throw DomainException.notFound('Conversation not found');
+    }
+    if (sourceConfidential) {
+      throw new DomainException(
+        ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN,
+        'Forwarding from confidential conversations is forbidden',
+      );
+    }
     return { targetConversation: null, sourceConfidential: false, targetConfidential };
   }
 
@@ -322,6 +276,14 @@ export async function assertForwardConversationsAllowed(
   const targetEval = sameConversation
     ? sourceEval
     : evaluateConversation(targetMeta, effectiveTargetLinks, evalMaps);
+
+  // Облачный ИИ-контур (ADR-0044/0050, #2006): строго под FOR SHARE возвращаем 404 без оракула 403.
+  if (
+    AiPrivacyContext.shouldExcludeConfidential() &&
+    (sourceEval.confidential || targetEval.confidential)
+  ) {
+    throw DomainException.notFound('Conversation not found');
+  }
 
   if (sameConversation || !sourceEval.confidential) {
     return {

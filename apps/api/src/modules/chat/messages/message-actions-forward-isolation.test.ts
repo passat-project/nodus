@@ -31,6 +31,7 @@ function setup(opts: {
   staleConvProjectId?: string | null;
   replay?: boolean;
   failInsert?: boolean;
+  failCommit?: boolean;
 }) {
   const sourceAtts = opts.sourceAttachments ?? [];
   const copyAttachments = vi.fn(async () => undefined);
@@ -69,33 +70,26 @@ function setup(opts: {
   };
 
   const convMeta = (id: string) => {
+    const base = {
+      id,
+      systemKey: null,
+      letterId: null,
+      nodeId: null,
+      entityClosed: false,
+    };
     if (id === CONV_OPEN) {
-      return {
-        id,
-        type: 'direct',
-        systemKey: null,
-        permissions: {},
-        projectId: null,
-        taskId: null,
-        letterId: null,
-        nodeId: null,
-        entityClosed: false,
-      };
+      return { ...base, type: 'direct', permissions: {}, projectId: null, taskId: null };
     }
     const isTask = opts.targetType === 'task' && id === CONV_SECRET;
     return {
-      id,
+      ...base,
       type: isTask ? 'task' : 'project_chat',
-      systemKey: null,
       permissions: { post: 'member' },
       projectId:
         id === CONV_SECRET && opts.staleConvProjectId !== undefined
           ? opts.staleConvProjectId
           : P_SECRET,
       taskId: isTask ? (opts.targetTaskId ?? TASK_1) : null,
-      letterId: null,
-      nodeId: null,
-      entityClosed: false,
     };
   };
 
@@ -134,14 +128,21 @@ function setup(opts: {
         ]),
     ),
   };
+  const eventBus = { emit: vi.fn(async () => undefined) };
   const service = new MessageActionsService(
     messages as never,
     messages as never,
     conversations as never,
     { unsnooze: vi.fn(), revealHidden: vi.fn() } as never,
     { toFreshDto: vi.fn(async (row) => row) } as never,
-    { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({ tag: 'tx' }) } as never,
-    { emit: vi.fn(async () => undefined) } as never,
+    {
+      run: async (fn: (tx: unknown) => Promise<unknown>) => {
+        const res = await fn({ tag: 'tx' });
+        if (opts.failCommit) throw new Error('commit failed');
+        return res;
+      },
+    } as never,
+    eventBus as never,
     { findRefs: vi.fn(async () => []), filterActiveUserIds: vi.fn(async () => []) } as never,
     { upsert: vi.fn() } as never,
     { applyForwardCopies: vi.fn(async () => undefined) } as never,
@@ -153,7 +154,7 @@ function setup(opts: {
     undefined,
     { clone, remove } as never,
   );
-  return { service, clone, remove, copyAttachments, projectReader, messages };
+  return { service, clone, remove, copyAttachments, projectReader, messages, eventBus };
 }
 
 describe('MessageActionsService.forward — AiPrivacyContext и изоляция вложений (#2006)', () => {
@@ -209,6 +210,7 @@ describe('MessageActionsService.forward — AiPrivacyContext и изоляция
       { tag: 'tx' },
       expect.objectContaining({
         ownerId: ME,
+        isolate: true,
         stripTranscript: true,
         fileIdMap: new Map([
           ['f-img', 'cloned-f-img'],
@@ -219,7 +221,7 @@ describe('MessageActionsService.forward — AiPrivacyContext и изоляция
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it('удаляет созданные клоны при replay или ошибке вставки и работает fail-closed без fileStorage.clone', async () => {
+  it('не клонирует вложения при pre-tx replay, чистит клоны при сбое COMMIT и работает fail-closed без clone', async () => {
     const replayed = setup({
       sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
       replay: true,
@@ -230,7 +232,22 @@ describe('MessageActionsService.forward — AiPrivacyContext и изоляция
       { sourceConversationId: CONV_OPEN, messageIds: ['m-src'] },
       'k-1',
     );
-    expect(replayed.remove).toHaveBeenCalledWith(['cloned-f-1']);
+    expect(replayed.clone).not.toHaveBeenCalled();
+    expect(replayed.remove).not.toHaveBeenCalled();
+
+    const failedCommit = setup({
+      sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
+      failCommit: true,
+    });
+    await expect(
+      failedCommit.service.forward(
+        ACTOR,
+        CONV_SECRET,
+        { sourceConversationId: CONV_OPEN, messageIds: ['m-src'] },
+        'commit-fail',
+      ),
+    ).rejects.toThrow('commit failed');
+    expect(failedCommit.remove).toHaveBeenCalledWith(['cloned-f-1']);
 
     const failed = setup({
       sourceAttachments: [{ id: 'a1', messageId: 'm-src', kind: 'file', fileId: 'f-1' }],
@@ -282,15 +299,16 @@ describe('MessageActionsService.forward — AiPrivacyContext и изоляция
     );
   });
 
-  it('MessagesWriteRepository.copyAttachments подставляет клонированные fileId и обнуляет transcript', async () => {
+  it('MessagesWriteRepository.copyAttachments подставляет клонированные fileId в строгом режиме isolate и обнуляет transcript', async () => {
     const executeRaw = vi.fn(async () => 1);
     const repo = new MessagesWriteRepository({} as never);
     const tx = { $executeRaw: executeRaw } as never;
 
-    await repo.copyAttachments('m-src', 'm-dst', tx, { stripTranscript: true });
+    await repo.copyAttachments('m-src', 'm-dst', tx, { isolate: true, stripTranscript: true });
     await repo.copyAttachments('m-src', 'm-dst', tx, {
       fileIdMap: new Map([['f-1', 'f-cloned']]),
       ownerId: ME,
+      isolate: true,
       stripTranscript: true,
     });
     expect(executeRaw).toHaveBeenCalledTimes(2);

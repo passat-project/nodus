@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import {
   assertForwardConversationsAllowed,
   ForwardPrivacyRetryError,
@@ -76,73 +77,48 @@ function makeDeps(cfg: {
         ),
       };
 
-  const taskChat = cfg.omitTaskForwardStates
-    ? {
-        confidentialTaskIds: vi.fn(async (ids: readonly string[]) => new Set(ids)),
-      }
-    : {
-        confidentialTaskIds: vi.fn(async (ids: readonly string[]) => {
-          const denied = new Set<string>();
-          for (const id of ids) {
-            const t = tasks[id];
-            if (
-              !t ||
-              t.deleted ||
-              t.confidential ||
-              (t.projectId && projects[t.projectId] !== 'open')
-            )
-              denied.add(id);
-          }
-          return denied;
-        }),
-        forwardPrivacyStates: vi.fn(async (ids: readonly string[]) => {
-          lockOrder.push(`tasks:${ids.join(',')}`);
-          return new Map(
-            ids
-              .filter((id) => Boolean(tasks[id]))
-              .map((id) => {
-                const t = tasks[id]!;
-                return [
-                  id,
-                  {
-                    projectId: t.projectId,
-                    confidential: Boolean(t.confidential),
-                    deleted: Boolean(t.deleted),
-                  },
-                ] as const;
-              }),
-          );
-        }),
-      };
-
-  const letterChat = {
-    textDeniedLetterIds: vi.fn(async (ids: readonly string[]) => {
-      const denied = new Set<string>();
-      for (const id of ids) {
-        const l = letters[id];
-        if (!l || l.deleted || l.confidential || (l.projectId && projects[l.projectId] !== 'open'))
-          denied.add(id);
-      }
-      return denied;
-    }),
-    forwardPrivacyStates: vi.fn(async (ids: readonly string[]) => {
-      lockOrder.push(`letters:${ids.join(',')}`);
+  const makeDenied = (
+    map: Record<string, { projectId: string | null; confidential?: boolean; deleted?: boolean }>,
+  ) =>
+    vi.fn(
+      async (ids: readonly string[]) =>
+        new Set(
+          ids.filter((id) => {
+            const x = map[id];
+            return (
+              !x ||
+              x.deleted ||
+              x.confidential ||
+              Boolean(x.projectId && projects[x.projectId] !== 'open')
+            );
+          }),
+        ),
+    );
+  const makeStates = (
+    kind: 'tasks' | 'letters',
+    map: Record<string, { projectId: string | null; confidential?: boolean; deleted?: boolean }>,
+  ) =>
+    vi.fn(async (ids: readonly string[]) => {
+      lockOrder.push(`${kind}:${ids.join(',')}`);
       return new Map(
         ids
-          .filter((id) => Boolean(letters[id]))
-          .map((id) => {
-            const l = letters[id]!;
-            return [
-              id,
-              {
-                projectId: l.projectId,
-                confidential: Boolean(l.confidential),
-                deleted: Boolean(l.deleted),
-              },
-            ] as const;
-          }),
+          .filter((id) => Boolean(map[id]))
+          .map((id) => [
+            id,
+            {
+              projectId: map[id]!.projectId,
+              confidential: Boolean(map[id]!.confidential),
+              deleted: Boolean(map[id]!.deleted),
+            },
+          ]),
       );
-    }),
+    });
+  const taskChat = cfg.omitTaskForwardStates
+    ? { confidentialTaskIds: vi.fn(async (ids: readonly string[]) => new Set(ids)) }
+    : { confidentialTaskIds: makeDenied(tasks), forwardPrivacyStates: makeStates('tasks', tasks) };
+  const letterChat = {
+    textDeniedLetterIds: makeDenied(letters),
+    forwardPrivacyStates: makeStates('letters', letters),
   };
 
   return { conversations, projectReader, taskChat, letterChat, lockOrder };
@@ -198,6 +174,12 @@ describe('assertForwardConversationsAllowed — политика пересыл�
         projChat: { type: 'project_chat', projectId: 'pSecret' },
         projChannel: { type: 'project_channel', projectId: 'pSecret' },
         projNode: { type: 'project_node', projectId: 'pSecret', nodeId: 'node-1' },
+        closedSecretNode: {
+          type: 'project_node',
+          projectId: 'pSecret',
+          nodeId: 'node-2',
+          entityClosed: true,
+        },
         letterConf: { type: 'letter', projectId: 'pSecret', letterId: 'lConf' },
       },
     });
@@ -209,9 +191,43 @@ describe('assertForwardConversationsAllowed — политика пересыл�
     expect(deps.lockOrder).toEqual(['projects:pSecret', 'tasks:t2', 'letters:lConf']);
 
     await expect(check(deps, 'task2', 'task1')).resolves.toBeDefined();
-    for (const source of ['projChat', 'projChannel', 'projNode']) {
+    for (const source of ['projChat', 'projChannel', 'projNode', 'closedSecretNode']) {
       await expect(check(deps, source, 'task1')).resolves.toBeDefined();
     }
+  });
+
+  it('не считает живую папку завершённого/архивного открытого проекта конфиденциальной и режет облачный ИИ под FOR SHARE', async () => {
+    const deps = makeDeps({
+      projects: { pOpen: 'open', pSecret: 'secret' },
+      convs: {
+        closedOpenNode: {
+          type: 'project_node',
+          projectId: 'pOpen',
+          nodeId: 'node-open-1',
+          entityClosed: true,
+        },
+        direct: { type: 'direct', projectId: null },
+        secretChat: { type: 'project_chat', projectId: 'pSecret' },
+      },
+    });
+
+    // Живая папка завершённого открытого проекта — открытая беседа (можно пересылать наружу, без изоляции).
+    await expect(check(deps, 'closedOpenNode', 'direct')).resolves.toMatchObject({
+      sourceConfidential: false,
+      targetConfidential: false,
+    });
+    await expect(check(deps, 'direct', 'closedOpenNode')).resolves.toMatchObject({
+      sourceConfidential: false,
+      targetConfidential: false,
+    });
+
+    // В облачном ИИ-контуре проверка строго под FOR SHARE отдаёт 404 без оракула 403.
+    await expect(
+      AiPrivacyContext.run(true, () => check(deps, 'direct', 'secretChat')),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    await expect(
+      AiPrivacyContext.run(true, () => check(deps, 'secretChat', 'direct')),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 
   it('запрещает вынос из секретного проекта наружу, из конфиденциального письма в открытый проект и из удалённой папки', async () => {
@@ -255,7 +271,7 @@ describe('assertForwardConversationsAllowed — политика пересыл�
     }
   });
 
-  it('сигнализирует ForwardPrivacyRetryError при stale conversations.project_id и блокирует удалённые/без портов', async () => {
+  it('сигнализирует ForwardPrivacyRetryError и блокирует удалённые/без портов', async () => {
     const deps = makeDeps({
       projects: { pSecret: 'secret', pOther: 'secret' },
       tasks: {
@@ -269,24 +285,18 @@ describe('assertForwardConversationsAllowed — политика пересыл�
         taskMovedStale: { type: 'task', projectId: 'pSecret', taskId: 'tMoved' },
       },
     });
-
     await expect(
       check(deps, 'taskLive', 'taskMovedStale', { allowRetry: true }),
     ).rejects.toBeInstanceOf(ForwardPrivacyRetryError);
-
-    await expect(
-      check(deps, 'taskLive', 'taskMovedStale', { extraProjectIds: ['pOther'], allowRetry: false }),
-    ).rejects.toMatchObject({ code: ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN });
-
-    for (const [src, dst] of [
-      ['taskDeleted', 'taskLive'],
-      ['taskLive', 'taskDeleted'],
+    for (const [src, dst, opts] of [
+      ['taskLive', 'taskMovedStale', { extraProjectIds: ['pOther'], allowRetry: false }],
+      ['taskDeleted', 'taskLive', undefined],
+      ['taskLive', 'taskDeleted', undefined],
     ] as const) {
-      await expect(check(deps, src, dst)).rejects.toMatchObject({
+      await expect(check(deps, src, dst, opts)).rejects.toMatchObject({
         code: ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN,
       });
     }
-
     const noProj = makeDeps({
       omitProjectReader: true,
       projects: { pSecret: 'secret' },

@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { ErrorCode, FILE_EVENTS, type StorageDeleteReason } from '@nodus/contracts';
+import { PinoLogger } from 'nestjs-pino';
 
 import {
   TransactionRunner,
@@ -51,7 +52,10 @@ export class FileStorageProvider implements FileStorage {
     private readonly txRunner: TransactionRunner,
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly blobsRepo?: FileBlobsRepository,
-  ) {}
+    @Optional() private readonly logger?: PinoLogger,
+  ) {
+    this.logger?.setContext(FileStorageProvider.name);
+  }
 
   async save(input: FileStorageSaveInput, content: Readable): Promise<{ fileId: string }> {
     if (!Number.isSafeInteger(input.size) || input.size < 0) {
@@ -305,13 +309,16 @@ export class FileStorageProvider implements FileStorage {
       {
         repository: this.repository,
         blobsRepo: {
-          lockActiveByIdInTx: (tx, blobId) =>
-            this.blobsRepo ? this.blobsRepo.lockActiveByIdInTx(tx, blobId) : Promise.resolve(null),
+          lockActiveByIdsInTx: (tx, blobIds) =>
+            this.blobsRepo
+              ? this.blobsRepo.lockActiveByIdsInTx(tx, blobIds)
+              : Promise.resolve(new Map()),
         },
         txRunner: this.txRunner,
         get: (id) => this.get(id),
         save: (input, stream) => this.save(input, stream),
         remove: (ids) => this.remove(ids),
+        warn: (meta, msg) => this.logger?.warn(meta, msg),
       },
       fileIds,
       ownerId,

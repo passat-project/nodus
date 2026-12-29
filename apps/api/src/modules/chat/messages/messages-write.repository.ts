@@ -209,10 +209,10 @@ export class MessagesWriteRepository {
 
   /**
    * Копии вложений пересылки: новые строки-метаданные с тем же `file_id` (внутри одного
-   * домена приватности) либо с изолированными клонированными `file_id`/`thumb_file_id`
-   * из `opts.fileIdMap` при переходе «открытая → секретная/конфиденциальная» (#2006, ADR-0050).
-   * При `opts.stripTranscript = true` не копирует `transcript_status`/`transcript_text`
-   * голосовых сообщений. Стикеры всегда сохраняют глобальный `file_id` и `sticker_meta`.
+   * домена приватности) либо в строгом режиме изоляции `opts.isolate = true` — только с
+   * клонированными `file_id`/`thumb_file_id` из `opts.fileIdMap` без fail-open fallback
+   * на оригинальные ID (#2006, ADR-0050). При `opts.stripTranscript = true` не копирует
+   * `transcript_status`/`transcript_text` голосовых. Стикеры сохраняют глобальный `file_id`.
    */
   async copyAttachments(
     sourceMessageId: string,
@@ -222,9 +222,11 @@ export class MessagesWriteRepository {
       fileIdMap?: ReadonlyMap<string, string>;
       ownerId?: string;
       stripTranscript?: boolean;
+      isolate?: boolean;
     },
   ): Promise<void> {
     const strip = opts?.stripTranscript === true;
+    const isolate = opts?.isolate === true;
     const entries = opts?.fileIdMap ? [...opts.fileIdMap.entries()] : [];
     const ownerId = opts?.ownerId ?? null;
 
@@ -244,6 +246,7 @@ export class MessagesWriteRepository {
         FROM message_attachments ma
         JOIN messages tm ON tm.id = ${targetMessageId}::uuid
         WHERE ma.message_id = ${sourceMessageId}::uuid
+          ${isolate ? Prisma.sql`AND ma.kind = 'sticker'` : Prisma.empty}
       `);
       return;
     }
@@ -261,7 +264,11 @@ export class MessagesWriteRepository {
         thumb_file_id, sort_order, sticker_meta
       )
       SELECT gen_random_uuid(), tm.id, tm.conversation_id, tm.seq,
-             CASE WHEN ma.kind = 'sticker' THEN ma.file_id ELSE COALESCE(fm.new_id, ma.file_id) END,
+             ${
+               isolate
+                 ? Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.file_id ELSE fm.new_id END`
+                 : Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.file_id ELSE COALESCE(fm.new_id, ma.file_id) END`
+             },
              CASE
                WHEN ma.kind <> 'sticker' AND fm.new_id IS NOT NULL AND ${ownerId}::uuid IS NOT NULL
                  THEN ${ownerId}::uuid
@@ -271,16 +278,18 @@ export class MessagesWriteRepository {
              ma.waveform,
              ${strip ? Prisma.sql`NULL` : Prisma.sql`ma.transcript_status`},
              ${strip ? Prisma.sql`NULL` : Prisma.sql`ma.transcript_text`},
-             CASE
-               WHEN ma.kind = 'sticker' THEN ma.thumb_file_id
-               ELSE COALESCE(tm_map.new_id, ma.thumb_file_id)
-             END,
+             ${
+               isolate
+                 ? Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.thumb_file_id ELSE tm_map.new_id END`
+                 : Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.thumb_file_id ELSE COALESCE(tm_map.new_id, ma.thumb_file_id) END`
+             },
              ma.sort_order, ma.sticker_meta
       FROM message_attachments ma
       JOIN messages tm ON tm.id = ${targetMessageId}::uuid
       LEFT JOIN id_map fm ON fm.old_id = ma.file_id
       LEFT JOIN id_map tm_map ON tm_map.old_id = ma.thumb_file_id
       WHERE ma.message_id = ${sourceMessageId}::uuid
+        ${isolate ? Prisma.sql`AND (ma.kind = 'sticker' OR fm.new_id IS NOT NULL)` : Prisma.empty}
     `);
   }
 

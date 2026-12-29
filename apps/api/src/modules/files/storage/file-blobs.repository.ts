@@ -120,18 +120,30 @@ export class FileBlobsRepository {
   }
 
   /**
-   * Блокирует конкретный активный блоб по `id` внутри транзакции (`state = 'active' FOR UPDATE`).
-   * Используется при привязке PDF-донора, защищая от гонки с конкурентным удалением донора.
+   * Блокирует набор активных блобов по `id` в детерминированном порядке `ORDER BY id ASC FOR UPDATE`
+   * внутри транзакции (исключает AB-BA deadlock при батчевом CAS-клонировании, #2006).
    */
-  async lockActiveByIdInTx(tx: TransactionClient, blobId: string): Promise<FileBlobRow | null> {
+  async lockActiveByIdsInTx(
+    tx: TransactionClient,
+    blobIds: readonly string[],
+  ): Promise<Map<string, FileBlobRow>> {
+    const unique = [...new Set(blobIds)].sort();
+    if (unique.length === 0) return new Map();
     const rows = await tx.$queryRaw<RawBlobRow[]>(Prisma.sql`
       SELECT id, bucket, sha256, storage_key, size, state
       FROM file_blobs
-      WHERE id = ${blobId}::uuid
+      WHERE id = ANY(${unique}::uuid[])
         AND state = 'active'
+      ORDER BY id ASC
       FOR UPDATE
     `);
-    return rows[0] ? mapBlobRow(rows[0]) : null;
+    return new Map(rows.map((row) => [row.id, mapBlobRow(row)]));
+  }
+
+  /** Блокирует конкретный активный блоб по `id` внутри транзакции (`state = 'active' FOR UPDATE`). */
+  async lockActiveByIdInTx(tx: TransactionClient, blobId: string): Promise<FileBlobRow | null> {
+    const locked = await this.lockActiveByIdsInTx(tx, [blobId]);
+    return locked.get(blobId) ?? null;
   }
 
   /**

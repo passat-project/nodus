@@ -14,6 +14,7 @@ import type {
 } from '../conversations/conversations.repository.js';
 import { addMentionWatchers } from './mentions.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
+import { buildForwardIdempotencyKeys } from './message-forward-replay.helper.js';
 import type { MessageRow } from './message-row.js';
 import type { MessagesRepository } from './messages.repository.js';
 import type { MessagesWriteRepository } from './messages-write.repository.js';
@@ -53,6 +54,7 @@ export async function prepareForwardClonedAttachments(params: {
     'findMembership' | 'findLetterId' | 'findTaskId' | 'findTypeAndPermissions'
   >;
   messages: Pick<MessagesRepository, 'findForwardSources' | 'attachmentsFor'>;
+  writes?: Pick<MessagesWriteRepository, 'findExistingByKeys'>;
   fileStorage?: Pick<FileStorage, 'clone'>;
   letterChat?: Pick<LetterChatReader, 'textDeniedLetterIds'>;
   taskChat?: Pick<TaskChatReader, 'confidentialTaskIds'>;
@@ -61,7 +63,11 @@ export async function prepareForwardClonedAttachments(params: {
   sourceConversationId: string;
   targetConversationId: string;
   messageIds: readonly string[];
+  idempotencyKey?: string;
+  baseKey?: string;
   forceIsolate?: boolean;
+  /** Уже созданные клоны из предыдущей попытки (переиспользуются при ретрае, #2006). */
+  existingClones?: ReadonlyMap<string, string>;
 }): Promise<Map<string, string>> {
   if (params.sourceConversationId === params.targetConversationId) return new Map();
 
@@ -106,8 +112,17 @@ export async function prepareForwardClonedAttachments(params: {
   if (sources.length === 0) return new Map();
 
   const attachments = await params.messages.attachmentsFor(sources.map((s) => s.id));
-  const idsToClone = collectNonStickerFileIds(attachments);
+  const idsToClone = collectNonStickerFileIds(attachments).filter(
+    (id) => !params.existingClones?.has(id),
+  );
   if (idsToClone.length === 0) return new Map();
+
+  // При наличии `Idempotency-Key` проверяем, не зафиксирован ли replay — чтобы не создавать лишние клоны (#2006).
+  if (params.idempotencyKey && params.baseKey && params.writes?.findExistingByKeys) {
+    const keys = buildForwardIdempotencyKeys(params.baseKey, params.messageIds.length);
+    const existing = await params.writes.findExistingByKeys(params.userId, keys);
+    if (existing.length > 0) return new Map();
+  }
 
   if (typeof params.fileStorage?.clone !== 'function') {
     throw new DomainException(
@@ -120,7 +135,8 @@ export async function prepareForwardClonedAttachments(params: {
 
 /**
  * Проверяет внутри `tx`, что все не-стикерные вложения пересылаемых сообщений изолированы
- * в `clonedFileIds`; при гонке (появилось новое вложение или цель стала секретной) инициирует
+ * в `clonedFileIds`, и возвращает карту срезов `sourceMessageId → Map<oldId, newId>`
+ * (исключает O(M×F) передачу всей карты на каждое сообщение). При гонке инициирует
  * повтор (`attempt === 0`) либо отклоняет запрос fail-closed (#2006).
  */
 export async function assertClonedAttachmentsComplete(
@@ -129,16 +145,32 @@ export async function assertClonedAttachmentsComplete(
   clonedFileIds: ReadonlyMap<string, string>,
   attempt: number,
   tx: TransactionClient,
-): Promise<void> {
-  if (sourceMessageIds.length === 0) return;
+): Promise<Map<string, Map<string, string>>> {
+  const perMessage = new Map<string, Map<string, string>>();
+  if (sourceMessageIds.length === 0) return perMessage;
   const srcAtts = await messages.attachmentsFor([...sourceMessageIds], tx);
-  const requiredIds = collectNonStickerFileIds(srcAtts);
-  if (!requiredIds.some((id) => !clonedFileIds.has(id))) return;
-  if (attempt === 0) throw new ForwardAttachmentCloneRetryError();
-  throw new DomainException(
-    ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN,
-    'Attachment isolation failed for confidential target',
-  );
+  for (const att of srcAtts) {
+    if (att.kind === 'sticker') continue;
+    const clonedFileId = clonedFileIds.get(att.fileId);
+    const clonedThumbId = att.thumbFileId ? clonedFileIds.get(att.thumbFileId) : undefined;
+    if (!clonedFileId || (att.thumbFileId && !clonedThumbId)) {
+      if (attempt === 0) throw new ForwardAttachmentCloneRetryError();
+      throw new DomainException(
+        ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN,
+        'Attachment isolation failed for confidential target',
+      );
+    }
+    let msgMap = perMessage.get(att.messageId);
+    if (!msgMap) {
+      msgMap = new Map<string, string>();
+      perMessage.set(att.messageId, msgMap);
+    }
+    msgMap.set(att.fileId, clonedFileId);
+    if (att.thumbFileId && clonedThumbId) {
+      msgMap.set(att.thumbFileId, clonedThumbId);
+    }
+  }
+  return perMessage;
 }
 
 /**
@@ -254,4 +286,20 @@ export async function finalizeForwardedBatch(
     );
   }
   return { rows: [...created], members };
+}
+
+/** Компенсационное удаление созданных клонов после отката или replay пересылки с логированием `warn` (#2006). */
+export async function cleanupOrphanedForwardClones(
+  fileStorage: Pick<FileStorage, 'remove'> | undefined,
+  clonedFileIds: ReadonlyMap<string, string>,
+  warn?: (meta: Record<string, unknown>, message: string) => void,
+): Promise<void> {
+  if (clonedFileIds.size === 0 || !fileStorage?.remove) return;
+  const orphanedIds = [...clonedFileIds.values()];
+  await fileStorage.remove(orphanedIds).catch((cleanupErr: unknown) => {
+    warn?.(
+      { err: cleanupErr, orphanedCount: orphanedIds.length, orphanedIds },
+      'Не удалось удалить клонированные вложения после отката или replay пересылки',
+    );
+  });
 }

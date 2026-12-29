@@ -3,17 +3,112 @@ import type { ForwardMessagesBody } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { ProjectActor, ProjectChatReader } from '../../projects/ports/project-reader.port.js';
+import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import type {
   ConversationsRepository,
   MemberRow,
 } from '../conversations/conversations.repository.js';
+import { can, parsePermissions } from '../permissions.js';
 import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { mentionTokenIds } from './mentions.js';
 import { findForwardReplay } from './message-forward-replay.helper.js';
 import type { MessageRow } from './message-row.js';
+import type { MessagesRepository } from './messages.repository.js';
+import { loadValidatedThreadRoot } from './messages-send-guards.js';
 import type { ForwardMessageDraft } from './messages-send-prepare.js';
 import type { MessagesWriteRepository } from './messages-write.repository.js';
+
+/** Состояние приватности задачи/письма под `FOR SHARE` (#2006). */
+export interface EntityPrivacyState {
+  projectId: string | null;
+  confidential: boolean;
+  deleted: boolean;
+}
+
+/** Читает состояния задач под `ORDER BY id ASC FOR SHARE` (с фолбэком для упрощённых unit-моков). */
+export async function loadTasksPrivacyLocked(
+  taskIds: readonly string[],
+  taskChat:
+    | Pick<TaskChatReader, 'confidentialTaskIds' | 'projectIdAndClosed' | 'forwardPrivacyStates'>
+    | undefined,
+  tx: TransactionClient,
+): Promise<Map<string, EntityPrivacyState>> {
+  const unique = [...new Set(taskIds)].sort();
+  if (unique.length === 0 || !taskChat) return new Map();
+  if (typeof taskChat.forwardPrivacyStates === 'function') {
+    return taskChat.forwardPrivacyStates(unique, tx);
+  }
+  const denied = taskChat.confidentialTaskIds
+    ? await taskChat.confidentialTaskIds(unique, tx)
+    : new Set(unique);
+  const map = new Map<string, EntityPrivacyState>();
+  for (const id of unique) {
+    const st = taskChat.projectIdAndClosed ? await taskChat.projectIdAndClosed(id, tx) : null;
+    if (st) {
+      map.set(id, {
+        projectId: st.projectId,
+        confidential: denied.has(id),
+        deleted: st.deleted !== false,
+      });
+    } else if (!denied.has(id)) {
+      map.set(id, { projectId: null, confidential: false, deleted: false });
+    }
+  }
+  return map;
+}
+
+/** Читает состояния писем под `ORDER BY id ASC FOR SHARE` (с фолбэком для упрощённых unit-моков). */
+export async function loadLettersPrivacyLocked(
+  letterIds: readonly string[],
+  letterChat:
+    | Pick<
+        LetterChatReader,
+        | 'textDeniedLetterIds'
+        | 'letterPrivacyStates'
+        | 'projectIdAndClosed'
+        | 'forwardPrivacyStates'
+      >
+    | undefined,
+  tx: TransactionClient,
+): Promise<Map<string, EntityPrivacyState>> {
+  const unique = [...new Set(letterIds)].sort();
+  if (unique.length === 0 || !letterChat) return new Map();
+  if (typeof letterChat.forwardPrivacyStates === 'function') {
+    return letterChat.forwardPrivacyStates(unique, tx);
+  }
+  const denied = await letterChat.textDeniedLetterIds(unique, tx);
+  const privacyMap = letterChat.letterPrivacyStates
+    ? await letterChat.letterPrivacyStates(unique, tx)
+    : null;
+  const map = new Map<string, EntityPrivacyState>();
+  for (const id of unique) {
+    if (privacyMap) {
+      const st = privacyMap.get(id);
+      if (st) {
+        map.set(id, {
+          projectId: st.projectId,
+          confidential: st.confidential || denied.has(id),
+          deleted: st.deletedAt !== null,
+        });
+      }
+      continue;
+    }
+    const st = letterChat.projectIdAndClosed ? await letterChat.projectIdAndClosed(id, tx) : null;
+    if (st) {
+      map.set(id, {
+        projectId: st.projectId,
+        confidential: denied.has(id),
+        deleted: st.deleted !== false,
+      });
+    } else if (!denied.has(id)) {
+      map.set(id, { projectId: null, confidential: false, deleted: false });
+    }
+  }
+  return map;
+}
 
 /**
  * Вставляет блок черновиков пересылки в `tx`, копирует вложения (с опциональной
@@ -38,11 +133,9 @@ export async function insertForwardedDrafts(
     drafts: readonly ForwardMessageDraft[];
     commentMentions: readonly string[];
     threadRootId: string | null;
-    copyOpts?: {
-      fileIdMap?: ReadonlyMap<string, string>;
-      ownerId?: string;
-      stripTranscript?: boolean;
-    };
+    isolateAttachments?: boolean;
+    targetConfidential?: boolean;
+    perMessageFileIdMap?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   },
   tx: TransactionClient,
 ): Promise<
@@ -57,7 +150,9 @@ export async function insertForwardedDrafts(
     drafts,
     commentMentions,
     threadRootId,
-    copyOpts,
+    isolateAttachments = false,
+    targetConfidential = false,
+    perMessageFileIdMap,
   } = ctx;
   const firstSeq = await deps.writes.allocateSeqs(targetConversationId, drafts.length, tx);
   const createdAt = Date.now();
@@ -107,6 +202,8 @@ export async function insertForwardedDrafts(
       return { kind: 'raced', result: raced };
     }
     if (draft.sourceId) {
+      const msgMap = perMessageFileIdMap?.get(draft.sourceId);
+      const copyOpts = buildForwardCopyOpts(isolateAttachments, targetConfidential, msgMap, userId);
       await deps.writes.copyAttachments(draft.sourceId, row.id, tx, copyOpts);
     }
     vaultCopies.push({
@@ -122,18 +219,48 @@ export async function insertForwardedDrafts(
   return { kind: 'created', rows: created };
 }
 
-/** Собирает опции копирования вложений пересылки (изоляция `file_id` + обнуление `transcript_*`, #2006). */
+/** Проверяет право публикации пересылки в целевую беседу (ленту/канал либо валидный тред, #2006, I5). */
+export async function assertForwardTargetWritable(
+  deps: {
+    projectChat: Pick<ProjectChatReader, 'canPost'>;
+    messages: Pick<MessagesRepository, 'findByIdInConversation'>;
+  },
+  ctx: {
+    targetConversationId: string;
+    conversation: { type: string; projectId: string | null; permissions: unknown };
+    membershipRole: string;
+    actor: ProjectActor;
+    threadRootId: string | null;
+  },
+  tx: TransactionClient,
+): Promise<void> {
+  if (ctx.threadRootId !== null) {
+    await loadValidatedThreadRoot(deps.messages, ctx.targetConversationId, ctx.threadRootId, tx);
+    return;
+  }
+  const permissions = parsePermissions(ctx.conversation.permissions);
+  const allowed =
+    ctx.conversation.type === 'project_channel' && ctx.conversation.projectId
+      ? await deps.projectChat.canPost(ctx.conversation.projectId, ctx.actor, tx)
+      : can(ctx.membershipRole as 'owner' | 'admin' | 'member', permissions, 'post');
+  if (!allowed) {
+    throw DomainException.forbidden('Posting in this conversation requires permission');
+  }
+}
+
+/** Собирает опции копирования вложений одного сообщения (строгая изоляция `isolate` + обнуление `transcript_*`, #2006). */
 export function buildForwardCopyOpts(
   isolateAttachments: boolean,
   targetConfidential: boolean,
-  clonedFileIds: ReadonlyMap<string, string>,
+  fileIdMap: ReadonlyMap<string, string> | undefined,
   userId: string,
 ) {
   if (!isolateAttachments && !targetConfidential) return undefined;
   return {
-    ...(isolateAttachments && clonedFileIds.size > 0
-      ? { fileIdMap: clonedFileIds, ownerId: userId }
+    ...(isolateAttachments && fileIdMap && fileIdMap.size > 0
+      ? { fileIdMap, ownerId: userId }
       : {}),
+    ...(isolateAttachments ? { isolate: true } : {}),
     stripTranscript: targetConfidential,
   };
 }
