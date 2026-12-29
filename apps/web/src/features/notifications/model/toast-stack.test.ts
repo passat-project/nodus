@@ -1,6 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NotificationSnapshot } from '@nodus/contracts';
 
+const playNotificationSoundMock = vi.fn(async () => true);
+const isDesktopShellMock = vi.fn(() => false);
+
+vi.mock('../../../shared/notifications/notification-sound.js', () => ({
+  playNotificationSound: (...args: unknown[]) => playNotificationSoundMock(...(args as [])),
+}));
+
+vi.mock('../../../shared/desktop/desktop-bridge-global.js', () => ({
+  isDesktopShell: () => isDesktopShellMock(),
+}));
+
 import { useNotificationsToastStore } from './toast-store.js';
 
 /** B7/F2/F3 на самом сторе: «+1» при повторе того же чата ≤60 с, кап 3
@@ -304,5 +315,54 @@ describe('toast-store dismiss: прочтение на другом устрой
     expect(next.mutedConversations.size).toBe(0);
     expect(next.snoozedConversations.size).toBe(0);
     expect(next.dnd).toEqual({ enabled: true, start: '22:00', end: '08:00' });
+  });
+
+  it('озвучивает показанный тост в браузере и молчит для wave, десктопа и вытесненного не-urgent (#2017)', () => {
+    playNotificationSoundMock.mockClear();
+    isDesktopShellMock.mockReturnValue(false);
+    useNotificationsToastStore.setState({ personal: [], actions: { count: 0, latest: null } });
+    const store = useNotificationsToastStore.getState();
+
+    // Обычный тост в браузере — звук срабатывает.
+    store.push(snap(1, { priority: 'high', messageId: 'm1' }), 0);
+    expect(playNotificationSoundMock).toHaveBeenCalledWith({
+      urgent: false,
+      dedupKey: 'toast:m1:0',
+    });
+
+    // Мягкая сводная волна `wave` — беззвучна.
+    playNotificationSoundMock.mockClear();
+    store.push(snap(2, { priority: 'medium', sourceId: 'wave', messageId: null }), 0);
+    expect(playNotificationSoundMock).not.toHaveBeenCalled();
+
+    // В десктоп-оболочке `toast-store` звук не дублирует (его играет `desktopShowPopup`).
+    isDesktopShellMock.mockReturnValue(true);
+    store.push(
+      snap(3, { priority: 'high', messageId: 'm3', sourceId: 'c3', conversationId: 'c3' }),
+      0,
+    );
+    expect(playNotificationSoundMock).not.toHaveBeenCalled();
+    isDesktopShellMock.mockReturnValue(false);
+
+    // Если все 3 слота заняты urgent, отброшенный не-urgent звук не проигрывает.
+    useNotificationsToastStore.setState({ personal: [] });
+    store.push(
+      snap(10, { priority: 'urgent', messageId: 'u1', sourceId: 'u1', conversationId: 'u1' }),
+      0,
+    );
+    store.push(
+      snap(11, { priority: 'urgent', messageId: 'u2', sourceId: 'u2', conversationId: 'u2' }),
+      0,
+    );
+    store.push(
+      snap(12, { priority: 'urgent', messageId: 'u3', sourceId: 'u3', conversationId: 'u3' }),
+      0,
+    );
+    playNotificationSoundMock.mockClear();
+    store.push(
+      snap(13, { priority: 'high', messageId: 'h4', sourceId: 'h4', conversationId: 'h4' }),
+      0,
+    );
+    expect(playNotificationSoundMock).not.toHaveBeenCalled();
   });
 });

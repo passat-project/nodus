@@ -6,6 +6,7 @@ import type {
   NotificationPage,
   NotificationSettings,
   NotificationSummary,
+  UpdateNotificationSettingsBody,
   UserRef,
 } from '@nodus/contracts';
 import { NOTIFICATION_EVENTS } from '@nodus/contracts';
@@ -35,7 +36,9 @@ import {
   parseNotificationSeqBigInt,
   type NotificationInsert,
 } from './notifications.repository.js';
+import { CustomSoundService } from './custom-sound.service.js';
 import { isDndActive } from './dnd.js';
+import { DEFAULT_NOTIFICATION_SETTINGS } from './notification-settings.repository.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 
@@ -44,13 +47,6 @@ import { WebPushPrivacyService } from './web-push-privacy.service.js';
  *  истёкшей иконкой. Аватар неконфиденциален, подпись ограничена одним файлом,
  *  ответ `/files/:id/content` — `private` (#1325). */
 const PUSH_AVATAR_URL_TTL_SECONDS = WEB_PUSH_TTL_SECONDS;
-
-/** Настройки по умолчанию: режим «Не беспокоить» включён с 22:00 до 08:00 (#1578). */
-const DEFAULT_SETTINGS: NotificationSettings = {
-  dndEnabled: true,
-  dndStart: '22:00',
-  dndEnd: '08:00',
-};
 
 /** Кэш настроек для гейта доставки: одно чтение на пачку уведомлений. */
 const SETTINGS_TTL_MS = 30_000;
@@ -77,6 +73,7 @@ export class NotificationsService {
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chatMembership: ChatMembershipReader,
     @Optional() private readonly accessRepo?: NotificationsAccessRepository,
     @Optional() private readonly privacy?: WebPushPrivacyService,
+    @Optional() private readonly customSound?: CustomSoundService,
   ) {}
 
   /** Страница журнала уведомлений с поиском и автосменой раскладки (кроме дельты `afterSeq`, #1807). */
@@ -121,18 +118,20 @@ export class NotificationsService {
     return this.repo.deliveries(id);
   }
 
+  /** Возвращает личные настройки уведомлений (с read-only метаданными серверного звука, если активен). */
   async settings(userId: string): Promise<NotificationSettings> {
-    return (await this.repo.readSettings(userId)) ?? DEFAULT_SETTINGS;
+    const persisted = (await this.repo.readSettings(userId)) ?? DEFAULT_NOTIFICATION_SETTINGS;
+    return { ...persisted, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
+  /** Обновляет личные настройки уведомлений и сбрасывает кэш DND-гейта. */
   async updateSettings(
     userId: string,
-    patch: Partial<NotificationSettings>,
+    patch: Partial<UpdateNotificationSettingsBody>,
   ): Promise<NotificationSettings> {
     const settings = await this.repo.upsertSettings(userId, patch);
-    // Гейт доставки должен увидеть новое окно сразу, не ждать TTL.
     this.settingsCache.delete(userId);
-    return settings;
+    return { ...settings, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
   /**
@@ -165,7 +164,7 @@ export class NotificationsService {
         this.settingsCache.clear();
       }
       for (const uid of uniqueMisses) {
-        const settings = loaded.get(uid) ?? DEFAULT_SETTINGS;
+        const settings = loaded.get(uid) ?? DEFAULT_NOTIFICATION_SETTINGS;
         resolved.set(uid, settings);
         if (this.settingsCache.size < SETTINGS_CACHE_MAX) {
           this.settingsCache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
@@ -175,7 +174,7 @@ export class NotificationsService {
     return items.map((item) =>
       item.priority === 'urgent'
         ? true
-        : !isDndActive(resolved.get(item.userId) ?? DEFAULT_SETTINGS, at),
+        : !isDndActive(resolved.get(item.userId) ?? DEFAULT_NOTIFICATION_SETTINGS, at),
     );
   }
 
@@ -184,7 +183,7 @@ export class NotificationsService {
     const cached = this.settingsCache.get(userId);
     if (cached && cached.until > now) return cached.settings;
 
-    const settings = (await this.repo.readSettings(userId)) ?? DEFAULT_SETTINGS;
+    const settings = (await this.repo.readSettings(userId)) ?? DEFAULT_NOTIFICATION_SETTINGS;
     if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
     this.settingsCache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
     return settings;

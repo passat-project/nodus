@@ -74,6 +74,7 @@ import { FileStorageNoticeHandler } from './events/file-storage-notice.handler.j
 import { ResourceBookingNotificationsHandler } from './events/resource-booking-notifications.handler.js';
 import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
 import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
+import { CustomSoundService } from './custom-sound.service.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsDeactivationRepository } from './notifications-deactivation.repository.js';
@@ -128,6 +129,7 @@ import { WebPushWorker } from './web-push.worker.js';
     NotificationsRepository,
     NotificationsDeactivationRepository,
     NotificationsAccessRepository,
+    CustomSoundService,
     NotificationsService,
     WebPushRepository,
     WebPushPrivacyService,

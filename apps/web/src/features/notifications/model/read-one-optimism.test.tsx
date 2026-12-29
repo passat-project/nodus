@@ -97,4 +97,51 @@ describe('read-one оптимистичность', () => {
     ])!;
     expect(restored.items.some((n) => n.id === item.id)).toBe(true);
   });
+
+  it('useUpdateNotificationSettings применяет правку звука до ответа сервера и откатывает при ошибке (I4, #2017)', async () => {
+    let rejectPatch!: (err: unknown) => void;
+    const pendingPatch = new Promise<never>((_resolve, reject) => {
+      rejectPatch = reject;
+    });
+    const { api } = await import('../../../shared/api-client.js');
+    vi.mocked(api).mockReturnValueOnce(pendingPatch);
+
+    const { useUpdateNotificationSettings, notificationsKeys } =
+      await import('../api/notifications-api.js');
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const initial = {
+      dndEnabled: true,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      soundEnabled: true,
+      soundPreset: 'nodus' as const,
+      customSound: null,
+    };
+    queryClient.setQueryData(notificationsKeys.settings(), initial);
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateNotificationSettings(), { wrapper });
+
+    act(() => {
+      result.current.mutate({ soundEnabled: false, soundPreset: 'glass' });
+    });
+
+    // До ответа сервера кэш уже обновлён оптимистично (< 100 мс).
+    await waitFor(() => {
+      const optimistic = queryClient.getQueryData<typeof initial>(notificationsKeys.settings());
+      expect(optimistic?.soundEnabled).toBe(false);
+      expect(optimistic?.soundPreset).toBe('glass');
+    });
+
+    // При ошибке сервера — точный откат к предыдущему снапшоту.
+    act(() => {
+      rejectPatch(new Error('network'));
+    });
+    await waitFor(() => {
+      const rolledBack = queryClient.getQueryData<typeof initial>(notificationsKeys.settings());
+      expect(rolledBack).toEqual(initial);
+    });
+  });
 });

@@ -55,12 +55,13 @@ test('правка только unit-теста гоняет scoped-тесты �
   assert.equal(ids.includes('diff-coverage'), false);
 });
 
-test('правки глобальных конфигов, пакетных конфигов и общих библиотек эскалируют в полный turbo test:coverage (#1884)', () => {
+test('правки глобальных конфигов, пакетных конфигов и базовых ядер общих библиотек эскалируют в полный turbo test:coverage (#1884)', () => {
   const cases = [
     'pnpm-lock.yaml',
     'tsconfig.base.json',
-    'packages/contracts/src/tasks/task.schema.ts',
-    'packages/contracts/src/i18n/plural.ts',
+    'packages/contracts/src/index.ts',
+    'packages/contracts/src/errors/error-codes.ts',
+    'packages/contracts/src/pagination/cursor.ts',
     'packages/formula-engine/src/evaluate.ts',
     'packages/ui/src/components/button.tsx',
     'apps/web/vite.config.ts',
@@ -83,20 +84,21 @@ test('правки глобальных конфигов, пакетных ко�
   assert.ok(diffCov.args.includes('--unit-only'));
 });
 
-test('модули переводов i18n и их тесты в packages/contracts не эскалируют в полный turbo test:coverage (#1986)', () => {
-  const dictFiles = [
+test('доменные модули и переводы в packages/contracts не эскалируют в полный turbo test:coverage (#1986, #2017)', () => {
+  const scopedContractFiles = [
     'packages/contracts/src/i18n/ru.ts',
     'packages/contracts/src/i18n/ru.test.ts',
     'packages/contracts/src/i18n/ru-tasks.ts',
     'packages/contracts/src/i18n/ru-absences.test.ts',
-    'packages/contracts/src/i18n/ru-new-module-2.ts',
+    'packages/contracts/src/notifications/notifications.schemas.ts',
+    'packages/contracts/src/tasks/task.schema.ts',
   ];
-  for (const file of dictFiles) {
+  for (const file of scopedContractFiles) {
     assert.equal(requiresFullCoverage(file), false, file);
   }
   const mixedPlan = buildGatePlan([
-    'packages/contracts/src/i18n/ru-tasks.ts',
-    'apps/web/src/features/tasks/task-card.tsx',
+    'packages/contracts/src/notifications/notifications.schemas.ts',
+    'apps/web/src/features/notifications/components/notification-sound-popover.tsx',
   ]);
   const cov = mixedPlan.steps.find((s) => s.id === 'test:coverage');
   assert.equal(cov.cmd, 'node');

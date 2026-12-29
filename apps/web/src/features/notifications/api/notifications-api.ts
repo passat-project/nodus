@@ -13,10 +13,15 @@ import type {
   NotificationPage,
   NotificationSettings,
   NotificationSummary,
+  UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
+import {
+  broadcastNotificationSoundSettings,
+  syncNotificationSoundSettings,
+} from '../../../shared/notifications/notification-sound.js';
 
 /** Канонические ключи — shared (второй потребитель: сокет-инвалидатор). */
 export { notificationsKeys };
@@ -124,13 +129,55 @@ export function useReadNotification() {
   });
 }
 
-/** Правка DND-настроек (свои устройства синхронны рефечем). */
+/** Последовательный счётчик активных мутаций настроек: защита от гонки ответов при быстрых кликах. */
+let settingsMutationSeq = 0;
+
+/** Оптимистичная правка настроек уведомлений (DND и звук; I4 < 100 мс с откатом и защитой от гонок). */
 export function useUpdateNotificationSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: Partial<NotificationSettings>) =>
+    mutationFn: (body: Partial<UpdateNotificationSettingsBody>) =>
       api<NotificationSettings>('/notifications/settings', { method: 'PATCH', body }),
-    onSettled: () => {
+    onMutate: async (body) => {
+      const seq = ++settingsMutationSeq;
+      await queryClient.cancelQueries({ queryKey: notificationsKeys.settings() });
+      const prev = queryClient.getQueryData<NotificationSettings>(notificationsKeys.settings());
+      if (prev) {
+        queryClient.setQueryData<NotificationSettings>(notificationsKeys.settings(), {
+          ...prev,
+          ...body,
+        });
+      }
+      if (body.soundEnabled !== undefined || body.soundPreset !== undefined) {
+        syncNotificationSoundSettings({
+          ...(body.soundEnabled !== undefined ? { soundEnabled: body.soundEnabled } : {}),
+          ...(body.soundPreset !== undefined ? { soundPreset: body.soundPreset } : {}),
+        });
+      }
+      return { prev, seq };
+    },
+    onError: (_error, _body, context) => {
+      if (!context || context.seq !== settingsMutationSeq) return;
+      if (context.prev) {
+        queryClient.setQueryData(notificationsKeys.settings(), context.prev);
+        syncNotificationSoundSettings(context.prev);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
+      }
+    },
+    onSuccess: (updated, body, context) => {
+      if (context && context.seq !== settingsMutationSeq) return;
+      queryClient.setQueryData(notificationsKeys.settings(), updated);
+      syncNotificationSoundSettings(updated);
+      if (body.soundEnabled !== undefined || body.soundPreset !== undefined) {
+        broadcastNotificationSoundSettings({
+          soundEnabled: updated.soundEnabled,
+          soundPreset: updated.soundPreset,
+        });
+      }
+    },
+    onSettled: (_data, _error, _body, context) => {
+      if (context && context.seq !== settingsMutationSeq) return;
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
     },
   });

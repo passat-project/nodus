@@ -8,6 +8,7 @@ import {
   type NotificationDelivery,
   type NotificationFilter,
   type NotificationSettings,
+  type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -16,6 +17,11 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { CHAT_MESSAGE_LIVENESS, type ChatMessageLiveness } from '../chat/message-liveness.port.js';
 import type { UserRef } from '@nodus/contracts';
+import {
+  queryNotificationSettings,
+  queryNotificationSettingsBatch,
+  upsertNotificationSettings,
+} from './notification-settings.repository.js';
 
 /** Верхняя граница PostgreSQL `bigint` (`int8`) для валидации курсора `seq` (#1918). */
 export const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
@@ -65,13 +71,6 @@ export type NotificationInsert = Omit<
 
 /** Превью строки ленты: обрезаем текст сообщения на границе слова. */
 export const PREVIEW_MAX = 160;
-
-/** Дефолты DND, пока у пользователя нет строки настроек (зеркало DEFAULT колонок, #1578). */
-const DEFAULT_SETTINGS: NotificationSettings = {
-  dndEnabled: true,
-  dndStart: '22:00',
-  dndEnd: '08:00',
-};
 
 /** Размер батча авто-архивации низкого (строк за один UPDATE). */
 const ARCHIVE_BATCH = 1_000;
@@ -380,69 +379,21 @@ export class NotificationsRepository {
   }
 
   /** Настройки пользователя (одна строка; null — дефолты). */
-  async readSettings(userId: string): Promise<NotificationSettings | null> {
-    const rows = await this.prisma.$queryRaw<
-      Array<{ dnd_enabled: boolean; dnd_start: string; dnd_end: string }>
-    >(Prisma.sql`
-      SELECT dnd_enabled, dnd_start, dnd_end FROM notification_settings
-      WHERE user_id = ${userId}::uuid
-    `);
-    const row = rows[0];
-    if (!row) return null;
-    return { dndEnabled: row.dnd_enabled, dndStart: row.dnd_start, dndEnd: row.dnd_end };
+  readSettings(userId: string): Promise<NotificationSettings | null> {
+    return queryNotificationSettings(this.prisma, userId);
   }
 
-  /** Пакетное чтение DND-настроек получателей (1 SQL вместо N при групповом fan-out, #1278). */
-  async readSettingsBatch(userIds: readonly string[]): Promise<Map<string, NotificationSettings>> {
-    const unique = [...new Set(userIds)];
-    const result = new Map<string, NotificationSettings>();
-    if (unique.length === 0) return result;
-    const rows = await this.prisma.$queryRaw<
-      Array<{ user_id: string; dnd_enabled: boolean; dnd_start: string; dnd_end: string }>
-    >(Prisma.sql`
-      SELECT user_id, dnd_enabled, dnd_start, dnd_end FROM notification_settings
-      WHERE user_id = ANY(${unique}::uuid[])
-    `);
-    for (const row of rows) {
-      result.set(row.user_id, {
-        dndEnabled: row.dnd_enabled,
-        dndStart: row.dnd_start,
-        dndEnd: row.dnd_end,
-      });
-    }
-    return result;
+  /** Пакетное чтение настроек получателей (1 SQL вместо N при групповом fan-out, #1278, #2017). */
+  readSettingsBatch(userIds: readonly string[]): Promise<Map<string, NotificationSettings>> {
+    return queryNotificationSettingsBatch(this.prisma, userIds);
   }
 
-  /** Upsert настроек — частичный патч ОДНИМ оператором: поле вне патча (NULL)
-   *  берётся из строки (COALESCE с текущим значением) или из дефолта при
-   *  вставке. ON CONFLICT DO UPDATE атомарен под row-lock — параллельные
-   *  патчи разных полей (две вкладки) не затирают друг друга (раньше
-   *  read-modify-write терял обновление). Возвращает итоговую строку. */
-  async upsertSettings(
+  /** Атомарный частичный upsert настроек уведомлений через `ON CONFLICT DO UPDATE` с `COALESCE`. */
+  upsertSettings(
     userId: string,
-    patch: Partial<NotificationSettings>,
+    patch: Partial<UpdateNotificationSettingsBody>,
   ): Promise<NotificationSettings> {
-    const enabled = patch.dndEnabled ?? null;
-    const start = patch.dndStart ?? null;
-    const end = patch.dndEnd ?? null;
-    const rows = await this.prisma.$queryRaw<
-      Array<{ dnd_enabled: boolean; dnd_start: string; dnd_end: string }>
-    >(Prisma.sql`
-      INSERT INTO notification_settings (user_id, dnd_enabled, dnd_start, dnd_end)
-      VALUES (
-        ${userId}::uuid,
-        COALESCE(${enabled}::boolean, ${DEFAULT_SETTINGS.dndEnabled}),
-        COALESCE(${start}::text, ${DEFAULT_SETTINGS.dndStart}),
-        COALESCE(${end}::text, ${DEFAULT_SETTINGS.dndEnd})
-      )
-      ON CONFLICT (user_id) DO UPDATE SET
-        dnd_enabled = COALESCE(${enabled}::boolean, notification_settings.dnd_enabled),
-        dnd_start = COALESCE(${start}::text, notification_settings.dnd_start),
-        dnd_end = COALESCE(${end}::text, notification_settings.dnd_end)
-      RETURNING dnd_enabled, dnd_start, dnd_end
-    `);
-    const row = rows[0]!; // INSERT … ON CONFLICT DO UPDATE всегда возвращает строку
-    return { dndEnabled: row.dnd_enabled, dndStart: row.dnd_start, dndEnd: row.dnd_end };
+    return upsertNotificationSettings(this.prisma, userId, patch);
   }
 
   /** Запись доставки по каналу (журнал доставок, C11/D6). */

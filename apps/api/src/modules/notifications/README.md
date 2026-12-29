@@ -57,9 +57,15 @@ NotificationPriority>` не даст собрать код без строки.
   `snapshot` несёт `subjectTitle`, `actorId` и подписанный `actorAvatarUrl`
   для тостов.
 - `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
-- `notification_settings` — DND-расписание per user (по умолчанию включено с `22:00` до `08:00` по часовому поясу компании, #1578). Частичный патч —
-  один `INSERT … ON CONFLICT DO UPDATE` с `COALESCE` (поле вне патча
-  остаётся из строки/дефолта; параллельные патчи разных полей не теряются).
+- `notification_settings` — DND-расписание и настройки звука всплывающих уведомлений
+  per user (`dnd_enabled` 22:00–08:00 по умолчанию #1578; `sound_enabled = true`,
+  `sound_preset = 'nodus'` #2017). Частичный патч — один `INSERT … ON CONFLICT DO UPDATE`
+  с `COALESCE` (поле вне патча остаётся из строки/дефолта; параллельные патчи разных
+  полей не теряются). Опциональное серверное переопределение звука (`CustomSoundService`,
+  переменные `NOTIFY_CUSTOM_SOUND_*`) отдаётся строго пользователям из белого списка UUID
+  в активном окне дат: `GET /notifications/settings` включает read-only поле `customSound`,
+  а `GET /notifications/custom-sound` отдаёт проверенный по magic bytes аудиофайл (≤ 256 КБ,
+  `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`; всем остальным — `404`).
 - `push_subscriptions` (#1283, ADR-0064) — подписки браузеров/телефонов на Web Push
   (`user_id`, nullable `session_id` для адресного отзыва по сессии, уникальный `endpoint`, ключи `p256dh`/`auth`, `user_agent`).
   При `WEB_PUSH_ENABLED=false` (дефолт, I11) очередь и воркер не стартуют и не делают

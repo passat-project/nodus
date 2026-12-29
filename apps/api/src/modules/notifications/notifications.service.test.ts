@@ -145,12 +145,15 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     vi.clearAllMocks();
   });
 
-  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00 (#1578)', async () => {
+  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00 и звук (#1578, #2017)', async () => {
     repo.readSettings.mockResolvedValueOnce(null);
     await expect(service.settings(USER)).resolves.toEqual({
       dndEnabled: true,
       dndStart: '22:00',
       dndEnd: '08:00',
+      soundEnabled: true,
+      soundPreset: 'nodus',
+      customSound: null,
     });
   });
 

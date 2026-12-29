@@ -9,6 +9,7 @@ import {
   listNotificationsQuerySchema,
   notificationSettingsSchema,
   pushSubscriptionKeysSchema,
+  updateNotificationSettingsBodySchema,
 } from './notifications.schemas.js';
 
 /** DND-время (#843): «99:99» — не время суток, только 00:00…23:59. */
@@ -31,6 +32,23 @@ describe('notificationSettingsSchema: время «не беспокоить»',
     ]) {
       expect(settings(start!, end!), `${start}–${end}`).toMatchObject({ success: false });
     }
+  });
+
+  it('подставляет дефолты звука в ответе и не затирает поля в частичном PATCH (#2017)', () => {
+    const parsed = notificationSettingsSchema.parse({
+      dndEnabled: true,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+    });
+    expect(parsed.soundEnabled).toBe(true);
+    expect(parsed.soundPreset).toBe('nodus');
+
+    const patch = updateNotificationSettingsBodySchema.parse({ soundPreset: 'knock' });
+    expect(patch).toEqual({ soundPreset: 'knock' });
+    expect(updateNotificationSettingsBodySchema.safeParse({}).success).toBe(false);
+    expect(updateNotificationSettingsBodySchema.safeParse({ soundPreset: 'unknown' }).success).toBe(
+      false,
+    );
   });
 });
 

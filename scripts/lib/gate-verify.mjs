@@ -20,11 +20,14 @@ const FULL_LINT_PATTERNS = [/^eslint\.config\./, /^packages\/config\//, /^pnpm-l
 
 /**
  * Файлы, правка которых требует полного `turbo test:coverage` по затронутым пакетам
- * (глобальные конфиги, зависимости, общие workspace-библиотеки с потребителями и
- * пакетные конфиги Vitest/Vite/package.json), а не быстрого `scoped-coverage.mjs` (#1884).
- * Исключение (#1986): модули русских переводов `packages/contracts/src/i18n/ru*.ts`
- * (и их тесты `ru*.test.ts`) проверяются локальными тестами словарей и `typecheck`/`build`
- * потребителей — полный прогон всех 15 000+ тестов ради текста делает GitHub CI.
+ * (глобальные конфиги, зависимости, конфиги Vitest/Vite/package.json и базовые
+ * не-доменные ядра общих библиотек), а не быстрого `scoped-coverage.mjs` (#1884).
+ *
+ * Исключение (#1986, #2017): доменные модули внутри `packages/contracts/src/<domain>/*`
+ * (включая `i18n/ru*.ts`, схемы, события и их тесты; кроме корневого `src/index.ts` и
+ * сквозных `src/errors/*`, `src/pagination/*`) проверяются полным `turbo typecheck` +
+ * `turbo build` по всем потребителям и быстрым `scoped-coverage.mjs` (30 с вместо 18 мин),
+ * а полный прогон всех 15 000+ тестов выполняет GitHub Actions CI.
  */
 const FULL_COVERAGE_PATTERNS = [
   /^pnpm-lock\.yaml$/,
@@ -39,13 +42,14 @@ const FULL_COVERAGE_PATTERNS = [
   /^(?:apps|packages)\/[^/]+\/package\.json$/,
 ];
 
-/** Модули русских переводов i18n и их тесты — не эскалируют в полный `turbo test:coverage` (#1986). */
-const CONTRACTS_I18N_DICT_RE =
-  /^packages\/contracts\/src\/i18n\/ru(?:-[a-z0-9-]+)?(?:\.test)?\.ts$/;
+/** Доменные модули `packages/contracts/src/<domain>/*` (кроме сквозных `errors`/`pagination`) —
+ *  не эскалируют в 18-минутный полный `turbo test:coverage` (#1986, #2017). */
+const CONTRACTS_SCOPED_MODULE_RE =
+  /^packages\/contracts\/src\/(?!errors\/|pagination\/)[^/]+\/.+\.ts$/;
 
 /** Определяет, требует ли изменение конкретного файла полного `turbo test:coverage`. */
 export function requiresFullCoverage(file) {
-  if (CONTRACTS_I18N_DICT_RE.test(file)) return false;
+  if (CONTRACTS_SCOPED_MODULE_RE.test(file)) return false;
   return FULL_COVERAGE_PATTERNS.some((re) => re.test(file));
 }
 

@@ -255,19 +255,54 @@ export const urgentPolicySchema = z.object({
 });
 export type UrgentPolicy = z.infer<typeof urgentPolicySchema>;
 
-/** Настройки уведомлений пользователя (DND-расписание; тосты гасятся, кроме urgent). */
+/** Доступные встроенные мелодии уведомлений (#2017). */
+export const notificationSoundPresetSchema = z.enum(['nodus', 'knock', 'bamboo', 'glass']);
+export type NotificationSoundPreset = z.infer<typeof notificationSoundPresetSchema>;
+
+/** Область действия серверного переопределения звука (#2017): только срочные или все. */
+export const notificationCustomSoundScopeSchema = z.enum(['urgent', 'all']);
+export type NotificationCustomSoundScope = z.infer<typeof notificationCustomSoundScopeSchema>;
+
+/** Read-only метаданные серверного переопределения звука (отдаются только пользователям allowlist). */
+export const notificationCustomSoundSchema = z.object({
+  scope: notificationCustomSoundScopeSchema,
+  /** Громкость воспроизведения 0.1..1.0. */
+  volume: z.number().min(0.1).max(1),
+  /** Короткий хэш содержимого аудиофайла для кэширования на клиенте. */
+  version: z.string().min(1).max(64),
+});
+export type NotificationCustomSound = z.infer<typeof notificationCustomSoundSchema>;
+
+const timeHhMmSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time hh:mm');
+
+/** Настройки уведомлений пользователя (DND-расписание и звук всплывающих уведомлений, #2017). */
 export const notificationSettingsSchema = z.object({
   dndEnabled: z.boolean(),
   /** Начало/конец окна «не беспокоить», локальное «ЧЧ:ММ» по 24-часовой
    *  сетке (99:99 — не время). */
-  dndStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time hh:mm'),
-  dndEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time hh:mm'),
+  dndStart: timeHhMmSchema,
+  dndEnd: timeHhMmSchema,
+  /** Включён ли звук всплывающих уведомлений (по умолчанию true). */
+  soundEnabled: z.boolean().default(true),
+  /** Выбранная встроенная мелодия обычных уведомлений (по умолчанию 'nodus'). */
+  soundPreset: notificationSoundPresetSchema.default('nodus'),
+  /** Серверное переопределение звука (только чтение; null вне allowlist/окна). */
+  customSound: notificationCustomSoundSchema.nullable().optional(),
 });
 export type NotificationSettings = z.infer<typeof notificationSettingsSchema>;
 
-export const updateNotificationSettingsBodySchema = notificationSettingsSchema
-  .partial()
-  .refine((v) => Object.keys(v).length > 0, { message: 'at least one field required' });
+/** Частичный патч настроек: без `.default()`, чтобы неуказанные поля не затирались. */
+export const updateNotificationSettingsBodySchema = z
+  .object({
+    dndEnabled: z.boolean().optional(),
+    dndStart: timeHhMmSchema.optional(),
+    dndEnd: timeHhMmSchema.optional(),
+    soundEnabled: z.boolean().optional(),
+    soundPreset: notificationSoundPresetSchema.optional(),
+  })
+  .refine((v) => Object.values(v).some((value) => value !== undefined), {
+    message: 'at least one field required',
+  });
 export type UpdateNotificationSettingsBody = z.infer<typeof updateNotificationSettingsBodySchema>;
 
 /** Запись журнала доставок одного уведомления (D6: когда и каким каналом). */

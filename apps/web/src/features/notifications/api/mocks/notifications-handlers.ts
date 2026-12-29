@@ -163,7 +163,14 @@ export const notificationsHandlers = [
   }),
 
   http.get('/api/v1/notifications/settings', () =>
-    HttpResponse.json({ dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' }),
+    HttpResponse.json({
+      dndEnabled: true,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      soundEnabled: true,
+      soundPreset: 'nodus',
+      customSound: null,
+    }),
   ),
 
   http.patch('/api/v1/notifications/settings', async ({ request }) => {
@@ -172,6 +179,9 @@ export const notificationsHandlers = [
       dndEnabled: (body.dndEnabled as boolean) ?? true,
       dndStart: (body.dndStart as string) ?? '22:00',
       dndEnd: (body.dndEnd as string) ?? '08:00',
+      soundEnabled: (body.soundEnabled as boolean) ?? true,
+      soundPreset: (body.soundPreset as string) ?? 'nodus',
+      customSound: null,
     });
   }),
 
