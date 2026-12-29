@@ -238,10 +238,12 @@ describe('TasksPage — серверный поиск (#956)', () => {
     expect(kanbanProps.current?.search).toBe('Смета');
   });
 
-  it('шапка Задач всегда остаётся однострочной без переноса кнопок на вторую строку (#1661)', () => {
+  it('шапка Задач всегда остаётся однострочной и фиксирует compactSearch на планшетной ширине (<640px) (#1661)', () => {
     const roleName = `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`;
     countersState.data = { actionRequired: 3, overdue: 2 };
 
+    // Широкая шапка: одна строка, поиск не зафиксирован в компактном режиме.
+    widthState.width = 1600;
     render(<TasksPage />);
     expect(
       within(screen.getByTestId('toolbar-right')).getByRole('button', { name: roleName }),
@@ -252,6 +254,22 @@ describe('TasksPage — серверный поиск (#956)', () => {
       }),
     ).toBeTruthy();
     expect(within(screen.getByTestId('toolbar-left')).getByTestId('task-type-picker')).toBeTruthy();
+    expect(toolbarProps.current?.compactSearch).toBe(false);
+    cleanup();
+
+    // Планшетная ширина (<640px рабочей зоны): все контролы остаются в той же строке, но включается compactSearch.
+    widthState.width = 600;
+    render(<TasksPage />);
+    expect(
+      within(screen.getByTestId('toolbar-right')).getByRole('button', { name: roleName }),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId('toolbar-right')).getByRole('button', {
+        name: new RegExp(ui.tasks.summaryAttention),
+      }),
+    ).toBeTruthy();
+    expect(within(screen.getByTestId('toolbar-left')).getByTestId('task-type-picker')).toBeTruthy();
+    expect(toolbarProps.current?.compactSearch).toBe(true);
   });
 
   it('per-type viewKey в списке и канбане: подключает columnsBridge для канбана и card_fields (#1925)', () => {

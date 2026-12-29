@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { filterSmartSearch, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
@@ -49,7 +49,7 @@ export function FilterCombobox({
   const mobile = useIsMobile();
   const q = text.trim();
   const filtered = q ? filterSmartSearch(options, q, (o) => o.label) : options;
-  const groups = groupFilterOptions(options);
+  const groups = useMemo(() => groupFilterOptions(options), [options]);
   /** Единый предикат каскада: внегрупповые стадии (`extraStages`) не отключают каскад (#1661). */
   const useCascade = !q && hasCascadeGroups(groups);
 

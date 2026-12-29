@@ -130,4 +130,36 @@ describe('FilterMultiSelect (#1749)', () => {
     expect(screen.getByRole('option', { name: 'Быстрый · В работе' })).toBeTruthy();
     expect(screen.queryByText('Стандартный · Ожидает')).toBeNull();
   });
+
+  it('стрелки ArrowDown/ArrowUp в каскаде с внегрупповыми опциями держат фокус внутри открытого подпопапа (#1661)', () => {
+    const onChange = vi.fn();
+    const stageOptions = [
+      { value: 's1', label: 'Стандартный · Ожидает', group: 'Стандартный', shortLabel: 'Ожидает' },
+      {
+        value: 's2',
+        label: 'Стандартный · В работе',
+        group: 'Стандартный',
+        shortLabel: 'В работе',
+      },
+      { value: 's3', label: 'Быстрый · Ожидает', group: 'Быстрый', shortLabel: 'Ожидает' },
+      { value: 's-arch', label: 'Архивная стадия' },
+    ];
+    render(
+      <FilterMultiSelect
+        options={stageOptions}
+        values={['s1']}
+        onChange={onChange}
+        ariaLabel="Статус"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
+    const search = screen.getByRole('textbox', { name: 'Статус' });
+    // Из поиска ArrowDown попадает на первую опцию открытого подпопапа «Стандартный», а не на внегрупповую опцию.
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(document.activeElement?.textContent).toContain('Ожидает');
+    // ArrowUp с первой опции не уводит фокус во внегрупповую секцию и не схлопывает подпопап.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' });
+    expect(screen.getByRole('listbox', { name: 'Стандартный' })).toBeTruthy();
+  });
 });

@@ -167,10 +167,10 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
   };
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative flex min-h-0 flex-col">
       <div
         ref={listRef}
-        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1"
+        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] min-h-0 overflow-y-auto p-1"
       >
         {!isMultiple && singleValue ? (
           <button
@@ -258,6 +258,7 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
         >
           <div
             ref={submenuRef}
+            data-cascade-submenu=""
             role="listbox"
             aria-label={activeBucket.name}
             aria-multiselectable={isMultiple || undefined}
