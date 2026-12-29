@@ -100,6 +100,10 @@ export function TopBarTabs({
     visibleCount: items.length,
   });
   const [layout, setLayout] = useState<TopBarTabsLayout>(layoutRef.current);
+  // Скрытый ряд замера нужен только при реальной ширине полосы (в jsdom её
+  // нет — лишние aria-hidden дубли бейджей ломали бы запросы по тексту).
+  const hasWidthRef = useRef(false);
+  const [hasWidth, setHasWidth] = useState(false);
 
   const recomputeLayout = useCallback(() => {
     const currentItems = itemsRef.current;
@@ -126,6 +130,10 @@ export function TopBarTabs({
       const next = Math.round(layoutWidth ?? element.offsetWidth);
       if (next === containerWidthRef.current) return;
       containerWidthRef.current = next;
+      if (next > 0 && !hasWidthRef.current) {
+        hasWidthRef.current = true;
+        setHasWidth(true);
+      }
       recomputeLayout();
     };
     applyWidth();
@@ -158,7 +166,7 @@ export function TopBarTabs({
     if (moreChanged) moreWidthRef.current = nextMore;
     if (widthsChanged || moreChanged) recomputeLayout();
     // measureKey кодирует все поля скрытого ряда, влияющие на ширину.
-  }, [measureKey, recomputeLayout]);
+  }, [hasWidth, measureKey, recomputeLayout]);
 
   const visibleCount = Math.min(layout.visibleCount, items.length);
   const hidden = items.slice(visibleCount);
@@ -275,27 +283,29 @@ export function TopBarTabs({
 
       {/* Скрытый ряд для замера natural-ширины вкладок и кнопки «Ещё».
           Невидим и не занимает места; без ширины (jsdom) все вкладки и так видны. */}
-      <div
-        aria-hidden
-        className="pointer-events-none invisible absolute top-0 left-0 flex h-0 overflow-hidden"
-      >
-        {items.map(({ tab, unread }, index) => (
-          <span
-            key={tab.id}
-            ref={(node) => {
-              measureRefs.current[index] = node;
-            }}
-            className={cn(TAB_LINK_CLASS, 'pointer-events-none')}
-          >
-            <span className="whitespace-nowrap">{tab.label}</span>
-            <TabUnreadBadge unread={unread} />
+      {hasWidth ? (
+        <div
+          aria-hidden
+          className="pointer-events-none invisible absolute top-0 left-0 flex h-0 overflow-hidden"
+        >
+          {items.map(({ tab, unread }, index) => (
+            <span
+              key={tab.id}
+              ref={(node) => {
+                measureRefs.current[index] = node;
+              }}
+              className={cn(TAB_LINK_CLASS, 'pointer-events-none')}
+            >
+              <span className="whitespace-nowrap">{tab.label}</span>
+              <TabUnreadBadge unread={unread} />
+            </span>
+          ))}
+          <span ref={moreMeasureRef} className={cn(TAB_LINK_CLASS, 'pointer-events-none gap-1')}>
+            <span className="whitespace-nowrap">{ui.topbar.moreTabs}</span>
+            <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
           </span>
-        ))}
-        <span ref={moreMeasureRef} className={cn(TAB_LINK_CLASS, 'pointer-events-none gap-1')}>
-          <span className="whitespace-nowrap">{ui.topbar.moreTabs}</span>
-          <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-        </span>
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
