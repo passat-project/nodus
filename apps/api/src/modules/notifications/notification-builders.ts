@@ -62,9 +62,14 @@ export interface MessageEditedInsertEvent {
   };
 }
 
-/** Превью строки ленты: обрезка по PREVIEW_MAX, пустой текст — null. */
+/** Превью строки ленты: обрезка по PREVIEW_MAX на границе слова с «…», пустой текст — null. */
 function previewOf(text: string): string | null {
-  return text.length > 0 ? text.slice(0, PREVIEW_MAX) : null;
+  if (text.length === 0) return null;
+  if (text.length <= PREVIEW_MAX) return text;
+  const sliced = text.slice(0, PREVIEW_MAX - 1);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(PREVIEW_MAX * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.trimEnd()}…`;
 }
 
 /** Сборка строк журнала из события message_sent (вызывает хендлер). */

@@ -139,4 +139,61 @@ describe('NotificationRow — маркировка важности и отоб�
     );
     expect(screen.queryByRole('button', { name: ui.notifications.markReadAction })).toBeNull();
   });
+
+  it('различает источники чат-уведомлений (личка, группа, чат задачи) и резервирует единый правый слот для urgent и обычных строк (#2021)', () => {
+    const onMarkRead = vi.fn();
+    const { container, rerender } = render(
+      <NotificationRow
+        group={{
+          key: 'k-direct',
+          latest: {
+            ...makeNotification('high'),
+            kind: 'chat.direct_message',
+            conversationTitle: null,
+          },
+          count: 1,
+        }}
+        onOpen={vi.fn()}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(container.querySelector('[data-chat-source="direct"]')).toBeTruthy();
+    expect(screen.getByText(ui.notifications.chatSourceDirect)).toBeTruthy();
+    expect(container.querySelector('button')?.className).toContain('pr-12');
+
+    // Срочное в «Новые» тоже держит pr-12, чтобы столбец времени не прыгал относительно других строк.
+    rerender(
+      <NotificationRow
+        group={{
+          key: 'k-urgent-direct',
+          latest: { ...makeNotification('urgent'), conversationTitle: null },
+          count: 1,
+        }}
+        onOpen={vi.fn()}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(container.querySelector('[data-chat-source="direct"]')).toBeTruthy();
+    expect(container.querySelector('button')?.className).toContain('pr-12');
+
+    rerender(
+      <NotificationRow
+        group={{
+          key: 'k-task-chat',
+          latest: {
+            ...makeNotification('medium'),
+            kind: 'chat.task_message',
+            conversationTitle: 'Согласовать КР-2',
+          },
+          count: 1,
+        }}
+        onOpen={vi.fn()}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(container.querySelector('[data-chat-source="task"]')).toBeTruthy();
+    expect(
+      screen.getByText(`${ui.notifications.chatSourceTaskChat} · Согласовать КР-2`),
+    ).toBeTruthy();
+  });
 });

@@ -187,7 +187,9 @@ export function NotificationsFeed({
           <UnreadFeedBody
             attentionGroups={attentionGroups}
             backgroundGroups={backgroundGroups}
-            backgroundTotal={backgroundTotal}
+            backgroundTotal={
+              activeId === 'all' ? backgroundTotal : tabFilteredUnread.background.length
+            }
             backgroundOpen={backgroundOpen}
             onToggleBackground={() => setBackgroundOpen((v) => !v)}
             hasMoreAttention={hasMoreAttention}
