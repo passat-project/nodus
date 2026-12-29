@@ -1,11 +1,19 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { OfficeConfig, OfficeSession, OfficeTheme, OfficeVersionList } from '@nodus/contracts';
+import type {
+  FileViewResponse,
+  OfficeConfig,
+  OfficeSession,
+  OfficeTheme,
+  OfficeVersionList,
+} from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 
-/** Ключи запросов движка офисного просмотра (#138). */
+/** Ключи запросов движка офисного просмотра (#138, #2012). */
 export const officeKeys = {
   config: ['files', 'office-config'] as const,
+  /** Метаданные и подписанная ссылка файла для отдельной страницы `/files/$fileId` (#2012). */
+  view: (fileId: string) => ['files', fileId, 'view'] as const,
   session: (fileId: string, mode: 'view' | 'edit', version?: number | null, theme?: OfficeTheme) =>
     [
       'files',
@@ -67,7 +75,7 @@ export function useOfficeSession(
     queryKey: officeKeys.session(fileId ?? '', mode, version, theme),
     queryFn: () =>
       api<OfficeSession>(
-        `/files/${fileId}/office-session?mode=${mode}${versionParam}${themeParam}`,
+        `/files/${encodeURIComponent(fileId!)}/office-session?mode=${mode}${versionParam}${themeParam}`,
       ),
     enabled: enabled && fileId !== null,
     staleTime: 0,
@@ -83,8 +91,24 @@ export function useOfficeVersions(
 ): UseQueryResult<OfficeVersionList> {
   return useQuery({
     queryKey: officeKeys.versions(fileId ?? ''),
-    queryFn: () => api<OfficeVersionList>(`/files/${fileId}/versions`),
+    queryFn: () => api<OfficeVersionList>(`/files/${encodeURIComponent(fileId!)}/versions`),
     enabled: enabled && fileId !== null,
     staleTime: 0,
+  });
+}
+
+/**
+ * Авторизованные метаданные и подписанная ссылка файла для отдельной вкладки
+ * `/files/$fileId` (`GET /api/v1/files/:id/view`, #2012): `staleTime: 0` и
+ * `retry: false` гарантируют свежую подписанную ссылку и мгновенный отказ при 403/404.
+ */
+export function useFileView(fileId: string | null): UseQueryResult<FileViewResponse> {
+  return useQuery({
+    queryKey: officeKeys.view(fileId ?? ''),
+    queryFn: ({ signal }) =>
+      api<FileViewResponse>(`/files/${encodeURIComponent(fileId!)}/view`, { signal }),
+    enabled: Boolean(fileId),
+    staleTime: 0,
+    retry: false,
   });
 }

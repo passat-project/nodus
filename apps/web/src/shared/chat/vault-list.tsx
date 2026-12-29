@@ -1,5 +1,5 @@
 import { Download, Link2, MessagesSquare } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import {
   DEFAULT_MAX_MESSAGE_URLS,
   extractHttpUrlsFromText,
@@ -12,6 +12,8 @@ import {
 } from '@nodus/contracts';
 
 import { FileTypeIcon } from '../files/file-type-icon.js';
+import { newTabClickOptions } from '../files/open-file-tab.js';
+import type { ViewerOpenOptions } from '../files/viewer-host.js';
 import { formatBytes, formatDateTimeShort } from '../lib/format.js';
 import { useVaultJump, withThreadMark } from './use-vault-jump.js';
 import { MediaTile, type VaultDisplayItem } from './vault-media-tile.js';
@@ -42,7 +44,7 @@ export function VaultRow({
   conversationId: string | null;
   messageId: string | null;
   threadRootId: string | null;
-  onOpen?: () => void;
+  onOpen?: (options?: ViewerOpenOptions) => void;
   /** Переопределение перехода к сообщению (например, для агрегированной витрины проекта #1510). */
   onJump?: () => void;
   downloadUrl?: string;
@@ -53,10 +55,21 @@ export function VaultRow({
     if (onJump) onJump();
     else if (conversationId && messageId) vaultJump(conversationId, messageId, threadRootId);
   };
+  const isActionTarget = (event: MouseEvent) =>
+    event.target instanceof Element && Boolean(event.target.closest('a, [role="button"]'));
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={(event) => onOpen?.(newTabClickOptions(event))}
+      onMouseDown={(event) => {
+        if (event.button === 1 && !isActionTarget(event)) event.preventDefault();
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1 && !isActionTarget(event)) {
+          event.preventDefault();
+          onOpen?.({ newTab: true, background: true });
+        }
+      }}
       className="group flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-accent"
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted/60">

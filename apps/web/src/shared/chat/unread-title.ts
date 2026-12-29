@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DesktopUnreadBadge, UnreadBuckets } from '@nodus/contracts';
 
 import { useAbsenceCounters } from '../api/absence-counters.js';
@@ -11,6 +11,22 @@ import { useChatUnreadSummary } from './chat-queries.js';
 
 /** Базовое имя вкладки (index.html). */
 const BASE_TITLE = 'Nodus';
+
+/**
+ * Переопределение заголовка браузерной вкладки для специализированных страниц
+ * (например, `/files/$fileId`, #2012): при активном значении `useUnreadTitle`
+ * сохраняет имя документа в `document.title` и не перебивает его счётчиком.
+ */
+let browserDocumentTitleOverride: string | null = null;
+const titleOverrideListeners = new Set<() => void>();
+
+/** Задать или снять переопределение заголовка браузерной вкладки (`null` — вернуть стандартный). */
+export function setBrowserDocumentTitleOverride(title: string | null): void {
+  const normalized = title?.trim() || null;
+  if (browserDocumentTitleOverride === normalized) return;
+  browserDocumentTitleOverride = normalized;
+  for (const listener of titleOverrideListeners) listener();
+}
 
 /**
  * Вычисляет состояние глобального бейджа из 4-уровневых счётчиков всех модулей
@@ -62,6 +78,18 @@ export function useUnreadTitle(): void {
   const { data: absenceCounters } = useAbsenceCounters();
 
   const lastSentKeyRef = useRef<string | null>(null);
+  const [titleOverride, setTitleOverride] = useState<string | null>(
+    () => browserDocumentTitleOverride,
+  );
+
+  useEffect(() => {
+    const sync = () => setTitleOverride(browserDocumentTitleOverride);
+    titleOverrideListeners.add(sync);
+    sync();
+    return () => {
+      titleOverrideListeners.delete(sync);
+    };
+  }, []);
 
   const badge = computeUnreadBadge([
     unread?.total,
@@ -79,14 +107,16 @@ export function useUnreadTitle(): void {
       badgePriority !== null && badgeCount > 0
         ? { priority: badgePriority, count: badgeCount }
         : null;
-    document.title = formatUnreadTitle(current);
+    document.title = titleOverride
+      ? `${titleOverride} — ${BASE_TITLE}`
+      : formatUnreadTitle(current);
     // Дедупликация IPC-вызовов: при неизменном (priority, count) не дёргаем мост.
     const key = current ? `${current.priority}:${current.count}` : 'none';
     if (lastSentKeyRef.current !== key) {
       lastSentKeyRef.current = key;
       void desktopSetUnreadBadge(current).catch(() => undefined);
     }
-  }, [badgePriority, badgeCount]);
+  }, [badgePriority, badgeCount, titleOverride]);
 
   useEffect(
     () => () => {

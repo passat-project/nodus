@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Download, Pencil, X } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, Pencil, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
@@ -10,6 +10,7 @@ import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOfficeSession } from './api.js';
+import { openDocumentInNewTab } from './open-file-tab.js';
 import { useOfficeSessionTheme } from './use-office-session-theme.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
 import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
@@ -165,6 +166,12 @@ export function AttachmentViewer({
   // доступен просмотр (PDF/изображения/текст) и скачивание.
   const canSwitchToEdit =
     !isMobile && route.kind === 'office' && mode === 'view' && session?.canEdit === true;
+  const canOpenInNewTab =
+    !isMobile &&
+    (route.kind === 'office' ||
+      route.kind === 'pdf' ||
+      route.kind === 'text' ||
+      route.reason === 'office_disabled');
   const downloadUrl = target.url;
 
   // Верхняя кромка окна = канон карточек: на мобильном — от самого верха (0),
@@ -230,6 +237,23 @@ export function AttachmentViewer({
                   <Pencil />
                   {ui.files.edit}
                 </Button>
+              ) : null}
+              {canOpenInNewTab ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={ui.files.openInNewTab}
+                      onClick={() => {
+                        if (openDocumentInNewTab(target)) closeWithInvalidate();
+                      }}
+                    >
+                      <ExternalLink />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{ui.files.openInNewTab}</TooltipContent>
+                </Tooltip>
               ) : null}
               {downloadUrl ? (
                 <Tooltip>

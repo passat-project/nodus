@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Globe, Pin, PinOff, Plus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Globe, Pin, PinOff, Plus, X } from 'lucide-react';
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -40,10 +40,19 @@ function clampDropIndex(desired: number, tabs: readonly PortalTab[]): number {
   return Math.min(Math.max(desired, from), tabs.length);
 }
 
-/** Заголовок вкладки: сессионный кастом || метка модуля || сам путь. */
+/** Признак вкладки отдельного документа (`/files/<id>`, #2012). */
+function isFileTabPath(pathname: string): boolean {
+  return pathname.startsWith('/files/');
+}
+
+/** Заголовок вкладки: сессионный кастом || метка модуля || запасной заголовок файла || сам путь. */
 function tabTitle(tab: PortalTab): string {
-  const module = navModuleForPath(pathnameOf(tab.url));
-  return tab.title ?? module?.label ?? pathnameOf(tab.url);
+  const pathname = pathnameOf(tab.url);
+  const module = navModuleForPath(pathname);
+  if (tab.title) return tab.title;
+  if (module?.label) return module.label;
+  if (isFileTabPath(pathname)) return ui.files.documentTabFallback;
+  return pathname;
 }
 
 interface TabButtonProps {
@@ -71,8 +80,9 @@ function TabButton({
   onDrop,
   onDragEnd,
 }: TabButtonProps): ReactNode {
-  const module = navModuleForPath(pathnameOf(tab.url));
-  const Icon = module?.icon ?? Globe;
+  const pathname = pathnameOf(tab.url);
+  const module = navModuleForPath(pathname);
+  const Icon = module?.icon ?? (isFileTabPath(pathname) ? FileText : Globe);
   const title = tabTitle(tab);
 
   return (

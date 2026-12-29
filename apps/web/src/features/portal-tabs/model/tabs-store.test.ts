@@ -274,4 +274,35 @@ describe('tabs-store: восстановление и per-user изоляция 
     expect(window.localStorage.getItem(PORTAL_TABS_STORE_NAME)).toBeNull();
     expect(window.localStorage.getItem(portalTabsStorageKey('user-a'))).toBe(savedA);
   });
+
+  it('openOrFocusTab фокусирует существующую вкладку документа без дубля и поддерживает фоновый режим (#2012)', () => {
+    setCurrentUserId('user-a');
+    usePortalTabsStore.getState().seedFromLocation('/chat/conv-1');
+    const chatId = usePortalTabsStore.getState().activeId!;
+
+    // Фоновое открытие сразу сохраняет заголовок и не уводит фокус с чата.
+    const fileTabId = usePortalTabsStore.getState().openOrFocusTab('/files/f-42', {
+      focus: false,
+      title: 'Договор.pdf',
+    });
+    expect(usePortalTabsStore.getState().activeId).toBe(chatId);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(2);
+    expect(usePortalTabsStore.getState().tabs[1]?.title).toBe('Договор.pdf');
+    expect(usePortalTabsStore.getState().mountedIds).not.toContain(fileTabId);
+
+    // Повторное фоновое открытие того же файла не плодит дубль и не меняет активную вкладку.
+    const sameBgId = usePortalTabsStore.getState().openOrFocusTab('/files/f-42', { focus: false });
+    expect(sameBgId).toBe(fileTabId);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(2);
+    expect(usePortalTabsStore.getState().activeId).toBe(chatId);
+
+    // Обычное открытие того же файла фокусирует и пробуждает существующую вкладку.
+    const focusedId = usePortalTabsStore.getState().openOrFocusTab('/files/f-42?page=2', {
+      focus: true,
+    });
+    expect(focusedId).toBe(fileTabId);
+    expect(usePortalTabsStore.getState().tabs).toHaveLength(2);
+    expect(usePortalTabsStore.getState().activeId).toBe(fileTabId);
+    expect(usePortalTabsStore.getState().mountedIds).toContain(fileTabId);
+  });
 });

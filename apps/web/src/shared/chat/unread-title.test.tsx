@@ -17,7 +17,12 @@ import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { chatKeys } from './chat-keys.js';
 import { applyReadReceipt } from './read-receipt-cache.js';
-import { computeUnreadBadge, formatUnreadTitle, useUnreadTitle } from './unread-title.js';
+import {
+  computeUnreadBadge,
+  formatUnreadTitle,
+  setBrowserDocumentTitleOverride,
+  useUnreadTitle,
+} from './unread-title.js';
 
 /**
  * ЦЕПОЧКА бейджа (#254, #409, #1127, #1425): title и бейдж оболочки считаются
@@ -62,6 +67,7 @@ function withClient(qc: QueryClient) {
 
 afterEach(() => {
   delete window.nodusDesktop;
+  setBrowserDocumentTitleOverride(null);
   document.title = 'Nodus';
 });
 
@@ -286,5 +292,25 @@ describe('цепочка бейджа непрочитанных', () => {
       qc.getQueryData<{ items: { id: string; myLastReadSeq: number }[] }>(chatKeys.conversations())
         ?.items[0]?.myLastReadSeq,
     ).toBe(12);
+  });
+
+  it('setBrowserDocumentTitleOverride защищает заголовок вкладки документа от перебивания счётчиком (#2012)', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.unreadSummary(), summary(0, 0, 5));
+
+    const { unmount } = renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
+    await waitFor(() => expect(document.title).toBe('(5) Nodus'));
+
+    act(() => {
+      setBrowserDocumentTitleOverride('Спецификация.pdf');
+    });
+    await waitFor(() => expect(document.title).toBe('Спецификация.pdf — Nodus'));
+
+    act(() => {
+      setBrowserDocumentTitleOverride(null);
+    });
+    await waitFor(() => expect(document.title).toBe('(5) Nodus'));
+
+    unmount();
   });
 });

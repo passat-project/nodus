@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- тело мессенджера (списки, проекты, рабочая область, deep-link #1961) */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem } from '@nodus/contracts';
 
@@ -7,6 +7,10 @@ import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
 import { useMessengerRecentSearch } from '../lib/use-messenger-recent-search.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useOfficeConfig } from '../../../shared/files/api.js';
+import { isDocumentForNewTab, openDocumentInNewTab } from '../../../shared/files/open-file-tab.js';
+import { ViewerHostProvider, type ViewerOpenOptions } from '../../../shared/files/viewer-host.js';
+import { useViewerStore, type ViewerTarget } from '../../../shared/files/viewer-store.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import {
   useActiveConversation,
@@ -80,6 +84,20 @@ export function MessengerBody({
   dormant?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const { data: officeConfig } = useOfficeConfig();
+  const openGlobalViewer = useViewerStore((s) => s.open);
+  // В мессенджере обычный клик открывает привычный быстрый слайдер поверх чата,
+  // а колёсико или Ctrl/Cmd/Shift+клик на компьютере — чистую отдельную вкладку
+  // `/files/$fileId` для документов (PDF, Office, текст) (#2012).
+  const openMessengerFile = useCallback(
+    (target: ViewerTarget, options?: ViewerOpenOptions) => {
+      if (options?.newTab && !isMobile && isDocumentForNewTab(target, officeConfig)) {
+        if (openDocumentInNewTab(target, { background: options.background })) return;
+      }
+      openGlobalViewer(target);
+    },
+    [isMobile, officeConfig, openGlobalViewer],
+  );
   const rootRef = useRef<HTMLDivElement>(null);
   useMessengerDismiss({
     containerRef: rootRef,
@@ -257,87 +275,105 @@ export function MessengerBody({
     (targetSpaceId === activeProject?.id || active?.project?.id === activeProject?.id);
 
   return (
-    <ChatHostNavigationContext.Provider value={hostNavigation}>
-      <ConversationOpenResponder />
-      <VoiceMessengerExitGuard />
-      <div ref={rootRef} className="relative flex h-full">
-        {showList ? (
-          <MessengerSidebar
-            tab={tab}
-            workTab={workTab}
-            isMobile={isMobile}
-            unread={unread}
-            query={query}
-            search={search}
-            searchFocused={searchFocused}
-            unreadOnly={unreadOnly}
-            includeClosed={includeClosed}
-            conversationId={conversationId}
-            activeProjectId={activeProject?.id}
-            projectItems={projectItems}
-            projectsLoading={projectsQuery.isLoading}
-            tabItems={visibleTabItems}
-            tabLoading={tabQuery.isLoading}
-            hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
-            isFetchingNextPage={
-              isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
-            }
-            peopleMatches={peopleMatches}
-            recentSearch={recentSearch}
-            createKind={createKind}
-            onQueryChange={setQuery}
-            onSearchFocus={() => setSearchFocused(true)}
-            onDismissSearch={() => setSearchFocused(false)}
-            onClearRecentSearch={clearRecentSearch}
-            onToggleUnreadOnly={() =>
-              setUnreadOnly((v) => {
-                if (!v) setSearchFocused(false);
-                return !v;
-              })
-            }
-            onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
-            onTabChange={onTabChange}
-            onSelectConversation={handleSelectConversation}
-            onRevealAndOpen={handleRevealAndOpen}
-            onOpenDirectChat={handleOpenDirectChat}
-            onSelectProject={selectProject}
-            onLoadMore={() =>
-              void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
-            }
-            onCreateKindChange={setCreateKind}
-          />
-        ) : null}
+    <ViewerHostProvider open={openMessengerFile} embedded={false}>
+      <ChatHostNavigationContext.Provider value={hostNavigation}>
+        <ConversationOpenResponder />
+        <VoiceMessengerExitGuard />
+        <div ref={rootRef} className="relative flex h-full">
+          {showList ? (
+            <MessengerSidebar
+              tab={tab}
+              workTab={workTab}
+              isMobile={isMobile}
+              unread={unread}
+              query={query}
+              search={search}
+              searchFocused={searchFocused}
+              unreadOnly={unreadOnly}
+              includeClosed={includeClosed}
+              conversationId={conversationId}
+              activeProjectId={activeProject?.id}
+              projectItems={projectItems}
+              projectsLoading={projectsQuery.isLoading}
+              tabItems={visibleTabItems}
+              tabLoading={tabQuery.isLoading}
+              hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
+              isFetchingNextPage={
+                isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
+              }
+              peopleMatches={peopleMatches}
+              recentSearch={recentSearch}
+              createKind={createKind}
+              onQueryChange={setQuery}
+              onSearchFocus={() => setSearchFocused(true)}
+              onDismissSearch={() => setSearchFocused(false)}
+              onClearRecentSearch={clearRecentSearch}
+              onToggleUnreadOnly={() =>
+                setUnreadOnly((v) => {
+                  if (!v) setSearchFocused(false);
+                  return !v;
+                })
+              }
+              onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
+              onTabChange={onTabChange}
+              onSelectConversation={handleSelectConversation}
+              onRevealAndOpen={handleRevealAndOpen}
+              onOpenDirectChat={handleOpenDirectChat}
+              onSelectProject={selectProject}
+              onLoadMore={() =>
+                void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
+              }
+              onCreateKindChange={setCreateKind}
+            />
+          ) : null}
 
-        {showWorkspace ? (
-          // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром,
-          // мини-плеером и лентой вкладок), поэтому при переключении Чаты ↔ Проекты, выборе
-          // чата/проекта или сбросе по Esc фон остаётся статичным и не дёргается (#1613).
-          <div className="relative flex min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
-            {isProjectsTab ? (
-              activeProject ? (
-                <Suspense fallback={null}>
-                  <LazyProjectSpace
-                    key={activeProject.id}
-                    project={activeProject}
-                    targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
-                    targetConversation={targetMatchesActiveSpace ? active : null}
-                    targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
-                    onBackToList={
-                      isMobile
-                        ? () => {
-                            if (conversationId) {
-                              // Deep-link `/chat/<id>` без `?project=` закрывается одной навигацией
-                              // `onBackToList`, без конкурирующего `onSelectProjectId(null)`.
-                              clearSnapshotOnly();
-                              onBackToList?.();
-                            } else {
-                              clearSelection();
+          {showWorkspace ? (
+            // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром,
+            // мини-плеером и лентой вкладок), поэтому при переключении Чаты ↔ Проекты, выборе
+            // чата/проекта или сбросе по Esc фон остаётся статичным и не дёргается (#1613).
+            <div className="relative flex min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
+              {isProjectsTab ? (
+                activeProject ? (
+                  <Suspense fallback={null}>
+                    <LazyProjectSpace
+                      key={activeProject.id}
+                      project={activeProject}
+                      targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
+                      targetConversation={targetMatchesActiveSpace ? active : null}
+                      targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
+                      onBackToList={
+                        isMobile
+                          ? () => {
+                              if (conversationId) {
+                                // Deep-link `/chat/<id>` без `?project=` закрывается одной навигацией
+                                // `onBackToList`, без конкурирующего `onSelectProjectId(null)`.
+                                clearSnapshotOnly();
+                                onBackToList?.();
+                              } else {
+                                clearSelection();
+                              }
                             }
-                          }
-                        : undefined
-                    }
+                          : undefined
+                      }
+                    />
+                  </Suspense>
+                ) : active ? (
+                  <ChatWorkspace
+                    conversation={active}
+                    threadRootId={threadRootId}
+                    onOpenThread={onOpenThread}
+                    onCloseThread={onCloseThread}
+                    onBackToList={onBackToList}
+                    onConversationRemoved={onConversationRemoved}
+                    showWallpaper={false}
                   />
-                </Suspense>
+                ) : (
+                  <div className="flex flex-1 items-center justify-center p-6">
+                    <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
+                      <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
+                    </span>
+                  </div>
+                )
               ) : active ? (
                 <ChatWorkspace
                   conversation={active}
@@ -351,30 +387,14 @@ export function MessengerBody({
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6">
                   <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
-                    <span className="optical-center">{ui.chat.projectSpace.selectProject}</span>
+                    <span className="optical-center">{ui.chat.selectConversation}</span>
                   </span>
                 </div>
-              )
-            ) : active ? (
-              <ChatWorkspace
-                conversation={active}
-                threadRootId={threadRootId}
-                onOpenThread={onOpenThread}
-                onCloseThread={onCloseThread}
-                onBackToList={onBackToList}
-                onConversationRemoved={onConversationRemoved}
-                showWallpaper={false}
-              />
-            ) : (
-              <div className="flex flex-1 items-center justify-center p-6">
-                <span className="inline-flex h-[1.4rem] items-center rounded-full border border-border/50 bg-card/90 px-[0.7rem] text-sm font-medium text-foreground/85 backdrop-blur-sm select-none dark:bg-secondary/75">
-                  <span className="optical-center">{ui.chat.selectConversation}</span>
-                </span>
-              </div>
-            )}
-          </div>
-        ) : null}
-      </div>
-    </ChatHostNavigationContext.Provider>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </ChatHostNavigationContext.Provider>
+    </ViewerHostProvider>
   );
 }

@@ -67,14 +67,11 @@ import { ShellPanel } from '../shell-panel.js';
 import { useShellStore } from '../shell-store.js';
 import { useLinkInterception } from '../use-link-interception.js';
 import { useSearchShortcut } from '../use-search-shortcut.js';
+import { createDesktopTabBridgePort } from './desktop-tabs-push.js';
 import {
   createDesktopActiveTabAdapter,
-  openConversationFromPush,
-  openExternalPortalUrl,
   registerDirtyConfirmHandler,
   reloadTabById,
-  requestCloseTab,
-  requestReloadActiveTab,
   type DirtyTabConfirmRequest,
 } from './desktop-tabs-runtime.js';
 import { GlobalVoiceMiniPlayer } from './global-voice-mini-player.js';
@@ -104,16 +101,7 @@ export function DesktopWorkspaceShell() {
   useLayoutEffect(() => {
     const adapter = createDesktopActiveTabAdapter(TabShellFrame);
     const unsubAdapter = registerActiveTabRouterAdapter(adapter);
-    const unsubBridge = registerTabBridge({
-      openInNewTab: (url, options) => {
-        usePortalTabsStore.getState().openTab(url, { focus: options?.focus ?? true });
-      },
-      openConversationFromPush,
-      openExternalPortalUrl,
-      setTabTitle: (tabId, title) => usePortalTabsStore.getState().setTabTitle(tabId, title),
-      requestCloseTab,
-      requestReloadActiveTab,
-    });
+    const unsubBridge = registerTabBridge(createDesktopTabBridgePort());
     const unsubConfirm = registerDirtyConfirmHandler(setConfirmReq);
     const unsubActiveTabId = registerActiveTabIdSource({
       getActiveTabId: () => usePortalTabsStore.getState().activeId,
@@ -239,6 +227,13 @@ export function DesktopWorkspaceShell() {
     return tabs.filter((t) => mountedSet.has(t.id) || t.id === activeId);
   }, [tabs, mountedIds, activeId]);
 
+  // На активной вкладке документа (`/files/$fileId`, #2012) скрываем боковые
+  // рейки и контур, чтобы под полосой вкладок был чистый полноэкранный просмотрщик.
+  const isActiveFileTab = useMemo(() => {
+    const active = tabs.find((t) => t.id === activeId);
+    return Boolean(active?.url.startsWith('/files/'));
+  }, [tabs, activeId]);
+
   const handleConfirmDiscard = () => {
     if (!confirmReq) return;
     const { mode, tabId } = confirmReq;
@@ -266,8 +261,8 @@ export function DesktopWorkspaceShell() {
         >
           <ShellPanel />
           <div className="flex min-h-0 min-w-0 flex-1">
-            {stressMode ? <LiveGraph /> : null}
-            <NodeRail />
+            {stressMode && !isActiveFileTab ? <LiveGraph /> : null}
+            {!isActiveFileTab ? <NodeRail /> : null}
             <div className="relative flex min-w-0 flex-1">
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {warmTabs.map((tab) => (
@@ -279,21 +274,27 @@ export function DesktopWorkspaceShell() {
                   />
                 ))}
                 {/* Глобальный якорь по контуру мягкой рамы для ассистента, тостов и фонового голосового (Р1, В1). */}
-                <div className="pointer-events-none absolute inset-0 z-[90] isolate mt-2 mb-2 ml-2 overflow-hidden rounded-2xl">
+                <div
+                  className={
+                    isActiveFileTab
+                      ? 'pointer-events-none absolute inset-0 z-[90] isolate overflow-hidden'
+                      : 'pointer-events-none absolute inset-0 z-[90] isolate mt-2 mb-2 ml-2 overflow-hidden rounded-2xl'
+                  }
+                >
                   <GlobalVoiceMiniPlayer />
                   <NotificationToasts />
                   <AssistantPanelHost />
                 </div>
                 <DownloadsPanelHost />
               </div>
-              <RightRail />
+              {!isActiveFileTab ? <RightRail /> : null}
             </div>
           </div>
         </div>
         {/* Keep-alive просмотрщики файлов вне `<Activity>` (ONLYOFFICE/PDF за 0 мс, Р5). */}
         <TabViewerKeepAliveHost warmTabs={warmTabs} activeId={activeId} reloadNonce={reloadNonce} />
-        <CircuitFrame />
-        <EdgeScrollbar />
+        {!isActiveFileTab ? <CircuitFrame /> : null}
+        {!isActiveFileTab ? <EdgeScrollbar /> : null}
         <WsDebugBadge />
         <PopupDebugBadge />
         <SearchCommand />

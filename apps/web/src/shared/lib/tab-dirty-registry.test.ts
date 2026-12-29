@@ -71,6 +71,7 @@ describe('tab-dirty-registry, tab-bridge и per-tab card-bridge (#1992)', () => 
   it('tab-bridge делегирует все методы в зарегистрированный порт и отключается при снятии', () => {
     const port = {
       openInNewTab: vi.fn(),
+      openOrFocusFileTab: vi.fn(),
       openConversationFromPush: vi.fn(),
       openExternalPortalUrl: vi.fn(),
       setTabTitle: vi.fn(),

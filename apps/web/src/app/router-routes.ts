@@ -44,6 +44,7 @@ const CalendarPage = withModuleGuard(
 const ChatPage = withModuleGuard(pageLoader(PAGE_IMPORTS.chat), (m) =>
   isModuleEnabledFor('chat', 'chat', m),
 );
+const FileViewerPage = pageLoader(PAGE_IMPORTS.file);
 const CompanyPage = pageLoader(PAGE_IMPORTS.company);
 const ReportsPage = pageLoader(PAGE_IMPORTS.reports);
 const AutomationPage = pageLoader(PAGE_IMPORTS.automation);
@@ -155,6 +156,12 @@ export function buildShellChildRoutes<TParent extends AnyRoute>(parentRoute: TPa
     component: ChatPage,
   });
 
+  const fileViewerRoute = createRoute({
+    getParentRoute,
+    path: '/files/$fileId',
+    component: FileViewerPage,
+  });
+
   // Единый родительский маршрут `/company` (#1239): сотрудники, структура,
   // отсутствия, база знаний (`/company/kb*`) и права доступа.
   const companyRoute = createRoute({
@@ -239,6 +246,7 @@ export function buildShellChildRoutes<TParent extends AnyRoute>(parentRoute: TPa
     calendarRoute,
     chatRoute,
     chatConversationRoute,
+    fileViewerRoute,
     companyRoute.addChildren([
       companyIndexRoute,
       companyKbRoute,

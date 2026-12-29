@@ -182,4 +182,40 @@ describe('AttachmentViewer: Esc закрывает только вьюер (#102
     expect(screen.queryByRole('dialog')).toBeNull();
     mockPathname = '/chat';
   });
+
+  it('кнопка «Открыть в новой вкладке» показывается для PDF, открывает /files/<id> и закрывает слайдер (#2012)', () => {
+    const fakeWin = { opener: window } as unknown as Window;
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin);
+    try {
+      useViewerStore.setState({
+        target: target({
+          fileId: 'pdf-99',
+          name: 'Отчёт.pdf',
+          mime: 'application/pdf',
+          url: '/api/v1/files/pdf-99/content',
+        }),
+      });
+      renderViewer();
+
+      const btn = screen.getByRole('button', { name: ui.files.openInNewTab });
+      fireEvent.click(btn);
+      expect(openSpy).toHaveBeenCalledWith('/files/pdf-99', '_blank');
+      expect(useViewerStore.getState().target).toBeNull();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('для неподдерживаемого архива ZIP кнопка «Открыть в новой вкладке» не показывается (#2012)', () => {
+    useViewerStore.setState({
+      target: target({
+        fileId: 'zip-1',
+        name: 'архив.zip',
+        mime: 'application/zip',
+        url: '/api/v1/files/zip-1/content',
+      }),
+    });
+    renderViewer();
+    expect(screen.queryByRole('button', { name: ui.files.openInNewTab })).toBeNull();
+  });
 });

@@ -20,7 +20,13 @@ export interface TabBridgePort {
    * Открыть новую вкладку по явному действию пользователя (`+`, средний клик,
    * `Ctrl/Cmd/Shift+ЛКМ`, ПКМ). `focus: false` — создать в спящем фоне до клика (#1992).
    */
-  openInNewTab(url: string, options?: { focus?: boolean }): void;
+  openInNewTab(url: string, options?: { focus?: boolean; title?: string }): void;
+  /**
+   * Открыть документ `/files/<id>` в отдельной вкладке или сфокусировать уже
+   * открытую вкладку этого файла без создания дубля (#2012). `focus: false` —
+   * открыть в фоне (или оставить существующую вкладку на месте без увода фокуса).
+   */
+  openOrFocusFileTab(url: string, options?: { focus?: boolean; title?: string }): void;
   /**
    * Открыть беседу по клику на десктоп-пуш / `nodus://chat/<id>` (В2 #1992):
    * никогда не создаёт новую вкладку — фокусирует существующую вкладку этого чата
@@ -49,8 +55,16 @@ export function registerTabBridge(impl: TabBridgePort): () => void {
   };
 }
 
-export function openInNewTab(url: string, options?: { focus?: boolean }): void {
+export function openInNewTab(url: string, options?: { focus?: boolean; title?: string }): void {
   port?.openInNewTab(url, options);
+}
+
+/** Открыть документ `/files/<id>` в отдельной вкладке десктопа или сфокусировать существующую (#2012). */
+export function openOrFocusFileTab(
+  url: string,
+  options?: { focus?: boolean; title?: string },
+): void {
+  port?.openOrFocusFileTab(url, options);
 }
 
 export function openConversationFromPush(payload: PushConversationPayload): void {

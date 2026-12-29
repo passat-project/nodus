@@ -217,6 +217,30 @@ export function AppShell() {
     };
   }, []);
 
+  // Отдельная вкладка документа (`/files/$fileId`, #2012): чистый полноэкранный
+  // просмотрщик без левой рейки, правой полосы, топбара и мягкого островка.
+  const isFilePage = pathname.startsWith('/files/');
+  if (isFilePage) {
+    return (
+      <MobileChatLayout value={isMobile}>
+        <TooltipProvider>
+          <div
+            data-app-shell-root=""
+            data-file-viewer-shell="true"
+            className={cn('flex flex-col overflow-hidden bg-card', isMobile ? 'h-dvh' : 'h-screen')}
+          >
+            <div id="content" className="relative flex min-h-0 flex-1 flex-col">
+              <Suspense fallback={<ShellFallback />}>
+                <Outlet />
+              </Suspense>
+            </div>
+          </div>
+          <AppToaster theme={theme} isMobile={isMobile} />
+        </TooltipProvider>
+      </MobileChatLayout>
+    );
+  }
+
   return (
     <MobileChatLayout value={isMobile}>
       <TooltipProvider>

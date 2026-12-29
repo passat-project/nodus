@@ -15,6 +15,9 @@ beforeEach(() => {
     openInNewTab: (url, opts) => {
       usePortalTabsStore.getState().openTab(url, opts);
     },
+    openOrFocusFileTab: (url, opts) => {
+      usePortalTabsStore.getState().openOrFocusTab(url, opts);
+    },
     openConversationFromPush: () => {},
     openExternalPortalUrl: () => {},
     setTabTitle: (tabId, title) => usePortalTabsStore.getState().setTabTitle(tabId, title),
@@ -215,5 +218,22 @@ describe('TabsStrip — докрутка активной вкладки (#1083)
       get.mockRestore();
       set.mockRestore();
     }
+  });
+
+  it('вкладка документа /files/<id> показывает запасной заголовок «Документ» или имя файла (#2012)', () => {
+    usePortalTabsStore.setState({
+      tabs: [
+        { id: 'f1', url: '/files/doc-1', pinned: false },
+        { id: 'f2', url: '/files/doc-2', pinned: false, title: 'Акт.pdf' },
+      ],
+      activeId: 'f1',
+      histories: {
+        f1: { entries: ['/files/doc-1'], index: 0 },
+        f2: { entries: ['/files/doc-2'], index: 0 },
+      },
+    });
+    const { getByText } = render(<TabsStrip />);
+    expect(getByText(ui.files.documentTabFallback)).toBeTruthy();
+    expect(getByText('Акт.pdf')).toBeTruthy();
   });
 });
