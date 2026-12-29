@@ -100,6 +100,9 @@ function PausableVideo({ url, playing, alt }: { url: string; playing: boolean; a
     if (!video) return;
     if (playing) void video.play()?.catch(() => undefined);
     else video.pause();
+    return () => {
+      video.pause();
+    };
   }, [playing]);
   return (
     <video

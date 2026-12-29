@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ProcessCategory, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
+import { isDesktopShell } from '../../../../shared/desktop/desktop-bridge.js';
 import { workflowKeys } from '../../../../shared/workflow/workflow-api.js';
 import { usePublishWorkflow } from '../../api/automation-api.js';
 import { useCanManageWorkflows } from '../../lib/use-can-manage-workflows.js';
@@ -115,9 +116,9 @@ function RouteEditorInner({
   });
 
   const anyDirty = dirty || Boolean(schemeLayer?.dirty);
-  // Несохранённые правки: предупреждение при закрытии вкладки.
+  // Несохранённые правки: локальный `beforeunload` только в браузере (в десктопе — единый в DesktopWorkspaceShell, Р9 #1992).
   useEffect(() => {
-    if (!anyDirty) return;
+    if (!anyDirty || isDesktopShell()) return;
     const handler = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);

@@ -4,7 +4,10 @@ import { Download, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { shellPanelHeight } from '../desktop/desktop-bridge.js';
 
 import { VideoControlBar, HALL_CONTROL_CLASS } from './video-control-bar.js';
 import { handleVideoSeekKey, seekVideoByJLKey, seekVideoByKey } from './video-seek-keys.js';
@@ -131,10 +134,13 @@ function handleHallKey(
 export function VideoPlayerView({
   url,
   name,
+  isTabActive = true,
   onClose,
 }: {
   url: string;
   name: string;
+  /** Активность родительской вкладки (#1992, В1): при скрытии видео ставится на паузу. */
+  isTabActive?: boolean;
   onClose: () => void;
 }) {
   const playerRef = useRef<HTMLVideoElement>(null);
@@ -153,8 +159,18 @@ export function VideoPlayerView({
 
   useEffect(() => {
     // preventScroll — канон программного фокуса (#132): не двигать предков.
-    if (!failed) playerRef.current?.focus({ preventScroll: true });
-  }, [url, failed]);
+    if (!failed && isTabActive) playerRef.current?.focus({ preventScroll: true });
+  }, [url, failed, isTabActive]);
+
+  // Пауза видео при уходе со вкладки (`isTabActive === false` или cleanup `<Activity>`, В1 #1992).
+  useEffect(() => {
+    const video = playerRef.current;
+    if (!video) return;
+    if (!isTabActive) video.pause();
+    return () => {
+      video.pause();
+    };
+  }, [isTabActive, url]);
 
   // Ошибка воспроизведения: фокус — на «Скачать», а не в никуда.
   useEffect(() => {
@@ -187,13 +203,20 @@ export function VideoPlayerView({
     return clearHide;
   }, [poke, clearHide, url]);
 
+  const portalContainer = usePortalContainer();
+  const topOffset = shellPanelHeight();
+
   return createPortal(
     <div
       data-slot="dialog-content"
       role="dialog"
       aria-modal="true"
       aria-label={name}
-      className="fixed inset-0 z-[80] flex flex-col bg-neutral-900/80"
+      style={topOffset > 0 ? { top: topOffset } : undefined}
+      className={cn(
+        'pointer-events-auto fixed z-[80] flex flex-col bg-neutral-900/80',
+        topOffset > 0 ? 'inset-x-0 bottom-0' : 'inset-0',
+      )}
       // Задник закрывает; клики по кадру, шапке, панели и табличке — нет.
       onClick={onClose}
       onMouseMove={poke}
@@ -295,6 +318,6 @@ export function VideoPlayerView({
         )}
       </div>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

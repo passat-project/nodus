@@ -1,8 +1,8 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 
-import { registerSessionReset } from '../session-reset.js';
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 
-/** Заполнение окна создания проекта (мастер #468 расширит набор). */
+/** Заполнение окна создания проекта. */
 export interface ProjectCreatePrefill {
   typeId?: string;
   portfolioId?: string;
@@ -10,9 +10,8 @@ export interface ProjectCreatePrefill {
 }
 
 /**
- * Единое окно создания проекта (#52): один хост в оболочке и zustand-стор.
- * Любой вход (кнопка журнала, пикер проекта в форме задачи/письма) открывает
- * ОДНО окно — вторых форм в приложении нет. Стор в памяти страницы.
+ * Стор окна создания проекта (#52, #1992): в десктопе изолирован по вкладкам
+ * через `createTabScopedStore`, в браузере — единый singleton.
  */
 interface ProjectCreateState {
   prefill: ProjectCreatePrefill | null;
@@ -20,21 +19,22 @@ interface ProjectCreateState {
   close: () => void;
 }
 
-export const useProjectCreateStore = create<ProjectCreateState>()((set) => ({
-  prefill: null,
-  open: (prefill = {}) => set({ prefill }),
-  close: () => set({ prefill: null }),
-}));
+export const useProjectCreateStore = createTabScopedStore<ProjectCreateState>(
+  () =>
+    createStore<ProjectCreateState>((set) => ({
+      prefill: null,
+      open: (prefill = {}) => set({ prefill }),
+      close: () => set({ prefill: null }),
+    })),
+  (store) => store.getState().close(),
+);
 
+/** Открыть окно создания проекта в текущей активной вкладке. */
 export function openProjectCreate(prefill: ProjectCreatePrefill = {}): void {
   useProjectCreateStore.getState().open(prefill);
 }
 
+/** Закрыть окно создания проекта в текущей активной вкладке. */
 export function closeProjectCreate(): void {
   useProjectCreateStore.getState().close();
 }
-
-// Сбрасываем предзаполнение окна создания проекта при выходе/смене аккаунта (AUD-005, W16-23).
-registerSessionReset(() => {
-  useProjectCreateStore.getState().close();
-});

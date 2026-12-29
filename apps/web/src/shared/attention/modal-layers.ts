@@ -26,6 +26,9 @@ const MODAL_SELECTOR =
 /** Маркер карточки-поверхности (SliderPanel): не слой, а носитель видимости. */
 const SURFACE_MARKER = 'data-card-surface';
 
+/** Селектор скрытых/инертных контейнеров неактивных вкладок (#1992): их модалки не накрывают активную вкладку. */
+const HIDDEN_TAB_SELECTOR = '[data-tab-hidden="true"], [inert]';
+
 const layers = new Set<Element>();
 const listeners = new Set<() => void>();
 let observer: MutationObserver | null = null;
@@ -66,7 +69,33 @@ function isLayerNode(element: Element): boolean {
   // вложенные aria-modal внутри карточки (например, окно над карточкой — оно
   // слой, но объявлено вне `data-card-surface`; защита от случайной разметки).
   if (element.closest(`[${SURFACE_MARKER}]`) !== null) return false;
+  // Модалка или просмотрщик, живущие в скрытой/инертной вкладке, не перекрывают активный экран (#1992).
+  if (element.closest(HIDDEN_TAB_SELECTOR) !== null) return false;
   return element.matches(MODAL_SELECTOR);
+}
+
+/** Пересканировать поддерево при смене `data-tab-hidden` или `inert` на контейнере вкладки. */
+function rescanSubtree(root: Element): void {
+  let changed = false;
+  if (isLayerNode(root)) {
+    if (!layers.has(root)) {
+      layers.add(root);
+      changed = true;
+    }
+  } else if (layers.delete(root)) {
+    changed = true;
+  }
+  for (const child of root.querySelectorAll(MODAL_SELECTOR)) {
+    if (isLayerNode(child)) {
+      if (!layers.has(child)) {
+        layers.add(child);
+        changed = true;
+      }
+    } else if (layers.delete(child)) {
+      changed = true;
+    }
+  }
+  if (changed) notify();
 }
 
 /** Проверить добавленный узел и его потомков (порталы добавляются поддеревом). */
@@ -102,9 +131,12 @@ export function startModalLayerTracking(): () => void {
   }
   observer = new MutationObserver((mutations) => {
     let removed = false;
+    const rescanTargets = new Set<Element>();
     for (const mutation of mutations) {
       if (mutation.type === 'attributes' && mutation.target instanceof Element) {
-        if (isLayerNode(mutation.target)) {
+        if (mutation.attributeName === 'data-tab-hidden' || mutation.attributeName === 'inert') {
+          rescanTargets.add(mutation.target);
+        } else if (isLayerNode(mutation.target)) {
           registerModalLayer(mutation.target);
         } else if (layers.delete(mutation.target)) {
           notify();
@@ -114,14 +146,15 @@ export function startModalLayerTracking(): () => void {
       for (const node of mutation.addedNodes) scanAdded(node);
       if (mutation.removedNodes.length > 0) removed = true;
     }
+    for (const target of rescanTargets) rescanSubtree(target);
     if (removed) pruneDetached();
   });
-  // Отслеживаем и смену атрибутов (`aria-modal`/`data-slot`) на уже смонтированных узлах (#1516).
+  // Отслеживаем смену атрибутов модалок (`aria-modal`/`data-slot`, #1516) и скрытие вкладок (`data-tab-hidden`/`inert`, #1992).
   observer.observe(document.body, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['aria-modal', 'data-slot'],
+    attributeFilter: ['aria-modal', 'data-slot', 'data-tab-hidden', 'inert'],
   });
   return stopModalLayerTracking;
 }

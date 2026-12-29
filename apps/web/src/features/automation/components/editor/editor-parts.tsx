@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
 import { LayoutGrid, Lock, Redo2, Undo2 } from 'lucide-react';
+import { useEffect } from 'react';
 import { ControlButton } from '@xyflow/react';
 import { useBlocker } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
@@ -8,7 +8,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/comp
 
 import { cn } from '@nodus/ui/lib/utils';
 
-import { notifyNavigationGuardDecision } from '../../../../shared/lib/tab-bridge.js';
+import { useTabId } from '../../../../shared/lib/tab-context.js';
+import { setTabDirty } from '../../../../shared/lib/tab-dirty-registry.js';
+import { isTabHiddenInActivity } from '../../../../shared/lib/tab-scoped-store.js';
 
 /** Составные части редактора маршрута (#378): плавающие баннеры черновика
  *  (поверх холста сверху или поверх формы создания снизу — без сдвига раскладки)
@@ -293,44 +295,30 @@ export function UnsavedDialog({
  *  но осознанный вопрос честнее тихого «продолжится потом»). Карточки стека
  *  поверх редактора — не уход: см. `isCardsOnlyChange`. */
 export function NavigationGuard({ dirty }: { dirty: boolean }) {
+  const tabId = useTabId();
+  // Отметка dirty маршрута в реестре вкладки (#1992): переживает скрытие `<Activity>`,
+  // но снимается при реальном unmount внутри активной вкладки.
+  useEffect(() => {
+    setTabDirty(tabId, 'route-editor', dirty);
+    return () => {
+      if (!isTabHiddenInActivity(tabId)) {
+        setTabDirty(tabId, 'route-editor', false);
+      }
+    };
+  }, [tabId, dirty]);
+
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => dirty && !isCardsOnlyChange(current, next),
     withResolver: true,
   });
-  const unresolvedRef = useRef(false);
-  useEffect(() => {
-    if (blocker.status === 'blocked') {
-      unresolvedRef.current = true;
-      notifyNavigationGuardDecision('blocked');
-    } else {
-      unresolvedRef.current = false;
-    }
-  }, [blocker.status]);
-  // Размонтирование в состоянии blocked без решения (например, уход карточки
-  // или смена маршрута) не должно оставлять снимок намерения вкладок висеть
-  // до следующего случайного NavigationGuard (#1544).
-  useEffect(
-    () => () => {
-      if (!unresolvedRef.current) return;
-      unresolvedRef.current = false;
-      notifyNavigationGuardDecision('cancel');
-    },
-    [],
-  );
   return (
     <UnsavedDialog
       open={blocker.status === 'blocked'}
       onCancel={() => {
-        unresolvedRef.current = false;
         blocker.reset?.();
-        notifyNavigationGuardDecision('cancel');
       }}
       onDiscard={() => {
-        unresolvedRef.current = false;
-        // Сначала применяем отложенный переход во вкладках, затем отпускаем
-        // роутер: onResolved может прийти синхронно/раньше и не должен
-        // зафиксировать новый адрес в старой вкладке (#1544).
-        notifyNavigationGuardDecision('proceed');
+        setTabDirty(tabId, 'route-editor', false);
         blocker.proceed?.();
       }}
     />

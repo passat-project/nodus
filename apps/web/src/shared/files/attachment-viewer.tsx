@@ -6,6 +6,7 @@ import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOfficeSession } from './api.js';
@@ -13,6 +14,8 @@ import { useOfficeSessionTheme } from './use-office-session-theme.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
 import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useCloseOnSectionChange } from '../lib/close-on-section-change.js';
+import { useTabId } from '../lib/tab-context.js';
+import { setTabDirty } from '../lib/tab-dirty-registry.js';
 import { useViewerStore } from './viewer-store.js';
 import { VideoPlayerView } from './video-player-view.js';
 import { shellPanelHeight } from '../desktop/desktop-bridge.js';
@@ -40,23 +43,32 @@ import { uiPx } from '../ui/ui-scale.js';
  * (имя, «Скачать», закрыть); шапка карточки с версией и правкой — хром
  * документов, плееру она не нужна.
  */
-export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
+export function AttachmentViewer({
+  stripW = 0,
+  manageSectionClose = true,
+  isTabActive = true,
+}: {
+  stripW?: number;
+  /** В десктопе `TabViewerKeepAliveHost` сам отслеживает смену раздела вкладки (Р5 #1992). */
+  manageSectionClose?: boolean;
+  /** Признак активной вкладки: при `false` видео/аудио ставятся на паузу, Esc игнорируется. */
+  isTabActive?: boolean;
+}) {
   const isMobile = useIsMobile();
+  const tabId = useTabId();
+  const portalContainer = usePortalContainer();
   const target = useViewerStore((s) => s.target);
   const close = useViewerStore((s) => s.close);
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [engineFailed, setEngineFailed] = useState(false);
-  // Уход из раздела закрывает вьюер (#1544): окно просмотра не должно висеть
-  // поверх чужих вкладок — открытие вложения повторяется одним кликом.
-  useCloseOnSectionChange(target !== null, close);
 
   // Свежесть файловых запросов (#182): после сохранения/закрытия версии
   // подхватываются без F5 — инвалидация обоих режимов сессии цели.
   const invalidateFile = useCallback(() => {
-    const fileId = useViewerStore.getState().target?.fileId;
+    const fileId = useViewerStore.forTab(tabId).getState().target?.fileId;
     if (fileId) void queryClient.invalidateQueries({ queryKey: ['files', fileId] });
-  }, [queryClient]);
+  }, [queryClient, tabId]);
   const closeWithInvalidate = useCallback(() => {
     invalidateFile();
     close();
@@ -69,6 +81,18 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   }, [target?.fileId]);
 
   const route = useViewerRoute(target, engineFailed);
+  const isOfficeEditing = target !== null && route?.kind === 'office' && mode === 'edit';
+
+  // Редактирование ONLYOFFICE защищает вкладку от усыпления Sleeping Tabs и
+  // запрашивает подтверждение при `✕`/`⟳`. Сам `AttachmentViewer` монтируется вне
+  // `<Activity>` (в `TabViewerKeepAliveHost` / `AppShell`), поэтому его unmount всегда
+  // означает реальное закрытие документа (в т.ч. фоновое `closeAllTabViewers`) — сбрасываем безусловно (Р9, #1992).
+  useEffect(() => {
+    setTabDirty(tabId, 'office-edit', isOfficeEditing);
+    return () => {
+      setTabDirty(tabId, 'office-edit', false);
+    };
+  }, [tabId, isOfficeEditing]);
   const sessionTheme = useOfficeSessionTheme(mode);
   // Та же сессия, что у тела (кэш TanStack Query): версия, тема и право правки.
   const sessionQuery = useOfficeSession(
@@ -103,35 +127,36 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   );
 
   useEffect(() => {
-    if (!target) return;
+    if (!target || !isTabActive) return;
     // Фиксируем элемент возврата фокуса локально, чтобы `close()` мог сразу обнулить `returnFocus` в сторе (#1709).
-    const focusTarget = useViewerStore.getState().returnFocus;
+    const focusTarget = useViewerStore.forTab(tabId).getState().returnFocus;
     document.addEventListener('keydown', closeOnEsc);
     return () => {
       document.removeEventListener('keydown', closeOnEsc);
-      // Фокус возвращается только при ЗАКРЫТИИ (не при смене файла внутри
-      // вьюера): снимок триггера сделан в viewer-store.open() (#1005) — в
-      // момент закрытия activeElement уже внутри портала (плеер/кнопка).
-      if (useViewerStore.getState().target === null) {
+      if (useViewerStore.forTab(tabId).getState().target === null) {
         focusTarget?.focus?.();
       }
     };
-  }, [target, closeOnEsc]);
+  }, [target, isTabActive, tabId, closeOnEsc]);
 
-  if (!target || !route) return null;
+  if (!target || !route) {
+    return manageSectionClose ? <SectionCloseGuard active={false} onClose={close} /> : null;
+  }
 
   // Видео — кинозал (#787): без карточки файла; без ссылки на контент
   // падать в тело с карточкой скачивания (как раньше).
   if (target.mime.startsWith('video/') && target.url) {
-    // key: смена файла перезапускает зал вместе с подписками плеера (иначе
-    // после ошибки/нового кадра полоса могла остаться на старом элементе).
     return (
-      <VideoPlayerView
-        key={target.fileId}
-        url={target.url}
-        name={target.name}
-        onClose={closeWithInvalidate}
-      />
+      <>
+        {manageSectionClose ? <SectionCloseGuard active onClose={close} /> : null}
+        <VideoPlayerView
+          key={target.fileId}
+          url={target.url}
+          name={target.name}
+          isTabActive={isTabActive}
+          onClose={closeWithInvalidate}
+        />
+      </>
     );
   }
 
@@ -145,103 +170,117 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   // Верхняя кромка окна = канон карточек: на мобильном — от самого верха (0),
   // на десктопе — зазор 8css + высота панели оболочки.
   const frameTop = isMobile ? 0 : uiPx(8) + shellPanelHeight();
-  return createPortal(
-    <div
-      className="pointer-events-none fixed inset-0 z-[80]"
-      data-slot="dialog-content"
-      role="dialog"
-      aria-modal="true"
-      aria-label={ui.files.viewerTitle}
-    >
-      <div
-        className="pointer-events-auto absolute inset-x-0 bottom-0 bg-background/80"
-        style={{ top: frameTop }}
-        onClick={closeWithInvalidate}
-      />
-      <div
-        className={cn(
-          'pointer-events-auto absolute flex flex-col overflow-hidden bg-card transition-[right] duration-200',
-          isMobile
-            ? 'inset-0 rounded-none border-0 shadow-none'
-            : 'bottom-2 left-2 rounded-2xl border shadow-xl',
-        )}
-        style={isMobile ? undefined : { top: frameTop, right: stripW }}
-      >
-        <header
-          className={cn(
-            'flex shrink-0 items-center border-b',
-            isMobile ? 'min-h-14 gap-2 px-2 pt-[env(safe-area-inset-top,0px)]' : 'h-14 gap-3 px-4',
-          )}
+  return (
+    <>
+      {manageSectionClose ? <SectionCloseGuard active onClose={close} /> : null}
+      {createPortal(
+        <div
+          className="pointer-events-none fixed inset-0 z-[80]"
+          data-slot="dialog-content"
+          role="dialog"
+          aria-modal="true"
+          aria-label={ui.files.viewerTitle}
         >
-          {isMobile ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-11 shrink-0"
-              onClick={closeWithInvalidate}
-              aria-label={ui.common.back}
-            >
-              <ArrowLeft className="size-5" />
-            </Button>
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium" title={target.name}>
-              {target.name}
-            </p>
-            {session ? (
-              <p className="text-[12px] text-muted-foreground">
-                {ui.files.versionLabel} {session.version}
-                {session.mode === 'view' ? ` · ${ui.files.readingMode}` : ''}
-              </p>
-            ) : null}
-          </div>
-          {canSwitchToEdit ? (
-            <Button variant="outline" size="sm" onClick={() => setMode('edit')}>
-              <Pencil />
-              {ui.files.edit}
-            </Button>
-          ) : null}
-          {downloadUrl ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  asChild
-                  variant="ghost"
-                  size={isMobile ? 'icon' : 'icon-sm'}
-                  className={cn(isMobile && 'size-11')}
-                  aria-label={ui.files.download}
-                >
-                  <a href={downloadUrl} download={target.name}>
-                    <Download className={cn(isMobile && 'size-5')} />
-                  </a>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{ui.files.download}</TooltipContent>
-            </Tooltip>
-          ) : null}
-          {!isMobile ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={closeWithInvalidate}
-              aria-label={ui.files.close}
-              autoFocus
-            >
-              <X />
-            </Button>
-          ) : null}
-        </header>
-
-        <div className="min-h-0 flex-1">
-          <FileViewerBody
-            key={`${target.fileId}:${mode}`}
-            target={target}
-            mode={mode}
-            onEngineError={() => setEngineFailed(true)}
+          <div
+            className="pointer-events-auto absolute inset-x-0 bottom-0 bg-background/80"
+            style={{ top: frameTop }}
+            onClick={closeWithInvalidate}
           />
-        </div>
-      </div>
-    </div>,
-    document.body,
+          <div
+            className={cn(
+              'pointer-events-auto absolute flex flex-col overflow-hidden bg-card transition-[right] duration-200',
+              isMobile
+                ? 'inset-0 rounded-none border-0 shadow-none'
+                : 'bottom-2 left-2 rounded-2xl border shadow-xl',
+            )}
+            style={isMobile ? undefined : { top: frameTop, right: stripW }}
+          >
+            <header
+              className={cn(
+                'flex shrink-0 items-center border-b',
+                isMobile
+                  ? 'min-h-14 gap-2 px-2 pt-[env(safe-area-inset-top,0px)]'
+                  : 'h-14 gap-3 px-4',
+              )}
+            >
+              {isMobile ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 shrink-0"
+                  onClick={closeWithInvalidate}
+                  aria-label={ui.common.back}
+                >
+                  <ArrowLeft className="size-5" />
+                </Button>
+              ) : null}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-medium" title={target.name}>
+                  {target.name}
+                </p>
+                {session ? (
+                  <p className="text-[12px] text-muted-foreground">
+                    {ui.files.versionLabel} {session.version}
+                    {session.mode === 'view' ? ` · ${ui.files.readingMode}` : ''}
+                  </p>
+                ) : null}
+              </div>
+              {canSwitchToEdit ? (
+                <Button variant="outline" size="sm" onClick={() => setMode('edit')}>
+                  <Pencil />
+                  {ui.files.edit}
+                </Button>
+              ) : null}
+              {downloadUrl ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      asChild
+                      variant="ghost"
+                      size={isMobile ? 'icon' : 'icon-sm'}
+                      className={cn(isMobile && 'size-11')}
+                      aria-label={ui.files.download}
+                    >
+                      <a href={downloadUrl} download={target.name}>
+                        <Download className={cn(isMobile && 'size-5')} />
+                      </a>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{ui.files.download}</TooltipContent>
+                </Tooltip>
+              ) : null}
+              {!isMobile ? (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={closeWithInvalidate}
+                  aria-label={ui.files.close}
+                  autoFocus
+                >
+                  <X />
+                </Button>
+              ) : null}
+            </header>
+
+            <div className="min-h-0 flex-1">
+              <FileViewerBody
+                key={`${target.fileId}:${mode}`}
+                target={target}
+                mode={mode}
+                isTabActive={isTabActive}
+                onEngineError={() => setEngineFailed(true)}
+              />
+            </div>
+          </div>
+        </div>,
+        portalContainer ?? document.body,
+      )}
+    </>
   );
+}
+
+/** Браузерный сторож закрытия вьюера при уходе из раздела (в десктопе заменён подпиской слота). */
+function SectionCloseGuard({ active, onClose }: { active: boolean; onClose: () => void }) {
+  useCloseOnSectionChange(active, onClose);
+  return null;
 }

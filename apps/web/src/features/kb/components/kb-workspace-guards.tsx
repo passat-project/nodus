@@ -9,7 +9,10 @@ import {
 } from '@nodus/contracts';
 
 import { toastApiError } from '../../../shared/api/error-toast.js';
-import { notifyNavigationGuardDecision } from '../../../shared/lib/tab-bridge.js';
+import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import { useTabId } from '../../../shared/lib/tab-context.js';
+import { setTabDirty } from '../../../shared/lib/tab-dirty-registry.js';
+import { isTabHiddenInActivity } from '../../../shared/lib/tab-scoped-store.js';
 import { pickDefaultKbPageId, pickFirstKbPageInFolder } from '../lib/kb-tree-utils.js';
 import type { KbVersionConflictInfo } from './kb-editor.js';
 import type { KbNodeDialogState } from './kb-space-overview.js';
@@ -267,8 +270,23 @@ export function KbUnsavedNavigationGuard({
   dirtyRef: MutableRefObject<boolean>;
   enableRouterBlocker: boolean;
 }) {
+  const tabId = useTabId();
+
+  // Синхронизация признака несохранённой статьи БЗ в реестр вкладки (#1992):
+  // сохраняем dirty при скрытии `<Activity mode="hidden">`, но сбрасываем при реальном
+  // unmount внутри активной вкладки (переход на другой раздел / закрытие embedded-БЗ).
   useEffect(() => {
-    if (!dirty) return;
+    setTabDirty(tabId, 'kb-editor', dirty);
+    return () => {
+      if (!isTabHiddenInActivity(tabId)) {
+        setTabDirty(tabId, 'kb-editor', false);
+      }
+    };
+  }, [tabId, dirty]);
+
+  useEffect(() => {
+    // В десктопе работает единый `beforeunload` в `DesktopWorkspaceShell` (Р9 #1992).
+    if (!dirty || isDesktopShell()) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!dirtyRef.current) return;
       event.preventDefault();
@@ -290,6 +308,7 @@ function KbRouterBlocker({
   dirty: boolean;
   dirtyRef: MutableRefObject<boolean>;
 }) {
+  const tabId = useTabId();
   const shouldBlockFn = useCallback(
     ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) => {
       if (!dirtyRef.current) return false;
@@ -297,16 +316,11 @@ function KbRouterBlocker({
       const confirmed = window.confirm(t.unsavedConfirm);
       if (confirmed) {
         dirtyRef.current = false;
-        // Уведомляем полосу вкладок до разрешения перехода (#1544).
-        notifyNavigationGuardDecision('proceed');
-      } else {
-        // Переход заблокирован: откатываем оптимистичную активацию вкладки
-        // и очищаем снимок намерения, иначе полоса останется на чужой вкладке.
-        notifyNavigationGuardDecision('cancel');
+        setTabDirty(tabId, 'kb-editor', false);
       }
       return !confirmed;
     },
-    [dirtyRef],
+    [dirtyRef, tabId],
   );
   useBlocker({
     shouldBlockFn,

@@ -93,4 +93,32 @@ describe('modal-layers', () => {
     expect(isModalLayerOpen()).toBe(false);
     stop();
   });
+
+  it('модалка внутри скрытой вкладки (data-tab-hidden / inert) не перекрывает активный экран (#1992)', async () => {
+    const stop = startModalLayerTracking();
+    const tabPortal = document.createElement('div');
+    tabPortal.setAttribute('data-tab-portal', 't1');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('data-slot', 'dialog-content');
+    tabPortal.append(dialog);
+    document.body.append(tabPortal);
+    await tick();
+    expect(isModalLayerOpen()).toBe(true);
+
+    // Скрываем вкладку через data-tab-hidden — реестр немедленно освобождается.
+    tabPortal.setAttribute('data-tab-hidden', 'true');
+    await tick();
+    expect(isModalLayerOpen()).toBe(false);
+
+    // Возвращаем вкладку в видимое состояние — слой снова учитывается.
+    tabPortal.removeAttribute('data-tab-hidden');
+    await tick();
+    expect(isModalLayerOpen()).toBe(true);
+
+    // Инертный слот TabViewerKeepAliveHost также исключает модалку из реестра.
+    tabPortal.setAttribute('inert', '');
+    await tick();
+    expect(isModalLayerOpen()).toBe(false);
+    stop();
+  });
 });

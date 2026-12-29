@@ -8,6 +8,7 @@ import {
   consumeEscape,
   hasOpenPopperLayer,
   isEscapePassthrough,
+  queryVisibleDialogs,
 } from '../../../../shared/lib/overlay-layers.js';
 import { useSurfaceVisible } from '../../../../shared/lib/surface-visibility.js';
 
@@ -32,10 +33,10 @@ export function hasHigherBlockingLayer(): boolean {
   ) {
     return true;
   }
-  return Boolean(
-    document.querySelector(
+  return (
+    queryVisibleDialogs(
       '[data-slot="dialog-content"][data-state="open"], [role="alertdialog"][data-state="open"], [role="listbox"]',
-    ),
+    ).length > 0
   );
 }
 

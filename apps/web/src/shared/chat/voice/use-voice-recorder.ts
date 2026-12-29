@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { isTabMounted, useTabId } from '../../lib/tab-context.js';
+import { onTabDispose, setTabDirty } from '../../lib/tab-dirty-registry.js';
+import { isTabHiddenInActivity } from '../../lib/tab-scoped-store.js';
 import {
   VoiceRecorderEngine,
   type FinishedVoiceRecording,
@@ -49,6 +52,8 @@ export function useVoiceRecorder(
   maxDurationMs?: number,
   maxDurationNotice?: string,
 ): UseVoiceRecorderResult {
+  const tabId = useTabId();
+  const dirtySourceId = `voice-draft:${resetKey}`;
   const engineRef = useRef<VoiceRecorderEngine | null>(null);
   const [mode, setMode] = useState<VoiceRecorderMode>('idle');
   const [durationMs, setDurationMs] = useState(0);
@@ -61,9 +66,8 @@ export function useVoiceRecorder(
   /** Поколение операции: discard/start инвалидируют незавершённый prepareFinish. */
   const operationRef = useRef(0);
   const modeRef = useRef(mode);
-  useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
+  modeRef.current = mode;
+  const pauseRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const getEngine = useCallback(() => {
     if (!engineRef.current) {
@@ -76,26 +80,65 @@ export function useVoiceRecorder(
     operationRef.current += 1;
     startSeqRef.current += 1;
     engineRef.current?.discard();
+    setTabDirty(tabId, dirtySourceId, false);
     setMode('idle');
     setDurationMs(0);
     setLiveLevels([]);
     setDraft(null);
-  }, []);
+  }, [dirtySourceId, tabId]);
 
-  // Смена беседы (resetKey) или размонтирование — синхронно освобождаем микрофон,
-  // objectURL и сбрасываем React-состояние хука, чтобы UI не держал отозванный черновик.
+  // Смена беседы (resetKey), скрытие вкладки в `<Activity mode="hidden">` или реальный unmount:
+  // - при скрытии `<Activity>` (`isTabHiddenInActivity(tabId)`): аккуратно ставим запись на
+  //   паузу (отпуская микрофон и сохраняя черновик, #1992 Сценарий 3), НЕ сбрасывая dirty;
+  // - при реальном unmount внутри активной вкладки (уход из чата / закрытие слайдера) или
+  //   закрытии/усыплении вкладки: освобождаем микрофон, objectURL и снимаем dirty.
   const prevResetKeyRef = useRef(resetKey);
   useEffect(() => {
     if (prevResetKeyRef.current !== resetKey) {
+      const prevDirtySource = `voice-draft:${prevResetKeyRef.current}`;
+      setTabDirty(tabId, prevDirtySource, false);
       prevResetKeyRef.current = resetKey;
       discard();
     }
     return () => {
+      if (isTabHiddenInActivity(tabId)) {
+        if (modeRef.current === 'recording') {
+          void pauseRef.current();
+        } else if (modeRef.current === 'idle') {
+          // Если пользователь переключил вкладку, пока шёл запрос `getUserMedia`,
+          // отменяем незавершённый старт, чтобы микрофон не включился в фоне (#1992).
+          startSeqRef.current += 1;
+          engineRef.current?.discard();
+        }
+        return;
+      }
       operationRef.current += 1;
       startSeqRef.current += 1;
       engineRef.current?.discard();
+      setTabDirty(tabId, dirtySourceId, false);
     };
-  }, [discard, resetKey]);
+  }, [dirtySourceId, discard, resetKey, tabId]);
+
+  // Регистрация окончательной очистки движка при закрытии/усыплении уже скрытой вкладки (#1992).
+  // Снимаем регистрацию при реальном unmount (`!isTabHiddenInActivity(tabId)`), чтобы колбэки не копились.
+  const disposeRegRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!isTabMounted(tabId)) return;
+    if (!disposeRegRef.current) {
+      disposeRegRef.current = onTabDispose(tabId, () => {
+        operationRef.current += 1;
+        startSeqRef.current += 1;
+        engineRef.current?.discard();
+        disposeRegRef.current = null;
+      });
+    }
+    return () => {
+      if (!isTabHiddenInActivity(tabId) && disposeRegRef.current) {
+        disposeRegRef.current();
+        disposeRegRef.current = null;
+      }
+    };
+  }, [tabId]);
 
   const startSegment = useCallback(async (): Promise<boolean> => {
     // Ставим глобальный плеер на паузу, чтобы звук динамика не попадал в микрофон.
@@ -117,6 +160,7 @@ export function useVoiceRecorder(
           if (seq !== startSeqRef.current) return;
           setDraft(pausedDraft);
           setDurationMs(pausedDraft.durationMs);
+          setTabDirty(tabId, dirtySourceId, true);
           setMode('paused');
           toast.info(maxDurationNotice ?? ui.chat.voiceMaxDuration);
         },
@@ -127,8 +171,11 @@ export function useVoiceRecorder(
         },
         ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       });
-      // Запись отменили/перезапустили, пока браузер спрашивал микрофон.
-      if (seq !== startSeqRef.current) return false;
+      // Запись отменили/перезапустили или вкладка ушла в фон, пока браузер спрашивал микрофон.
+      if (seq !== startSeqRef.current || isTabHiddenInActivity(tabId)) {
+        engine.discard();
+        return false;
+      }
       setMode('recording');
       return true;
     } catch (error) {
@@ -140,7 +187,7 @@ export function useVoiceRecorder(
       }
       return false;
     }
-  }, [discard, getEngine, maxDurationMs, maxDurationNotice]);
+  }, [dirtySourceId, discard, getEngine, maxDurationMs, maxDurationNotice, tabId]);
 
   const start = useCallback(async (): Promise<boolean> => {
     getEngine().discard();
@@ -163,8 +210,10 @@ export function useVoiceRecorder(
     }
     setDraft(pausedDraft);
     setDurationMs(pausedDraft.durationMs);
+    setTabDirty(tabId, dirtySourceId, true);
     setMode('paused');
-  }, [discard]);
+  }, [dirtySourceId, discard, tabId]);
+  pauseRef.current = pause;
 
   const resume = useCallback(async () => {
     await startSegment();

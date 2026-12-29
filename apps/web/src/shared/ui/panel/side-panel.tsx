@@ -7,7 +7,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ArrowLeft, X } from 'lucide-react';
 
 import { useFrameReady } from '../use-frame-ready.js';
-import { hasOpenPopperLayer } from '../../lib/overlay-layers.js';
+import { hasOpenPopperLayer, queryVisibleDialogs } from '../../lib/overlay-layers.js';
 import { DRAWER_WIDTH_TRANSITION } from './drawer-motion.js';
 
 /** Ширина правой панели окна-сплита (общий канон). */
@@ -15,7 +15,7 @@ export const SIDE_PANEL_WIDTH = 384;
 
 /** Открыт ли сейчас оверлей Radix (меню, поповер, список, диалог) — Esc его. */
 function overlayOpen(): boolean {
-  return hasOpenPopperLayer() || document.querySelector('[role="dialog"]') !== null;
+  return hasOpenPopperLayer() || queryVisibleDialogs().length > 0;
 }
 
 /**

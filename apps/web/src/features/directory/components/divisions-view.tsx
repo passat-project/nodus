@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { LocateFixed } from 'lucide-react';
 import type { DepartmentLayoutItem, DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { snapDevicePx, uiPx } from '../../../shared/ui/ui-scale.js';
@@ -84,6 +85,8 @@ export function DivisionsView({
   /** «Найти меня»: выбор себя через поиск (нет обработчика — нет кнопки). */
   onLocateMe?: () => void;
 }) {
+  // Контейнер порталов текущей области (фоллбэк на document.body вне провайдера).
+  const portalContainer = usePortalContainer();
   const viewportRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const nodeRefs = useRef(new Map<string, HTMLDivElement>());
@@ -312,7 +315,7 @@ export function DivisionsView({
             >
               <span className="line-clamp-2">{dragState.nodeName}</span>
             </div>,
-            document.body,
+            portalContainer ?? document.body,
           )
         : null}
       <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">

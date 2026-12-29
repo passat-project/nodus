@@ -8,7 +8,6 @@ import { useLinkInterception } from './use-link-interception.js';
 
 vi.mock('../../shared/lib/tab-bridge.js', () => ({
   openInNewTab: vi.fn(),
-  openOrFocusTab: vi.fn(),
 }));
 
 /** Перехватчик ссылок (#644, #1126): в десктопе внешние/системные открываются

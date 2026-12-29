@@ -1,37 +1,43 @@
 /**
- * Мост к вкладкам браузерного типа (#1038 фаза C, порт-адаптер — зеркала
- * card-bridge.ts): shared-слой (мост оболочки, фича чата) открывает вкладку
- * и ставит её заголовок, НЕ импортируя фичу portal-tabs (направление слоёв
- * app → features → shared, I6). Реализацию регистрирует контроллер вкладок
- * при старте оболочки (use-tabs-controller); до регистрации — no-op
- * (браузер без панели вкладок и юнит-тесты shared).
+ * Мост к вкладкам браузерного типа (#1038 фаза C, #1992, порт-адаптер — зеркало
+ * `card-bridge.ts`): shared-слой и фичи взаимодействуют с вкладками, НЕ импортируя
+ * `features/portal-tabs` (направление слоёв `app → features → shared`, I6).
+ * Реализацию регистрирует `DesktopTabsRuntime` при старте оболочки; до регистрации
+ * (браузер без панели вкладок и unit-тесты) вызовы — безопасный no-op.
  */
 
-export type NavigationGuardDecision = 'blocked' | 'cancel' | 'proceed';
+/** Полезная нагрузка открытия чата из десктоп-пуша, deep-link или сбоя быстрого ответа (В2 #1992). */
+export interface PushConversationPayload {
+  conversationId: string;
+  /** Полный адрес беседы с типом и `?thread=`, собранный вызывающим через `cachedConversation`. */
+  url: string;
+  threadRootId?: string | null;
+  messageId?: string | null;
+}
 
 export interface TabBridgePort {
   /**
-   * Открыть новую вкладку с адресом (pathname+search). focus — активировать
-   * сразу (по умолчанию); фоновые открытия (средний клик) — focus: false
-   * (роутер поведёт контроллер при активации вкладки).
+   * Открыть новую вкладку по явному действию пользователя (`+`, средний клик,
+   * `Ctrl/Cmd/Shift+ЛКМ`, ПКМ). `focus: false` — создать в спящем фоне до клика (#1992).
    */
   openInNewTab(url: string, options?: { focus?: boolean }): void;
   /**
-   * Открыть адрес ВО ВКЛАДКЕ МОДУЛЯ: есть вкладка с url, начинающимся на
-   * prefix, — активировать её (без навигационного намерения); нет — фоновая
-   * новая вкладка с активацией. В ОБОИХ случаях роутер ведёт ВЫЗЫВАЮЩИЙ
-   * (navigate на url) — стор примет переход записью в активную вкладку.
+   * Открыть беседу по клику на десктоп-пуш / `nodus://chat/<id>` (В2 #1992):
+   * никогда не создаёт новую вкладку — фокусирует существующую вкладку этого чата
+   * либо открывает слайдер `messenger:<id>` поверх текущей активной вкладки.
    */
-  openOrFocusTab(url: string, prefix: string): void;
-  /** Сессионный заголовок АКТИВНОЙ вкладки (undefined — вернуть метку модуля). */
-  setActiveTabTitle(title: string | undefined): void;
+  openConversationFromPush(payload: PushConversationPayload): void;
   /**
-   * Решение блокера навигации (#1544): `blocked` — показан вопрос «Уйти?»,
-   * `cancel` — остались, `proceed` — ушли. Контроллер вкладок откатывает или
-   * применяет отложенное намерение переключения, чтобы полоса не опережала
-   * подтверждённый переход.
+   * Открыть внешнюю ссылку на портал `nodus://open?url=…` (В3 #1992):
+   * открывает цель в текущей активной вкладке, не плодя лишних вкладок.
    */
-  onNavigationGuardDecision?(decision: NavigationGuardDecision): void;
+  openExternalPortalUrl(url: string): void;
+  /** Сессионный заголовок КОНКРЕТНОЙ вкладки `tabId` (`undefined` — вернуть метку модуля). */
+  setTabTitle(tabId: string, title: string | undefined): void;
+  /** Запросить закрытие вкладки (с проверкой `isTabDirty(tabId)` и диалогом подтверждения). */
+  requestCloseTab(tabId: string): void;
+  /** Запросить перезагрузку активной вкладки (`⟳` без обновления сборки портала). */
+  requestReloadActiveTab(): void;
 }
 
 let port: TabBridgePort | null = null;
@@ -47,14 +53,22 @@ export function openInNewTab(url: string, options?: { focus?: boolean }): void {
   port?.openInNewTab(url, options);
 }
 
-export function openOrFocusTab(url: string, prefix: string): void {
-  port?.openOrFocusTab(url, prefix);
+export function openConversationFromPush(payload: PushConversationPayload): void {
+  port?.openConversationFromPush(payload);
 }
 
-export function setPortalTabTitle(title: string | undefined): void {
-  port?.setActiveTabTitle(title);
+export function openExternalPortalUrl(url: string): void {
+  port?.openExternalPortalUrl(url);
 }
 
-export function notifyNavigationGuardDecision(decision: NavigationGuardDecision): void {
-  port?.onNavigationGuardDecision?.(decision);
+export function setPortalTabTitle(tabId: string, title: string | undefined): void {
+  port?.setTabTitle(tabId, title);
+}
+
+export function requestClosePortalTab(tabId: string): void {
+  port?.requestCloseTab(tabId);
+}
+
+export function requestReloadActivePortalTab(): void {
+  port?.requestReloadActiveTab();
 }

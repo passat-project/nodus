@@ -5,6 +5,11 @@ import type { NotificationSummary } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  useActiveTabLocation,
+} from '../../../shared/lib/active-tab-router.js';
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import { useNotificationsToastStore } from './toast-store.js';
 
@@ -25,7 +30,10 @@ const ACTIVITY_EVENTS: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 
  */
 export function usePauseEscalation(): void {
   const queryClient = useQueryClient();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const activeTabLoc = useActiveTabLocation();
+  const routePathname = useRouterState({ select: (s) => s.location.pathname });
+  const pathname =
+    isDesktopShell() && hasActiveTabRouterAdapter() ? activeTabLoc.pathname : routePathname;
   const lastWaveAt = useRef(0);
   const lastWaveAttention = useRef(0);
 

@@ -13,7 +13,14 @@ function strip(): string {
 
 /** Сбрасывает стор вкладок между тестами. */
 function resetStore(): void {
-  usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
+  usePortalTabsStore.setState({
+    tabs: [],
+    activeId: null,
+    histories: {},
+    mountedIds: [],
+    lastActiveAt: {},
+    reloadNonce: {},
+  });
 }
 
 beforeEach(() => {
@@ -42,7 +49,7 @@ describe('tabs-sanitize: санация устаревших маршрутов 
     expect(state.tabs[0]!.url).toBe('/home');
     expect(state.tabs[0]!.pinned).toBe(false);
     expect(state.activeId).toBe(state.tabs[0]!.id);
-    expect(state.navSeq).toBe(0);
+    expect(state.mountedIds).toEqual([state.tabs[0]!.id]);
   });
 
   it('активная мёртвая среди живых — удаляется, активируется ближайший сосед слева/справа', () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 
 import { StickerGlyph } from './sticker-glyph.js';
 
@@ -85,6 +86,8 @@ export function useStickerPreview(): { sticker: PreviewSticker | null; bind: Sti
  *  ячейки под ним продолжают ловить наведение (переключение предпросмотра);
  *  z выше портала медиа-пикера (z-70). */
 export function StickerPreviewOverlay({ sticker }: { sticker: PreviewSticker | null }) {
+  // Контейнер порталов текущей области вызываем до раннего return (Rules of Hooks).
+  const portalContainer = usePortalContainer();
   if (!sticker) return null;
   return createPortal(
     <div
@@ -103,6 +106,6 @@ export function StickerPreviewOverlay({ sticker }: { sticker: PreviewSticker | n
         ) : null}
       </div>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

@@ -7,10 +7,8 @@ import { portalTabsStorageKey, usePortalTabsStore } from './tabs-store.js';
 import { useTabsController } from './use-tabs-controller.js';
 
 const h = vi.hoisted(() => {
-  const navigate = vi.fn(async () => undefined);
   const router = {
     state: { location: { pathname: '/tasks', searchStr: '?view=kanban' } },
-    navigate,
     getMatchedRoutes: vi.fn((pathname: string) => {
       if (pathname === '/login') {
         return [[{ id: '__root__' }, { id: '/login' }], {}, { id: '/login' }];
@@ -21,9 +19,8 @@ const h = vi.hoisted(() => {
         { id: `/shell${pathname}` },
       ];
     }),
-    subscribe: () => () => undefined,
   };
-  return { navigate, router };
+  return { router };
 });
 
 vi.mock('@tanstack/react-router', () => ({ useRouter: () => h.router }));
@@ -46,10 +43,17 @@ const loginAs = (id: string) =>
 beforeEach(() => {
   (window as { nodusDesktop?: object }).nodusDesktop = {};
   h.router.state.location = { pathname: '/tasks', searchStr: '?view=kanban' };
-  h.navigate.mockClear();
+  window.history.replaceState(null, '', '/tasks?view=kanban');
   window.localStorage.clear();
   useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
-  usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
+  usePortalTabsStore.setState({
+    tabs: [],
+    activeId: null,
+    histories: {},
+    mountedIds: [],
+    lastActiveAt: {},
+    reloadNonce: {},
+  });
 });
 
 afterEach(() => {
@@ -59,7 +63,7 @@ afterEach(() => {
   useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
 });
 
-describe('useTabsController: смена и выход пользователя (W14-19)', () => {
+describe('useTabsController: смена и выход пользователя (W14-19, #1992)', () => {
   it('при смене userId перечитывает вкладки нового пользователя до sanitizeTabs/seedFromLocation', () => {
     saveTabs('user-a', 'a1', '/letters');
     saveTabs('user-b', 'b1', '/crm');
@@ -67,13 +71,12 @@ describe('useTabsController: смена и выход пользователя (
     loginAs('user-a');
     const { rerender } = renderHook(() => useTabsController());
     expect(tabUrls()).toEqual(['/letters']);
-    expect(h.navigate).toHaveBeenCalledWith({ href: '/letters', replace: true });
+    expect(window.location.pathname).toBe('/letters');
 
-    h.navigate.mockClear();
     loginAs('user-b');
     rerender();
     expect(tabUrls()).toEqual(['/crm']);
-    expect(h.navigate).toHaveBeenCalledWith({ href: '/crm', replace: true });
+    expect(window.location.pathname).toBe('/crm');
   });
 
   it('при выходе (userA -> null) очищает вкладки и НЕ засевает приватный URL текущего роута', () => {
@@ -82,28 +85,26 @@ describe('useTabsController: смена и выход пользователя (
     const { rerender } = renderHook(() => useTabsController());
     expect(tabUrls()).toEqual(['/letters/secret-1']);
 
-    h.navigate.mockClear();
     useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
     rerender();
 
     expect(usePortalTabsStore.getState().tabs).toEqual([]);
     expect(usePortalTabsStore.getState().activeId).toBeNull();
-    expect(h.navigate).not.toHaveBeenCalled();
+    expect(usePortalTabsStore.getState().mountedIds).toEqual([]);
     expect(window.localStorage.getItem(portalTabsStorageKey('user-a'))).toContain(
       '/letters/secret-1',
     );
   });
 
-  it('при прямой смене (userA -> userB) без вкладок у userB засевает /home и уводит роутер с приватного URL', () => {
+  it('при прямой смене (userA -> userB) без вкладок у userB засевает /home', () => {
     saveTabs('user-a', 'a1', '/tasks?view=kanban');
     loginAs('user-a');
     const { rerender } = renderHook(() => useTabsController());
 
-    h.navigate.mockClear();
     loginAs('user-b');
     rerender();
 
     expect(tabUrls()).toEqual(['/home']);
-    expect(h.navigate).toHaveBeenCalledWith({ href: '/home', replace: true });
+    expect(window.location.pathname).toBe('/home');
   });
 });

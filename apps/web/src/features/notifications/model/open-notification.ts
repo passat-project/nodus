@@ -9,6 +9,10 @@ import {
   stageMessengerConversation,
   stageMessengerThread,
 } from '../../../shared/chat/messenger-nav.js';
+import {
+  hasActiveTabRouterAdapter,
+  navigateActiveTab,
+} from '../../../shared/lib/active-tab-router.js';
 import { useReadNotification } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from './detail-store.js';
 
@@ -127,6 +131,10 @@ export function openSourceSection(
 ): void {
   const section = sourceSectionOf(item);
   if (!section) return;
+  if (hasActiveTabRouterAdapter()) {
+    navigateActiveTab({ to: section.to, search: section.search });
+    return;
+  }
   void router.navigate({ to: section.to, search: section.search });
 }
 

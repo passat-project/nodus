@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { Paginated } from '@nodus/contracts';
 import type { ChatMessage, FavoriteCard } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 
 import { chatKeys } from './chat-keys.js';
@@ -55,6 +56,8 @@ function containerOf(node: Node | null): Element | null {
 }
 
 export function SelectionQuoteBubble() {
+  // Контейнер порталов текущей области (фоллбэк на document.body вне провайдера).
+  const portalContainer = usePortalContainer();
   const [bubble, setBubble] = useState<BubbleState | null>(null);
   const queryClient = useQueryClient();
 
@@ -173,12 +176,12 @@ export function SelectionQuoteBubble() {
       onClick={apply}
       aria-label={ui.chat.quoteBubble}
       title={ui.chat.quoteBubble}
-      className="fixed z-[80] flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-card text-info shadow-md transition-colors hover:bg-accent"
+      className="pointer-events-auto fixed z-[80] flex size-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-card text-info shadow-md transition-colors hover:bg-accent"
       style={{ left: bubble.x, top: bubble.y }}
     >
       <Quote className="size-3.5" strokeWidth={1.75} />
     </button>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }
 

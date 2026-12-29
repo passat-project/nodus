@@ -19,6 +19,11 @@ export const officeKeys = {
   versions: (fileId: string) => ['files', fileId, 'versions'] as const,
 };
 
+/** Проверяет, является ли ключ запроса TanStack Query офисной сессией `officeKeys.session` (#1992). */
+export function isOfficeSessionQueryKey(key: readonly unknown[]): boolean {
+  return key[0] === 'files' && key[2] === 'office-session';
+}
+
 const OFFICE_CONFIG_FALLBACK: OfficeConfig = {
   enabled: false,
   editEnabled: false,

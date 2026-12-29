@@ -105,22 +105,28 @@ export function measureBlocks(
 ): { offsets: Float64Array; estimate: number } {
   const memory = heightMemory(scope);
   pruneHeightMemory(scope, keys);
-  let measured = 0;
-  let sum = 0;
+  const pairs: { key: string; height: number }[] = [];
+  let hasPositive = false;
   for (let i = range.start; i < range.end; i++) {
     const key = keys[i] ?? '';
     const el = blockEls.get(key);
     if (!el) continue;
     const height = el.getBoundingClientRect().height;
-    memory.measured.set(key, height);
-    memory.estimated.delete(key);
-    measured += 1;
-    sum += height;
+    if (height > 0) hasPositive = true;
+    pairs.push({ key, height });
   }
-  if (measured === 0) {
+  // В скрытой вкладке `<Activity mode="hidden">` (`display: none`) высота всех блоков равна 0 —
+  // не перезаписываем таблицу измерений нулями, но на видимой ленте сохраняем честный `0` у пустых блоков (Р7 #1992).
+  if (pairs.length === 0 || !hasPositive) {
     return { offsets: buildOffsets(stickyHeights(keys, memory, estimate), gap), estimate };
   }
-  const next = Math.max(MIN_ESTIMATE_PX, sum / measured);
+  let sum = 0;
+  for (const { key, height } of pairs) {
+    memory.measured.set(key, height);
+    memory.estimated.delete(key);
+    sum += height;
+  }
+  const next = Math.max(MIN_ESTIMATE_PX, sum / pairs.length);
   noteAverageHeight(next);
   return { offsets: buildOffsets(stickyHeights(keys, memory, next), gap), estimate: next };
 }

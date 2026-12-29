@@ -33,7 +33,12 @@ import { useSelectionStore } from './selection-store.js';
 import { useFeedSelection } from './use-feed-selection.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
-import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
+import {
+  consumeEscape,
+  hasOpenPopperLayer,
+  isEscapePassthrough,
+  queryVisibleDialogs,
+} from '../lib/overlay-layers.js';
 
 /**
  * Окно-источник «Избранного» (#211 Ф3, вердикт владельца 04.10; ревизия
@@ -180,7 +185,7 @@ export function NotesSourceWindow({
       if (hasOpenPopperLayer()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('input, textarea, select')) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = viewportRef.current?.closest('[role="dialog"]') ?? null;

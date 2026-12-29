@@ -7,6 +7,7 @@ import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 import { useNavigate } from '@tanstack/react-router';
 
+import { getActiveTabPathname, getActiveTabSearchStr } from '../lib/active-tab-router.js';
 import { openCardViaBridge, replaceTopMessengerCard } from '../lib/card-bridge.js';
 import { useAuthStore } from '../auth-store.js';
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
@@ -145,10 +146,12 @@ function ForwardBody({ request, onDone }: { request: ForwardRequest; onDone: () 
   function navigateToReceiver(conversation: ConversationListItem, threadRootId: string | null) {
     window.setTimeout(() => {
       const scopeKey = forwardScopeKey(conversation, threadRootId);
+      const searchStr = getActiveTabSearchStr();
+      const pathname = getActiveTabPathname();
       const route = resolveForwardRoute({
-        topCardIsMessenger: topCardIsMessengerInSearch(window.location.search),
-        hasCards: hasCardsInSearch(window.location.search),
-        onChatPage: window.location.pathname.startsWith('/chat'),
+        topCardIsMessenger: topCardIsMessengerInSearch(searchStr),
+        hasCards: hasCardsInSearch(searchStr),
+        onChatPage: pathname.startsWith('/chat'),
         composerVisible: hasVisibleComposer(scopeKey),
       });
       if (route === 'replace-messenger') {

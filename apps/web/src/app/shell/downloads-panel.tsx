@@ -110,7 +110,7 @@ export function DownloadsPanel({ fallback }: { fallback: boolean }) {
       onMouseLeave={() => setHovered(false)}
       style={fallback ? { top: SHELL_PANEL_HEIGHT + 8 } : undefined}
       className={cn(
-        'z-[70] w-[380px] max-w-[calc(100%-1rem)] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-lg dark:shadow-none',
+        'z-[90] w-[380px] max-w-[calc(100%-1rem)] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-lg dark:shadow-none',
         fallback ? 'fixed right-2' : 'absolute top-2 right-0',
       )}
     >

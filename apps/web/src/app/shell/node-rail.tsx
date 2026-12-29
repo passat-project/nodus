@@ -8,7 +8,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { Permission, totalUnreadBuckets, ui, type UnreadBuckets } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,13 +17,13 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
-import { useCalendarCounters } from '../../shared/api/calendar-counters.js';
-import { useLetterCounters } from '../../shared/api/letters-counters.js';
-import { useProjectCounters } from '../../shared/api/projects-counters.js';
-import { useTaskCounters } from '../../shared/api/tasks-counters.js';
-import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { useAuthStore } from '../../shared/auth-store.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  navigateActiveTab,
+  useActiveTabLocation,
+} from '../../shared/lib/active-tab-router.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
 import { RAIL_MODULES, type NavModuleDef } from './nav-registry.js';
 import { RailCustomizeMode } from './node-rail-customize.js';
@@ -42,6 +42,7 @@ import { useShellStore } from './shell-store.js';
 import { LogoIcon } from './logo-icon.js';
 import { LogoWordmark } from './logo-wordmark.js';
 import { UrgentRailGradient } from './urgent-rail-gradient.js';
+import { useNodeRailCounters } from './use-node-rail-counters.js';
 
 /** Ось шины в px от левого края рейки (импортируется circuit-geometry). */
 export const RAIL_TRUNK_X = uiPx(24);
@@ -67,13 +68,11 @@ export function NodeRail() {
   const collapsed = useShellStore((s) => s.menuCollapsed);
   const toggle = useShellStore((s) => s.toggleMenu);
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { data: unreadSummary } = useChatUnreadSummary();
-  const { data: letterCounters } = useLetterCounters();
-  const { data: taskCounters } = useTaskCounters();
-  const { data: projectCounters } = useProjectCounters();
-  const { data: calendarCounters } = useCalendarCounters();
-  const { data: absenceCounters } = useAbsenceCounters();
+  const activeTabLoc = useActiveTabLocation();
+  const routePathname = useRouterState({ select: (s) => s.location.pathname });
+  const useDesktopAdapter = isDesktopShell() && hasActiveTabRouterAdapter();
+  const pathname = useDesktopAdapter ? activeTabLoc.pathname : routePathname;
+  const { unreadOf, badges } = useNodeRailCounters();
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
@@ -113,44 +112,6 @@ export function NodeRail() {
     setShowHidden(false);
   }
 
-  const badges = (m: NavModuleDef): number | undefined => {
-    // Число для режима настройки порядка рейки (в обычном режиме рисуется PriorityCountBadge).
-    if (m.badge === 'tasks') {
-      const n = totalUnreadBuckets(taskCounters?.buckets);
-      return n || undefined;
-    }
-    if (m.badge === 'letters') {
-      const n = totalUnreadBuckets(letterCounters?.buckets);
-      return n || undefined;
-    }
-    if (m.badge === 'projects') {
-      const n = totalUnreadBuckets(projectCounters?.buckets);
-      return n || undefined;
-    }
-    if (m.badge === 'chat') {
-      const n = totalUnreadBuckets(unreadSummary?.total);
-      return n || undefined;
-    }
-    if (m.badge === 'calendar') {
-      const n = totalUnreadBuckets(calendarCounters?.buckets);
-      return n || undefined;
-    }
-    if (m.badge === 'company') {
-      const n = totalUnreadBuckets(absenceCounters?.buckets);
-      return n || undefined;
-    }
-    return undefined;
-  };
-  /** Единый 4-уровневый счётчик `UnreadBuckets` на левой рейке для всех рабочих модулей (#1416, #1485). */
-  const unreadOf = (m: NavModuleDef): UnreadBuckets | undefined => {
-    if (m.badge === 'chat') return unreadSummary?.total;
-    if (m.badge === 'tasks') return taskCounters?.buckets;
-    if (m.badge === 'letters') return letterCounters?.buckets;
-    if (m.badge === 'projects') return projectCounters?.buckets;
-    if (m.badge === 'calendar') return calendarCounters?.buckets;
-    if (m.badge === 'company') return absenceCounters?.buckets;
-    return undefined;
-  };
   // Монтируем SVG-градиент с бесконечной SMIL-анимацией только пока есть хотя бы один
   // отображаемый срочный модуль — при urgent === 0 не крутим таймлайн вхолостую (#1566).
   const hasUrgent =
@@ -302,7 +263,12 @@ export function NodeRail() {
                   ml-[3.25rem] ≈ до края w-60) — длинные подписи не рвём. */}
               <DropdownMenuContent side="bottom" align="start" className="w-48">
                 {canOpenSettings ? (
-                  <DropdownMenuItem onSelect={() => void navigate({ to: '/settings' })}>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      if (useDesktopAdapter) navigateActiveTab({ to: '/settings' });
+                      else void navigate({ to: '/settings' });
+                    }}
+                  >
                     <SlidersHorizontal className="size-4" />
                     {ui.portalSettings.title}
                   </DropdownMenuItem>

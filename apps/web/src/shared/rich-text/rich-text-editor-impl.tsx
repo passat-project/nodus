@@ -42,12 +42,16 @@ export function RichTextEditorImpl({
     [placeholder],
   );
 
+  // Первый фокус — только на реальном старте (при возврате из `<Activity>` не крадём фокус, #1992).
+  const didInitialFocusRef = useRef(false);
+  const effectiveAutoFocus = autoFocus && !didInitialFocusRef.current;
+
   const editor = useEditor({
     shouldRerenderOnTransaction: true,
     extensions,
     content: escapeRichTextMarkers(value, 'document'),
     contentType: 'markdown',
-    autofocus: autoFocus ? 'end' : false,
+    autofocus: effectiveAutoFocus ? 'end' : false,
     editorProps: {
       attributes: {
         class: cn('rt-prosemirror rt-prosemirror-doc px-3 py-2.5', minHeightClass),
@@ -89,9 +93,10 @@ export function RichTextEditorImpl({
 
   editorRef.current = editor;
 
-  // Синхронизация внешнего сброса/загрузки (например, открытие другого объекта или очистка формы).
+  // Синхронизация внешнего сброса/загрузки (с гардом `!editor.isDestroyed` под `<Activity>`, #1992).
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editor.isDestroyed) return;
+    didInitialFocusRef.current = true;
     if (value === lastEmittedRef.current) return;
     lastEmittedRef.current = value;
     editor.commands.setContent(escapeRichTextMarkers(value, 'document'), {

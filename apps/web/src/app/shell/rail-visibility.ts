@@ -1,26 +1,27 @@
 import { useRouterState } from '@tanstack/react-router';
 
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import {
+  hasActiveTabRouterAdapter,
+  useActiveTabLocation,
+} from '../../shared/lib/active-tab-router.js';
+import { BROWSER_TAB_ID, useTabId } from '../../shared/lib/tab-context.js';
+
 /**
  * Служебная полоса СКРЫТА на модуле мессенджер (`/chat*`): она дублировала бы
- * список бесед самого модуля; мягкая рама расширяется до правого края
- * периметра (вердикт владельца 15.09.2026, модель Битрикс24, план
- * `docs/mvp/archive/messenger-fullscreen-plan.md`).
+ * список бесед самого модуля; мягкая рама расширяется до правого края периметра.
  *
- * Под ПОЛНОЭКРАННОЙ карточкой мессенджера полоса НЕ скрывается: карточка
- * (inset-2 периметра) накрывает её целиком — дубль невидим и недоступен
- * (click-catcher карточки поверх), зато карточки стека ПОД ней не меняют
- * геометрию: без этого их правый край ехал на 40px во время раскрытия
- * карточки мессенджера, и лишняя ширина уходила в левую зону сетки задачи —
- * «непрофессиональное» движение границы (баг-вердикт владельца 15.09.2026).
- *
- * Полоса всегда свёрнута (40px, концепт ассистента: шеврон открывает панель,
- * а не имена); вне `/chat*` она возвращается на место.
- *
- * Потребители: RightRail (колонка w→0), SliderPanel (stripW=0 — правый край
- * карточки = край периметра; фулскрин-карточка мессенджера получает stripW=0
- * своим пропом `fullscreen`, а не этим правилом).
+ * Внутри `TabShellPane` (`tabId !== BROWSER_TAB_ID`) читает pathname СВОЕЙ вкладки
+ * (карточка в фоновой вкладке не меняет геометрию при уходе на `/chat` в другой вкладке);
+ * в глобальной `RightRail` / `DesktopWorkspaceShell` читает pathname активной вкладки (#1992).
  */
 export function useRailHidden(): boolean {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const tabId = useTabId();
+  const activeTabLoc = useActiveTabLocation();
+  const routePathname = useRouterState({ select: (s) => s.location.pathname });
+  const pathname =
+    isDesktopShell() && tabId === BROWSER_TAB_ID && hasActiveTabRouterAdapter()
+      ? activeTabLoc.pathname
+      : routePathname;
   return pathname.startsWith('/chat');
 }

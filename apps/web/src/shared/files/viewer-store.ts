@@ -1,14 +1,13 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 
 import type { AttachmentPreviewKind } from '@nodus/contracts';
 
-import { registerSessionReset } from '../session-reset.js';
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 
 /**
- * Стор просмотрщика вложений (#138): один вьюер на приложение (хост — в
- * app-shell рядом с ChatDialogHosts). Инициатор (чип вложения в любом
- * хосте: пузырь чата, панель беседы, дровер задачи) кладёт цель в стор —
- * без прокидывания состояния через props. Паттерн — dialog-stores чата.
+ * Стор просмотрщика вложений (#138, #1992): в десктопе изолирован по вкладкам
+ * (каждая живая вкладка хранит свой открытый документ/PDF/видео в `TabViewerKeepAliveHost`),
+ * в браузере работает как прежний единый singleton.
  */
 export interface ViewerTarget {
   fileId: string;
@@ -17,21 +16,17 @@ export interface ViewerTarget {
   size: number;
   /** Подписанная ссылка контента (относительная, same-origin). */
   url: string | null;
-  /** Маршрут просмотрщика с сервера (#139); undefined — старый DTO без
-   * классификации (реестр вычислит локально). */
+  /** Маршрут просмотрщика с сервера (#139). */
   previewKind?: AttachmentPreviewKind;
-  /** PDF-копия офисного документа (#139): fallback при выключенном движке;
-   * 404 по ссылке = копия ещё не готова. */
+  /** PDF-копия офисного документа (#139). */
   pdfUrl?: string | null;
   /** Целевая страница PDF (1-based) для прямого перехода из поиска (#1833). */
   initialPage?: number;
 }
 
-interface ViewerState {
+export interface ViewerState {
   target: ViewerTarget | null;
-  /** Кому вернуть фокус после закрытия (#1005): снимок делается в `open()`,
-   *  пока активен триггер. К моменту закрытия activeElement — уже плеер или
-   *  кнопка внутри портала, и «снять фокус при открытии» не годится. */
+  /** Кому вернуть фокус после закрытия (#1005). */
   returnFocus: HTMLElement | null;
   open: (target: ViewerTarget) => void;
   close: () => void;
@@ -44,14 +39,24 @@ function focusedElement(): HTMLElement | null {
     : null;
 }
 
-export const useViewerStore = create<ViewerState>((set) => ({
-  target: null,
-  returnFocus: null,
-  open: (target) => set({ target, returnFocus: focusedElement() }),
-  close: () => set({ target: null, returnFocus: null }),
-}));
+function createViewerStore() {
+  return createStore<ViewerState>((set) => ({
+    target: null,
+    returnFocus: null,
+    open: (target) => set({ target, returnFocus: focusedElement() }),
+    close: () => set({ target: null, returnFocus: null }),
+  }));
+}
 
-// Закрываем открытый просмотрщик и стираем подписанные ссылки при выходе/смене аккаунта (#1709).
-registerSessionReset(() => {
-  useViewerStore.setState({ target: null, returnFocus: null });
+export const useViewerStore = createTabScopedStore<ViewerState>(createViewerStore, (store) => {
+  store.setState({ target: null, returnFocus: null });
 });
+
+/** Принудительно закрывает просмотрщики во ВСЕХ вкладках (например, при смене прав, И1 / Р5). */
+export function closeAllTabViewers(): void {
+  useViewerStore.forEachTab((store) => {
+    if (store.getState().target !== null) {
+      store.getState().close();
+    }
+  });
+}

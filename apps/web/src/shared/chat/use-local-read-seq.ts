@@ -72,6 +72,17 @@ export function useLocalReadSeq({
   const surfaceVisible = useSurfaceVisible();
   const covered = useModalLayerCovered();
 
+  // При скрытии вкладки в `<Activity>` cleanup ставит `wasHiddenRef = true`:
+  // при возврате отключаем синхронный сдвиг водяного знака для сообщений,
+  // пришедших в фоне — они уйдут в прочтение штатно через dwell ≥ 250 мс (Р8 #1992).
+  const wasHiddenRef = useRef(false);
+  useEffect(
+    () => () => {
+      wasHiddenRef.current = true;
+    },
+    [],
+  );
+
   // Последнее НЕтемповое сообщение (seq > 0): темп оптимистичной отправки
   // живёт с seq = 0 и не должен ни считаться, ни сбивать «добавление».
   const prevLastIdRef = useRef<string | null>(null);
@@ -86,6 +97,10 @@ export function useLocalReadSeq({
     }
     const prevId = prevLastIdRef.current;
     prevLastIdRef.current = last?.id ?? null;
+    if (wasHiddenRef.current) {
+      wasHiddenRef.current = false;
+      return;
+    }
     if (!enabled || last === null) return;
     // Первое появление ленты — загрузка/вход, а не сообщение на глазах.
     if (prevId === null) return;

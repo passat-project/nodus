@@ -3,11 +3,15 @@ import { ContextMenu as ContextMenuPrimitive } from 'radix-ui';
 import { ChevronRightIcon } from 'lucide-react';
 
 import { cn } from '#lib/utils';
+import { useOverlayScopeActive } from '#lib/overlay-scope';
+import { usePortalContainer } from '#lib/portal-container';
 
 /**
  * Контекстное меню (правый клик) — тот же визуальный язык, что у
  * DropdownMenu (консистентность меню портала). Позиционирование у курсора
  * и кламп в viewport — на стороне Radix (модель мессенджеров/Битрикс24).
+ * Уважает `OverlayScope`: при скрытии области (`active === false`) портал
+ * немедленно закрывается (#1992).
  */
 function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
@@ -23,12 +27,15 @@ function ContextMenuContent({
   className,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const scopeActive = useOverlayScopeActive();
+  const portalContainer = usePortalContainer();
+  if (!scopeActive) return null;
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={portalContainer}>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
         className={cn(
-          'z-[70] max-h-(--radix-context-menu-content-available-height) min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'pointer-events-auto z-[70] max-h-(--radix-context-menu-content-available-height) min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           className,
         )}
         {...props}
@@ -108,13 +115,16 @@ function ContextMenuSubContent({
   sideOffset = 8,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.SubContent>) {
+  const scopeActive = useOverlayScopeActive();
+  const portalContainer = usePortalContainer();
+  if (!scopeActive) return null;
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={portalContainer}>
       <ContextMenuPrimitive.SubContent
         data-slot="context-menu-sub-content"
         sideOffset={sideOffset}
         className={cn(
-          'z-[70] min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-in-0 data-closed:zoom-in-95',
+          'pointer-events-auto z-[70] min-w-32 origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-in-0 data-closed:zoom-in-95',
           className,
         )}
         {...props}

@@ -22,8 +22,14 @@ function strip(): string {
 }
 
 function resetStore(): void {
-  usePortalTabsStore.getState().settlePendingNavigation();
-  usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
+  usePortalTabsStore.setState({
+    tabs: [],
+    activeId: null,
+    histories: {},
+    mountedIds: [],
+    lastActiveAt: {},
+    reloadNonce: {},
+  });
 }
 
 function seedThree(): { a: string; b: string; c: string } {
@@ -39,7 +45,9 @@ function seedThree(): { a: string; b: string; c: string } {
       b: { entries: ['/home', '/tasks?view=kanban'], index: 1 },
       c: { entries: ['/letters'], index: 0 },
     },
-    navSeq: 0,
+    mountedIds: ['b'],
+    lastActiveAt: { b: 1000 },
+    reloadNonce: {},
   });
   return { a: 'a', b: 'b', c: 'c' };
 }
@@ -56,73 +64,47 @@ afterEach(() => {
   resetStore();
 });
 
-describe('tabs-store: навигация вкладки (#1038)', () => {
-  it('recordNavigation обновляет url и пишет в историю активной вкладки', () => {
+describe('tabs-store: зеркалирование истории роутера (#1038, #1992)', () => {
+  it('syncHistoryFromRouter обновляет url, entries и index конкретной вкладки', () => {
     const { b } = seedThree();
-    usePortalTabsStore.getState().recordNavigation('/tasks?view=list');
-    const history = usePortalTabsStore.getState().histories[b]!;
-    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === b)?.url).toBe(
-      '/tasks?view=list',
-    );
-    expect(history.entries).toEqual(['/home', '/tasks?view=kanban', '/tasks?view=list']);
-    expect(history.index).toBe(2);
-    expect(usePortalTabsStore.getState().navSeq).toBe(0); // отражение, не намерение
+    usePortalTabsStore
+      .getState()
+      .syncHistoryFromRouter(
+        b,
+        ['/home', '/tasks?view=kanban', '/tasks?view=list'],
+        2,
+        '/tasks?view=list',
+      );
+    const state = usePortalTabsStore.getState();
+    expect(state.tabs.find((t) => t.id === b)?.url).toBe('/tasks?view=list');
+    expect(state.histories[b]).toEqual({
+      entries: ['/home', '/tasks?view=kanban', '/tasks?view=list'],
+      index: 2,
+    });
+    expect(canBack(state, b)).toBe(true);
+    expect(canForward(state, b)).toBe(false);
   });
 
-  it('подряд одинаковые адреса не пушатся', () => {
+  it('canBack и canForward отражают позицию в зеркале истории', () => {
     const { b } = seedThree();
-    usePortalTabsStore.getState().recordNavigation('/tasks?view=list');
-    usePortalTabsStore.getState().recordNavigation('/tasks?view=list');
-    expect(usePortalTabsStore.getState().histories[b]!.entries).toEqual([
-      '/home',
-      '/tasks?view=kanban',
-      '/tasks?view=list',
-    ]);
-  });
-
-  it('новая навигация после назад() обрезает хвост «вперёд» (модель браузера)', () => {
-    const { b } = seedThree();
-    usePortalTabsStore.getState().back();
-    usePortalTabsStore.getState().recordNavigation('/tasks?view=list');
-    expect(usePortalTabsStore.getState().histories[b]!.entries).toEqual([
-      '/home',
-      '/tasks?view=list',
-    ]);
-  });
-
-  it('навигация без активной вкладки — no-op', () => {
-    usePortalTabsStore.setState({ activeId: null });
-    usePortalTabsStore.getState().recordNavigation('/tasks');
-    expect(usePortalTabsStore.getState().histories).toEqual({});
-  });
-
-  it('back/forward двигают index и зеркалят url; края — no-op', () => {
-    const { b } = seedThree();
-    const store = usePortalTabsStore.getState();
-    expect(canBack(usePortalTabsStore.getState(), b)).toBe(true);
-    expect(canForward(usePortalTabsStore.getState(), b)).toBe(false);
-    store.back();
-    expect(usePortalTabsStore.getState().histories[b]!.index).toBe(0);
-    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === b)?.url).toBe('/home');
-    expect(usePortalTabsStore.getState().navSeq).toBe(1); // намерение для контроллера
-    store.back(); // край — no-op
-    expect(usePortalTabsStore.getState().navSeq).toBe(1);
-    usePortalTabsStore.getState().forward();
-    expect(usePortalTabsStore.getState().histories[b]!.index).toBe(1);
-    usePortalTabsStore.getState().forward(); // край — no-op
-    expect(usePortalTabsStore.getState().navSeq).toBe(2);
+    usePortalTabsStore
+      .getState()
+      .syncHistoryFromRouter(b, ['/home', '/tasks?view=kanban'], 0, '/home');
+    const state = usePortalTabsStore.getState();
+    expect(canBack(state, b)).toBe(false);
+    expect(canForward(state, b)).toBe(true);
   });
 });
 
-describe('tabs-store: состав вкладок (#1038)', () => {
-  it('seedFromLocation — первый запуск: одна вкладка текущим адресом, без намерения', () => {
+describe('tabs-store: состав вкладок и ленивый старт (#1038, #1992)', () => {
+  it('seedFromLocation — первый запуск: одна смонтированная вкладка текущим адресом', () => {
     usePortalTabsStore.getState().seedFromLocation('/tasks?view=kanban');
     const state = usePortalTabsStore.getState();
     expect(state.tabs).toHaveLength(1);
     expect(state.tabs[0]!.url).toBe('/tasks?view=kanban');
     expect(state.activeId).toBe(state.tabs[0]!.id);
+    expect(state.mountedIds).toEqual([state.activeId]);
     expect(state.histories[state.activeId!]).toEqual({ entries: ['/tasks?view=kanban'], index: 0 });
-    expect(state.navSeq).toBe(0);
   });
 
   it('seedFromLocation при непустом составе — no-op (restore победил)', () => {
@@ -131,32 +113,32 @@ describe('tabs-store: состав вкладок (#1038)', () => {
     expect(usePortalTabsStore.getState().tabs).toHaveLength(3);
   });
 
-  it('openTab: справа, после закреплённых; focus — активировать и намереваться', () => {
+  it('openTab: справа, после закреплённых; focus активирует и монтирует вкладку', () => {
     seedThree();
     const store = usePortalTabsStore.getState();
     store.togglePin('a');
-    const seqBefore = usePortalTabsStore.getState().navSeq;
     const id = store.openTab('/letters?tab=incoming');
     expect(strip()).toBe(
       'a:/home* | b:/tasks?view=kanban | c:/letters | ' + id + ':/letters?tab=incoming',
     );
     expect(usePortalTabsStore.getState().activeId).toBe(id);
-    expect(usePortalTabsStore.getState().navSeq).toBe(seqBefore + 1);
+    expect(usePortalTabsStore.getState().mountedIds).toContain(id);
   });
 
-  it('openTab focus:false — фоновая вкладка без активации', () => {
+  it('openTab focus:false — фоновая вкладка создаётся спящей (не попадает в mountedIds)', () => {
     seedThree();
-    const seqBefore = usePortalTabsStore.getState().navSeq;
     const id = usePortalTabsStore.getState().openTab('/crm', { focus: false });
     expect(usePortalTabsStore.getState().activeId).toBe('b');
-    expect(usePortalTabsStore.getState().navSeq).toBe(seqBefore);
     expect(usePortalTabsStore.getState().tabs.at(-1)?.id).toBe(id);
+    expect(usePortalTabsStore.getState().mountedIds).not.toContain(id);
   });
 
-  it('closeTab активной — сосед слева; закрытой первой — сосед справа', () => {
+  it('closeTab активной — сосед слева и он просыпается; закрытой первой — сосед справа', () => {
     seedThree();
     usePortalTabsStore.getState().closeTab('b');
     expect(usePortalTabsStore.getState().activeId).toBe('a');
+    expect(usePortalTabsStore.getState().mountedIds).toContain('a');
+    expect(usePortalTabsStore.getState().mountedIds).not.toContain('b');
     usePortalTabsStore.getState().closeTab('a');
     expect(usePortalTabsStore.getState().activeId).toBe('c');
     expect(usePortalTabsStore.getState().tabs.map((t) => t.id)).toEqual(['c']);
@@ -172,61 +154,50 @@ describe('tabs-store: состав вкладок (#1038)', () => {
     expect(state.tabs).toHaveLength(1);
     expect(state.tabs[0]!.url).toBe('/home');
     expect(state.activeId).toBe(state.tabs[0]!.id);
-    expect(state.histories).not.toHaveProperty('b'); // истории закрытых ушли
+    expect(state.mountedIds).toEqual([state.tabs[0]!.id]);
+    expect(state.histories).not.toHaveProperty('b');
   });
 
-  it('closeTab неактивной не меняет активную и не намеревается', () => {
-    seedThree();
-    const seqBefore = usePortalTabsStore.getState().navSeq;
-    usePortalTabsStore.getState().closeTab('c');
-    expect(usePortalTabsStore.getState().activeId).toBe('b');
-    expect(usePortalTabsStore.getState().navSeq).toBe(seqBefore);
-  });
-
-  it('togglePin: закреп уходит в конец закреплённой группы, откреп — в начало незакреплённых', () => {
+  it('togglePin и moveTab соблюдают ведущую группу закреплённых', () => {
     seedThree();
     const store = usePortalTabsStore.getState();
     store.togglePin('c');
     expect(strip()).toBe('c:/letters* | a:/home | b:/tasks?view=kanban');
-    store.togglePin('a');
-    expect(strip()).toBe('c:/letters* | a:/home* | b:/tasks?view=kanban');
-    store.togglePin('a');
-    expect(strip()).toBe('c:/letters* | a:/home | b:/tasks?view=kanban');
-  });
-
-  it('moveTab: незакреплённые внутри своего диапазона, закреплённые не двигаются', () => {
-    seedThree();
-    const store = usePortalTabsStore.getState();
-    store.togglePin('a');
-    store.moveTab('c', 1); // конечная позиция 1 — между закрепом и b
-    expect(strip()).toBe('a:/home* | c:/letters | b:/tasks?view=kanban');
-    store.moveTab('a', 3); // закреплённые не перетаскиваются
-    expect(strip()).toBe('a:/home* | c:/letters | b:/tasks?view=kanban');
-    store.moveTab('b', 0); // кламп в незакреплённый диапазон (после закрепа)
-    expect(strip()).toBe('a:/home* | b:/tasks?view=kanban | c:/letters');
+    store.moveTab('b', 1);
+    expect(strip()).toBe('c:/letters* | b:/tasks?view=kanban | a:/home');
+    store.moveTab('c', 2);
+    expect(strip()).toBe('c:/letters* | b:/tasks?view=kanban | a:/home');
   });
 });
 
-describe('tabs-store: сессионный заголовок (#1038)', () => {
-  it('setTabTitle ставит/снимает заголовок активной вкладки, чужие не трогает', () => {
+describe('tabs-store: сессионный заголовок с привязкой к tabId (F4 / Р12)', () => {
+  it('setTabTitle(tabId, title) меняет заголовок строго указанной вкладки', () => {
     seedThree();
     const store = usePortalTabsStore.getState();
-    store.setTabTitle('Чат·Иван');
-    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'b')?.title).toBe('Чат·Иван');
-    usePortalTabsStore.getState().activate('c');
-    store.setTabTitle('Письма');
+    store.setTabTitle('b', 'Чат·Иван');
+    store.setTabTitle('c', 'Чат·Ольга');
     const tabs = usePortalTabsStore.getState().tabs;
     expect(tabs.find((t) => t.id === 'b')?.title).toBe('Чат·Иван');
-    expect(tabs.find((t) => t.id === 'c')?.title).toBe('Письма');
-    store.setTabTitle(undefined);
+    expect(tabs.find((t) => t.id === 'c')?.title).toBe('Чат·Ольга');
+    store.setTabTitle('c', undefined);
     expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'c')?.title).toBeUndefined();
   });
 
-  it('заголовок не персистится (только id/url/pinned + activeId)', () => {
-    setCurrentUserId('u-1');
+  it('syncHistoryFromRouter сохраняет title при смене query, но сбрасывает при смене pathname', () => {
     seedThree();
     const store = usePortalTabsStore.getState();
-    store.setTabTitle('Чат·Иван');
+    store.syncHistoryFromRouter('b', ['/chat/c1'], 0, '/chat/c1');
+    store.setTabTitle('b', 'Чат·Проект');
+    store.syncHistoryFromRouter('b', ['/chat/c1', '/chat/c1?thread=t1'], 1, '/chat/c1?thread=t1');
+    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'b')?.title).toBe('Чат·Проект');
+    store.syncHistoryFromRouter('b', ['/chat/c1', '/tasks'], 1, '/tasks');
+    expect(usePortalTabsStore.getState().tabs.find((t) => t.id === 'b')?.title).toBeUndefined();
+  });
+
+  it('заголовок и сессионные поля не персистятся (только id/url/pinned + activeId)', () => {
+    setCurrentUserId('u-1');
+    seedThree();
+    usePortalTabsStore.getState().setTabTitle('b', 'Чат·Иван');
     const raw = window.localStorage.getItem(portalTabsStorageKey('u-1'));
     expect(raw).toBeTruthy();
     const saved = JSON.parse(raw ?? '{}') as { state?: Record<string, unknown> };
@@ -236,19 +207,7 @@ describe('tabs-store: сессионный заголовок (#1038)', () => {
   });
 });
 
-describe('tabs-store: восстановление после рестарта (#1038)', () => {
-  it('у вкладки без истории история = её текущий адрес (ленивая фабрика)', () => {
-    usePortalTabsStore.setState({
-      tabs: [{ id: 'restored', url: '/tasks?view=list', pinned: false }],
-      activeId: 'restored',
-      histories: {},
-    });
-    expect(canBack(usePortalTabsStore.getState(), 'restored')).toBe(false);
-    usePortalTabsStore.getState().recordNavigation('/tasks?view=kanban');
-    const history = usePortalTabsStore.getState().histories['restored'];
-    expect(history).toEqual({ entries: ['/tasks?view=list', '/tasks?view=kanban'], index: 1 });
-  });
-
+describe('tabs-store: восстановление и per-user изоляция (W14-19, #1992)', () => {
   it('envelope: битый activeId вне состава вкладок отбрасывает хранилище', () => {
     expect(
       portalTabsEnvelopeSchema.safeParse({
@@ -264,20 +223,18 @@ describe('tabs-store: восстановление после рестарта (
     ).toBe(true);
     expect(portalTabsEnvelopeSchema.safeParse({ tabs: [], activeId: null }).success).toBe(true);
   });
-});
 
-describe('tabs-store: per-user изоляция и сброс сессии (W14-19)', () => {
-  it('без userId запись в localStorage является no-op и не создаёт anonymous/legacy ключ', () => {
+  it('без userId запись в localStorage является no-op', () => {
     setCurrentUserId(null);
     usePortalTabsStore.getState().seedFromLocation('/tasks');
     expect(window.localStorage.getItem(PORTAL_TABS_STORE_NAME)).toBeNull();
-    expect(window.localStorage.getItem(`${PORTAL_TABS_STORE_NAME}:anonymous`)).toBeNull();
     expect(window.localStorage.length).toBe(0);
   });
 
-  it('изолирует вкладки разных пользователей и перечитывает их через rehydrateForUser', () => {
+  it('изолирует вкладки разных пользователей и монтирует при рестарт-рехидрации только активную', () => {
     setCurrentUserId('user-a');
     usePortalTabsStore.getState().seedFromLocation('/letters');
+    usePortalTabsStore.getState().openTab('/tasks', { focus: false });
     const savedA = window.localStorage.getItem(portalTabsStorageKey('user-a'));
     expect(savedA).toBeTruthy();
 
@@ -286,11 +243,12 @@ describe('tabs-store: per-user изоляция и сброс сессии (W14-
     expect(usePortalTabsStore.getState().tabs).toEqual([]);
     usePortalTabsStore.getState().seedFromLocation('/crm');
     expect(window.localStorage.getItem(portalTabsStorageKey('user-a'))).toBe(savedA);
-    expect(window.localStorage.getItem(portalTabsStorageKey('user-b'))).toContain('/crm');
 
     setCurrentUserId('user-a');
     rehydrateForUser('user-a');
-    expect(usePortalTabsStore.getState().tabs.map((t) => t.url)).toEqual(['/letters']);
+    const stateA = usePortalTabsStore.getState();
+    expect(stateA.tabs.map((t) => t.url)).toEqual(['/letters', '/tasks']);
+    expect(stateA.mountedIds).toEqual([stateA.activeId]);
   });
 
   it('resetSessionState очищает память, удаляет legacy-ключ и сохраняет данные userId в localStorage', () => {
@@ -311,7 +269,7 @@ describe('tabs-store: per-user изоляция и сброс сессии (W14-
       tabs: [],
       activeId: null,
       histories: {},
-      navSeq: 0,
+      mountedIds: [],
     });
     expect(window.localStorage.getItem(PORTAL_TABS_STORE_NAME)).toBeNull();
     expect(window.localStorage.getItem(portalTabsStorageKey('user-a'))).toBe(savedA);

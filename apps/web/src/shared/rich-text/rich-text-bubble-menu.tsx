@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react';
 import { createPortal } from 'react-dom';
 import { Bold, Code, Heading2, Heading3, Italic, Strikethrough, Underline } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { RichTextColorPopover } from './rich-text-color-popover.js';
@@ -21,7 +22,7 @@ interface BubblePos {
  * Вычисляет позицию плавающей панели над активным текстовым выделением (#720):
  * - при `placement='top'` верхняя кромка привязывается через `translateY(-100%)`
  *   на 12px выше выделения — реальный масштаб UI (×1.25) не сдвигает панель на буквы;
- * - рендерится в `document.body` порталом, чтобы `transform` модального окна не ломал `fixed`.
+ * - рендерится порталом в контейнере области (или `document.body`), чтобы `transform` модального окна не ломал `fixed`.
  */
 function computeBubblePos(editor: Editor, widthPx: number): BubblePos | null {
   if (!editor.isFocused) return null;
@@ -61,6 +62,8 @@ export function RichTextBubbleMenu({
   /** Показывать кнопки заголовков H2/H3 (для описаний/документов, не для чата). */
   showHeadings?: boolean;
 }) {
+  // Контейнер порталов текущей области вызываем до ранних return (Rules of Hooks).
+  const portalContainer = usePortalContainer();
   // Удерживаем плавающую панель смонтированной, пока открыт дочерний поповер ссылки/цвета
   // и фокус временно перешёл в поле URL (W16-12).
   const [colorOpen, setColorOpen] = useState(false);
@@ -183,5 +186,7 @@ export function RichTextBubbleMenu({
     </div>
   );
 
-  return typeof document !== 'undefined' ? createPortal(panel, document.body) : panel;
+  return typeof document !== 'undefined'
+    ? createPortal(panel, portalContainer ?? document.body)
+    : panel;
 }

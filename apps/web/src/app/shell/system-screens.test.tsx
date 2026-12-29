@@ -45,14 +45,14 @@ beforeEach(() => {
     tabs: [{ id: 't1', url: '/employees', pinned: false }],
     activeId: 't1',
     histories: { t1: { entries: ['/employees'], index: 0 } },
-    navSeq: 0,
+    mountedIds: ['t1'],
   });
 });
 
 afterEach(() => {
   cleanup();
   delete (window as { nodusDesktop?: object }).nodusDesktop;
-  usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, navSeq: 0 });
+  usePortalTabsStore.setState({ tabs: [], activeId: null, histories: {}, mountedIds: [] });
   window.localStorage.clear();
 });
 

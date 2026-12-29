@@ -2,7 +2,13 @@ import { useEffect, useRef, type RefObject } from 'react';
 
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { useViewerStore } from '../files/viewer-store.js';
-import { consumeEscape, hasOpenPopperLayer, isEscapePassthrough } from '../lib/overlay-layers.js';
+import {
+  consumeEscape,
+  hasOpenPopperLayer,
+  isEscapePassthrough,
+  isInHiddenTab,
+  queryVisibleDialogs,
+} from '../lib/overlay-layers.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { useForwardPending } from './forward-pending.js';
 import { useMediaLightboxStore } from './media-lightbox-store.js';
@@ -86,18 +92,22 @@ export function useDiscussionPaneEscape({
       ) {
         return;
       }
-      // Слойность (ADR-0009): если поверх открыта карточка слайдера или диалог —
-      // фоновая панель молчит; панель ВНУТРИ верхней карточки закрывается штатно.
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      // Слойность (ADR-0009, #1992): учитываем только видимые диалоги активной
+      // вкладки — если поверх открыта карточка слайдера или диалог, фоновая панель
+      // молчит; панель ВНУТРИ верхней карточки закрывается штатно.
+      const dialogs = queryVisibleDialogs();
       if (dialogs.length > 0) {
         const top = dialogs[dialogs.length - 1];
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
         if (top !== mine) return;
       }
       // Открытые вложенные окна правой панели (витрина вложений, обратные ссылки,
-      // избранное чата) лежат поверх панели и должны забрать Escape первыми (#2007).
+      // избранное чата) активной вкладки лежат поверх панели и забирают Escape первыми (#2007, #1992).
       const surfaceRoot = containerRef.current?.closest('[role="dialog"]') ?? document;
-      if (surfaceRoot.querySelector('[data-chat-subwindow-open="true"]')) return;
+      const hasVisibleSubwindow = Array.from(
+        surfaceRoot.querySelectorAll('[data-chat-subwindow-open="true"]'),
+      ).some((el) => !isInHiddenTab(el));
+      if (hasVisibleSubwindow) return;
       // Внутренний слой панели (мультивыбор или активный режим композера при потере
       // фокуса из редактора) снимается первым `Escape` раньше закрытия самой панели.
       if (composerScope && useSelectionStore.getState().scope === composerScope) {

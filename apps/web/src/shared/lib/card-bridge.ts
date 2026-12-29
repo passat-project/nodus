@@ -1,4 +1,7 @@
 import { registerSessionReset } from '../session-reset.js';
+import { BROWSER_TAB_ID } from './tab-context.js';
+import { onTabDispose } from './tab-dirty-registry.js';
+import { getActiveTabIdForStores } from './tab-scoped-store.js';
 
 /** Ссылка на карточку сущности (структурно совместима с CardRef каркаса). */
 export interface CardBridgeRef {
@@ -100,39 +103,63 @@ export function replaceTopMessengerCard(target: MessengerCardTarget): boolean {
   return replaceTopMessenger ? replaceTopMessenger(target) : false;
 }
 
-/** Отложенный фокус папки проекта при переходе из гейта или закрытой задачи (#557). */
+/** Отложенный фокус папки проекта при переходе из гейта или закрытой задачи (#557, #1992).
+ *  Ключ скоупирован по `tabId`, чтобы фокус папки не утекал между вкладками десктопа. */
 const pendingFolderFocus = new Map<string, string>();
 const folderFocusListeners = new Map<string, Set<(nodeId: string) => void>>();
-/** Подписчики карточек проекта на переключение на вкладку структуры при открытии папки. */
 const folderActivationListeners = new Map<string, Set<() => void>>();
+const trackedFolderTabs = new Set<string>();
 
-// Отложенный фокус папки не должен переноситься в чужую сессию после перелогина (AUD-005, W16-23).
+function folderScopeKey(projectId: string, tabId?: string): string {
+  const effectiveTab = tabId ?? getActiveTabIdForStores() ?? BROWSER_TAB_ID;
+  if (effectiveTab !== BROWSER_TAB_ID && !trackedFolderTabs.has(effectiveTab)) {
+    trackedFolderTabs.add(effectiveTab);
+    onTabDispose(effectiveTab, () => {
+      trackedFolderTabs.delete(effectiveTab);
+      const prefix = `${effectiveTab}:`;
+      for (const k of [...pendingFolderFocus.keys()]) {
+        if (k.startsWith(prefix)) pendingFolderFocus.delete(k);
+      }
+      for (const k of [...folderFocusListeners.keys()]) {
+        if (k.startsWith(prefix)) folderFocusListeners.delete(k);
+      }
+      for (const k of [...folderActivationListeners.keys()]) {
+        if (k.startsWith(prefix)) folderActivationListeners.delete(k);
+      }
+    });
+  }
+  return `${effectiveTab}:${projectId}`;
+}
+
 registerSessionReset(() => {
   pendingFolderFocus.clear();
+  trackedFolderTabs.clear();
 });
 
-/** Проверяет наличие отложенного фокуса папки проекта, не удаляя его. */
-export function hasPendingProjectFolderFocus(projectId: string): boolean {
-  return pendingFolderFocus.has(projectId);
+/** Проверяет наличие отложенного фокуса папки проекта в текущей вкладке, не удаляя его. */
+export function hasPendingProjectFolderFocus(projectId: string, tabId?: string): boolean {
+  return pendingFolderFocus.has(folderScopeKey(projectId, tabId));
 }
 
 /** Подписывает хост карточки проекта на переключение на вкладку «Структура» при открытии папки. */
 export function subscribeProjectFolderActivation(
   projectId: string,
   onActivate: () => void,
+  tabId?: string,
 ): () => void {
-  if (pendingFolderFocus.has(projectId)) {
+  const key = folderScopeKey(projectId, tabId);
+  if (pendingFolderFocus.has(key)) {
     onActivate();
   }
-  let set = folderActivationListeners.get(projectId);
+  let set = folderActivationListeners.get(key);
   if (!set) {
     set = new Set();
-    folderActivationListeners.set(projectId, set);
+    folderActivationListeners.set(key, set);
   }
   set.add(onActivate);
   return () => {
     set?.delete(onActivate);
-    if (set && set.size === 0) folderActivationListeners.delete(projectId);
+    if (set && set.size === 0) folderActivationListeners.delete(key);
   };
 }
 
@@ -141,15 +168,17 @@ export function openProjectFolderViaBridge(
   projectId: string,
   nodeId: string,
   sourceRect?: CardBridgeSourceRect,
+  tabId?: string,
 ): void {
-  pendingFolderFocus.set(projectId, nodeId);
-  const activationListeners = folderActivationListeners.get(projectId);
+  const key = folderScopeKey(projectId, tabId);
+  pendingFolderFocus.set(key, nodeId);
+  const activationListeners = folderActivationListeners.get(key);
   if (activationListeners && activationListeners.size > 0) {
     for (const cb of activationListeners) cb();
   }
-  const listeners = folderFocusListeners.get(projectId);
+  const listeners = folderFocusListeners.get(key);
   if (listeners && listeners.size > 0) {
-    pendingFolderFocus.delete(projectId);
+    pendingFolderFocus.delete(key);
     for (const cb of listeners) cb(nodeId);
   }
   openCardViaBridge({ kind: 'project', id: projectId }, sourceRect);
@@ -159,20 +188,22 @@ export function openProjectFolderViaBridge(
 export function subscribeProjectFolderFocus(
   projectId: string,
   onFocus: (nodeId: string) => void,
+  tabId?: string,
 ): () => void {
-  const pending = pendingFolderFocus.get(projectId);
+  const key = folderScopeKey(projectId, tabId);
+  const pending = pendingFolderFocus.get(key);
   if (pending) {
-    pendingFolderFocus.delete(projectId);
+    pendingFolderFocus.delete(key);
     onFocus(pending);
   }
-  let set = folderFocusListeners.get(projectId);
+  let set = folderFocusListeners.get(key);
   if (!set) {
     set = new Set();
-    folderFocusListeners.set(projectId, set);
+    folderFocusListeners.set(key, set);
   }
   set.add(onFocus);
   return () => {
     set?.delete(onFocus);
-    if (set && set.size === 0) folderFocusListeners.delete(projectId);
+    if (set && set.size === 0) folderFocusListeners.delete(key);
   };
 }

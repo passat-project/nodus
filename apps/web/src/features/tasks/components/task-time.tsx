@@ -44,6 +44,8 @@ export function useElapsed(timer: RunningTimer | null | undefined, dataUpdatedAt
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
+    // Синхронизируем время сразу при возврате из `<Activity mode="hidden">` без 1-секундного скачка (#1992).
+    setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [running]);

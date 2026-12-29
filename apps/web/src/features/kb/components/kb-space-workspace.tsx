@@ -100,15 +100,19 @@ export function KbSpaceWorkspace({
   const toggleArchiveSpace = useToggleArchiveKbSpace(spaceId);
   const pageFiles = useKbPageFiles(selectedPageId ?? '');
 
-  // При внешней смене страницы или базы сбрасываем редактор, фильтры и диалог настроек (#1219).
-  useEffect(() => {
-    setIncludeArchived(false);
-    setSettingsOpen(false);
-  }, [spaceId]);
-
   useKbAutoSelectPage({ selectedPageId, page, tree, treePlaceholder, onSelectPage });
 
+  // Сбрасываем редактор/фильтры только при реальной смене `spaceId`/`selectedPageId`,
+  // а не при повторном setup `useEffect` после возврата из `<Activity mode="hidden">` (#1992).
+  const prevScopeRef = useRef({ spaceId, pageId: selectedPageId });
   useEffect(() => {
+    const prev = prevScopeRef.current;
+    if (prev.spaceId === spaceId && prev.pageId === selectedPageId) return;
+    if (prev.spaceId !== spaceId) {
+      setIncludeArchived(false);
+      setSettingsOpen(false);
+    }
+    prevScopeRef.current = { spaceId, pageId: selectedPageId };
     if (selectedPageId && pendingEditPageIdRef.current === selectedPageId) {
       pendingEditPageIdRef.current = null;
     } else resetEditor();

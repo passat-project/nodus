@@ -128,7 +128,7 @@ export function useRichChatEffects({
   }, [anyMentionOpen, callbacksRef]);
 
   useEffect(() => {
-    if (!editor || value === lastEmittedRef.current) return;
+    if (!editor || editor.isDestroyed || value === lastEmittedRef.current) return;
     lastEmittedRef.current = value;
     editor.commands.setContent(escapeRichTextMarkers(value, 'chat'), {
       contentType: 'markdown',
@@ -146,15 +146,20 @@ export function useRichChatEffects({
   // Передаём экземпляр редактора и императивный handle родителю только при смене editor (#1294).
   useEffect(() => {
     const cb = callbacksRef.current;
-    cb.onEditorReady?.(editor);
-    if (!editor) {
+    if (!editor || editor.isDestroyed) {
+      cb.onEditorReady?.(null);
       cb.registerHandle?.(null);
       return;
     }
+    cb.onEditorReady?.(editor);
     cb.registerHandle?.({
       editor,
-      insertText: (val) => editor.chain().focus().insertContent(val).run(),
-      focus: () => editor.commands.focus('end'),
+      insertText: (val) => {
+        if (!editor.isDestroyed) editor.chain().focus().insertContent(val).run();
+      },
+      focus: () => {
+        if (!editor.isDestroyed) editor.commands.focus('end');
+      },
       dismissMention: () => dismissRef.current(),
     });
     return () => {
@@ -164,7 +169,7 @@ export function useRichChatEffects({
   }, [callbacksRef, editor]);
 
   useEffect(() => {
-    if (!editor || !registerFocusOwner) return;
+    if (!editor || editor.isDestroyed || !registerFocusOwner) return;
     const dom = editor.view.dom;
     registerComposer(focusId, dom);
     return () => {
@@ -173,7 +178,7 @@ export function useRichChatEffects({
   }, [editor, focusId, registerFocusOwner]);
 
   useEffect(() => {
-    if (!onGrownChange || !editor) return;
+    if (!onGrownChange || !editor || editor.isDestroyed) return;
     const dom = editor.view.dom;
     const ro = new ResizeObserver(() => {
       const base = Number.parseFloat(getComputedStyle(dom).minHeight) || dom.clientHeight;

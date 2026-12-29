@@ -13,11 +13,28 @@
  * Гейт — только РЕАЛЬНО открытое не-тултипное содержимое (прямой ребёнок
  * обёртки с data-state="open").
  */
+/** Проверяет, лежит ли DOM-узел внутри скрытой или инертной фоновой вкладки (#1992). */
+export function isInHiddenTab(el: Element | null): boolean {
+  return el?.closest('[data-tab-hidden="true"], [inert]') !== null && el !== null;
+}
+
+/**
+ * Возвращает открытые диалоги/слои по `selector`, отсекая узлы скрытых вкладок
+ * (`[data-tab-hidden="true"]`, `[inert]`), чтобы открытый файл или диалог в фоновой
+ * вкладке не блокировал `Escape`/хоткеи в активной вкладке (#1992).
+ */
+export function queryVisibleDialogs(selector = '[role="dialog"]'): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+    (el) => !isInHiddenTab(el),
+  );
+}
+
 export function hasOpenPopperLayer(): boolean {
   const open = document.querySelectorAll(
     '[data-radix-popper-content-wrapper] > [data-state="open"]',
   );
   for (const el of open) {
+    if (isInHiddenTab(el)) continue;
     if (el.getAttribute('role') !== 'tooltip') return true;
   }
   return false;

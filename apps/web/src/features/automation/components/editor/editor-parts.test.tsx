@@ -17,7 +17,6 @@ vi.mock('@tanstack/react-router', () => ({
   },
 }));
 
-import { registerTabBridge } from '../../../../shared/lib/tab-bridge.js';
 import {
   isCardsOnlyChange,
   NavigationGuard,
@@ -113,66 +112,15 @@ describe('блокер ухода с черновиком: карточки по
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('передаёт в мост вкладок блокировку, отмену и подтверждение ухода (#1544)', () => {
-    const decisions: string[] = [];
+  it('кнопки диалога вызывают blocker.reset и blocker.proceed', () => {
     blocker.reset.mockClear();
     blocker.proceed.mockClear();
-    const unregister = registerTabBridge({
-      openInNewTab: () => {},
-      openOrFocusTab: () => {},
-      setActiveTabTitle: () => {},
-      onNavigationGuardDecision: (decision) => decisions.push(decision),
-    });
-    try {
-      blocker.status = 'blocked';
-      render(<NavigationGuard dirty />);
-      fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
-      fireEvent.click(screen.getByRole('button', { name: ui.automation.discard }));
-      expect(decisions).toEqual(['blocked', 'cancel', 'proceed']);
-      expect(blocker.reset).toHaveBeenCalledTimes(1);
-      expect(blocker.proceed).toHaveBeenCalledTimes(1);
-    } finally {
-      unregister();
-    }
-  });
-
-  it('при подтверждении ухода сначала применяет намерение вкладок, затем отпускает роутер (#1544)', () => {
-    const order: string[] = [];
-    const unregister = registerTabBridge({
-      openInNewTab: () => {},
-      openOrFocusTab: () => {},
-      setActiveTabTitle: () => {},
-      onNavigationGuardDecision: (decision) => order.push(`decision:${decision}`),
-    });
-    blocker.proceed.mockImplementationOnce(() => {
-      order.push('proceed');
-    });
-    try {
-      blocker.status = 'blocked';
-      render(<NavigationGuard dirty />);
-      fireEvent.click(screen.getByRole('button', { name: ui.automation.discard }));
-      expect(order).toEqual(['decision:blocked', 'decision:proceed', 'proceed']);
-    } finally {
-      unregister();
-    }
-  });
-
-  it('размонтирование заблокированного NavigationGuard сбрасывает намерение вкладок (#1544)', () => {
-    const decisions: string[] = [];
-    const unregister = registerTabBridge({
-      openInNewTab: () => {},
-      openOrFocusTab: () => {},
-      setActiveTabTitle: () => {},
-      onNavigationGuardDecision: (decision) => decisions.push(decision),
-    });
-    try {
-      blocker.status = 'blocked';
-      const view = render(<NavigationGuard dirty />);
-      view.unmount();
-      expect(decisions).toEqual(['blocked', 'cancel']);
-    } finally {
-      unregister();
-    }
+    blocker.status = 'blocked';
+    render(<NavigationGuard dirty />);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.discard }));
+    expect(blocker.reset).toHaveBeenCalledTimes(1);
+    expect(blocker.proceed).toHaveBeenCalledTimes(1);
   });
 });
 

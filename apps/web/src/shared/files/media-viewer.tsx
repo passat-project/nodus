@@ -37,6 +37,7 @@ export function MediaViewer({
   name,
   fit,
   autoFocus = true,
+  isTabActive = true,
   onFullscreen,
 }: {
   url: string;
@@ -47,6 +48,8 @@ export function MediaViewer({
   /** Фокус на плеере при открытии: видео — да (стрелки/пробел — управление
    *  воспроизведением); поля ввода карточки при этом не затронуты. */
   autoFocus?: boolean;
+  /** Активность родительской вкладки (#1992, В1): при уходе со вкладки видео/аудио ставятся на паузу. */
+  isTabActive?: boolean;
   /** «На весь экран»: у картинки — в панели масштаба, у плеера — поверх. */
   onFullscreen?: () => void;
 }) {
@@ -54,10 +57,22 @@ export function MediaViewer({
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
-    if (!autoFocus) return;
+    if (!autoFocus || !isTabActive) return;
     const player = mime.startsWith('video/') ? videoRef.current : audioRef.current;
     player?.focus({ preventScroll: true });
-  }, [autoFocus, mime, url]);
+  }, [autoFocus, isTabActive, mime, url]);
+
+  // Пауза видео/аудио при скрытии вкладки (`<Activity mode="hidden">` или `isTabActive === false`, В1 #1992).
+  useEffect(() => {
+    const player = mime.startsWith('video/') ? videoRef.current : audioRef.current;
+    if (!player) return;
+    if (!isTabActive) {
+      player.pause();
+    }
+    return () => {
+      player.pause();
+    };
+  }, [isTabActive, mime, url]);
 
   if (mime.startsWith('video/')) {
     return (

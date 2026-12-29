@@ -1,5 +1,7 @@
+import { useCallback, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@nodus/ui/components/button';
+import { PortalContainerProvider } from '@nodus/ui/lib/portal-container';
 import { ui } from '@nodus/contracts';
 
 import { usePortalTabsStore } from '../../features/portal-tabs/model/tabs-store.js';
@@ -23,12 +25,23 @@ function resetActiveTabToHome(): void {
  * чтобы безрамочное окно не теряло кнопки окна, drag-зону и меню сервера.
  */
 function RootSystemFrame({ children }: { children: React.ReactNode }) {
+  const [globalOverlayNode, setGlobalOverlayNode] = useState<HTMLElement | null>(null);
+  const captureGlobalOverlay = useCallback((node: HTMLDivElement | null) => {
+    if (node) setGlobalOverlayNode(node);
+  }, []);
   if (!isDesktopShell()) return <>{children}</>;
   return (
-    <div className="flex min-h-screen flex-col bg-background">
-      <ShellPanel />
-      <div className="flex flex-1 flex-col">{children}</div>
-    </div>
+    <PortalContainerProvider container={globalOverlayNode}>
+      <div className="flex min-h-screen flex-col bg-background">
+        <ShellPanel />
+        <div className="flex flex-1 flex-col">{children}</div>
+      </div>
+      <div
+        ref={captureGlobalOverlay}
+        data-global-overlay=""
+        className="pointer-events-none fixed inset-0 z-[90] isolate"
+      />
+    </PortalContainerProvider>
   );
 }
 

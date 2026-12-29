@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { isDesktopShell } from '../../desktop/desktop-bridge.js';
 import { PauseGlyph } from '../../ui/pause-glyph.js';
 import { useChatHostNavigation } from '../chat-host.js';
 import { useJumpStore } from '../jump-store.js';
@@ -20,6 +21,9 @@ import { useVoicePlayerStore } from './voice-player-store.js';
 export function VoiceMessengerExitGuard(): null {
   useEffect(() => {
     return () => {
+      // В десктопе по В1 (#1992) голосовое продолжает играть в фоне при смене вкладки;
+      // управление доступно через `GlobalVoiceMiniPlayer`. В браузере — прежняя пауза.
+      if (isDesktopShell()) return;
       useVoicePlayerStore.getState().pause();
     };
   }, []);
@@ -36,10 +40,13 @@ export function VoiceMessengerExitGuard(): null {
 export function VoiceMiniPlayer({
   className,
   onJumpOutside,
+  jumpHandledOutside = false,
 }: {
   className?: string;
   /** Резервная навигация к сообщению вне ChatHostProvider. */
   onJumpOutside?: (conversationId: string, messageId: string, threadRootId: string | null) => void;
+  /** Если `true`, `onJumpOutside` сам ставит прыжок в нужную вкладку (без дубля в `useJumpStore`, #1992). */
+  jumpHandledOutside?: boolean;
 }) {
   const active = useVoicePlayerStore((s) => s.active);
   const queue = useVoicePlayerStore((s) => s.queue);
@@ -68,10 +75,17 @@ export function VoiceMiniPlayer({
     if (!active) return;
     if (host) {
       host.openConversation(active.conversationId, active.threadRootId);
+      useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
     } else if (onJumpOutside) {
       onJumpOutside(active.conversationId, active.messageId, active.threadRootId);
+      if (!jumpHandledOutside) {
+        useJumpStore
+          .getState()
+          .request(active.conversationId, active.messageId, active.threadRootId);
+      }
+    } else {
+      useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
     }
-    useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
   }
 
   function handleSeekBarClick(event: React.MouseEvent<HTMLDivElement>): void {

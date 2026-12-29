@@ -29,6 +29,12 @@ import {
 import { useAuthStore } from '../../shared/auth-store.js';
 import { useDesktopApp } from '../../shared/desktop/use-desktop-app.js';
 import { usePortalUpdateStore } from '../../features/portal-update/model/portal-update-store.js';
+import {
+  backActiveTab,
+  forwardActiveTab,
+  getActiveTabFullUrl,
+} from '../../shared/lib/active-tab-router.js';
+import { requestReloadActivePortalTab } from '../../shared/lib/tab-bridge.js';
 import { TabsStrip } from '../../features/portal-tabs/components/tabs-strip.js';
 import {
   canBack,
@@ -82,7 +88,7 @@ export function ShellPanel() {
   return (
     <div
       data-shell-panel
-      className="relative z-40 shrink-0 border-b border-border bg-card"
+      className="pointer-events-auto relative z-[85] shrink-0 border-b border-border bg-card"
       style={{ height: SHELL_PANEL_HEIGHT }}
     >
       <div className="flex h-full items-center">
@@ -155,14 +161,14 @@ function BackForwardButtons() {
       <PanelIconButton
         title={ui.desktop.panelBack}
         disabled={!canGoBack}
-        onClick={() => usePortalTabsStore.getState().back()}
+        onClick={() => backActiveTab()}
       >
         <ArrowLeft className="size-3.5" strokeWidth={1.75} />
       </PanelIconButton>
       <PanelIconButton
         title={ui.desktop.panelForward}
         disabled={!canGoForward}
-        onClick={() => usePortalTabsStore.getState().forward()}
+        onClick={() => forwardActiveTab()}
       >
         <ArrowRight className="size-3.5" strokeWidth={1.75} />
       </PanelIconButton>
@@ -186,11 +192,23 @@ function PanelIconButton({
   );
 }
 
-/** ⟳: перезагрузка страницы; зелёная точка — на раздаче новая сборка портала. */
+/** ⟳: обновляет активную вкладку; при новой сборке портала (зелёная точка),
+ *  Shift/Ctrl или вне авторизованной оболочки — перезагружает весь портал (Р12, #1992). */
 function ReloadButton() {
   const updateAvailable = usePortalUpdateStore((s) => s.updateAvailable);
+  const activeId = usePortalTabsStore((s) => s.activeId);
+  const fullReloadByDefault = updateAvailable || activeId === null;
   return (
-    <PanelIconButton title={ui.desktop.panelReload} onClick={() => window.location.reload()}>
+    <PanelIconButton
+      title={fullReloadByDefault ? ui.desktop.panelReload : ui.desktop.panelReloadTab}
+      onClick={(event) => {
+        if (fullReloadByDefault || event.shiftKey || event.ctrlKey || event.metaKey) {
+          window.location.reload();
+          return;
+        }
+        requestReloadActivePortalTab();
+      }}
+    >
       <RefreshCw className="size-3.5" strokeWidth={1.75} />
       {updateAvailable && (
         <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-success" />
@@ -199,7 +217,7 @@ function ReloadButton() {
   );
 }
 
-/** 🔗: адрес страницы в буфер обмена через мост (галочка — отклик на успех). */
+/** 🔗: адрес активной вкладки в буфер обмена через мост (галочка — отклик на успех). */
 function CopyAddressButton() {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -208,7 +226,7 @@ function CopyAddressButton() {
   const onCopy = () => {
     // Лимит длины — на стороне моста (desktopCopyText): длинный URL молча
     // не копируется, отклика-галочки нет.
-    void desktopCopyText(window.location.href).then((done) => {
+    void desktopCopyText(getActiveTabFullUrl()).then((done) => {
       if (!done) return;
       setCopied(true);
       window.clearTimeout(timer.current);

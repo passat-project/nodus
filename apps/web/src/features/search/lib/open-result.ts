@@ -6,6 +6,10 @@ import { ui, type FileViewResponse, type SearchHit } from '@nodus/contracts';
 import { api } from '../../../shared/api-client.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import {
+  hasActiveTabRouterAdapter,
+  navigateActiveTab,
+} from '../../../shared/lib/active-tab-router.js';
+import {
   openCardViaBridge,
   openProjectFolderViaBridge,
   replaceTopMessengerCard,
@@ -89,11 +93,13 @@ export function useOpenSearchHit(closeOnPick = true) {
           return;
         case 'kb_page': {
           const slug = hit.matchMeta?.headingSlug;
-          void navigate({
+          const navOptions = {
             to: '/company/kb/pages/$pageId',
             params: { pageId: hit.id },
             ...(slug ? { hash: slug } : {}),
-          });
+          };
+          if (hasActiveTabRouterAdapter()) navigateActiveTab(navOptions);
+          else void navigate(navOptions);
           return;
         }
         case 'message': {

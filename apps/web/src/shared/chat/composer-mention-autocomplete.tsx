@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Paginated, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Users } from 'lucide-react';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../absences/absence-badge.js';
@@ -209,7 +210,7 @@ export function mentionAutocompleteKeydown(
   }
 }
 
-/** Панель-список кандидатов: ПОРТАЛ в body поверх окна, НЕ перехватывает
+/** Панель-список кандидатов: ПОРТАЛ в контейнер области/body поверх окна, НЕ перехватывает
  *  фокус (клики по строкам — mousedown с preventDefault, каретка в поле).
  *  Высота — 9 рядов (360px), внутри скролл; место — flip/size/shift по
  *  вьюпорту (use-mention-panel-fit, #844). Портал — чтобы в окне вложений
@@ -230,6 +231,8 @@ export function MentionAutocompletePanel({
   /** Поле, над которым панель: от его rect считается доступная высота. */
   anchorRef?: RefObject<HTMLElement | null>;
 }) {
+  // Контейнер порталов текущей вкладки/области (фоллбэк на document.body вне провайдера).
+  const portalContainer = usePortalContainer();
   const { listRef, style } = useMentionPanelFit(anchorRef);
   useLayoutEffect(() => {
     scrollActiveMentionIntoView(listRef.current, active);
@@ -245,7 +248,7 @@ export function MentionAutocompletePanel({
          прокрутка списка (overscroll-contain) при этом работает. Один приём на
          оба хоста — поведение колеса одинаково. */
       onWheel={(event) => event.stopPropagation()}
-      className="z-[80] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-1 text-popover-foreground shadow-sm"
+      className="pointer-events-auto z-[80] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-1 text-popover-foreground shadow-sm"
     >
       {candidates.length === 0 ? (
         <span className="block px-3 py-2 text-sm text-muted-foreground">
@@ -300,6 +303,6 @@ export function MentionAutocompletePanel({
         ))
       )}
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

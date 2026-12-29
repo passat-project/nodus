@@ -139,3 +139,23 @@ Hover кнопки максимизации: автоматика зеркали
   rust-side), README (MSRV ≥ 1.90, v2-ветка), crates.io (MSRV 1.95, stable 2.5.0).
 - `navigator.clipboard` в WebView2: tauri issue #12007 (Clipboard API ненадёжен
   в Tauri/WebView2 — рекомендация плагина).
+
+## Дополнение 2026-12-29 (#1992): независимые живые вкладки и иерархия слоёв
+
+В десктоп-оболочке (`isDesktopShell()`) вкладки полосы переведены с одного `<Outlet />`
+на независимые живые вкладки (`DesktopWorkspaceShell` + per-tab `MemoryRouter` + React 19.3
+`<Activity>` + изолированные экранные сторы + `TabViewerKeepAliveHost` вне `<Activity>`).
+Для гарантии кликабельности полосы вкладок поверх открытых документов и диалогов, а также
+поверхностной работы глобальных окон (`Ctrl+K`, Центр уведомлений, меню шапки вкл. `/login`),
+зафиксирована единая лестница `z-index`:
+
+1. `z-[70] isolate` (`top: 40px`, `--tab-portal-top: 40px`) — `data-tab-portal` внутри каждой
+   вкладки (Radix `Dialog`, `Sheet`, `Popover`, `DropdownMenu`, `ContextMenu`, `Tooltip` вкладки);
+2. `z-[80] isolate` (`top: 40px`) — `TabViewerKeepAliveHost` (ONLYOFFICE/PDF/видео-просмотрщик);
+3. `z-[85] pointer-events-auto` — верхняя панель безрамочного окна `ShellPanel`;
+4. `z-[90] isolate` — `globalOverlayContainer` в `RootGate`/`RootSystemFrame` (`data-global-overlay=""`
+   для `SearchCommand`, `NotificationsCenterHost`, `WhatsNewPanelHost`, `AppUpdateWindow`,
+   контекстного меню `TabsStrip`, плюс `DownloadsPanelHost` и якорь `AssistantPanelHost`/`GlobalVoiceMiniPlayer`);
+5. `z-[95]` — системные тосты `AppToaster`.
+
+Обычный веб-браузер (`!isDesktopShell()`) остаётся на прежнем `BrowserRouter` без изменений.

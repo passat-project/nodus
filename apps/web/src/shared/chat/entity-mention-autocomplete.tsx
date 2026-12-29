@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 import { Folder, FolderKanban, ListTodo, Mail } from 'lucide-react';
 
@@ -91,6 +92,8 @@ export function EntityMentionAutocompletePanel({
   onPick: (index: number) => void;
   anchorRef: RefObject<HTMLElement | null>;
 }) {
+  // Контейнер порталов текущей вкладки/области (фоллбэк на document.body вне провайдера).
+  const portalContainer = usePortalContainer();
   // Стабильная просторная ширина по полю чата (360..560px): в узких сплитах/тредах панель
   // не сжимается до ширины текста между кнопками, сдвигаясь по кромке экрана, а при наборе Δw = 0.
   const { listRef, style } = useMentionPanelFit(anchorRef, { minWidth: 360, maxWidth: 560 });
@@ -110,7 +113,7 @@ export function EntityMentionAutocompletePanel({
         ...style,
         maxHeight: Math.min(typeof style.maxHeight === 'number' ? style.maxHeight : 320, 320),
       }}
-      className="z-[75] overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
+      className="pointer-events-auto z-[75] overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-lg ring-1 ring-border"
     >
       {isError ? (
         <div className="px-2.5 py-3 text-center text-xs text-muted-foreground">
@@ -184,6 +187,6 @@ export function EntityMentionAutocompletePanel({
         </div>
       )}
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

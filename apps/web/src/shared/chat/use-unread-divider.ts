@@ -144,6 +144,37 @@ export function useUnreadDivider({
   useEffect(() => subscribeAttention(() => setAttentionTick((n) => n + 1)), []);
   const userActive = isUserActive() && surfaceVisible && !covered;
 
+  // Фиксация скрытия вкладки `<Activity>` (Р8 #1992): cleanup эффекта запоминает
+  // `lastSeenSeqRef`, а при возврате `hidden → visible` (если пришли чужие сообщения
+  // с `seq > lastSeenSeqRef` и старой плашки нет) ставит плашку «Непрочитанные».
+  const wasHiddenRef = useRef(false);
+  const lastSeenSeqRef = useRef<number | null>(null);
+  const latestReadMetaRef = useRef({ currentReadSeq, items });
+  latestReadMetaRef.current = { currentReadSeq, items };
+
+  useEffect(() => {
+    return () => {
+      wasHiddenRef.current = true;
+      const { currentReadSeq: readEdge, items: currentItems } = latestReadMetaRef.current;
+      let maxSeq = readEdge ?? 0;
+      for (const item of currentItems) {
+        if (item.seq > maxSeq) maxSeq = item.seq;
+      }
+      lastSeenSeqRef.current = readEdge !== null ? readEdge : maxSeq > 0 ? maxSeq : null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!enabled || !wasHiddenRef.current) return;
+    wasHiddenRef.current = false;
+    if (dividerId !== null || lastSeenSeqRef.current === null) return;
+    const firstAfterHide = findFirstUnreadId(items, lastSeenSeqRef.current, meId);
+    if (firstAfterHide !== null) {
+      seededRef.current = true;
+      setDividerId(firstAfterHide);
+    }
+  }, [enabled, dividerId, items, meId]);
+
   // Появление плашки над новыми сообщениями в неактивном/свёрнутом окне (#1569, #1611):
   // только когда старой плашки ещё нет (`dividerId === null`), чтобы при возврате
   // к чату новая фоновая пачка была отмечена; уже стоящую плашку не трогаем.

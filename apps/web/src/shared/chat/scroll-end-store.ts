@@ -1,14 +1,11 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 
 /**
- * Запрос «прокрутить ленту к концу» (вердикт 24.09: своё сообщение видно
- * ВСЕГДА — прокрутка к нему даже из середины истории; модель Telegram).
- * Скроллер живёт ВНУТРИ MessageScrollerProvider, композер — снаружи: связь
- * стором-нонсом (паттерн jump-store), ресивер — scroll-end-responder.tsx.
- *
- * Раунд 3 («дёргание» при пачках): нонс несёт ПОВЕДЕНИЕ — одиночная своя
- * отправка докручивает плавно (smooth), быстрая серия — мгновенно (auto:
- * smooth на каждую пачку скроллов выглядит рывками).
+ * Запрос «прокрутить ленту к концу» (#1992): изолирован по вкладкам через
+ * `createTabScopedStore`, чтобы отправка сообщения в одной вкладке не дёргала
+ * скролл того же чата в соседней вкладке.
  */
 export interface ScrollEndRequest {
   nonce: number;
@@ -20,16 +17,20 @@ interface ScrollEndState {
   request: (scope: string, behavior?: ScrollBehavior) => void;
 }
 
-export const useScrollEndStore = create<ScrollEndState>((set) => ({
-  requests: {},
-  request: (scope, behavior = 'smooth') =>
-    set((s) => {
-      const prev = s.requests[scope];
-      return {
-        requests: {
-          ...s.requests,
-          [scope]: { nonce: (prev?.nonce ?? 0) + 1, behavior },
-        },
-      };
-    }),
-}));
+export const useScrollEndStore = createTabScopedStore<ScrollEndState>(
+  () =>
+    createStore<ScrollEndState>((set) => ({
+      requests: {},
+      request: (scope, behavior = 'smooth') =>
+        set((s) => {
+          const prev = s.requests[scope];
+          return {
+            requests: {
+              ...s.requests,
+              [scope]: { nonce: (prev?.nonce ?? 0) + 1, behavior },
+            },
+          };
+        }),
+    })),
+  (store) => store.setState({ requests: {} }),
+);

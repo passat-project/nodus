@@ -1,14 +1,11 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 
-import { registerSessionReset } from '../session-reset.js';
+import { createTabScopedStore } from '../lib/tab-scoped-store.js';
 import type { TaskCreatePrefill } from './task-create-draft.js';
 
 /**
- * Состояние единого окна создания (#432, Р9): один хост в оболочке и
- * zustand-стор. Любой вход (кнопка «Создать», плюсик колонки, подзадача,
- * «Создать задачу») открывает ОДНО окно с заполнением — вторых форм в приложении
- * нет. Стор в памяти: окно живёт в пределах страницы и закрывается при выходе/
- * смене сессии (#1915).
+ * Состояние окна создания задачи (#432, #1992): в десктопе изолировано по вкладкам
+ * через `createTabScopedStore`, в браузере — единый singleton.
  */
 interface TaskCreateState {
   prefill: TaskCreatePrefill | null;
@@ -16,22 +13,22 @@ interface TaskCreateState {
   close: () => void;
 }
 
-export const useTaskCreateStore = create<TaskCreateState>()((set) => ({
-  prefill: null,
-  open: (prefill = {}) => set({ prefill }),
-  close: () => set({ prefill: null }),
-}));
+export const useTaskCreateStore = createTabScopedStore<TaskCreateState>(
+  () =>
+    createStore<TaskCreateState>((set) => ({
+      prefill: null,
+      open: (prefill = {}) => set({ prefill }),
+      close: () => set({ prefill: null }),
+    })),
+  (store) => store.getState().close(),
+);
 
-/** Открыть окно создания из любого места (без хука). */
+/** Открыть окно создания задачи в текущей активной вкладке. */
 export function openTaskCreate(prefill: TaskCreatePrefill = {}): void {
   useTaskCreateStore.getState().open(prefill);
 }
 
+/** Закрыть окно создания задачи в текущей активной вкладке. */
 export function closeTaskCreate(): void {
   useTaskCreateStore.getState().close();
 }
-
-// Сбрасываем открытое окно «Новая задача» при выходе/смене пользователя (#1915).
-registerSessionReset(() => {
-  useTaskCreateStore.getState().close();
-});
