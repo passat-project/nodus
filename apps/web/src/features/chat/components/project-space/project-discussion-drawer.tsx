@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ui, type ProjectFeedCard } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -10,7 +10,7 @@ import {
   threadMaxW,
   threadWidth,
 } from '../../../../shared/chat/channel-layout.js';
-import { hasOpenPopperLayer, queryVisibleDialogs } from '../../../../shared/lib/overlay-layers.js';
+import { useDiscussionPaneEscape } from '../../../../shared/chat/use-discussion-pane-escape.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import {
   DRAWER_WIDTH_TRANSITION,
@@ -79,22 +79,19 @@ export function ProjectDiscussionSplit({
   const effW = threadWidth(width, containerW || THREAD_MAX_W);
   const shownCard = usePresenceValue(side ? activeCard : null);
 
-  useEffect(() => {
-    if (!activeCard) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
-      const dialogs = queryVisibleDialogs();
-      if (dialogs.length > 0) {
-        const top = dialogs[dialogs.length - 1];
-        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
-        if (top !== mine) return;
-      }
-      e.preventDefault();
-      onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeCard, onClose]);
+  // Каскад `Escape`: первый сбрасывает активный режим композера (цитату/правку/
+  // пересылку/упоминания) или мультивыбор внутри панели, второй закрывает панель (#2007).
+  const activeScope = activeCard
+    ? activeCard.kind === 'channel_post' && activeCard.rootMessageId
+      ? `thread:${activeCard.rootMessageId}`
+      : `conversation:${activeCard.conversationId}`
+    : null;
+  useDiscussionPaneEscape({
+    open,
+    containerRef,
+    composerScope: activeScope,
+    onClose,
+  });
 
   const drillOpen = open && measured && !side;
 

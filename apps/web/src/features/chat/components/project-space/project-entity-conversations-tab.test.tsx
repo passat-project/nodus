@@ -147,7 +147,7 @@ describe('ProjectEntityConversationsTab + Row + DiscussionPane (#1510)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.chat.openTask }));
     expect(h.openCard).toHaveBeenCalledWith({ kind: 'task', id: 'task-1' });
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByTestId('entity-conv-pane')).toBeNull();
   });
 

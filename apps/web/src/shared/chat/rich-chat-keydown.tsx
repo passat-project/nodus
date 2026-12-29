@@ -107,6 +107,8 @@ export function applyMentionNodeEdit(editor: Editor, pos: number, nextLabel: str
 export interface RichChatKeyContext {
   focusId: string;
   onSubmit: () => void;
+  /** Единый перенос строки Tiptap (`editor.commands.setHardBreak`, #2005) — одинаково с Shift+Enter. */
+  onHardBreak?: () => void;
   onEditLast?: () => void;
   hasReply: boolean;
   hasEdit: boolean;
@@ -158,9 +160,18 @@ export function handleRichChatKeyDown(
 
   if (isNewlineShortcut(event)) {
     event.preventDefault();
+    // Единый путь переноса строки с Shift+Enter (Tiptap HardBreak.setHardBreak, #2005):
+    // сбрасывает non-splittable марки (`link`), чтобы текст на новой строке не наследовал ссылку.
+    if (ctx.onHardBreak) {
+      ctx.onHardBreak();
+      return true;
+    }
     const hardBreak = view.state.schema.nodes.hardBreak;
     if (hardBreak) {
-      view.dispatch(view.state.tr.replaceSelectionWith(hardBreak.create()).scrollIntoView());
+      const tr = view.state.tr.replaceSelectionWith(hardBreak.create(), false);
+      const linkMark = view.state.schema.marks.link;
+      if (linkMark) tr.removeStoredMark(linkMark);
+      view.dispatch(tr.scrollIntoView());
     }
     return true;
   }

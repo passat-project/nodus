@@ -17,6 +17,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { RichTextLinkPopover } from '../../../../shared/rich-text/rich-text-link-popover.js';
+import { toggleSmartList } from '../../../../shared/rich-text/rich-text-list-commands.js';
 
 const t = ui.richText;
 
@@ -126,7 +127,7 @@ export function TaskResultEditorToolbar({
           title={t.bulletList}
           active={Boolean(editor?.isActive('bulletList'))}
           disabled={disabled}
-          onClick={() => editor?.chain().focus().toggleBulletList().run()}
+          onClick={() => toggleSmartList(editor, 'bulletList')}
         >
           <List className="size-[0.8rem]" />
         </EditorToolBtn>
@@ -134,7 +135,7 @@ export function TaskResultEditorToolbar({
           title={t.orderedList}
           active={Boolean(editor?.isActive('orderedList'))}
           disabled={disabled}
-          onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+          onClick={() => toggleSmartList(editor, 'orderedList')}
         >
           <ListOrdered className="size-[0.8rem]" />
         </EditorToolBtn>
@@ -142,7 +143,7 @@ export function TaskResultEditorToolbar({
           title={t.taskList}
           active={Boolean(editor?.isActive('taskList'))}
           disabled={disabled}
-          onClick={() => editor?.chain().focus().toggleTaskList().run()}
+          onClick={() => toggleSmartList(editor, 'taskList')}
         >
           <CheckSquare className="size-[0.8rem]" />
         </EditorToolBtn>

@@ -5,17 +5,19 @@ import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
 
 import {
+  NodusBulletList,
   NodusFormattingShortcuts,
   NodusHighlight,
+  NodusOrderedList,
+  NodusParagraph,
   NodusTextColor,
   NodusUnderline,
 } from '../../../shared/rich-text/rich-text-extensions.js';
-import { NodusBulletList, NodusParagraph } from '../../../shared/rich-text/rich-text-nodes.js';
 import { KbCallout } from './kb-callout-extension.js';
 import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
 
 /**
- * Собирает набор расширений Tiptap v3 для редактора статей БЗ (#1208).
+ * Собирает набор расширений Tiptap v3 для редактора статей БЗ (#1208, #2005).
  * Вынесено из `kb-editor.tsx` по правилу I5 (≤ 300 строк).
  */
 export function createKbEditorExtensions(
@@ -27,10 +29,12 @@ export function createKbEditorExtensions(
       underline: false,
       paragraph: false,
       bulletList: false,
+      orderedList: false,
       link: { openOnClick: false, autolink: true },
     }),
     NodusParagraph,
     NodusBulletList,
+    NodusOrderedList,
     Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
     NodusUnderline,
     NodusTextColor,

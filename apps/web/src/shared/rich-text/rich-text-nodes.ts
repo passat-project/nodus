@@ -1,17 +1,42 @@
-import { BulletList } from '@tiptap/extension-list';
+import { BulletList, OrderedList } from '@tiptap/extension-list';
 import { Paragraph } from '@tiptap/extension-paragraph';
 
+import { toggleSmartList } from './rich-text-list-commands.js';
 import { escapeParagraphLeadingMarkers } from './rich-text-markdown-escape.js';
 
 /**
- * Маркированный список Nodus (#1790): автопреобразование по вводу `- `/`* ` отключено —
- * в чате и описаниях ведущие `- `, `* `, `+ `, `# ` остаются обычным текстом (их
- * экранирует `NodusParagraph` при сериализации). Настоящий список создаётся
- * кнопкой панели, `Mod-Shift-8` или загрузкой готового Markdown-списка.
+ * Маркированный список Nodus (#1790, #2005): автопреобразование по вводу `- `/`* `
+ * отключено — в чате и описаниях ведущие `- `, `* `, `+ `, `# ` остаются обычным
+ * текстом (их экранирует `NodusParagraph` при сериализации). Настоящий список
+ * создаётся кнопкой панели, `Mod-Shift-8` (с разбиением выделенных `hardBreak`-строк)
+ * или загрузкой готового Markdown-списка.
  */
 export const NodusBulletList = BulletList.extend({
   addInputRules() {
     return [];
+  },
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Shift-8': () => toggleSmartList(this.editor, 'bulletList'),
+    };
+  },
+});
+
+/**
+ * Нумерованный список Nodus (#2005): автопреобразование по вводу `1. ` / `10. `
+ * отключено (модель Telegram/Bitrix) — ведущие цифры с точкой/скобкой остаются
+ * обычным текстом и экранируются `NodusParagraph` при сериализации. Настоящий
+ * нумерованный список создаётся кнопкой панели, `Mod-Shift-7` (с разбиением
+ * выделенных `hardBreak`-строк на отдельные пункты) или загрузкой готового Markdown.
+ */
+export const NodusOrderedList = OrderedList.extend({
+  addInputRules() {
+    return [];
+  },
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Shift-7': () => toggleSmartList(this.editor, 'orderedList'),
+    };
   },
 });
 
@@ -22,10 +47,11 @@ type ParagraphRenderMarkdown = (
 ) => string;
 
 /**
- * Paragraph с Markdown-сериализацией для WYSIWYG Nodus (#1790): текст абзаца
- * с ведущими `- `, `* `, `+ `, `# ` экранируется, чтобы после отправки/сохранения
- * символы оставались видимыми. Настоящие списки/заголовки — отдельные узлы
- * (`bulletList`, `heading`) и сериализуются штатно, без экранирования.
+ * Paragraph с Markdown-сериализацией для WYSIWYG Nodus (#1790, #2005): текст абзаца
+ * с ведущими `- `, `* `, `+ `, `1. `, `10) ` и `# ` экранируется, чтобы после
+ * отправки/сохранения символы и цифры оставались видимым текстом. Настоящие списки
+ * и заголовки — отдельные узлы (`bulletList`, `orderedList`, `heading`) и сериализуются
+ * штатно, без экранирования.
  */
 export const NodusParagraph = Paragraph.extend({
   renderMarkdown(node, helpers, ctx) {

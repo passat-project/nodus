@@ -4,8 +4,10 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
 import { RichTextBubbleMenu } from '../rich-text/rich-text-bubble-menu.js';
-import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
-import { escapeRichTextMarkers } from '../rich-text/rich-text-markdown-escape.js';
+import {
+  createRichTextExtensions,
+  escapeRichTextMarkers,
+} from '../rich-text/rich-text-extensions.js';
 import '../rich-text/rich-text.css';
 import { emitTyping } from '../socket/typing-emitter.js';
 import {
@@ -13,8 +15,7 @@ import {
   useMentionAutocomplete,
 } from './composer-mention-autocomplete.js';
 import { EntityMentionAutocompletePanel } from './entity-mention-autocomplete.js';
-import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
-import { tryHandleTablePaste } from './rich-chat-table-paste.js';
+import { handleRichChatPaste } from './rich-chat-table-paste.js';
 import {
   EMPTY_RICH_CHAT_MENTION_STATE,
   useRichChatEffects,
@@ -119,24 +120,8 @@ export function RichChatField({
           className,
         ),
       },
-      handlePaste: (_view, event) => {
-        const files = Array.from(event.clipboardData?.files ?? []);
-        if (files.length > 0) {
-          event.preventDefault();
-          callbacksRef.current.onPasteFiles?.(files);
-          return true;
-        }
-        const plain = event.clipboardData?.getData('text/plain') ?? '';
-        const html = event.clipboardData?.getData('text/html') ?? '';
-        const currentEditor = editorRef.current;
-        if (tryHandleTablePaste(currentEditor, event, plain, html)) return true;
-        // Автоконверсия `Ctrl+V` ссылок `portal://<kind>/<uuid>` и `?cards=` в живой чип (Р1 #1395).
-        const pasteNodes = buildEntityLinkPasteContent(plain);
-        if (!pasteNodes || !currentEditor) return false;
-        event.preventDefault();
-        currentEditor.chain().focus().insertContent(pasteNodes).run();
-        return true;
-      },
+      handlePaste: (_view, event) =>
+        handleRichChatPaste(editorRef.current, event, callbacksRef.current.onPasteFiles),
       handleClick: (view, pos, event) => {
         const target = resolveMentionClickTarget(view, pos, event);
         if (!target) return false;
@@ -150,6 +135,7 @@ export function RichChatField({
         return handleRichChatKeyDown(view, event, {
           focusId: cb.focusId,
           onSubmit: cb.onSubmit,
+          onHardBreak: () => void editorRef.current?.commands.setHardBreak(),
           onEditLast: cb.onEditLast,
           hasReply: cb.hasReply,
           hasEdit: cb.hasEdit,

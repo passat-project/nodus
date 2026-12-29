@@ -3,6 +3,7 @@ import { stripMentionTokens, stripRichTextKeepLines, ui } from '@nodus/contracts
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 
+import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { useDeleteDialog } from './dialog-stores.js';
 import { writeClipboardPayload } from './message-clipboard.js';
@@ -59,7 +60,11 @@ export function useSelectionKeys(
         return;
       }
       if (event.key === 'Escape') {
+        // Не снимаем мультивыбор, если верхний слой (например, открытый тред)
+        // уже потребил Escape в этом же событии («один Escape = один слой», #2007).
+        if (event.defaultPrevented && !isEscapePassthrough(event)) return;
         event.preventDefault();
+        consumeEscape(event);
         store.exit();
         return;
       }

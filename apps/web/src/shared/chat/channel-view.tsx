@@ -9,7 +9,6 @@ import {
   DRAWER_WIDTH_TRANSITION,
   usePresenceValue,
 } from '../ui/panel/drawer-motion.js';
-import { hasOpenPopperLayer, queryVisibleDialogs } from '../lib/overlay-layers.js';
 import { subscribeShellHide } from '../attention/attention-store.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
 import {
@@ -22,6 +21,7 @@ import {
 } from './channel-layout.js';
 import { ThreadFeed } from './thread-feed.js';
 import { ThreadPane } from './thread-pane.js';
+import { useDiscussionPaneEscape } from './use-discussion-pane-escape.js';
 
 /**
  * Канал (новости компании / канал проекта): лента постов-тредов + окно треда
@@ -185,31 +185,16 @@ export function ChannelView({
     return subscribeShellHide(() => onCloseThread());
   }, [threadRootId, onCloseThread]);
 
-  // Esc закрывает тред (критерий приёмки #42). Radix-меню/поповеры съедают
-  // Esc сами (defaultPrevented + popper-обёртка в DOM) — приём SliderPanel.
-  // Capture-фаза + preventDefault: внутренний слой ПОТРЕБЛЯЕТ клавишу, иначе
-  // один Esc закрывал бы и тред, и карточку слайдера поверх (канон «один
-  // Escape = один слой», вердикт валидатора #42).
-  useEffect(() => {
-    if (!threadRootId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (hasOpenPopperLayer()) return;
-      // Слойность (канон «один Escape = один слой», ADR-0009): если поверх
-      // страницы с тредом открыта карточка слайдера — клавиша её, фоновый
-      // тред молчит; тред ВНУТРИ верхней карточки закрывается как обычно.
-      const dialogs = queryVisibleDialogs();
-      if (dialogs.length > 0) {
-        const top = dialogs[dialogs.length - 1];
-        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
-        if (top !== mine) return;
-      }
-      e.preventDefault();
-      onCloseThread();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [threadRootId, onCloseThread]);
+  // Каскад `Escape` по канону «один Escape = один слой» (#42, #1311, #2007):
+  // первый `Escape` сбрасывает активные режимы композера треда (меню упоминаний,
+  // подсказки стикеров, пересылку, цитату ответа, правку) или мультивыбор,
+  // следующий закрывает саму панель треда, не закрывая вышестоящую беседу/слайдер.
+  useDiscussionPaneEscape({
+    open: threadRootId !== null,
+    containerRef,
+    composerScope: threadRootId ? `thread:${threadRootId}` : null,
+    onClose: onCloseThread,
+  });
 
   return (
     <div ref={containerRef} className="relative flex h-full min-w-0 flex-1">

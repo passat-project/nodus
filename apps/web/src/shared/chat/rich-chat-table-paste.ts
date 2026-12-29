@@ -1,5 +1,8 @@
 import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
-import type { Content } from '@tiptap/react';
+import type { Content, Editor } from '@tiptap/react';
+
+import { tryHandleListPaste } from '../rich-text/rich-text-list-commands.js';
+import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
 
 /**
  * Умная вставка таблиц (`Ctrl+V`) в композер чата:
@@ -209,4 +212,30 @@ export function tryHandleTablePaste(
     return false;
   }
   return false;
+}
+
+/**
+ * Единый конвейер вставки (`Ctrl+V`) для `RichChatField` (#1395, #2005):
+ * файлы → таблицы (GFM/TSV/oversized HTML) → внешние HTML-списки без автосписка → чипы сущностей.
+ */
+export function handleRichChatPaste(
+  editor: Editor | null,
+  event: ClipboardEvent,
+  onPasteFiles?: (files: File[]) => void,
+): boolean {
+  const files = Array.from(event.clipboardData?.files ?? []);
+  if (files.length > 0) {
+    event.preventDefault();
+    onPasteFiles?.(files);
+    return true;
+  }
+  const plain = event.clipboardData?.getData('text/plain') ?? '';
+  const html = event.clipboardData?.getData('text/html') ?? '';
+  if (tryHandleTablePaste(editor, event, plain, html)) return true;
+  if (tryHandleListPaste(editor, event, plain, html)) return true;
+  const pasteNodes = buildEntityLinkPasteContent(plain);
+  if (!pasteNodes || !editor) return false;
+  event.preventDefault();
+  editor.chain().focus().insertContent(pasteNodes).run();
+  return true;
 }

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { ui, type ChatMessage } from '@nodus/contracts';
 
+import { useChatDrafts } from './chat-drafts.js';
 import { useJumpStore } from './jump-store.js';
 
 /** Смонтированные экземпляры окна треда: вариант и застал ли экземпляр цель
@@ -73,12 +74,14 @@ function renderView(threadRootId: string | null) {
 beforeEach(() => {
   h.mounts.length = 0;
   useJumpStore.setState({ target: null });
+  useChatDrafts.setState({ drafts: {} });
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
 });
 
 afterEach(() => {
   cleanup();
   useJumpStore.setState({ target: null });
+  useChatDrafts.setState({ drafts: {} });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -203,5 +206,52 @@ describe('ChannelView: перегородка окна треда (#1366)', () =
     const divider = container.querySelector('.opacity-0');
     expect(divider?.className).toContain('w-0');
     expect(divider?.className).not.toContain('w-px');
+  });
+});
+
+describe('ChannelView: каскад Escape в окне треда (#2007)', () => {
+  it('первый Escape сбрасывает цитату ответа в треде, второй закрывает панель треда', () => {
+    stubContainerWidth(MIN_SIDE_BY_SIDE + 400);
+    const onCloseThread = vi.fn();
+    render(
+      <ChannelView
+        conversationId={CONV}
+        threadRootId={ROOT}
+        onOpenThread={vi.fn()}
+        onCloseThread={onCloseThread}
+      />,
+    );
+
+    const threadScope = `thread:${ROOT}`;
+    useChatDrafts.getState().setReply(threadScope, {
+      id: 'reply-1',
+      conversationId: CONV,
+      threadRootId: ROOT,
+      clientMessageId: 'client-reply-1',
+      seq: 2,
+      kind: 'user',
+      text: 'Исходное сообщение',
+      textFormat: 'markdown',
+      author: { id: 'u-1', displayName: 'Иван Петров', avatarUrl: null },
+      replyToId: null,
+      reply: null,
+      forwardedFrom: null,
+      attachments: [],
+      reactions: [],
+      urgent: false,
+      pinnedAt: null,
+      editedAt: null,
+      deletedAt: null,
+      createdAt: '2026-12-29T10:00:00.000Z',
+    } as unknown as ChatMessage);
+
+    // 1-й Escape сбрасывает цитату ответа, панель треда остаётся открытой.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useChatDrafts.getState().drafts[threadScope]?.reply).toBeUndefined();
+    expect(onCloseThread).not.toHaveBeenCalled();
+
+    // 2-й Escape закрывает саму панель треда.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onCloseThread).toHaveBeenCalledTimes(1);
   });
 });

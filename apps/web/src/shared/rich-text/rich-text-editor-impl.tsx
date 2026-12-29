@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { markEscapePassthrough } from '../lib/overlay-layers.js';
-import { createRichTextExtensions } from './rich-text-extensions.js';
+import { createRichTextExtensions, tryHandleListPaste } from './rich-text-extensions.js';
 import { escapeRichTextMarkers } from './rich-text-markdown-escape.js';
 import type { RichTextEditorProps } from './rich-text-editor.js';
 import { RichTextToolbar } from './rich-text-toolbar.js';
@@ -35,6 +35,7 @@ export function RichTextEditorImpl({
   onCancelRef.current = onCancelShortcut;
   // Последний сериализованный текст редактора — защита от лишнего setContent на свой же onUpdate.
   const lastEmittedRef = useRef<string>(value);
+  const editorRef = useRef<Editor | null>(null);
 
   const extensions = useMemo(
     () => createRichTextExtensions({ profile: 'document', placeholder }),
@@ -56,6 +57,11 @@ export function RichTextEditorImpl({
         class: cn('rt-prosemirror rt-prosemirror-doc px-3 py-2.5', minHeightClass),
         ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
         ...(testId ? { 'data-testid': testId } : {}),
+      },
+      handlePaste: (_view, event) => {
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const html = event.clipboardData?.getData('text/html') ?? '';
+        return tryHandleListPaste(editorRef.current, event, plain, html);
       },
       handleKeyDown: (_view, event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && onSubmitRef.current) {
@@ -84,6 +90,8 @@ export function RichTextEditorImpl({
       onChangeRef.current(md);
     },
   });
+
+  editorRef.current = editor;
 
   // Синхронизация внешнего сброса/загрузки (с гардом `!editor.isDestroyed` под `<Activity>`, #1992).
   useEffect(() => {
