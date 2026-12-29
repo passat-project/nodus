@@ -1,6 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов страницы «Задачи»: серверный поиск, per-type виды, URL-синхронизация и защита от чужих маршрутов (#956, #1925, #1970) */
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_TASK_RECENT_14D_TREE, ui } from '@nodus/contracts';
 
@@ -104,15 +105,23 @@ vi.mock('../components/task-kanban.js', () => ({
   },
 }));
 vi.mock('../components/task-type-picker.js', () => ({
-  TaskTypePicker: () => null,
+  TaskTypePicker: () => <span data-testid="task-type-picker" />,
 }));
 vi.mock('../../../shared/views/list-toolbar.js', () => ({
   ListToolbar: (props: Record<string, unknown>) => {
     toolbarProps.current = props;
-    return null;
+    return (
+      <div data-testid="toolbar">
+        <div data-testid="toolbar-left">{props.left as ReactNode}</div>
+        <div data-testid="toolbar-right">{props.right as ReactNode}</div>
+      </div>
+    );
   },
 }));
 vi.mock('../../../shared/views/view-settings.js', () => ({ ViewSettings: () => null }));
+vi.mock('../../../shared/views/kanban-view-settings.js', () => ({
+  KanbanViewSettings: () => null,
+}));
 vi.mock('../../../shared/views/use-filter-workspace.js', () => ({
   useFilterWorkspace: (args: Record<string, unknown>) => {
     workspaceCalls.push(args);
@@ -133,8 +142,8 @@ vi.mock('../../../shared/views/list-ext/use-list-ext.js', () => ({
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
-vi.mock('../../../shared/ui/use-element-width.js', () => ({
-  useElementWidth: () => widthState.width,
+vi.mock('../../../shared/ui/use-element-fits.js', () => ({
+  useElementFits: (_ref: unknown, fits: (width: number) => boolean) => fits(widthState.width),
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({
   useTaskStages: (args: Record<string, unknown>) => {
@@ -229,15 +238,45 @@ describe('TasksPage — серверный поиск (#956)', () => {
     expect(kanbanProps.current?.search).toBe('Смета');
   });
 
-  it('на узкой шапке переключатель роли переносится во вторую строку (#1870)', () => {
-    widthState.width = 1280;
-    render(<TasksPage />);
+  it('адаптивная шапка: <1400 переносит роль и счётчики во вторую строку, <820 — ещё и селект типа (#1870, #1999)', () => {
+    const roleName = `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`;
+    countersState.data = { actionRequired: 3, overdue: 2 };
 
+    // Широкая шапка: всё в одной строке тулбара — вторая строка не рендерится.
+    widthState.width = 1600;
+    render(<TasksPage />);
     expect(
-      screen.getByRole('button', {
-        name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`,
+      within(screen.getByTestId('toolbar-right')).getByRole('button', { name: roleName }),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId('toolbar-right')).getByRole('button', {
+        name: new RegExp(ui.tasks.summaryAttention),
       }),
     ).toBeTruthy();
+    expect(within(screen.getByTestId('toolbar-left')).getByTestId('task-type-picker')).toBeTruthy();
+    cleanup();
+
+    // 1280 (<1400): роль и счётчики — во второй строке вне тулбара, селект типа ещё в тулбаре.
+    widthState.width = 1280;
+    render(<TasksPage />);
+    expect(
+      screen.getByTestId('toolbar-right').contains(screen.getByRole('button', { name: roleName })),
+    ).toBe(false);
+    expect(
+      screen
+        .getByTestId('toolbar-right')
+        .contains(screen.getByRole('button', { name: new RegExp(ui.tasks.summaryAttention) })),
+    ).toBe(false);
+    expect(within(screen.getByTestId('toolbar-left')).getByTestId('task-type-picker')).toBeTruthy();
+    cleanup();
+
+    // 800 (<820): и селект типа уходит во вторую строку вне тулбара.
+    widthState.width = 800;
+    render(<TasksPage />);
+    expect(
+      screen.getByTestId('toolbar-left').contains(screen.getByTestId('task-type-picker')),
+    ).toBe(false);
+    expect(screen.getByTestId('task-type-picker')).toBeTruthy();
   });
 
   it('per-type viewKey в списке и канбане: подключает columnsBridge для канбана и card_fields (#1925)', () => {

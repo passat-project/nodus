@@ -60,7 +60,7 @@ import {
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
 import { TaskTypePicker } from '../components/task-type-picker.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { useElementWidth } from '../../../shared/ui/use-element-width.js';
+import { useElementFits } from '../../../shared/ui/use-element-fits.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';
 import { TasksSectionBody } from './tasks-section-body.js';
@@ -171,12 +171,13 @@ export function TasksSection({
     isUserTouched: Boolean(toolbar.isUserTouched),
   });
   // При масштабе `--ui-scale: 1.25` строка шапки со счётчиками и ролью требует ~1400px;
-  // единый ResizeObserver на шапке (`useElementWidth`) переносит правую группу при `< 1400px`,
-  // а при очень узкой шапке (`< 820px`, напр. 1024px с развёрнутой рейкой) — и селект типа (#1970).
+  // булевы пороги (`useElementFits`) переносят правую группу при `< 1400px`, а при очень
+  // узкой шапке (`< 820px`, напр. 1024px с развёрнутой рейкой) — и селект типа (#1970).
+  // В state только результат порога: анимация ширины реек не перерисовывает канбан
+  // каждый кадр (#1957, #1999).
   const headerRef = useRef<HTMLDivElement>(null);
-  const headerWidth = useElementWidth(headerRef);
-  const narrowHeader = headerWidth > 0 && headerWidth < 1400;
-  const veryNarrowHeader = headerWidth > 0 && headerWidth < 820;
+  const narrowHeader = useElementFits(headerRef, (width) => width > 0 && width < 1400) ?? false;
+  const veryNarrowHeader = useElementFits(headerRef, (width) => width > 0 && width < 820) ?? false;
   const splitHeader = !isMobile && narrowHeader;
   const splitTypePicker = !isMobile && veryNarrowHeader;
   const role = resolveJournalRole(isMobile, desktopRole, toolbar.filters.role);
