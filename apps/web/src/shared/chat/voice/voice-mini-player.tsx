@@ -40,10 +40,13 @@ export function VoiceMessengerExitGuard(): null {
 export function VoiceMiniPlayer({
   className,
   onJumpOutside,
+  jumpHandledOutside = false,
 }: {
   className?: string;
   /** Резервная навигация к сообщению вне ChatHostProvider. */
   onJumpOutside?: (conversationId: string, messageId: string, threadRootId: string | null) => void;
+  /** Если `true`, `onJumpOutside` сам ставит прыжок в нужную вкладку (без дубля в `useJumpStore`, #1992). */
+  jumpHandledOutside?: boolean;
 }) {
   const active = useVoicePlayerStore((s) => s.active);
   const queue = useVoicePlayerStore((s) => s.queue);
@@ -75,6 +78,11 @@ export function VoiceMiniPlayer({
       useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
     } else if (onJumpOutside) {
       onJumpOutside(active.conversationId, active.messageId, active.threadRootId);
+      if (!jumpHandledOutside) {
+        useJumpStore
+          .getState()
+          .request(active.conversationId, active.messageId, active.threadRootId);
+      }
     } else {
       useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
     }

@@ -44,6 +44,7 @@ export function GlobalVoiceMiniPlayer() {
       <VoiceMiniPlayer
         className="static border-t border-border/60 shadow-sm"
         onJumpOutside={handleJump}
+        jumpHandledOutside
       />
     </div>
   );
