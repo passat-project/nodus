@@ -170,16 +170,10 @@ export function TasksSection({
     advancedTree: toolbar.advancedTree,
     isUserTouched: Boolean(toolbar.isUserTouched),
   });
-  // При масштабе `--ui-scale: 1.25` строка шапки со счётчиками и ролью требует ~1400px;
-  // булевы пороги (`useElementFits`) переносят правую группу при `< 1400px`, а при очень
-  // узкой шапке (`< 820px`, напр. 1024px с развёрнутой рейкой) — и селект типа (#1970).
-  // В state только результат порога: анимация ширины реек не перерисовывает канбан
-  // каждый кадр (#1957, #1999).
+  // Ниже 640px рабочей зоны (планшеты/вертикальные экраны с развёрнутым меню) пикер типа и роли
+  // сжимаются в иконки — фиксируем `compactSearch`, чтобы лупа не отпрыгивала обратно в инпут (#1661).
   const headerRef = useRef<HTMLDivElement>(null);
-  const narrowHeader = useElementFits(headerRef, (width) => width > 0 && width < 1400) ?? false;
-  const veryNarrowHeader = useElementFits(headerRef, (width) => width > 0 && width < 820) ?? false;
-  const splitHeader = !isMobile && narrowHeader;
-  const splitTypePicker = !isMobile && veryNarrowHeader;
+  const tabletHeader = useElementFits(headerRef, (width) => width > 0 && width < 640) ?? false;
   const role = resolveJournalRole(isMobile, desktopRole, toolbar.filters.role);
   const deciderActive = toolbar.filters.role === 'decider';
   const {
@@ -372,10 +366,15 @@ export function TasksSection({
     <>
       <div
         ref={headerRef}
-        className={cn('flex shrink-0 items-center', isMobile ? 'block' : 'h-14 gap-3 px-6')}
+        className={cn(
+          'flex shrink-0 items-center',
+          isMobile
+            ? 'block'
+            : '@container/header h-14 min-w-0 gap-3 px-6 @max-[640px]/header:gap-1.5 @max-[640px]/header:px-3',
+        )}
       >
         {!isMobile ? (
-          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground @max-[780px]/header:hidden">
             {ui.tasks.title}
           </h1>
         ) : null}
@@ -391,6 +390,7 @@ export function TasksSection({
         ) : (
           <ListToolbar
             className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
+            compactSearch={tabletHeader}
             toolbar={toolbar}
             workspace={toolbar}
             defs={defs}
@@ -415,17 +415,20 @@ export function TasksSection({
               <>
                 <Button
                   onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+                  aria-label={ui.common.create}
+                  title={ui.common.create}
+                  className="@max-[900px]/header:px-2"
                 >
-                  <Plus data-icon="inline-start" />
-                  {ui.common.create}
+                  <Plus data-icon="inline-start" className="@max-[900px]/header:m-0" />
+                  <span className="@max-[900px]/header:hidden">{ui.common.create}</span>
                 </Button>
-                {!splitTypePicker ? typePicker : null}
+                {typePicker}
               </>
             }
             right={
               <>
-                {!splitHeader ? counterToggles : null}
-                {!splitHeader && !deciderActive ? (
+                {counterToggles}
+                {!deciderActive ? (
                   <TaskModeSwitch
                     mode={effectiveMode}
                     role={role}
@@ -450,21 +453,6 @@ export function TasksSection({
           />
         )}
       </div>
-      {splitHeader ? (
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 px-6 pb-1.5">
-          {splitTypePicker ? typePicker : null}
-          {counterToggles}
-          {!deciderActive ? (
-            <TaskModeSwitch
-              mode={effectiveMode}
-              role={role}
-              byRole={taskCounters?.byRole}
-              onChangeMode={handleChangeMode}
-              onChangeRole={onChangeRole}
-            />
-          ) : null}
-        </div>
-      ) : null}
       <TasksSectionBody
         viewKey={viewKey}
         effectiveView={effectiveView}

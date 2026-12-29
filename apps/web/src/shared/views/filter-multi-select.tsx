@@ -8,12 +8,15 @@ import {
   MultiPickerFooter,
 } from '../custom-fields/editors/multi-picker-sections.js';
 import { EntityPickerOption, EntityPickerPopover } from '../ui/entity-picker-popover.js';
+import { FilterCascadeMenu, groupFilterOptions, hasCascadeGroups } from './filter-cascade-menu.js';
 import type { FilterOption } from './list-filters.js';
 
 /**
- * Компактный мультиселект справочных опций для операторов `in` / `not_in`
- * в расширенном конструкторе фильтров (#1749).
- * Построен на каноничном `EntityPickerPopover` с чекбоксами и поиском.
+ * Компактный мультиселект справочных опций для быстрой панели фильтров (#1962)
+ * и операторов `in` / `not_in` расширенного конструктора (#1749).
+ * Построен на каноничном `EntityPickerPopover` с чекбоксами и умным поиском;
+ * при наличии ≥ 2 именованных групп (`group`, например статусы по типам задач/проектов/писем)
+ * и пустом поиске открывает каскадное меню «Тип → Статусы» (`FilterCascadeMenu`, #1661).
  */
 export function FilterMultiSelect({
   options,
@@ -41,10 +44,20 @@ export function FilterMultiSelect({
     () => new Map(options.map((option) => [option.value, option] as const)),
     [options],
   );
+  const groups = useMemo(() => groupFilterOptions(options), [options]);
 
   const query = search.trim();
+  /** Каскадный режим активен при пустом поиске и ≥ 2 именованных группах (`extraStages` не ломают его). */
+  const useCascade = !query && hasCascadeGroups(groups);
   const filtered = useMemo(
-    () => (query ? filterSmartSearch(options, query, (o) => o.label) : options),
+    () =>
+      query
+        ? filterSmartSearch(
+            options,
+            query,
+            (o) => `${o.label} ${o.group ?? ''} ${o.shortLabel ?? ''}`,
+          )
+        : options,
     [options, query],
   );
 
@@ -82,8 +95,11 @@ export function FilterMultiSelect({
         searchPlaceholder={ui.common.searchPlaceholder}
         searchAriaLabel={ariaLabel}
         triggerAriaLabel={ariaLabel}
-        isEmpty={filtered.length === 0}
+        isEmpty={!useCascade && filtered.length === 0}
         emptyText={ui.filters.notFound}
+        className={useCascade ? 'overflow-visible' : undefined}
+        listClassName={useCascade ? 'h-auto overflow-visible p-0' : undefined}
+        listRole={useCascade ? 'none' : 'listbox'}
         footer={
           values.length > 0 ? (
             <MultiPickerFooter count={values.length} onClear={() => onChange([])} onDone={close} />
@@ -119,19 +135,23 @@ export function FilterMultiSelect({
           </button>
         }
       >
-        {filtered.map((option) => {
-          const checked = selectedSet.has(option.value);
-          return (
-            <EntityPickerOption
-              key={option.value}
-              selected={checked}
-              onSelect={() => toggle(option.value)}
-            >
-              <MultiCheckBox checked={checked} />
-              <span className="min-w-0 flex-1 truncate">{option.label}</span>
-            </EntityPickerOption>
-          );
-        })}
+        {useCascade ? (
+          <FilterCascadeMenu multiple groups={groups} values={values} onToggle={toggle} />
+        ) : (
+          filtered.map((option) => {
+            const checked = selectedSet.has(option.value);
+            return (
+              <EntityPickerOption
+                key={option.value}
+                selected={checked}
+                onSelect={() => toggle(option.value)}
+              >
+                <MultiCheckBox checked={checked} />
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+              </EntityPickerOption>
+            );
+          })
+        )}
       </EntityPickerPopover>
       {values.length > 0 && !disabled ? (
         <button

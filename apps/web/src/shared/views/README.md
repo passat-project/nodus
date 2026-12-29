@@ -11,8 +11,11 @@
   `scopeKey`, реакция на WS `views.company_filters_changed`, #1925).
 - `filter-tree-codec.ts` — двусторонняя конвертация `FilterState` ↔ `FilterGroup` (включая
   булевые поля `booleanValue`, срез завершённых `closedSlice` и контроль лимита URL 4 096 байт).
-- `list-toolbar.tsx` — единая строка инструментов списка (десктоп и мобилка); клик по любому
-  месту строки поиска раскрывает `WorkspaceFilterPanel`.
+- `list-toolbar.tsx` — единая строка инструментов списка (десктоп и мобилка): на десктопе
+  строка поиска плавно сжимается по свободному месту (`flex-1 min-w-0 max-w-[28rem]`) без
+  распирания шапки при открытии поповера, а при критичной тесноте слота (`< 140 px`, с
+  гистерезисом возврата `≥ 160 px`, или при явном `compactSearch`) сворачивается в безбордерный
+  значок лупы со счётчиком и полноразмерным полем поиска внутри раскрывающегося `WorkspaceFilterPanel`.
 - `workspace-filter-panel.tsx` + `workspace-filter-rows.tsx` — компактный поповер фильтров:
   слева единый список «Фильтры» (готовые / общие / личные, скрепка, значок колонок, сохранение),
   справа только видимые поля (`+ Добавить поле`, корзинка скрытия, ссылки «Применить для всех»
@@ -25,7 +28,10 @@
 - `filter-field-control.tsx` + `filter-select-enhanced-control.tsx` + `filter-multi-select.tsx` +
   `filter-field-operators.tsx` + `filter-cascade-menu.tsx` + `filter-combobox.tsx` — контролы
   строк с единым кеглем `text-sm`, словами-операторами, множественным выбором для списковых
-  полей (`in`/`not_in` через `FilterMultiSelect`, #1962), `SubjectPicker` и `EntityRefFilterPicker`.
+  полей (`in`/`not_in` через `FilterMultiSelect`, #1962), каскадным меню «Тип → Статусы»
+  (`FilterCascadeMenu` с `hasCascadeGroups`, работает одинаково в `FilterCombobox` и
+  `FilterMultiSelect` — быстрая панель и «Расширенный фильтр», #1661), `SubjectPicker` и
+  `EntityRefFilterPicker`.
 - `advanced-filter-dialog.tsx` + `advanced-filter-sidebar.tsx` + `advanced-filter-rules-builder.tsx`
   - `advanced-filter-rule-row.tsx` — большое окно «Расширенный фильтр» (конструктор `И / ИЛИ`
     до 2 уровней и ≤ 20 правил, сохраняемый охват `taskScope` «Включая задачи без моего участия»

@@ -238,11 +238,11 @@ describe('TasksPage — серверный поиск (#956)', () => {
     expect(kanbanProps.current?.search).toBe('Смета');
   });
 
-  it('адаптивная шапка: <1400 переносит роль и счётчики во вторую строку, <820 — ещё и селект типа (#1870, #1999)', () => {
+  it('шапка Задач всегда остаётся однострочной и фиксирует compactSearch на планшетной ширине (<640px) (#1661)', () => {
     const roleName = `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`;
     countersState.data = { actionRequired: 3, overdue: 2 };
 
-    // Широкая шапка: всё в одной строке тулбара — вторая строка не рендерится.
+    // Широкая шапка: одна строка, поиск не зафиксирован в компактном режиме.
     widthState.width = 1600;
     render(<TasksPage />);
     expect(
@@ -254,29 +254,22 @@ describe('TasksPage — серверный поиск (#956)', () => {
       }),
     ).toBeTruthy();
     expect(within(screen.getByTestId('toolbar-left')).getByTestId('task-type-picker')).toBeTruthy();
+    expect(toolbarProps.current?.compactSearch).toBe(false);
     cleanup();
 
-    // 1280 (<1400): роль и счётчики — во второй строке вне тулбара, селект типа ещё в тулбаре.
-    widthState.width = 1280;
+    // Планшетная ширина (<640px рабочей зоны): все контролы остаются в той же строке, но включается compactSearch.
+    widthState.width = 600;
     render(<TasksPage />);
     expect(
-      screen.getByTestId('toolbar-right').contains(screen.getByRole('button', { name: roleName })),
-    ).toBe(false);
+      within(screen.getByTestId('toolbar-right')).getByRole('button', { name: roleName }),
+    ).toBeTruthy();
     expect(
-      screen
-        .getByTestId('toolbar-right')
-        .contains(screen.getByRole('button', { name: new RegExp(ui.tasks.summaryAttention) })),
-    ).toBe(false);
+      within(screen.getByTestId('toolbar-right')).getByRole('button', {
+        name: new RegExp(ui.tasks.summaryAttention),
+      }),
+    ).toBeTruthy();
     expect(within(screen.getByTestId('toolbar-left')).getByTestId('task-type-picker')).toBeTruthy();
-    cleanup();
-
-    // 800 (<820): и селект типа уходит во вторую строку вне тулбара.
-    widthState.width = 800;
-    render(<TasksPage />);
-    expect(
-      screen.getByTestId('toolbar-left').contains(screen.getByTestId('task-type-picker')),
-    ).toBe(false);
-    expect(screen.getByTestId('task-type-picker')).toBeTruthy();
+    expect(toolbarProps.current?.compactSearch).toBe(true);
   });
 
   it('per-type viewKey в списке и канбане: подключает columnsBridge для канбана и card_fields (#1925)', () => {

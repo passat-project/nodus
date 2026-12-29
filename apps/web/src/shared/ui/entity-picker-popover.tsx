@@ -74,6 +74,7 @@ export function EntityPickerPopover({
   children,
   className,
   listClassName,
+  listRole = 'listbox',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -106,6 +107,8 @@ export function EntityPickerPopover({
   className?: string;
   /** Переопределение классов контейнера списка (например, автовысота для коротких списков без поиска). */
   listClassName?: string;
+  /** ARIA-роль контейнера списка: `'none'` отключает внешний `listbox`, когда внутри каскадное меню со своими `listbox` (#1661). */
+  listRole?: 'listbox' | 'none';
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -117,9 +120,17 @@ export function EntityPickerPopover({
     // Пока список грузится, клавиатурный выбор заблокирован, чтобы не сработал
     // выбор устаревшей опции предыдущего запроса (#1968).
     if (isLoading) return;
-    const options = Array.from(
-      listRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
-    );
+    // Если фокус уже внутри конкретного `listbox` (например, подпопап каскада или секция
+    // внегрупповых опций), двигаем его в пределах этого `listbox`; иначе при открытом
+    // каскадном подпопапе отдаём приоритет его опциям, чтобы `ArrowDown` не прыгал в чужую секцию (#1661).
+    const activeEl = document.activeElement as HTMLElement | null;
+    const activeListbox = activeEl?.closest<HTMLElement>('[role="listbox"]');
+    const scope =
+      activeListbox && listRef.current?.contains(activeListbox)
+        ? activeListbox
+        : (listRef.current?.querySelector<HTMLElement>('[data-cascade-submenu]') ??
+          listRef.current);
+    const options = Array.from(scope?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
     if (options.length === 0) return;
     const target = event.target as HTMLElement;
     const inTextField =
@@ -176,7 +187,7 @@ export function EntityPickerPopover({
         ) : null}
         <div
           ref={listRef}
-          role="listbox"
+          role={listRole === 'none' ? undefined : listRole}
           aria-busy={isLoading || undefined}
           tabIndex={0}
           // Фиксированная высота — фильтрация и пустой результат не меняют

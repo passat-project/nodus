@@ -16,6 +16,7 @@ import {
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { isActiveFilter, type FilterFieldDef } from './list-filters.js';
+import { CompactSearchTrigger, useCompactSearchSlot } from './list-toolbar-compact-search.js';
 import { ListToolbarMobileBranch, ListToolbarSearchField } from './list-toolbar-parts.js';
 import type { FilterWorkspaceState } from './use-filter-workspace.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
@@ -62,10 +63,12 @@ export function ListToolbarSummary({ children }: { children: ReactNode }) {
 /**
  * Строка инструментов списка — ЕДИНЫЙ стандарт всех журналов и вкладок-списков
  * («модули не отличаются», вердикт владельца 2026-09-11). Модель Битрикс24:
- * ОДНА поисковая строка (placeholder — короткий «Поиск»), при фокусе она
- * РАСШИРЯЕТСЯ и из неё выезжает панель фильтра (отдельной кнопки «Фильтр»
- * НЕТ): слева пресеты (быстрое применение, «скрепка» по умолчанию), справа
- * поля по атрибутам. Активные фильтры — съёмными чипами в строке.
+ * ОДНА поисковая строка (placeholder — короткий «Поиск»), которая плавно сжимается
+ * в свободном слоте (`max-w-[28rem]`) без распирания шапки при открытии панели
+ * фильтров, а при критичной тесноте (`< 140px`) сворачивается в безбордерный значок
+ * лупы с полем поиска внутри поповера (отдельной кнопки «Фильтр» НЕТ): слева пресеты
+ * (быстрое применение, «скрепка» по умолчанию), справа поля по атрибутам. Активные
+ * фильтры — съёмными чипами в строке.
  * ЗАКОН КНОПКИ СОЗДАНИЯ (вердикт владельца 15.09.2026): кнопка создания
  * сущности модуля — ПЕРВЫЙ элемент строки инструментов, СЛЕВА от поисковой
  * строки (слот `left`), во ВСЕХ модулях одинаково — И ВО ВКЛАДКАХ-СПИСКАХ
@@ -86,6 +89,7 @@ export function ListToolbar<T>({
   hiddenChips = [],
   searchPlaceholder = ui.common.searchPlaceholder,
   searchMaxLength = 128,
+  compactSearch = false,
   searchAssist,
   ext,
   workspace,
@@ -115,6 +119,8 @@ export function ListToolbar<T>({
   searchPlaceholder?: string;
   /** Максимальная длина поискового запроса (по умолчанию 128 — лимит серверных контрактов, #1970). */
   searchMaxLength?: number;
+  /** Компактный режим поиска для узких десктопных шапок: иконка-триггер в шапке и строка поиска внутри поповера. */
+  compactSearch?: boolean;
   searchAssist?: ListSearchAssist;
   /** Расширение панели #435 (группировка/итоги/виды/CSV); без него — прежняя
    *  панель, журналы без расширения не меняются. */
@@ -168,6 +174,7 @@ export function ListToolbar<T>({
   // сам делает для триггера).
   const anchorRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchSlotRef = useRef<HTMLDivElement>(null);
   const activeDefs = defs.filter(
     (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
   );
@@ -227,6 +234,10 @@ export function ListToolbar<T>({
   }
 
   const isMobile = useIsMobile();
+  const slotTooNarrow = useCompactSearchSlot(
+    searchSlotRef,
+    isMobile || compactSearch || Boolean(searchAssist),
+  );
 
   if (isMobile) {
     return (
@@ -273,78 +284,131 @@ export function ListToolbar<T>({
     );
   }
 
+  const useCompactSearch = (compactSearch || slotTooNarrow) && !searchAssist;
+  /** Количество активных условий (текст поиска + фильтры) для бейджа компактной кнопки. */
+  const compactActiveCount =
+    (toolbar.query.trim().length > 0 ? 1 : 0) +
+    activeDefs.length +
+    (workspace?.hasComplexTree ? 1 : 0);
+
   return (
     <div className={cn('flex h-10 shrink-0 items-center gap-2 px-4', className)}>
-      {left}
-      <Popover
-        open={searchAssist?.open || (hasPanel && panelOpen)}
-        onOpenChange={searchAssist?.open ? searchAssist.onOpenChange : setPanelOpen}
-      >
-        <PopoverAnchor asChild>
-          <div
-            ref={anchorRef}
-            className={cn(
-              'relative min-w-36 shrink transition-[width] duration-200',
-              panelOpen || searchAssist?.open
-                ? workspace
-                  ? 'w-[min(42rem,calc(100vw-3rem))]'
-                  : 'w-[min(36rem,calc(100vw-3rem))]'
-                : 'w-[28rem]',
-              searchAssist && '@container/search',
-            )}
-          >
-            <ListToolbarSearchField
-              inputRef={inputRef}
-              fromPointer={fromPointer}
-              panelOpen={panelOpen}
-              setPanelOpen={setPanelOpen}
-              hasPanel={hasPanel}
-              workspace={workspace}
-              builtinPresets={builtinPresets}
-              searchAssist={searchAssist}
-              searchPlaceholder={searchPlaceholder}
-              searchMaxLength={searchMaxLength}
-              toolbar={toolbar}
-              activeDefs={activeDefs}
-              openAdvanced={openAdvanced}
-            />
-          </div>
-        </PopoverAnchor>
-        <PopoverContent
-          align="start"
-          className={cn(
-            'max-h-[var(--radix-popover-content-available-height)] overflow-hidden p-0',
-            workspace ? 'w-[min(42rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
-            searchAssist?.open &&
-              'w-(--radix-popover-trigger-width) min-w-[min(18rem,90vw)] overflow-y-auto',
-          )}
-          // Фокус остаётся в поисковой строке и при открытии, и при автоскрытии на ввод (#1298).
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-          // Клик по якорю (само поле) — НЕ «взаимодействие снаружи»
-          // (защита триггера, как внутри Radix для Trigger).
-          onInteractOutside={(e) => {
-            if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
-          }}
+      {left ? <div className="flex shrink-0 items-center gap-2">{left}</div> : null}
+      {/* Свободный слот между `left` и `right`: строка поиска плавно сжимается до 140px, а ниже сворачивается в значок лупы. */}
+      <div ref={searchSlotRef} className="flex min-w-8 flex-1 items-center">
+        <Popover
+          open={searchAssist?.open || ((hasPanel || useCompactSearch) && panelOpen)}
+          onOpenChange={searchAssist?.open ? searchAssist.onOpenChange : setPanelOpen}
         >
-          {searchAssist?.open ? (
-            searchAssist.panel
-          ) : workspace ? (
-            <WorkspaceFilterPanel
-              workspace={workspace}
-              defs={defs}
-              builtinPresets={builtinPresets}
-              hasActiveExt={hasActiveExt}
-              columnsMode={columnsMode}
-              onOpenAdvanced={openAdvanced}
-              onOpenApplyForAll={() => openApplyForAll()}
-            />
-          ) : (
-            <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
-          )}
-        </PopoverContent>
-      </Popover>
-      {right ? <div className="ml-auto flex shrink-0 items-center gap-1">{right}</div> : null}
+          <PopoverAnchor asChild>
+            {useCompactSearch ? (
+              <div ref={anchorRef} className="relative shrink-0">
+                <CompactSearchTrigger
+                  open={panelOpen}
+                  activeCount={compactActiveCount}
+                  label={ui.common.search}
+                  onToggle={() => setPanelOpen((prev) => !prev)}
+                />
+              </div>
+            ) : (
+              <div
+                ref={anchorRef}
+                className={cn(
+                  'relative w-full min-w-0 transition-[max-width] duration-200',
+                  searchAssist?.open
+                    ? workspace
+                      ? 'max-w-[min(42rem,calc(100vw-3rem))]'
+                      : 'max-w-[min(36rem,calc(100vw-3rem))]'
+                    : 'max-w-[28rem]',
+                  searchAssist && '@container/search',
+                )}
+              >
+                <ListToolbarSearchField
+                  inputRef={inputRef}
+                  fromPointer={fromPointer}
+                  panelOpen={panelOpen}
+                  setPanelOpen={setPanelOpen}
+                  hasPanel={hasPanel}
+                  workspace={workspace}
+                  builtinPresets={builtinPresets}
+                  searchAssist={searchAssist}
+                  searchPlaceholder={searchPlaceholder}
+                  searchMaxLength={searchMaxLength}
+                  toolbar={toolbar}
+                  activeDefs={activeDefs}
+                  openAdvanced={openAdvanced}
+                />
+              </div>
+            )}
+          </PopoverAnchor>
+          <PopoverContent
+            align="start"
+            collisionPadding={8}
+            className={cn(
+              'max-h-[var(--radix-popover-content-available-height)] overflow-hidden p-0',
+              workspace ? 'w-[min(42rem,calc(100vw-2rem))]' : 'w-[min(36rem,calc(100vw-2rem))]',
+              searchAssist?.open &&
+                'w-(--radix-popover-trigger-width) min-w-[min(18rem,90vw)] overflow-y-auto',
+            )}
+            // В обычном режиме фокус остаётся в поисковой строке (#1298); в компактном — переносим в инпут поповера.
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              if (useCompactSearch) inputRef.current?.focus();
+            }}
+            onCloseAutoFocus={(e) => {
+              // В обычном режиме фокус остаётся на внешнем инпуте; в компактном — возвращаем его на кнопку-лупу.
+              if (!useCompactSearch) e.preventDefault();
+            }}
+            // Клик по якорю (само поле) — НЕ «взаимодействие снаружи»
+            // (защита триггера, как внутри Radix для Trigger).
+            onInteractOutside={(e) => {
+              if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
+            }}
+          >
+            {useCompactSearch ? (
+              <div className="border-b border-border p-2.5">
+                <ListToolbarSearchField
+                  inputRef={inputRef}
+                  fromPointer={fromPointer}
+                  panelOpen={panelOpen}
+                  setPanelOpen={setPanelOpen}
+                  hasPanel={hasPanel}
+                  workspace={workspace}
+                  builtinPresets={builtinPresets}
+                  searchPlaceholder={searchPlaceholder}
+                  searchMaxLength={searchMaxLength}
+                  toolbar={toolbar}
+                  activeDefs={activeDefs}
+                  openAdvanced={openAdvanced}
+                  keepPanelOpenOnInput
+                  onEnterSubmit={() => setPanelOpen(false)}
+                />
+              </div>
+            ) : null}
+            {searchAssist?.open ? (
+              searchAssist.panel
+            ) : workspace ? (
+              <WorkspaceFilterPanel
+                workspace={workspace}
+                defs={defs}
+                builtinPresets={builtinPresets}
+                hasActiveExt={hasActiveExt}
+                columnsMode={columnsMode}
+                onOpenAdvanced={openAdvanced}
+                onOpenApplyForAll={() => openApplyForAll()}
+              />
+            ) : hasPanel ? (
+              <FilterPanel
+                toolbar={toolbar}
+                defs={defs}
+                builtinPresets={builtinPresets}
+                ext={ext}
+              />
+            ) : null}
+          </PopoverContent>
+        </Popover>
+      </div>
+      {right ? <div className="flex shrink-0 items-center gap-1">{right}</div> : null}
       {workspace && advancedOpen ? (
         <Suspense fallback={null}>
           <AdvancedFilterDialog

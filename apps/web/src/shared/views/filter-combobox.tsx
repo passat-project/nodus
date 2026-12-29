@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { filterSmartSearch, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
@@ -11,7 +11,7 @@ import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { MobileOptionPicker } from '../ui/mobile-option-picker.js';
-import { FilterCascadeMenu, groupFilterOptions } from './filter-cascade-menu.js';
+import { FilterCascadeMenu, groupFilterOptions, hasCascadeGroups } from './filter-cascade-menu.js';
 import type { FilterOption } from './list-filters.js';
 
 /**
@@ -49,10 +49,9 @@ export function FilterCombobox({
   const mobile = useIsMobile();
   const q = text.trim();
   const filtered = q ? filterSmartSearch(options, q, (o) => o.label) : options;
-  const groups = groupFilterOptions(options);
-  /** Именованные группы; наличие опций без `group` (архивные/скрытые стадии) не отключает каскад. */
-  const namedGroups = groups.filter((g) => g.name.length > 0);
-  const useCascade = !q && namedGroups.length >= 2;
+  const groups = useMemo(() => groupFilterOptions(options), [options]);
+  /** Единый предикат каскада: внегрупповые стадии (`extraStages`) не отключают каскад (#1661). */
+  const useCascade = !q && hasCascadeGroups(groups);
 
   function choose(v: string | undefined) {
     onChange(v);
