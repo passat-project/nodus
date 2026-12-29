@@ -16,6 +16,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { RichTextColorPopover } from '../../../shared/rich-text/rich-text-color-popover.js';
+import { toggleSmartList } from '../../../shared/rich-text/rich-text-list-commands.js';
 
 import {
   KbCalloutMenu,
@@ -112,7 +113,7 @@ export function KbEditorToolbar({
         title={t.toolbar.bulletList}
         active={Boolean(editor?.isActive('bulletList'))}
         disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleBulletList().run()}
+        onClick={() => toggleSmartList(editor, 'bulletList')}
       >
         <List className="size-4" />
       </ToolBtn>
@@ -120,7 +121,7 @@ export function KbEditorToolbar({
         title={t.toolbar.orderedList}
         active={Boolean(editor?.isActive('orderedList'))}
         disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+        onClick={() => toggleSmartList(editor, 'orderedList')}
       >
         <ListOrdered className="size-4" />
       </ToolBtn>
@@ -128,7 +129,7 @@ export function KbEditorToolbar({
         title={t.toolbar.taskList}
         active={Boolean(editor?.isActive('taskList'))}
         disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleTaskList().run()}
+        onClick={() => toggleSmartList(editor, 'taskList')}
       >
         <CheckSquare className="size-4" />
       </ToolBtn>

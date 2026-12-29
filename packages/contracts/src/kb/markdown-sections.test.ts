@@ -107,6 +107,9 @@ describe('markdown-sections (#1208)', () => {
     expect(extractPlainTextFromMarkdown('\\* Звёздочка')).toBe('* Звёздочка');
     expect(extractPlainTextFromMarkdown('\\-')).toBe('-');
     expect(extractPlainTextFromMarkdown('\\*')).toBe('*');
+    expect(extractPlainTextFromMarkdown('10\\. 1257-ССР-1')).toBe('10. 1257-ССР-1');
+    expect(extractPlainTextFromMarkdown('11\\) ВОС-1')).toBe('11) ВОС-1');
+    expect(extractPlainTextFromMarkdown('10\\.')).toBe('10.');
     expect(extractPlainTextFromMarkdown('# Заголовок')).toBe('Заголовок');
     expect(extractPlainTextFromMarkdown('## Раздел')).toBe('Раздел');
     expect(extractPlainTextFromMarkdown('+ Пункт')).toBe('Пункт');

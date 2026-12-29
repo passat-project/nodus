@@ -21,12 +21,14 @@ import { KbEditorToolbar } from './kb-editor-toolbar.js';
 import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
 import { detectKbSlashState, KbSlashMenu, type SlashMenuState } from './kb-slash-menu.js';
 import {
+  NodusBulletList,
   NodusFormattingShortcuts,
   NodusHighlight,
+  NodusOrderedList,
+  NodusParagraph,
   NodusTextColor,
   NodusUnderline,
 } from '../../../shared/rich-text/rich-text-extensions.js';
-import { NodusBulletList, NodusParagraph } from '../../../shared/rich-text/rich-text-nodes.js';
 import '../../../shared/rich-text/rich-text.css';
 import './kb-editor.css';
 
@@ -153,16 +155,13 @@ export function KbEditor({
         underline: false,
         paragraph: false,
         bulletList: false,
-        link: {
-          openOnClick: false,
-          autolink: true,
-        },
+        orderedList: false,
+        link: { openOnClick: false, autolink: true },
       }),
       NodusParagraph,
       NodusBulletList,
-      Markdown.configure({
-        markedOptions: { gfm: true, breaks: false },
-      }),
+      NodusOrderedList,
+      Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
       NodusUnderline,
       NodusTextColor,
       NodusHighlight,

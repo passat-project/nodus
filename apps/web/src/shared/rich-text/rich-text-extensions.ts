@@ -9,10 +9,17 @@ import { Marked, type marked } from 'marked';
 import { buildMentionToken } from '@nodus/contracts';
 
 import { NodusEntityLink } from './nodus-entity-link.js';
-import { NodusBulletList, NodusParagraph } from './rich-text-nodes.js';
+import { NodusBulletList, NodusOrderedList, NodusParagraph } from './rich-text-nodes.js';
 import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 export { NodusEntityLink } from './nodus-entity-link.js';
+export {
+  isExternalHtmlListPaste,
+  plainTextToParagraphNodes,
+  toggleSmartList,
+  tryHandleListPaste,
+  type SmartListKind,
+} from './rich-text-list-commands.js';
 export {
   escapeLeadingHeadingLines,
   escapeLeadingPlusListLines,
@@ -20,7 +27,7 @@ export {
   escapeRichTextMarkers,
   type RichTextMarkdownProfile,
 } from './rich-text-markdown-escape.js';
-export { NodusBulletList, NodusParagraph } from './rich-text-nodes.js';
+export { NodusBulletList, NodusOrderedList, NodusParagraph } from './rich-text-nodes.js';
 export { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 declare module '@tiptap/react' {
@@ -269,6 +276,7 @@ export function createRichTextExtensions({
       underline: false,
       paragraph: false,
       bulletList: false,
+      orderedList: false,
       heading: isChat ? false : { levels: [2, 3] },
       horizontalRule: isChat ? false : {},
       link: {
@@ -279,6 +287,7 @@ export function createRichTextExtensions({
     }),
     NodusParagraph,
     NodusBulletList,
+    NodusOrderedList,
     Markdown.configure({
       marked: isolatedMarked,
       markedOptions: { gfm: true, breaks: true },

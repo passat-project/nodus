@@ -13,6 +13,7 @@ import {
   createRichTextExtensions,
   escapeRichTextMarkers,
   NodusMention,
+  tryHandleListPaste,
 } from '../../../../shared/rich-text/rich-text-extensions.js';
 import '../../../../shared/rich-text/rich-text.css';
 import { TaskResultEditorToolbar } from './task-result-editor-toolbar.js';
@@ -136,7 +137,9 @@ export function TaskResultRichEditor({
           onPasteFilesRef.current(pasted);
           return true;
         }
-        return false;
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const html = event.clipboardData?.getData('text/html') ?? '';
+        return tryHandleListPaste(editorRef.current, event, plain, html);
       },
       handleKeyDown: (_view, event) => {
         const m = mentionStateRef.current;
