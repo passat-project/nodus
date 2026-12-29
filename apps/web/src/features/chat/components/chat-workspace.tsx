@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -14,14 +14,22 @@ import { threadWithPanelFits } from '../../../shared/chat/channel-layout.js';
 import { ConversationPane } from '../../../shared/chat/conversation-pane.js';
 import { isNotesConversation } from '../../../shared/chat/conversations.js';
 import { useJumpStore } from '../../../shared/chat/jump-store.js';
-import { NotesPane } from '../../../shared/chat/notes-pane.js';
-import { NotesSourceWindow } from '../../../shared/chat/notes-source-window.js';
 import type { NotesSourceId } from '../../../shared/chat/notes-sources-pane.js';
 import { useConvRoom } from '../../../shared/socket/use-conv-room.js';
 import { VoiceMiniPlayer } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useElementFits } from '../../../shared/ui/use-element-fits.js';
 import { ConversationBar } from './conversation-bar.js';
+
+/** Ленивые экраны «Избранного» — не грузятся в стартовый чанк до открытия «Избранного». */
+const LazyNotesPane = lazy(() =>
+  import('../../../shared/chat/notes-pane.js').then((m) => ({ default: m.NotesPane })),
+);
+const LazyNotesSourceWindow = lazy(() =>
+  import('../../../shared/chat/notes-source-window.js').then((m) => ({
+    default: m.NotesSourceWindow,
+  })),
+);
 
 /**
  * Рабочая область беседы — ОДИН код для всех хозяев (`MessengerBody`:
@@ -223,7 +231,9 @@ export function ChatWorkspace({
           {bar}
           <div className="relative z-0 flex min-h-0 flex-1">
             {notes ? (
-              <NotesPane conversationId={conversation.id} showWallpaper={showWallpaper} />
+              <Suspense fallback={null}>
+                <LazyNotesPane conversationId={conversation.id} showWallpaper={showWallpaper} />
+              </Suspense>
             ) : (
               <ConversationPane
                 conversationId={conversation.id}
@@ -233,12 +243,14 @@ export function ChatWorkspace({
               />
             )}
           </div>
-          {notes ? (
-            <NotesSourceWindow
-              conversationId={conversation.id}
-              source={notesSource}
-              onClose={() => setNotesSource(null)}
-            />
+          {notes && notesSource ? (
+            <Suspense fallback={null}>
+              <LazyNotesSourceWindow
+                conversationId={conversation.id}
+                source={notesSource}
+                onClose={() => setNotesSource(null)}
+              />
+            </Suspense>
           ) : null}
         </div>
       )}
