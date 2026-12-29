@@ -27,7 +27,9 @@ vi.mock('../api/project-member-mutations.js', () => ({
   useLeaveProject: () => ({ mutate: mocks.leaveMutate, isPending: false }),
 }));
 vi.mock('./project-edit-dialog.js', () => ({ ProjectEditDialog: () => null }));
-vi.mock('./project-transfer-dialog.js', () => ({ ProjectTransferDialog: () => null }));
+vi.mock('./project-transfer-dialog.js', () => ({
+  ProjectTransferDialog: () => <div data-testid="transfer-dialog" />,
+}));
 
 import { ProjectHeaderActions } from './project-action-bar.js';
 
@@ -170,6 +172,33 @@ describe('ProjectHeaderActions (#856)', () => {
         `${window.location.origin}/projects?cards=project:${project.id}`,
       ),
     );
+  });
+
+  it('меню «⋯» открывает передачу руководства, вступление и выход из проекта (#2001)', async () => {
+    const transferable = makeProject();
+    render(<ProjectHeaderActions project={transferable} />);
+
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.transfer }));
+    expect(screen.getByTestId('transfer-dialog')).toBeTruthy();
+
+    cleanup();
+    const joinable = makeProject({
+      access: { ...transferable.access, canJoin: true, canTransfer: false },
+    });
+    render(<ProjectHeaderActions project={joinable} />);
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.join }));
+    expect(mocks.joinMutate).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    const leavable = makeProject({
+      access: { ...transferable.access, canLeave: true, canTransfer: false },
+    });
+    render(<ProjectHeaderActions project={leavable} />);
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.leave }));
+    expect(mocks.leaveMutate).toHaveBeenCalledTimes(1);
   });
 
   it('кнопка скрепки в шапке переключает закрепление проекта', () => {
