@@ -139,8 +139,9 @@ NotificationPriority>` не даст собрать код без строки.
   `TaskNotificationWriter` автоматически гасит устаревшие рабочие уведомления задачи
   (`markReadBySourceKinds`) в той же транзакции, что и запись итогового уведомления (#2021).
   Для ответов тредов `buildInsertsFromMessageEvent` проверяет курсор прочтения конкретного
-  треда (`threadReadCursors`), а не общий курсор ленты. Snooze/«открытый чат» —
-  подавления клиента (контекст вкладки), журнал честен.
+  треда (`threadReadCursors`), а не общий курсор ленты. «Открытый чат» — подавление
+  клиента (контекст вкладки); отметка «Посмотреть позже» (`snoozed`) уведомления не
+  подавляет (#1960); журнал честен.
 - **Уведомления задач (`task-notifications.ts`, #1616)**: при `task.created` помимо `action.assignment` (ответственному) и `task.assigned` (соисполнителям) внешним решающим начального статуса (`payload.deciderIds`) уходит `action.decision` (с более высоким приоритетом при дедупе), а держателям ролевых кнопок (`payload.roleActionUserIds`) — `task.stage_action`.
 - **Прочитано на любом устройстве (#771, #1624)**: `ChatMembershipReader.conversationState`
   отдаёт `lastReadSeq`/`lastReadAt`; получатель с `lastReadSeq >= seq` строку
