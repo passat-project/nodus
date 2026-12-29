@@ -23,6 +23,11 @@ import { ConversationOpenResponder } from '../../../shared/chat/conversation-ope
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
 import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
+import {
+  captureFrozenUnreadRow,
+  withFrozenUnreadRow,
+  type FrozenUnreadRow,
+} from '../../../shared/chat/unread-filter-freeze.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useConversations } from '../api/chat-api.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
@@ -112,22 +117,35 @@ export function MessengerBody({
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [frozenUnread, setFrozenUnread] = useState<FrozenUnreadRow | null>(null);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [prevTab, setPrevTab] = useState<ChatTab>(tab);
   if (prevTab !== tab) {
     setPrevTab(tab);
     setIncludeClosed(false);
     setUnreadOnly(false);
+    setFrozenUnread(null);
     setQuery('');
     setSearchFocused(false);
   }
 
+  const effectiveConversationId = conversationId || undefined;
   const hasUnreadInTab =
     totalUnreadBuckets(tab === 'projects' ? unread?.projects : unread?.chats) > 0;
-  const activeUnreadOnly = unreadOnly && hasUnreadInTab;
+  // Пока открыт чат из «• Новые», его строка заморожена на месте (методика
+  // плашки «Непрочитанные сообщения»): фильтр не выключается мгновенно от
+  // прочтения единственного чата — только когда активная заморозка снята.
+  const heldByFrozen =
+    unreadOnly && frozenUnread !== null && frozenUnread.conversationId === effectiveConversationId;
+  const activeUnreadOnly = unreadOnly && (hasUnreadInTab || heldByFrozen);
   useEffect(() => {
-    if (unreadOnly && unread !== undefined && !hasUnreadInTab) setUnreadOnly(false);
-  }, [hasUnreadInTab, unread, unreadOnly]);
+    if (unreadOnly && unread !== undefined && !hasUnreadInTab && !heldByFrozen) {
+      setUnreadOnly(false);
+    }
+  }, [hasUnreadInTab, heldByFrozen, unread, unreadOnly]);
+  useEffect(() => {
+    if (!effectiveConversationId || !unreadOnly) setFrozenUnread(null);
+  }, [effectiveConversationId, unreadOnly]);
 
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
   const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
@@ -164,6 +182,30 @@ export function MessengerBody({
     () => filterConversations(tabItems),
     [filterConversations, tabItems],
   );
+  const frozenLatestRow =
+    frozenUnread !== null
+      ? (data?.items.find((item) => item.id === frozenUnread.conversationId) ?? null)
+      : null;
+  const displayedTabItems = useMemo(
+    () =>
+      withFrozenUnreadRow(
+        visibleTabItems,
+        activeUnreadOnly &&
+          search.length === 0 &&
+          frozenUnread?.conversationId === effectiveConversationId
+          ? frozenUnread
+          : null,
+        frozenLatestRow,
+      ),
+    [
+      activeUnreadOnly,
+      effectiveConversationId,
+      frozenLatestRow,
+      frozenUnread,
+      search.length,
+      visibleTabItems,
+    ],
+  );
 
   const { openDirectChat, revealAndOpen } = useOpenDirectChat({
     setQuery,
@@ -190,9 +232,14 @@ export function MessengerBody({
     void openDirectChat(userId);
   }
   function handleSelectConversation(conversationId: string, type?: string) {
+    if (activeUnreadOnly) {
+      setFrozenUnread(captureFrozenUnreadRow(displayedTabItems, conversationId));
+    } else {
+      setFrozenUnread(null);
+    }
     if (!isMobile && query.trim()) {
       const conversation =
-        visibleTabItems.find((item) => item.id === conversationId) ??
+        displayedTabItems.find((item) => item.id === conversationId) ??
         tabItems.find((item) => item.id === conversationId) ??
         data?.items.find((item) => item.id === conversationId);
       if (conversation) rememberConversation(conversation);
@@ -204,10 +251,9 @@ export function MessengerBody({
     void revealAndOpen(conversation);
   }
 
-  const effectiveConversationId = conversationId || undefined;
   const active = useActiveConversation(
     effectiveConversationId,
-    tabItems,
+    displayedTabItems,
     data?.items,
     data !== undefined || isError,
   );
@@ -282,57 +328,6 @@ export function MessengerBody({
     (targetSpaceId === activeProject?.id || active?.project?.id === activeProject?.id);
 
   return (
-    <ViewerHostProvider open={openMessengerFile} embedded={false}>
-      <ChatHostNavigationContext.Provider value={hostNavigation}>
-        <ConversationOpenResponder />
-        <VoiceMessengerExitGuard />
-        <div ref={rootRef} className="relative flex h-full">
-          {showList ? (
-            <MessengerSidebar
-              tab={tab}
-              workTab={workTab}
-              isMobile={isMobile}
-              unread={unread}
-              query={query}
-              search={search}
-              searchFocused={searchFocused}
-              unreadOnly={activeUnreadOnly}
-              includeClosed={includeClosed}
-              conversationId={conversationId}
-              activeProjectId={activeProject?.id}
-              projectItems={projectItems}
-              projectsLoading={projectsQuery.isLoading}
-              tabItems={visibleTabItems}
-              tabLoading={tabQuery.isLoading}
-              hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
-              isFetchingNextPage={
-                isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
-              }
-              peopleMatches={peopleMatches}
-              recentSearch={recentSearch}
-              createKind={createKind}
-              onQueryChange={setQuery}
-              onSearchFocus={() => setSearchFocused(true)}
-              onDismissSearch={() => setSearchFocused(false)}
-              onClearRecentSearch={clearRecentSearch}
-              onToggleUnreadOnly={() =>
-                setUnreadOnly((v) => {
-                  if (!v) setSearchFocused(false);
-                  return !v;
-                })
-              }
-              onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
-              onTabChange={onTabChange}
-              onSelectConversation={handleSelectConversation}
-              onRevealAndOpen={handleRevealAndOpen}
-              onOpenDirectChat={handleOpenDirectChat}
-              onSelectProject={selectProject}
-              onLoadMore={() =>
-                void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
-              }
-              onCreateKindChange={setCreateKind}
-            />
-          ) : null}
 
           {showWorkspace ? (
             // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром,

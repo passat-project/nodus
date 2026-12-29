@@ -153,7 +153,7 @@ export function MessengerSidebar({
             value={query}
             placeholder={searchPlaceholderFor(tab)}
             unreadOnly={unreadOnly}
-            showUnreadToggle={hasUnreadForTab}
+            showUnreadToggle={hasUnreadForTab || unreadOnly}
             searchFocused={tab === 'chats' && !unreadOnly && searchFocused}
             onChange={onQueryChange}
             onFocus={onSearchFocus}

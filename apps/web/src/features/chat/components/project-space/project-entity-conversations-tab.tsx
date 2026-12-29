@@ -35,6 +35,11 @@ import {
 import { useDiscussionPaneEscape } from '../../../../shared/chat/use-discussion-pane-escape.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
+import {
+  captureFrozenUnreadRow,
+  withFrozenUnreadRow,
+  type FrozenUnreadRow,
+} from '../../../../shared/chat/unread-filter-freeze.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
 import {
   DRAWER_WIDTH_TRANSITION,
@@ -77,16 +82,24 @@ export function ProjectEntityConversationsTab({
 
   const [query, setQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [frozenUnread, setFrozenUnread] = useState<FrozenUnreadRow | null>(null);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(targetConversationId ?? null);
   const { data: spaceSummary } = useProjectSpaceSummary(projectId, true);
   const hasUnread =
     totalUnreadBuckets(kind === 'task' ? spaceSummary?.tasksUnread : spaceSummary?.lettersUnread) >
     0;
-  const activeUnreadOnly = unreadOnly && hasUnread;
+  const heldByFrozen =
+    unreadOnly && selectedId !== null && frozenUnread?.conversationId === selectedId;
+  const activeUnreadOnly = unreadOnly && (hasUnread || heldByFrozen);
   useEffect(() => {
-    if (unreadOnly && spaceSummary !== undefined && !hasUnread) setUnreadOnly(false);
-  }, [hasUnread, spaceSummary, unreadOnly]);
+    if (unreadOnly && spaceSummary !== undefined && !hasUnread && !heldByFrozen) {
+      setUnreadOnly(false);
+    }
+  }, [hasUnread, heldByFrozen, spaceSummary, unreadOnly]);
+  useEffect(() => {
+    if (!selectedId || !unreadOnly) setFrozenUnread(null);
+  }, [selectedId, unreadOnly]);
 
   const appliedTargetRef = useRef<string | null>(
     targetConversationId ? `${targetConversationId}:${targetNonce}` : null,
@@ -135,7 +148,20 @@ export function ProjectEntityConversationsTab({
     [items, selectedId],
   );
   const fallbackQuery = useConversationById(selectedId, Boolean(selectedId) && !selectedInList);
-  const activeConversation = selectedInList ?? fallbackQuery.data ?? null;
+  const frozenActiveRow =
+    activeUnreadOnly && frozenUnread?.conversationId === selectedId ? frozenUnread.row : null;
+  const activeConversation = selectedInList ?? fallbackQuery.data ?? frozenActiveRow;
+  const displayedItems = useMemo(
+    () =>
+      withFrozenUnreadRow(
+        items,
+        activeUnreadOnly && search.length === 0 && frozenUnread?.conversationId === selectedId
+          ? frozenUnread
+          : null,
+        activeConversation,
+      ),
+    [activeConversation, activeUnreadOnly, frozenUnread, items, search.length, selectedId],
+  );
 
   const maxW = containerW ? threadMaxW(containerW) : THREAD_MAX_W;
   const { width, onDividerDown, dragging } = usePaneWidth({
@@ -198,7 +224,13 @@ export function ProjectEntityConversationsTab({
               aria-label={ui.common.search}
               className={cn(
                 'h-8 pl-8 text-sm',
-                hasUnread ? (query ? 'pr-24' : 'pr-[4.75rem]') : query ? 'pr-9' : 'pr-3',
+                hasUnread || activeUnreadOnly
+                  ? query
+                    ? 'pr-24'
+                    : 'pr-[4.75rem]'
+                  : query
+                    ? 'pr-9'
+                    : 'pr-3',
               )}
             />
             <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
@@ -212,10 +244,13 @@ export function ProjectEntityConversationsTab({
                   <X className="size-3.5" strokeWidth={1.75} />
                 </button>
               ) : null}
-              {hasUnread ? (
+              {hasUnread || activeUnreadOnly ? (
                 <UnreadFilterToggle
                   active={activeUnreadOnly}
-                  onToggle={() => setUnreadOnly((v) => !v)}
+                  onToggle={() => {
+                    if (unreadOnly) setFrozenUnread(null);
+                    setUnreadOnly((v) => !v);
+                  }}
                 />
               ) : null}
             </div>
@@ -246,14 +281,14 @@ export function ProjectEntityConversationsTab({
                 <div key={i} className="h-[72px] animate-pulse rounded-lg bg-muted/40" />
               ))}
             </div>
-          ) : items.length === 0 ? (
+          ) : displayedItems.length === 0 ? (
             <div className="flex flex-1 items-center justify-center p-6">
               <Empty>
                 <EmptyTitle>{emptyTitle}</EmptyTitle>
               </Empty>
             </div>
           ) : (
-            items.map((conversation, index) => (
+            displayedItems.map((conversation, index) => (
               <Fragment key={conversation.id}>
                 {index > 0 ? (
                   <div aria-hidden data-sep className="mx-4 border-t border-border/50" />
@@ -263,7 +298,14 @@ export function ProjectEntityConversationsTab({
                   active={conversation.id === selectedId}
                   compact={side}
                   showProjectName={isVirtual}
-                  onSelect={(item) => setSelectedId(item.id)}
+                  onSelect={(item) => {
+                    if (activeUnreadOnly) {
+                      setFrozenUnread(captureFrozenUnreadRow(displayedItems, item.id));
+                    } else {
+                      setFrozenUnread(null);
+                    }
+                    setSelectedId(item.id);
+                  }}
                 />
               </Fragment>
             ))
