@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
 
 const apiMock = vi.hoisted(() => vi.fn());
-vi.mock('../api-client.js', () => ({ api: apiMock }));
+vi.mock('../api-client.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api-client.js')>();
+  return { ...actual, api: apiMock };
+});
+
+import { ApiError } from '../api-client.js';
+import { chatKeys } from '../chat/chat-keys.js';
+import { fetchConversationForPopup } from './desktop-notify-gates.js';
 
 import { useAuthStore } from '../auth-store.js';
 import { resetAttentionForTests } from '../attention/attention-store.js';
@@ -245,5 +252,17 @@ describe('notifyDesktopMessage: модальный слой и диагност�
     expect(apiMock).toHaveBeenCalledWith(`/chat/conversations/${CONV}`);
     expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
     expect(getPopupDecisions()).toContainEqual(expect.objectContaining({ reason: 'muted' }));
+  });
+
+  it('#2021: fetchConversationForPopup кэширует null при 404, но не отравляет кэш при 5xx', async () => {
+    apiMock.mockReset();
+    const qc = new QueryClient();
+    apiMock.mockRejectedValueOnce(new ApiError(500, 'Internal'));
+    await expect(fetchConversationForPopup(qc, CONV)).resolves.toBeNull();
+    expect(qc.getQueryData(chatKeys.conversationLookup(CONV))).toBeUndefined();
+
+    apiMock.mockRejectedValueOnce(new ApiError(404, 'Not found'));
+    await expect(fetchConversationForPopup(qc, CONV)).resolves.toBeNull();
+    expect(qc.getQueryData(chatKeys.conversationLookup(CONV))).toBeNull();
   });
 });
