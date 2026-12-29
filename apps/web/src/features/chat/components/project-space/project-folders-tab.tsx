@@ -20,7 +20,7 @@ import {
   useProjectNodeConversation,
   useProjectNodesSummary,
 } from '../../../../shared/chat/project-space-queries.js';
-import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { useDiscussionPaneEscape } from '../../../../shared/chat/use-discussion-pane-escape.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import {
@@ -140,22 +140,19 @@ export function ProjectFoldersTab({
     onActiveNodeChange?.(selectedNodeId);
   }, [onActiveNodeChange, selectedNodeId]);
 
-  useEffect(() => {
-    if (!activeNode) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
-      if (dialogs.length > 0) {
-        const top = dialogs[dialogs.length - 1];
-        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
-        if (top !== mine) return;
-      }
-      e.preventDefault();
-      setSelectedNodeId(null);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeNode]);
+  // Каскад `Escape`: сначала сбрасываем цитату/правку/пересылку/мультивыбор в чате
+  // папки, следующим `Escape` закрываем панель обсуждения папки (#2007).
+  const activeScope = activeNode
+    ? conversation
+      ? `conversation:${conversation.id}`
+      : `lazy-node:${activeNode.id}`
+    : null;
+  useDiscussionPaneEscape({
+    open,
+    containerRef,
+    composerScope: activeScope,
+    onClose: () => setSelectedNodeId(null),
+  });
 
   const drillOpen = open && measured && !side;
 

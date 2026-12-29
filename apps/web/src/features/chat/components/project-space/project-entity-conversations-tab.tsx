@@ -26,7 +26,7 @@ import {
   useConversationById,
   useProjectSpaceConversations,
 } from '../../../../shared/chat/project-space-queries.js';
-import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { useDiscussionPaneEscape } from '../../../../shared/chat/use-discussion-pane-escape.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
@@ -138,22 +138,14 @@ export function ProjectEntityConversationsTab({
   const shownConv = usePresenceValue(side ? activeConversation : null);
   const drillOpen = open && measured && !side;
 
-  useEffect(() => {
-    if (!activeConversation) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || hasOpenPopperLayer()) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
-      if (dialogs.length > 0) {
-        const top = dialogs[dialogs.length - 1];
-        const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
-        if (top !== mine) return;
-      }
-      e.preventDefault();
-      setSelectedId(null);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeConversation]);
+  // Каскад `Escape`: сначала сбрасываем цитату/правку/пересылку/мультивыбор в чате,
+  // следующим `Escape` закрываем правую панель обсуждения задачи/письма (#2007).
+  useDiscussionPaneEscape({
+    open,
+    containerRef,
+    composerScope: activeConversation ? `conversation:${activeConversation.id}` : null,
+    onClose: () => setSelectedId(null),
+  });
 
   const ps = ui.chat.projectSpace;
   const isTask = kind === 'task';

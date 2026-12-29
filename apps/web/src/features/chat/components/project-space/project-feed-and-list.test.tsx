@@ -292,7 +292,7 @@ describe('ProjectList, ProjectFeed & ProjectDiscussionSplit (#456)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Перестать следить/i }));
     expect(mocks.followMutate).toHaveBeenCalled();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
 
     cleanup();
