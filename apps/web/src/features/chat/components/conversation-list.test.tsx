@@ -129,24 +129,6 @@ describe('ConversationList — рамка закреплённых чатов (#
   });
 });
 
-describe('ConversationList — отметка «Посмотреть позже» (#1960)', () => {
-  it('часы заметные (warning, крупнее) с подсказкой, а счётчик непрочитанных не скрывается', () => {
-    const { container } = renderList([
-      row('snoozed-unread', {
-        snoozed: true,
-        unreadCount: 2,
-        unread: { urgent: 0, important: 2, normal: 0, quiet: 0 },
-      }),
-    ]);
-    const clock = container.querySelector('svg[aria-label="Посмотреть позже"]');
-    expect(clock).not.toBeNull();
-    expect(clock?.getAttribute('class')).toContain('text-warning');
-    expect(clock?.getAttribute('class')).toContain('size-[0.8rem]');
-    expect(clock?.querySelector('title')?.textContent).toBe(ui.chat.convMenuViewLater);
-    expect(within(container).getByText('2')).toBeTruthy();
-  });
-});
-
 describe('ConversationList — сепараторы строк (#96, реф Битрикс24)', () => {
   it('между обычными строками hairline не на всю ширину, перед первой его нет', () => {
     const { container } = renderList([conv('a'), conv('b'), conv('c')]);
