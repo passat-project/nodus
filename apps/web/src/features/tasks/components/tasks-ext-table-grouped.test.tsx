@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
     render: (task: TaskListItem) => React.ReactNode;
   }[],
   tableProps: null as null | {
+    label?: string;
     rows: TaskListItem[];
     defs: { id: string; render: (task: TaskListItem) => React.ReactNode }[];
     ext?: { groups?: { keyOf: (task: TaskListItem) => string | number | null } };
@@ -106,6 +107,7 @@ describe('TasksExtTable — иерархия подзадач при групп�
       />,
     );
     const props = h.tableProps!;
+    expect(props.label).toBe('Задачи');
     expect(props.rows.map((row) => row.id)).toEqual(['parent', 'child-1', 'child-2', 'other']);
     expect(props.ext?.groups?.keyOf(props.rows[0]!)).toBe('pr-1');
 

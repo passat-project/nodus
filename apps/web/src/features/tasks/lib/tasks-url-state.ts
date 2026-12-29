@@ -79,9 +79,10 @@ const urlFilterValueSchema = z.union([
   urlFilterConditionSchema,
 ]);
 
-/** Разобранное состояние журнала задач из URL search-параметров (#1970). */
+/** Разобранное состояние журнала задач из URL search-параметров (#1970, #1994). */
 export interface ParsedTasksUrlState {
   typeId: string | undefined;
+  mode: TaskListMode | undefined;
   role: MyTaskRole | undefined;
   query: string;
   hasFilterOverride: boolean;
@@ -182,12 +183,13 @@ function parseAdvancedTreeParam(raw: unknown): FilterGroup | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Извлекает состояние типа, роли, поиска и фильтров из URL search-параметров `/tasks` (#1970). */
+/** Извлекает состояние типа, режима, роли, поиска и фильтров из URL search-параметров `/tasks` (#1970, #1994). */
 export function parseTasksUrlState(
   search: Record<string, unknown>,
   builtinPresets: readonly FilterPreset[] = [],
 ): ParsedTasksUrlState {
   const typeId = parseUuidParam(search.type);
+  const mode: TaskListMode | undefined = search.mode === 'all' ? 'all' : undefined;
   const role =
     typeof search.role === 'string' && VALID_ROLES.has(search.role as MyTaskRole)
       ? (search.role as MyTaskRole)
@@ -214,6 +216,7 @@ export function parseTasksUrlState(
 
   return {
     typeId,
+    mode,
     role,
     query,
     hasFilterOverride,

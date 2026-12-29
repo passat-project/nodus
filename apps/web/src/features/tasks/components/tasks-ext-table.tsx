@@ -152,6 +152,7 @@ export function TasksExtTable({
   return (
     <DataTable
       viewKey={viewKey}
+      label={ui.nav.tasks}
       selectable={false}
       defs={displayFields}
       rows={displayRows}

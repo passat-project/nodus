@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- набор unit-тестов страницы «Задачи»: серверный поиск, per-type виды, URL-синхронизация и защита от чужих маршрутов (#956, #1925, #1970) */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_TASK_RECENT_14D_TREE, ui } from '@nodus/contracts';
 
@@ -38,6 +38,7 @@ const {
     pathname: '/tasks',
     view: 'list',
     type: undefined as string | undefined,
+    mode: undefined as string | undefined,
     role: undefined as string | undefined,
     q: undefined as string | undefined,
   },
@@ -74,6 +75,7 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => ({
     view: viewState.view,
     ...(viewState.type ? { type: viewState.type } : {}),
+    ...(viewState.mode ? { mode: viewState.mode } : {}),
     ...(viewState.role ? { role: viewState.role } : {}),
     ...(viewState.q ? { q: viewState.q } : {}),
   }),
@@ -200,6 +202,7 @@ beforeEach(() => {
   viewState.pathname = '/tasks';
   viewState.view = 'list';
   viewState.type = undefined;
+  viewState.mode = undefined;
   viewState.role = undefined;
   viewState.q = undefined;
   widthState.width = 1600;
@@ -356,6 +359,58 @@ describe('TasksPage — серверный поиск (#956)', () => {
     render(<TasksPage isActiveTab={false} />);
 
     expect(listProps.current?.role).toBeUndefined();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('читает ?mode=all из URL, синхронизирует смену режима в обе стороны и не дёргает navigate после unmount (#1994)', () => {
+    viewState.view = 'list';
+    viewState.mode = undefined;
+    widthState.width = 1280;
+    toolbar.query = '';
+    const { rerender, unmount } = render(<TasksPage />);
+
+    // 1. Внешняя смена URL `undefined → 'all'` обновляет режим без размонтирования.
+    expect(listProps.current?.mode).toBe('all_mine');
+    viewState.mode = 'all';
+    rerender(<TasksPage />);
+    expect(listProps.current?.mode).toBe('all');
+
+    // 2. Переход в «Все мои» (`all → all_mine`) через onShowAllMine очищает `?mode` в URL.
+    const onShowAllMine = listProps.current?.onShowAllMine as (() => void) | undefined;
+    expect(onShowAllMine).toBeTypeOf('function');
+    navigateMock.mockReset();
+    act(() => {
+      onShowAllMine?.();
+    });
+    expect(listProps.current?.mode).toBe('all_mine');
+    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
+    const clearSearchFn = (
+      navigateMock.mock.calls[0]?.[0] as {
+        search: (prev: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).search;
+    expect(clearSearchFn({ view: 'list', mode: 'all' })).toEqual({ view: 'list', mode: undefined });
+
+    // 3. Переход в «Все доступные» (`all_mine → all`) через TaskModeSwitch записывает `?mode=all` в URL.
+    navigateMock.mockReset();
+    fireEvent.click(
+      screen.getByRole('button', { name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}` }),
+    );
+    fireEvent.click(screen.getByRole('option', { name: ui.tasks.scopeAll }));
+    expect(listProps.current?.mode).toBe('all');
+    expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: '.', replace: true }));
+    const setAllSearchFn = (
+      navigateMock.mock.calls[0]?.[0] as {
+        search: (prev: Record<string, unknown>) => Record<string, unknown>;
+      }
+    ).search;
+    expect(setAllSearchFn({ view: 'list' })).toEqual({ view: 'list', mode: 'all' });
+
+    // 4. После размонтирования (уход со страницы) cleanup не вызывает `navigate` на чужом маршруте.
+    const staleShowAllMine = listProps.current?.onShowAllMine as (() => void) | undefined;
+    navigateMock.mockReset();
+    unmount();
+    staleShowAllMine?.();
     expect(navigateMock).not.toHaveBeenCalled();
   });
 });
