@@ -1,6 +1,16 @@
 import { useState } from 'react';
-import type { NotificationKind, NotificationPriority } from '@nodus/contracts';
-import { notificationKindSchema, notificationPrioritySchema, ui } from '@nodus/contracts';
+import type {
+  NotificationCategory,
+  NotificationKind,
+  NotificationPriority,
+} from '@nodus/contracts';
+import {
+  ALL_NOTIFICATION_CATEGORIES,
+  notificationCategoryOf,
+  notificationKindSchema,
+  notificationPrioritySchema,
+  ui,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
@@ -21,6 +31,16 @@ import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
 /** Опции фильтра — из контрактов: новые kind/priority попадают сюда сами. */
 const PRIORITY_OPTIONS = notificationPrioritySchema.options;
 const KIND_OPTIONS = notificationKindSchema.options;
+
+/** Распределение всех `NotificationKind` по 7 категориям для быстрого выбора в конструкторе вкладок (#2021). */
+const KINDS_BY_CATEGORY: Record<NotificationCategory, readonly NotificationKind[]> =
+  ALL_NOTIFICATION_CATEGORIES.reduce(
+    (acc, category) => {
+      acc[category] = KIND_OPTIONS.filter((kind) => notificationCategoryOf(kind) === category);
+      return acc;
+    },
+    {} as Record<NotificationCategory, readonly NotificationKind[]>,
+  );
 
 const PRIORITY_LABEL: Record<NotificationPriority, string> = {
   urgent: ui.notifications.priorityUrgent,
@@ -78,6 +98,18 @@ export function TabsSettingsDialog({
     set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
   }
 
+  /** Переключает сразу все виды событий выбранной категории (#2021). */
+  function toggleCategory(category: NotificationCategory): void {
+    const categoryKinds = KINDS_BY_CATEGORY[category];
+    const allSelected = categoryKinds.every((k) => kinds.includes(k));
+    if (allSelected) {
+      const drop = new Set<NotificationKind>(categoryKinds);
+      setKinds(kinds.filter((k) => !drop.has(k)));
+    } else {
+      setKinds([...new Set([...kinds, ...categoryKinds])]);
+    }
+  }
+
   function submit(): void {
     if (!canSubmit) return;
     if (editing === null) {
@@ -129,6 +161,30 @@ export function TabsSettingsDialog({
                   {PRIORITY_LABEL[p]}
                 </label>
               ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {ui.notifications.categoriesTitle}
+            </span>
+            <div className="flex flex-col gap-1">
+              {ALL_NOTIFICATION_CATEGORIES.map((category) => {
+                const categoryKinds = KINDS_BY_CATEGORY[category];
+                const selectedCount = categoryKinds.filter((k) => kinds.includes(k)).length;
+                const checked: boolean | 'indeterminate' =
+                  selectedCount === 0
+                    ? false
+                    : selectedCount === categoryKinds.length
+                      ? true
+                      : 'indeterminate';
+                return (
+                  <label key={category} className="flex items-center gap-1.5 text-sm">
+                    <Checkbox checked={checked} onCheckedChange={() => toggleCategory(category)} />
+                    {ui.notifications.categoryLabels[category]}
+                  </label>
+                );
+              })}
             </div>
           </fieldset>
 

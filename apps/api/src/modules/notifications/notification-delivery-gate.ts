@@ -45,10 +45,21 @@ export class NotificationDeliveryGate {
     if (isDndActive(settings, at)) return false;
     if (isNotificationPaused(settings.pauseUntil, at)) return false;
     if (meta?.kind) {
-      const category = notificationCategoryOf(meta.kind, meta.sourceType);
+      const category = notificationCategoryOf(meta.kind, meta.sourceType, priority);
       if (!isNotificationCategoryPushEnabled(settings.categories, category)) return false;
     }
     return true;
+  }
+
+  /** Вытесняет старейшие записи кэша при переполнении (вместо массового `clear()`). */
+  private setCached(userId: string, until: number, settings: NotificationSettings): void {
+    this.cache.delete(userId);
+    while (this.cache.size >= SETTINGS_CACHE_MAX) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+    this.cache.set(userId, { until, settings });
   }
 
   /** Читает настройки пользователя из кэша или БД (поддерживает активную транзакцию `tx`). */
@@ -62,8 +73,7 @@ export class NotificationDeliveryGate {
       (tx ? await this.repo.readSettings(userId, tx) : await this.repo.readSettings(userId)) ??
       DEFAULT_NOTIFICATION_SETTINGS;
     if (this.epoch === readEpoch) {
-      if (this.cache.size >= SETTINGS_CACHE_MAX) this.cache.clear();
-      this.cache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
+      this.setCached(userId, now + SETTINGS_TTL_MS, settings);
     }
     return settings;
   }
@@ -108,14 +118,11 @@ export class NotificationDeliveryGate {
         ? await this.repo.readSettingsBatch(uniqueMisses, tx)
         : await this.repo.readSettingsBatch(uniqueMisses);
       const canCache = this.epoch === readEpoch;
-      if (canCache && this.cache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
-        this.cache.clear();
-      }
       for (const uid of uniqueMisses) {
         const settings = loaded.get(uid) ?? DEFAULT_NOTIFICATION_SETTINGS;
         resolved.set(uid, settings);
-        if (canCache && this.cache.size < SETTINGS_CACHE_MAX) {
-          this.cache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
+        if (canCache) {
+          this.setCached(uid, now + SETTINGS_TTL_MS, settings);
         }
       }
     }

@@ -68,6 +68,13 @@ describe('ConversationMenu (мобильная шторка)', () => {
     expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { muteMode: 'sound_only' } });
 
     openByLongPress();
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuMuteTomorrow }));
+    expect(h.mutate).toHaveBeenCalledWith({
+      id: 'conv-1',
+      body: { mutedUntil: expect.any(String) },
+    });
+
+    openByLongPress();
     fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuMuteForever }));
     expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { muted: true } });
 

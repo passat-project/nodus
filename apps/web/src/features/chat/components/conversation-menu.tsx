@@ -25,11 +25,15 @@ import {
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
 
-import { canLeaveConversation } from '../../../shared/chat/conversations.js';
+import {
+  canLeaveConversation,
+  isConversationEffectivelyMuted,
+  isConversationSoundOnly,
+} from '../../../shared/chat/conversations.js';
 import { useLongPress } from '../../../shared/lib/use-long-press.js';
 import { useIsTouchOrMobile } from '../../../shared/lib/use-mobile.js';
-import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { useUpdateConversation } from '../api/chat-api.js';
+import { ConversationMenuMobileSheet } from './conversation-menu-mobile-sheet.js';
 
 /** Ленивая загрузка диалога выхода из чата, чтобы не раздувать стартовый бандл. */
 const LeaveConversationDialog = lazy(() =>
@@ -65,8 +69,8 @@ export function ConversationMenu({
   const canLeave = canLeaveConversation(conversation);
   const leaveLabel =
     conversation.type === 'project_channel' ? ui.chat.leaveChannel : ui.chat.leaveChat;
-  const isMuted = conversation.muted;
-  const isSoundOnly = !isMuted && conversation.muteMode === 'sound_only';
+  const isMuted = isConversationEffectivelyMuted(conversation);
+  const isSoundOnly = isConversationSoundOnly(conversation);
   const hasAnySilence = isMuted || isSoundOnly;
 
   const longPress = useLongPress(() => setSheetOpen(true), {
@@ -187,113 +191,23 @@ export function ConversationMenu({
         </ContextMenuContent>
       </ContextMenu>
       {isTouchOrMobile ? (
-        <AdaptiveSheet
+        <ConversationMenuMobileSheet
           open={sheetOpen}
           onOpenChange={setSheetOpen}
-          title={ui.mobile.chat.conversationActions}
-        >
-          <div className="flex flex-col gap-1 px-3 py-3">
-            <button
-              type="button"
-              onClick={() => {
-                setSheetOpen(false);
-                patch({ snoozed: !conversation.snoozed });
-              }}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-            >
-              <Clock className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{ui.chat.convMenuViewLater}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSheetOpen(false);
-                patch({ pinned: !conversation.pinned });
-              }}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-            >
-              {conversation.pinned ? (
-                <PinOff className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              ) : (
-                <Pin className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              )}
-              <span>{conversation.pinned ? ui.chat.convMenuUnpin : ui.chat.convMenuPin}</span>
-            </button>
-            {hasAnySilence ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSheetOpen(false);
-                  unmuteAll();
-                }}
-                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-              >
-                <BellRing className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                <span>{ui.chat.convMenuUnmuteAll}</span>
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSheetOpen(false);
-                    toggleSoundOnly();
-                  }}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-                >
-                  <VolumeX className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{ui.chat.convMenuMuteSoundOnly}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSheetOpen(false);
-                    muteForOneHour();
-                  }}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-                >
-                  <Clock className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{ui.chat.convMenuMute1h}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSheetOpen(false);
-                    muteForever();
-                  }}
-                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-                >
-                  <BellOff className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-                  <span>{ui.chat.convMenuMuteForever}</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSheetOpen(false);
-                hide();
-              }}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-danger active:bg-accent"
-            >
-              <EyeOff className="size-5 shrink-0" strokeWidth={1.75} />
-              <span>{ui.chat.convMenuHide}</span>
-            </button>
-            {canLeave ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSheetOpen(false);
-                  setLeaveOpen(true);
-                }}
-                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-danger active:bg-accent"
-              >
-                <LogOut className="size-5 shrink-0" strokeWidth={1.75} />
-                <span>{leaveLabel}</span>
-              </button>
-            ) : null}
-          </div>
-        </AdaptiveSheet>
+          conversation={conversation}
+          hasAnySilence={hasAnySilence}
+          canLeave={canLeave}
+          leaveLabel={leaveLabel}
+          onToggleSnooze={() => patch({ snoozed: !conversation.snoozed })}
+          onTogglePin={() => patch({ pinned: !conversation.pinned })}
+          onUnmuteAll={unmuteAll}
+          onToggleSoundOnly={toggleSoundOnly}
+          onMute1h={muteForOneHour}
+          onMuteTomorrow={muteUntilTomorrow}
+          onMuteForever={muteForever}
+          onHide={hide}
+          onOpenLeave={() => setLeaveOpen(true)}
+        />
       ) : null}
       {canLeave && leaveOpen ? (
         <Suspense fallback={null}>

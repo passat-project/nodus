@@ -115,9 +115,16 @@ describe('notifications-cache.helper (#2021)', () => {
     ).toBe(3);
 
     // applyGone точечно гасит одиночную задачу и уменьшает summary.tasks и summary.low.
-    applyGone(queryClient, 'n-task');
+    const settingsBefore = { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+    queryClient.setQueryData(notificationsKeys.settings(), settingsBefore);
+    const singleSnap = applyGone(queryClient, 'n-task');
     expect(
       queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary()),
     ).toMatchObject({ low: 0, tasks: 0 });
+    // Параллельное изменение настроек не перетирается откатом мутации прочтения (I4).
+    const settingsUpdated = { dndEnabled: true, dndStart: '23:00', dndEnd: '07:00' };
+    queryClient.setQueryData(notificationsKeys.settings(), settingsUpdated);
+    rollbackGone(queryClient, singleSnap);
+    expect(queryClient.getQueryData(notificationsKeys.settings())).toEqual(settingsUpdated);
   });
 });

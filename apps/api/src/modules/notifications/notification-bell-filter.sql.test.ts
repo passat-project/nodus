@@ -16,9 +16,10 @@ describe('buildBellVisibilityWhere (#2021)', () => {
     expect(buildBellVisibilityWhere(allOn).sql).toBe('TRUE');
   });
 
-  it('на дефолтах исключает только личку и группы/каналы, не затрагивая задачи, чаты задач и urgent', () => {
+  it('на дефолтах исключает только личку и обычные группы/каналы, оставляя прямые reply (priority=high), задачи, чаты задач и urgent', () => {
     const where = buildBellVisibilityWhere(DEFAULT_NOTIFICATION_CATEGORIES);
     expect(where.sql).toContain('NOT (kind = ANY(');
+    expect(where.sql).toContain("AND priority <> 'high'");
     const flatValues = where.values.flat();
     expect(flatValues).toContain('chat.direct_message');
     expect(flatValues).toContain('chat.group_message');
@@ -26,6 +27,17 @@ describe('buildBellVisibilityWhere (#2021)', () => {
     expect(flatValues).not.toContain('urgent.message');
     expect(flatValues).not.toContain('chat.task_message');
     expect(flatValues).not.toContain('action.deadline');
+  });
+
+  it('при выключении mentions скрывает и прямые reply (priority=high) в группах и чатах задач', () => {
+    const noMentions = {
+      ...DEFAULT_NOTIFICATION_CATEGORIES,
+      groups: { bell: true, push: true },
+      entity_chats: { bell: true, push: true },
+      mentions: { bell: false, push: true },
+    };
+    const sql = buildBellVisibilityWhere(noMentions).sql;
+    expect(sql).toContain("AND priority = 'high'");
   });
 
   it('различает смешанные виды step_notice/action.press по source_type, если выключена только одна из tasks/work_other', () => {

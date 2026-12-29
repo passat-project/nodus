@@ -6,6 +6,7 @@ import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { cachedConversation } from '../chat/chat-queries.js';
+import { isConversationEffectivelyMuted, isConversationSoundOnly } from '../chat/conversations.js';
 import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { presentNotification } from '../notifications/format-notification.js';
@@ -126,8 +127,11 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
       : getOpenConversation() === conversationId;
   const inActiveChat = active && !modalOpen && lookingAtChat && !lookingAtBottom;
   const flags = cachedConversation(queryClient, conversationId);
-  if (flags?.muted || flags?.snoozed) return;
-  void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat });
+  const effectivelyMuted = isConversationEffectivelyMuted(flags);
+  const breaksMute = snapshot.kind === 'chat.mention';
+  if ((effectivelyMuted && !breaksMute) || flags?.snoozed) return;
+  const silentSound = isConversationSoundOnly(flags);
+  void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat, silentSound });
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.

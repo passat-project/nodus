@@ -30,9 +30,13 @@ describe('notification-categories (#2021)', () => {
     expect(notificationCategoryOf('chat.mention')).toBe('mentions');
     expect(notificationCategoryOf('chat.thread_reply')).toBe('mentions');
     expect(notificationCategoryOf('chat.group_message')).toBe('groups');
+    expect(notificationCategoryOf('chat.group_message', 'conversation', 'high')).toBe('mentions');
     expect(notificationCategoryOf('chat.channel_post')).toBe('groups');
+    expect(notificationCategoryOf('chat.channel_post', 'conversation', 'high')).toBe('mentions');
     expect(notificationCategoryOf('chat.task_message')).toBe('entity_chats');
+    expect(notificationCategoryOf('chat.task_message', 'conversation', 'high')).toBe('mentions');
     expect(notificationCategoryOf('chat.letter_message')).toBe('entity_chats');
+    expect(notificationCategoryOf('chat.letter_message', 'conversation', 'high')).toBe('mentions');
     expect(notificationCategoryOf('action.deadline', 'task')).toBe('tasks');
     expect(notificationCategoryOf('step_notice', 'task')).toBe('tasks');
     expect(notificationCategoryOf('step_notice', 'letter')).toBe('work_other');
@@ -84,6 +88,12 @@ describe('notification-categories (#2021)', () => {
       'mentions',
     );
     expect(chatMessageNotificationCategory({ conversationType: 'group', isReplyToMe: true })).toBe(
+      'mentions',
+    );
+    expect(chatMessageNotificationCategory({ conversationType: 'direct', isReplyToMe: true })).toBe(
+      'direct',
+    );
+    expect(chatMessageNotificationCategory({ conversationType: 'direct', mentionedMe: true })).toBe(
       'mentions',
     );
     expect(chatMessageNotificationCategory({ conversationType: 'direct' })).toBe('direct');

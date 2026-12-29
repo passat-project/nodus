@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
+import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
+
+const apiMock = vi.hoisted(() => vi.fn());
+vi.mock('../api-client.js', () => ({ api: apiMock }));
 
 import { useAuthStore } from '../auth-store.js';
 import { resetAttentionForTests } from '../attention/attention-store.js';
@@ -208,5 +212,38 @@ describe('notifyDesktopMessage: модальный слой и диагност�
       queryClientWith({}, {}, { type: 'project_node', title: 'Папка КР', following: false }),
     );
     expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+
+    // 5. Истёкший `mutedUntil` снимает тишину автоматически без F5 даже при stale `muted: true`.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith(
+        { muted: true },
+        {},
+        { type: 'group', title: 'Отдел', mutedUntil: new Date(Date.now() - 60_000).toISOString() },
+      ),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+  });
+
+  it('#2021: при холодном кэше догружает состояние беседы по GET /chat/conversations/:id и соблюдает muted/snoozed', async () => {
+    apiMock.mockReset();
+    apiMock.mockResolvedValueOnce({
+      id: CONV,
+      type: 'group',
+      title: 'Общий отдел',
+      muted: true,
+      mutedUntil: null,
+      muteMode: 'all',
+      snoozed: false,
+      following: true,
+      myLastReadSeq: 0,
+    });
+    const coldClient = new QueryClient();
+    notifyDesktopMessage(messagePayload(), coldClient);
+    await flush();
+    expect(apiMock).toHaveBeenCalledWith(`/chat/conversations/${CONV}`);
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+    expect(getPopupDecisions()).toContainEqual(expect.objectContaining({ reason: 'muted' }));
   });
 });

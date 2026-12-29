@@ -19,7 +19,8 @@ export interface NotificationDeliveryPrefs {
 }
 
 const DEFAULT_PREFS: NotificationDeliveryPrefs = {
-  dndEnabled: false,
+  // Канонический дефолт БД и тост-стора (#1578): тихие часы включены до первого ответа `/notifications/settings`.
+  dndEnabled: true,
   dndStart: '22:00',
   dndEnd: '08:00',
   pauseUntil: null,
@@ -81,12 +82,13 @@ export function shouldSuppressDesktopChatPopup(
     mentionedMe?: boolean;
     isReplyToMe?: boolean;
     threadRootId?: string | null;
+    timeZone?: string;
   },
   now: Date = new Date(),
   prefs: NotificationDeliveryPrefs = currentPrefs,
 ): boolean {
   if (params.urgent) return false;
-  if (isDeliveryDndActive(prefs, now)) return true;
+  if (isDeliveryDndActive(prefs, now, params.timeZone)) return true;
   if (isNotificationPaused(prefs.pauseUntil, now)) return true;
   const category = chatMessageNotificationCategory(params);
   return !isNotificationCategoryPushEnabled(prefs.categories, category);

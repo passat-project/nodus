@@ -7,7 +7,11 @@ import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { ConversationAvatar } from '../../../shared/chat/conversation-avatar.js';
-import { directPeer } from '../../../shared/chat/conversations.js';
+import {
+  directPeer,
+  isConversationEffectivelyMuted,
+  isConversationSoundOnly,
+} from '../../../shared/chat/conversations.js';
 import { chatConversationUrl } from '../../../shared/chat/messenger-nav.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
@@ -117,7 +121,7 @@ export function ConversationListRow({
                   strokeWidth={1.75}
                 />
               ) : null}
-              {conversation.muted ? (
+              {isConversationEffectivelyMuted(conversation) ? (
                 <BellOff
                   aria-label={ui.chat.convMenuMute}
                   className="size-3 shrink-0 text-muted-foreground"
@@ -131,7 +135,7 @@ export function ConversationListRow({
                     </title>
                   ) : null}
                 </BellOff>
-              ) : conversation.muteMode === 'sound_only' ? (
+              ) : isConversationSoundOnly(conversation) ? (
                 <VolumeX
                   aria-label={ui.chat.convMenuMuteSoundOnly}
                   className="size-3 shrink-0 text-muted-foreground"

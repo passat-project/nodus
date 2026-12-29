@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
   mergeNotificationCategories,
+  ui,
   type ListNotificationsQuery,
   type Notification,
   type NotificationFilter,
@@ -22,6 +24,7 @@ import {
   applyGroupGone,
   findNotificationInCache,
   flattenNotificationPages,
+  isLiveNotificationListKey,
   rollbackGone,
 } from './notifications-cache.helper.js';
 
@@ -71,12 +74,26 @@ export function useNotificationSummary() {
   });
 }
 
-/** Личные настройки уведомлений (DND, пауза фокуса, категории и звук, #2017, #2021). */
+/** Личные настройки уведомлений (DND, пауза фокуса, категории и звук, #2017, #2021).
+ *  `staleTime: 5 мин` — настройки меняются только самим пользователем. */
 export function useNotificationSettings(enabled = true) {
   return useQuery({
     queryKey: notificationsKeys.settings(),
     queryFn: () => api<NotificationSettings>('/notifications/settings'),
     enabled,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Отменяет летящие рефетчи живых списков и сводки перед оптимистичным гашением (I4). */
+async function cancelLiveNotificationQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+): Promise<void> {
+  await queryClient.cancelQueries({
+    queryKey: notificationsKeys.all,
+    predicate: (q) =>
+      isLiveNotificationListKey(q.queryKey) ||
+      (Array.isArray(q.queryKey) && q.queryKey[1] === 'summary'),
   });
 }
 
@@ -87,7 +104,10 @@ export function useReadNotification() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<Notification>(`/notifications/${id}/read`, { method: 'POST' }),
-    onMutate: async (id) => applyGone(queryClient, id),
+    onMutate: async (id) => {
+      await cancelLiveNotificationQueries(queryClient);
+      return applyGone(queryClient, id);
+    },
     onError: (_error, _id, context) => rollbackGone(queryClient, context),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
@@ -118,9 +138,14 @@ export function useMarkNotificationGroupRead() {
       };
       return api<{ read: number }>('/notifications/read-by-source', { method: 'POST', body });
     },
-    onMutate: async ({ latest, count }) =>
-      count <= 1 ? applyGone(queryClient, latest.id) : applyGroupGone(queryClient, latest),
-    onError: (_error, _params, context) => rollbackGone(queryClient, context),
+    onMutate: async ({ latest, count }) => {
+      await cancelLiveNotificationQueries(queryClient);
+      return count <= 1 ? applyGone(queryClient, latest.id) : applyGroupGone(queryClient, latest);
+    },
+    onError: (_error, _params, context) => {
+      rollbackGone(queryClient, context);
+      toast.error(ui.common.saveError);
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
     },
@@ -129,6 +154,8 @@ export function useMarkNotificationGroupRead() {
 
 /** Последовательный счётчик активных мутаций настроек: защита от гонки ответов при быстрых кликах (#2017). */
 let settingsMutationSeq = 0;
+/** Отложенная инвалидация ленты и сводки при быстрой серии кликов (категория + сразу пауза/DND, #2021). */
+let pendingCategoriesInvalidation = false;
 
 /** Оптимистичная правка настроек уведомлений (DND, пауза фокуса, категории и звук; I4 < 100 мс с откатом и защитой от гонок). */
 export function useUpdateNotificationSettings() {
@@ -138,6 +165,7 @@ export function useUpdateNotificationSettings() {
       api<NotificationSettings>('/notifications/settings', { method: 'PATCH', body }),
     onMutate: async (body) => {
       const seq = ++settingsMutationSeq;
+      if (body.categories !== undefined) pendingCategoriesInvalidation = true;
       await queryClient.cancelQueries({ queryKey: notificationsKeys.settings() });
       const prev = queryClient.getQueryData<NotificationSettings>(notificationsKeys.settings());
       if (prev) {
@@ -171,6 +199,7 @@ export function useUpdateNotificationSettings() {
       } else {
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
       }
+      toast.error(ui.common.saveError);
     },
     onSuccess: (updated, body, context) => {
       if (context && context.seq !== settingsMutationSeq) return;
@@ -183,10 +212,11 @@ export function useUpdateNotificationSettings() {
         });
       }
     },
-    onSettled: (_data, _error, body, context) => {
+    onSettled: (_data, _error, _body, context) => {
       if (context && context.seq !== settingsMutationSeq) return;
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
-      if (body.categories !== undefined) {
+      if (pendingCategoriesInvalidation) {
+        pendingCategoriesInvalidation = false;
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
       }
     },

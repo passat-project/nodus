@@ -116,14 +116,15 @@ export const ACTIVITY_EXPR = (userId: string): Prisma.Sql => Prisma.sql`
 /** Эффективный признак выключенных уведомлений беседы: постоянный `muted` или активный `muted_until` (#2021). */
 export const EFFECTIVE_MUTED_SQL = Prisma.sql`(cm.muted = true OR (cm.muted_until IS NOT NULL AND cm.muted_until > now()))`;
 
-/** Условие прямого обращения (`@упоминание`, `@all` или прямой `reply` на моё сообщение в этой же беседе):
- *  пробивает беззвучный режим чата (`muted` / `muted_until`), #2021. */
+/** Условие прямого обращения (`@упоминание`, `@all` или прямой `reply` на моё сообщение в не-`direct` беседе):
+ *  пробивает беззвучный режим чата (`muted` / `muted_until`), #2021.
+ *  В личных чатах (`c.type = 'direct'`) цитата не пробивает mute (согласованно с `priority-resolver.ts`). */
 export const MENTION_OR_REPLY_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
   (um.mentioned_user_ids IS NOT NULL AND (
     um.mentioned_user_ids @> to_jsonb(${userId}::text)
     OR um.mentioned_user_ids @> to_jsonb('all'::text)
   ))
-  OR (um.reply_to_id IS NOT NULL AND EXISTS (
+  OR (c.type <> 'direct' AND um.reply_to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM messages rm
     WHERE rm.id = um.reply_to_id
       AND rm.conversation_id = c.id

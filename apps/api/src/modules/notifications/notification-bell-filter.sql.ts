@@ -67,7 +67,9 @@ export const TASK_CATEGORY_SQL = Prisma.sql`(
 /**
  * Строит SQL-условие видимости строк в колокольчике (`list` для `filter !== 'all'` и `summary`)
  * на основе персональной матрицы категорий пользователя (#2021).
- * `urgent.message` не исключается никогда.
+ * `urgent.message` не исключается никогда. Прямые ответы (`reply`) на сообщения пользователя
+ * в групповых/канальных/задачных/письменных чатах имеют `priority = 'high'` и управляются
+ * категорией `mentions`, согласованно с `notificationCategoryOf` и `NotificationDeliveryGate`.
  */
 export function buildBellVisibilityWhere(
   categories: NotificationCategoriesSettings | undefined,
@@ -79,10 +81,30 @@ export function buildBellVisibilityWhere(
 
   if (!categories.direct.bell) excludedKinds.push('chat.direct_message');
   if (!categories.mentions.bell) excludedKinds.push(...MENTION_KINDS);
-  if (!categories.groups.bell) excludedKinds.push(...GROUP_KINDS);
-  if (!categories.entity_chats.bell) excludedKinds.push(...ENTITY_CHAT_KINDS);
   if (!categories.tasks.bell) excludedKinds.push(...PURE_TASK_KINDS);
   if (!categories.work_other.bell) excludedKinds.push(...PURE_WORK_OTHER_KINDS);
+
+  // Группы/каналы: обычные сообщения управляются `groups`, а прямые `reply` (`priority = 'high'`) — `mentions`.
+  if (!categories.groups.bell && !categories.mentions.bell) {
+    excludedKinds.push(...GROUP_KINDS);
+  } else if (!categories.groups.bell) {
+    clauses.push(Prisma.sql`NOT (kind = ANY(${[...GROUP_KINDS]}::text[]) AND priority <> 'high')`);
+  } else if (!categories.mentions.bell) {
+    clauses.push(Prisma.sql`NOT (kind = ANY(${[...GROUP_KINDS]}::text[]) AND priority = 'high')`);
+  }
+
+  // Чаты задач/писем: обычные сообщения управляются `entity_chats`, а прямые `reply` (`priority = 'high'`) — `mentions`.
+  if (!categories.entity_chats.bell && !categories.mentions.bell) {
+    excludedKinds.push(...ENTITY_CHAT_KINDS);
+  } else if (!categories.entity_chats.bell) {
+    clauses.push(
+      Prisma.sql`NOT (kind = ANY(${[...ENTITY_CHAT_KINDS]}::text[]) AND priority <> 'high')`,
+    );
+  } else if (!categories.mentions.bell) {
+    clauses.push(
+      Prisma.sql`NOT (kind = ANY(${[...ENTITY_CHAT_KINDS]}::text[]) AND priority = 'high')`,
+    );
+  }
 
   if (!categories.tasks.bell && !categories.work_other.bell) {
     excludedKinds.push(...SHARED_LETTER_TASK_KINDS);

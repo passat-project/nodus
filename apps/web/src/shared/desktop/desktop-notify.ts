@@ -1,9 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query';
 import {
   chatMessageSentPayloadSchema,
-  stripMentionTokens,
-  stripRichTextToPlain,
   ui,
+  type ConversationListItem,
   type PopupPriority,
 } from '@nodus/contracts';
 
@@ -24,6 +23,7 @@ import {
   desktopShowPopup,
   isDesktopShell,
 } from './desktop-bridge.js';
+import { evaluateDesktopMemberGates, fetchConversationForPopup } from './desktop-notify-gates.js';
 import { recordPopupDecision, type PopupGateReason } from './popup-diagnostics.js';
 import { popupHeading } from './popup-heading.js';
 import {
@@ -32,7 +32,12 @@ import {
   shouldMaskDesktopPopup,
 } from './popup-privacy.js';
 import { rememberPopupTarget } from './popup-targets.js';
-import { attachmentLabel, rawId, resolveAvatarUrl } from './desktop-notify-format.js';
+import {
+  formatBridgeError,
+  formatIncomingPopupPreview,
+  rawId,
+  resolveAvatarUrl,
+} from './desktop-notify-format.js';
 
 export { resolveAvatarUrl };
 
@@ -121,67 +126,75 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
 
   const mentionedMe = mentionedUserIds.includes(meId) || mentionedUserIds.includes('all');
   const isReplyToMe = incoming.reply?.author?.id === meId;
-  const convType = conversationType ?? cached?.type;
-  const effectivelyMuted =
-    Boolean(cached?.muted) ||
-    (cached?.mutedUntil != null && Date.parse(cached.mutedUntil) > Date.now());
-  const silentSound = !urgent && cached?.muteMode === 'sound_only';
+  const companyTimeZone = useAuthStore.getState().user?.companyTimezone;
 
-  if (!urgent) {
-    // DND, пауза фокуса и матрица категорий пушей (#2021): единые правила с вебом и Web Push.
+  function proceedAfterConversation(conv: ConversationListItem | null | undefined): void {
+    const gate = evaluateDesktopMemberGates({
+      conv,
+      conversationType,
+      urgent,
+      mentionedMe,
+      isReplyToMe,
+      threadRootId: incoming.threadRootId,
+      companyTimeZone,
+    });
+    if (!gate.allowed) {
+      record(ids, gate.reason, gate.detail);
+      return;
+    }
+    if (incoming.threadRootId !== null) {
+      void threadNotifyAllowed(
+        queryClient,
+        meId,
+        conversationId,
+        incoming.threadRootId,
+        mentionedUserIds,
+      ).then((allowed) => {
+        if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
+          return;
+        }
+        if (!allowed) {
+          record(ids, 'thread_wait');
+          return;
+        }
+        const freshReadSeq = Math.max(
+          cachedConversation(queryClient, conversationId)?.myLastReadSeq ?? 0,
+          getOwnReadWatermark(conversationId)?.upToSeq ?? 0,
+        );
+        if (freshReadSeq >= incoming.seq) {
+          record(ids, 'read');
+          return;
+        }
+        showPopup(gate.silentSound, gate.convType);
+      });
+      return;
+    }
+    showPopup(gate.silentSound, gate.convType);
+  }
+
+  // Холодный кэш беседы (#2021): догружаем состояние беседы по `GET /chat/conversations/:id`,
+  // чтобы `muted`/`mutedUntil`/`snoozed`/`following`/`muteMode` никогда не игнорировались.
+  if (!cached && !urgent) {
     if (
+      conversationType &&
       shouldSuppressDesktopChatPopup({
-        conversationType: convType,
+        conversationType,
         urgent,
         mentionedMe,
         isReplyToMe,
         threadRootId: incoming.threadRootId,
+        timeZone: companyTimeZone,
       })
     ) {
       record(ids, 'muted', 'prefs');
       return;
     }
-    // Папка проекта с выключенной подпиской `following=false`: пропускаем обычные сообщения (#2021).
-    if (
-      convType === 'project_node' &&
-      cached?.following === false &&
-      !mentionedMe &&
-      !isReplyToMe
-    ) {
-      record(ids, 'muted', 'unfollowed');
-      return;
-    }
-    // `@упоминания` и прямые `reply` в групповых/рабочих чатах пробивают mute (#2021).
-    const breaksMute = mentionedMe || (isReplyToMe && convType !== 'direct');
-    if (effectivelyMuted && !breaksMute) {
-      record(ids, 'muted');
-      return;
-    }
-    if (cached?.snoozed) {
-      record(ids, 'snoozed');
-      return;
-    }
-  }
-
-  // Ответ в трэде — гейт наблюдателя (асинхронный: холодный кэш состояний
-  // трэдов догоняется одним запросом; корневые сообщения идут синхронно).
-  if (message.threadRootId !== null) {
-    void threadNotifyAllowed(
-      queryClient,
-      meId,
-      conversationId,
-      message.threadRootId,
-      mentionedUserIds,
-    ).then((allowed) => {
+    void fetchConversationForPopup(queryClient, conversationId).then((fetched) => {
       if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
         return;
       }
-      if (!allowed) {
-        record(ids, 'thread_wait');
-        return;
-      }
-      // Повторная проверка после await (#1624): за время HTTP-запроса могли прочитать.
       const freshReadSeq = Math.max(
+        fetched?.myLastReadSeq ?? 0,
         cachedConversation(queryClient, conversationId)?.myLastReadSeq ?? 0,
         getOwnReadWatermark(conversationId)?.upToSeq ?? 0,
       );
@@ -189,13 +202,22 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
         record(ids, 'read');
         return;
       }
-      showPopup();
+      if (
+        isUserActive() &&
+        !isModalLayerOpen() &&
+        isLookingAtMessageBottom(conversationId, incoming.threadRootId)
+      ) {
+        record(ids, 'looking');
+        return;
+      }
+      proceedAfterConversation(fetched);
     });
     return;
   }
-  showPopup();
 
-  function showPopup(): void {
+  proceedAfterConversation(cached);
+
+  function showPopup(silentSound: boolean, convType: string | undefined): void {
     // Приоритет карточки в стеке оболочки (#1624, #1677):
     // urgent > high (direct / @упоминание / прямой reply на моё сообщение) > medium.
     const priority: PopupPriority = urgent
@@ -227,37 +249,12 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
           record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
         })
         .catch((error: unknown) => {
-          record(
-            ids,
-            'rejected',
-            typeof error === 'string'
-              ? error
-              : error instanceof Error
-                ? error.message
-                : 'bridge_error',
-          );
+          record(ids, 'rejected', formatBridgeError(error));
         });
       void desktopFlashTaskbar(urgent);
       return;
     }
-    // Превью: текст сообщения; без текста — метка вложения («Фотография»),
-    // попап красит её акцентом (модель Telegram, фидбек 08.10).
-    const attachments = incoming.attachments ?? [];
-    const text = (
-      incoming.textFormat === 'markdown'
-        ? stripRichTextToPlain(incoming.text)
-        : stripMentionTokens(incoming.text)
-    ).trim();
-    let preview: string;
-    let previewAttachment = false;
-    if (text) {
-      preview = text.slice(0, 200);
-    } else if (attachments.length > 0) {
-      preview = attachmentLabel(attachments, ui.desktop);
-      previewAttachment = true;
-    } else {
-      preview = ui.chat.notificationEmpty;
-    }
+    const { preview, previewAttachment } = formatIncomingPopupPreview(incoming);
 
     // Цель быстрого ответа (#1077, #1677): тип беседы, тред и seq сообщения — ответ из попапа
     // уходит туда же, куда ответ из интерфейса, даже при холодном кэше.
@@ -298,18 +295,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
         record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
       })
       .catch((error: unknown) => {
-        // Tauri `invoke` реджектит СЕРИАЛИЗОВАННЫМ значением `Err`: для
-        // `Err("invalid_payload")` это строка, не Error (tauri core.js /
-        // ipc/protocol.rs). Код причины обязан доехать до журнала.
-        record(
-          ids,
-          'rejected',
-          typeof error === 'string'
-            ? error
-            : error instanceof Error
-              ? error.message
-              : 'bridge_error',
-        );
+        record(ids, 'rejected', formatBridgeError(error));
       });
     void desktopFlashTaskbar(urgent);
   }

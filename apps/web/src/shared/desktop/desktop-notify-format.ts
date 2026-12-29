@@ -1,4 +1,30 @@
-import { ui } from '@nodus/contracts';
+import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
+
+/** Форматирует ошибку отказа Tauri IPC-моста для журнала диагностики попапов (#811). */
+export function formatBridgeError(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message;
+  return 'bridge_error';
+}
+
+/** Собирает текст превью и флаг вложения для десктоп-попапа входящего сообщения. */
+export function formatIncomingPopupPreview(incoming: {
+  text: string;
+  textFormat?: string | null;
+  attachments?: { kind: string; previewKind?: string; mime: string }[];
+}): { preview: string; previewAttachment: boolean } {
+  const attachments = incoming.attachments ?? [];
+  const text = (
+    incoming.textFormat === 'markdown'
+      ? stripRichTextToPlain(incoming.text)
+      : stripMentionTokens(incoming.text)
+  ).trim();
+  if (text) return { preview: text.slice(0, 200), previewAttachment: false };
+  if (attachments.length > 0) {
+    return { preview: attachmentLabel(attachments, ui.desktop), previewAttachment: true };
+  }
+  return { preview: ui.chat.notificationEmpty, previewAttachment: false };
+}
 
 /** Извлекает строковый идентификатор из сырого payload (только для журнала решений; без текста/имён). */
 export function rawId(payload: unknown, key: string): string | null {

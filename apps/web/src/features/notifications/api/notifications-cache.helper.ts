@@ -16,13 +16,14 @@ export interface GoneSnapshot {
   summary: NotificationSummary | undefined;
 }
 
-/** Ключ страницы-истории журнала (filter='all') — ридер и «История» держат запись. */
-function isHistoryKey(key: readonly unknown[]): boolean {
+/** Проверяет, является ли ключ кэша живой (не-исторической) страницей списка уведомлений.
+ *  Исключает `filter='all'` (история), `summary` и прочие не-списковые ключи (#2021). */
+export function isLiveNotificationListKey(key: readonly unknown[]): boolean {
   return (
     Array.isArray(key) &&
     key[0] === 'notifications' &&
     (key[1] === 'list' || key[1] === 'infinite') &&
-    key[2] === 'all'
+    key[2] !== 'all'
   );
 }
 
@@ -98,11 +99,12 @@ function findMetaInCache(
 export function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
   const lists = queryClient.getQueriesData<CachedListData>({
     queryKey: notificationsKeys.all,
+    predicate: (q) => isLiveNotificationListKey(q.queryKey),
   });
   const meta = findMetaInCache(lists, id);
   const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
   for (const [key, data] of lists) {
-    if (!data || isHistoryKey(key)) continue;
+    if (!data) continue;
     if (isPageData(data)) {
       queryClient.setQueryData(key, {
         ...data,
@@ -152,6 +154,7 @@ export function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
 export function applyGroupGone(queryClient: QueryClient, latest: Notification): GoneSnapshot {
   const lists = queryClient.getQueriesData<CachedListData>({
     queryKey: notificationsKeys.all,
+    predicate: (q) => isLiveNotificationListKey(q.queryKey),
   });
   const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
   const groupKey = latest.conversationId ?? latest.sourceId;
@@ -160,7 +163,7 @@ export function applyGroupGone(queryClient: QueryClient, latest: Notification): 
     n.priority !== 'urgent' && (n.conversationId ?? n.sourceId) === groupKey;
 
   for (const [key, data] of lists) {
-    if (!data || isHistoryKey(key)) continue;
+    if (!data) continue;
     if (isPageData(data)) {
       for (const n of data.items) if (matches(n)) removed.set(n.id, n);
       queryClient.setQueryData(key, {

@@ -1,5 +1,5 @@
 import { BellOff, Search, SlidersHorizontal, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isNotificationPaused, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
@@ -51,6 +51,11 @@ export function NotificationsCenterDialog() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim(), 200);
+
+  // Сбрасываем панель настроек и при программном закрытии Центра (`closeCenter`/`reset`, #2021).
+  useEffect(() => {
+    if (!open) setSettingsOpen(false);
+  }, [open]);
 
   const summary = useNotificationSummary();
   const settings = useNotificationSettings(open);

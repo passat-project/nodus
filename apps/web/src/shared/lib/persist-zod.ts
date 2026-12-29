@@ -110,8 +110,8 @@ export const viewerPrefsEnvelopeSchema = z.object({
   pdfPaperInDark: z.enum(['dark', 'light']).catch('dark'),
 });
 
-/** Вкладки-фильтры ленты уведомлений (#189, #1511): кастомные вкладки + скрытые
- *  системные. «Все» скрывать нельзя — схема принимает только urgent/high/mentions;
+/** Вкладки-фильтры ленты уведомлений (#189, #1511, #2021): кастомные вкладки + скрытые
+ *  системные. «Все» скрывать нельзя — схема принимает только скрываемые системные вкладки;
  *  сломанная вкладка отбрасывается целиком (.catch), соседние выживают. */
 export const notificationTabsEnvelopeSchema = z.object({
   custom: z
@@ -124,7 +124,7 @@ export const notificationTabsEnvelopeSchema = z.object({
       }),
     )
     .catch([]),
-  hiddenSystem: z.array(z.enum(['urgent', 'high', 'mentions'])).catch([]),
+  hiddenSystem: z.array(z.enum(['tasks', 'task_chats', 'urgent', 'high', 'mentions'])).catch([]),
 });
 
 /** Черновики композера (#87): текст + сериализуемый контекст reply/edit.

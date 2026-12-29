@@ -119,6 +119,12 @@ export function mergeNotificationCategories(
   return out;
 }
 
+/** Все 7 категорий уведомлений в порядке отображения (включая `urgent`). */
+export const ALL_NOTIFICATION_CATEGORIES: readonly NotificationCategory[] = [
+  'urgent',
+  ...CONFIGURABLE_NOTIFICATION_CATEGORIES,
+] as const;
+
 /** Виды уведомлений категории «Упоминания и ветки». */
 const MENTION_KINDS = new Set<string>(['chat.mention', 'chat.thread_reply', 'chat.message_edited']);
 /** Виды уведомлений категории «Группы, чаты проектов и каналы». */
@@ -155,18 +161,25 @@ const TASK_WORK_KINDS = new Set<string>([
 ]);
 
 /**
- * Определяет единственную категорию для любого события журнала по его `kind`
- * (и `sourceType` для общих шагов маршрута `step_notice`/`action.press`/`task.press_returned`).
+ * Определяет единственную категорию для любого события журнала по его `kind`,
+ * `sourceType` (для общих шагов маршрута) и `priority` (#2021):
+ * прямой ответ (`reply`) на сообщение пользователя в группе/канале/чате задачи
+ * или письма приходит с `priority = 'high'` и относится к категории `mentions`.
  */
 export function notificationCategoryOf(
   kind: string,
   sourceType?: string | null,
+  priority?: string | null,
 ): NotificationCategory {
   if (kind === 'urgent.message') return 'urgent';
   if (kind === 'chat.direct_message') return 'direct';
   if (MENTION_KINDS.has(kind)) return 'mentions';
-  if (GROUP_CHAT_KINDS.has(kind)) return 'groups';
-  if (ENTITY_CHAT_KINDS.has(kind)) return 'entity_chats';
+  if (GROUP_CHAT_KINDS.has(kind)) {
+    return priority === 'high' ? 'mentions' : 'groups';
+  }
+  if (ENTITY_CHAT_KINDS.has(kind)) {
+    return priority === 'high' ? 'mentions' : 'entity_chats';
+  }
   if (LETTER_OR_TASK_KINDS.has(kind)) {
     return sourceType === 'letter' ? 'work_other' : 'tasks';
   }
@@ -177,6 +190,9 @@ export function notificationCategoryOf(
 /**
  * Определяет категорию живого чатового сообщения (`chat.message_sent`)
  * без обращения к журналу (используется десктоп-гейтом живых попапов).
+ * Порядок согласован с серверным `priority-resolver.ts` (#2021):
+ * `urgent` > `@упоминание` > `direct` (цитата в личке остаётся `direct`) >
+ * прямой `reply` / тред в групповых и рабочих беседах > `entity_chats` > `groups`.
  */
 export function chatMessageNotificationCategory(params: {
   conversationType?: string | null;
@@ -186,9 +202,9 @@ export function chatMessageNotificationCategory(params: {
   threadRootId?: string | null;
 }): NotificationCategory {
   if (params.urgent) return 'urgent';
-  if (params.mentionedMe || params.isReplyToMe) return 'mentions';
+  if (params.mentionedMe) return 'mentions';
   if (params.conversationType === 'direct') return 'direct';
-  if (params.threadRootId != null) return 'mentions';
+  if (params.isReplyToMe || params.threadRootId != null) return 'mentions';
   if (params.conversationType === 'task' || params.conversationType === 'letter') {
     return 'entity_chats';
   }
