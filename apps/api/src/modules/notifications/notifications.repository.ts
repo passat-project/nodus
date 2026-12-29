@@ -13,6 +13,7 @@ import {
   type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 import { buildBellVisibilityWhere, TASK_CATEGORY_SQL } from './notification-bell-filter.sql.js';
+import { buildNotificationSearchSql } from './notification-search.sql.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -147,14 +148,11 @@ export class NotificationsRepository {
     if (query.afterSeq !== undefined) {
       conditions.push(Prisma.sql`seq > ${parseNotificationSeqBigInt(query.afterSeq)}::bigint`);
     }
-    if (query.q !== undefined && query.q.length > 0) {
+    if (query.q !== undefined && query.q.trim().length > 0) {
       if (query.q.includes('\u0000')) {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid search query');
       }
-      const pattern = `%${query.q}%`;
-      conditions.push(
-        Prisma.sql`(preview ILIKE ${pattern} OR COALESCE(subject_title, '') ILIKE ${pattern} OR COALESCE(conversation_title, '') ILIKE ${pattern})`,
-      );
+      conditions.push(await buildNotificationSearchSql(query.q, this.userProfiles));
     }
     if (query.cursor !== undefined) {
       conditions.push(Prisma.sql`seq < ${parseNotificationSeqBigInt(query.cursor)}::bigint`);

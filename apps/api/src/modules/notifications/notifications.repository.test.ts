@@ -209,8 +209,9 @@ describe('NotificationsRepository: пакетные методы (#1278)', () =>
   });
 });
 
-describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
-  it('поиск ?q= фильтрует по preview, subject_title и conversation_title, а toDtos возвращает subjectTitle', async () => {
+describe('NotificationsRepository: subject_title и умный поиск (#1626, #2021)', () => {
+  it('поиск ?q= использует умный поиск по preview, urgent_text, subject_title, conversation_title и ФИО автора, а toDtos возвращает subjectTitle', async () => {
+    const BORIS_ID = '00000000-0000-4000-8000-0000000000b1';
     const row = {
       id: '00000000-0000-4000-8000-000000000031',
       seq: 77n,
@@ -221,7 +222,7 @@ describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
       source_id: '00000000-0000-4000-8000-000000000041',
       source_seq: 0n,
       rule_id: null,
-      actor_id: null,
+      actor_id: BORIS_ID,
       preview: 'Истёк срок · был до 14.12 18:00',
       subject_title: 'Разработать платформу NormaCore',
       urgent_text: null,
@@ -235,16 +236,31 @@ describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
       repeats_stopped_at: null,
     };
     const $queryRaw = vi.fn(async () => [row]);
-    const repo = makeRepo({ $queryRaw });
+    const searchAllByDisplayName = vi.fn(async (q: string) =>
+      q === 'бор' ? [{ id: BORIS_ID, displayName: 'Борис Ночной', avatarUrl: null }] : [],
+    );
+    const repo = new NotificationsRepository(
+      { $queryRaw } as unknown as PrismaService,
+      { messageAliveGuard: vi.fn() } as never,
+      { findRefs: vi.fn(async () => []), searchAllByDisplayName } as never,
+    );
 
     const page = await repo.list('00000000-0000-4000-8000-000000000011', {
       filter: 'attention',
-      q: 'NormaCore',
+      q: 'Бор NormaCore',
       limit: 50,
     });
-    const listSql = sqlText(($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0]);
-    expect(listSql).toMatch(/COALESCE\(subject_title, ''\) ILIKE/);
-    expect(listSql).toMatch(/COALESCE\(conversation_title, ''\) ILIKE/);
+    const query = ($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
+    const listSql = sqlText(query);
+    expect(searchAllByDisplayName).toHaveBeenCalledWith('бор', 200);
+    expect(listSql).toMatch(/replace\(lower\(COALESCE\(preview, ''\)\), 'ё', 'е'\) LIKE/);
+    expect(listSql).toMatch(/replace\(lower\(COALESCE\(urgent_text, ''\)\), 'ё', 'е'\) LIKE/);
+    expect(listSql).toMatch(/replace\(lower\(COALESCE\(subject_title, ''\)\), 'ё', 'е'\) LIKE/);
+    expect(listSql).toMatch(
+      /replace\(lower\(COALESCE\(conversation_title, ''\)\), 'ё', 'е'\) LIKE/,
+    );
+    expect(listSql).toMatch(/actor_id = ANY\(.+::uuid\[\]\)/);
+    expect(query.values).toContainEqual([BORIS_ID]);
     expect(page.rows).toHaveLength(1);
 
     const dtos = await repo.toDtos(page.rows);

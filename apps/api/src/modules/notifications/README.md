@@ -64,8 +64,10 @@ NotificationPriority>` не даст собрать код без строки.
   (правило процесса для `rule_disabled`, #1110), preview (текст сообщения или
   причина события), subject_title (название объекта-источника для 2-строчных
   карточек, #1626), urgent_text (полный текст важного), read_at,
-  repeats_stopped_at; дедуп `(event_id, user_id)`. Поиск `?q=` ищет по
-  `preview`, `subject_title` и `conversation_title`. При диспетчеризации
+  repeats_stopped_at; дедуп `(event_id, user_id)`. Умный поиск `?q=` (`buildSmartSearchSql`, #1964, #2021)
+  ищет многословно в любом порядке (`ё ↔ е`, игнор разделителей для шифров/номеров,
+  автосмена раскладки) по `preview`, `urgent_text`, `subject_title`, `conversation_title`
+  и ФИО автора (`actor_id` через `USER_PROFILE_READER.searchAllByDisplayName`). При диспетчеризации
   `snapshot` несёт `subjectTitle`, `actorId` и подписанный `actorAvatarUrl`
   для тостов.
 - `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
