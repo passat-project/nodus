@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- центральный диспетчер WS-инвалидации чата, задач и писем с эхо-фильтром (#124, #2028) */
 import type { QueryClient } from '@tanstack/react-query';
 import { isQuietUnreadSystemBlock, type RealtimeEnvelope } from '@nodus/contracts';
 
@@ -21,6 +22,7 @@ import { createReadReceiptCoalescer } from '../chat/read-receipt-coalescer.js';
 import { dispatchMessageReadInvalidation } from './socket-invalidation-read.js';
 import { applyVoiceListenedEvent } from '../chat/voice/ws-apply-voice.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
+import { patchTaskUnreadInCache, pushTaskUnreadInvalidations } from '../tasks/task-unread-cache.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import {
   dispatchDomainInvalidation,
@@ -147,13 +149,19 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     removed: boolean,
   ) => handleAboutMeMembership(queryClient, batcher, payload, conversationId, removed);
 
-  /** Сообщение беседы задачи → живой счётчик комментариев (#252): задача
-   *  беседы — из кэшей списка (строка беседы несёт ссылку на задачу). */
-  function bumpTaskComments(payload: Record<string, unknown>, kind: string, by: number): void {
+  /** Сообщение беседы задачи → живой счётчик комментариев (#252) и непрочитанных (#2028):
+   *  `taskId` берём из payload события или из кэша списка бесед. */
+  function resolveEventTaskId(payload: Record<string, unknown>): string {
+    if (typeof payload.taskId === 'string' && payload.taskId.length > 0) return payload.taskId;
     const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId : '';
+    return conversationId ? (cachedConversation(queryClient, conversationId)?.task?.id ?? '') : '';
+  }
+
+  function bumpTaskComments(payload: Record<string, unknown>, kind: string, by: number): string {
     const messageId = typeof payload.messageId === 'string' ? payload.messageId : '';
-    const taskId = conversationId ? cachedConversation(queryClient, conversationId)?.task?.id : '';
+    const taskId = resolveEventTaskId(payload);
     if (taskId && messageId) bumpCommentsOnce(taskId, `${kind}:${messageId}`, by);
+    return taskId;
   }
 
   return {
@@ -197,7 +205,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           const isQuietSystemWelcome = isSystemKind && isQuietUnreadSystemBlock(msgDto?.block);
           const isRegularMessage =
             !msgDto?.kind || msgDto.kind === 'text' || msgDto.kind === 'poll';
-          if (isRegularMessage) bumpTaskComments(payload, 'sent', 1);
+          const eventTaskId = isRegularMessage ? bumpTaskComments(payload, 'sent', 1) : '';
           // Системные логи (`kind='system'`) не влияют на витрину/бейджи; исключение — тихое
           // приветствие `company_member_joined` (#1590), обновляющее `unread_quiet` в `unreadSummary`.
           if (isSystemKind) {
@@ -224,6 +232,27 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
+          // Живой счётчик непрочитанных задачи и очередь «Требует внимания» (#2028).
+          // Сервер снимает `snoozed` при любом новом сообщении (`unsnooze`), возвращая
+          // прежние отложенные сообщения: для `snoozed`-беседы не угадываем `+1`, а дотягиваем
+          // точное число с сервера по `refetchTaskId`.
+          if (!own && isRegularMessage && eventTaskId) {
+            const convSnoozed = conversationId
+              ? cachedConversation(queryClient, conversationId)?.snoozed === true
+              : false;
+            if (convSnoozed) {
+              pushTaskUnreadInvalidations(queryClient, batcher, { refetchTaskId: eventTaskId });
+            } else {
+              const messageId = typeof payload.messageId === 'string' ? payload.messageId : '';
+              patchTaskUnreadInCache(
+                queryClient,
+                eventTaskId,
+                (prev) => prev + 1,
+                messageId ? `sent:${messageId}` : undefined,
+              );
+              pushTaskUnreadInvalidations(queryClient, batcher);
+            }
+          }
           // Витрина #211 (PERF-14): одиночную витрину обновляем точечно; проектную — только при наличии вложений/ссылок.
           const mayTouchVault =
             !msgDto ||

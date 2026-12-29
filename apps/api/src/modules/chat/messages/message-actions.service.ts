@@ -275,6 +275,7 @@ export class MessageActionsService {
               {
                 targetConversationId,
                 conversationType: conversation.type,
+                taskId: conversation.type === 'task' ? conversation.taskId : null,
                 userId,
                 baseKey,
                 threadRootId,

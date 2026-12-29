@@ -39,7 +39,7 @@ export function LettersCounterToggles({
       attention={{
         count: attentionCount,
         active: attentionActive,
-        label: ui.tasks.summaryAttention,
+        label: ui.tasks.presetMyActions,
         tone: attentionImportant > 0 ? 'danger' : 'muted',
         onToggle: () => onSetPreset(attentionActive ? undefined : 'action_required'),
       }}

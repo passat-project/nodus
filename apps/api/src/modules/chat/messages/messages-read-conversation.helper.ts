@@ -260,11 +260,18 @@ export async function executeReadConversation(
               tx,
             )
           : null;
+      const readConvMeta =
+        typeof deps.conversations.findTypeAndPermissions === 'function'
+          ? await deps.conversations.findTypeAndPermissions(conversationId, tx)
+          : null;
+      const readTaskId =
+        readConvMeta?.type === 'task' && readConvMeta.taskId ? readConvMeta.taskId : null;
       await deps.eventBus.emit(
         tx,
         CHAT_EVENTS.MESSAGE_READ,
         {
           conversationId,
+          ...(readTaskId ? { taskId: readTaskId } : {}),
           userId,
           upToSeq: Number(target),
           threadRootId: threadRootId ?? null,

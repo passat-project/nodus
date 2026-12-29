@@ -98,7 +98,7 @@ describe('useTaskJournalScope (#1962)', () => {
     act(() => result.current.toggleAttention());
     expect(onChangeTypeId).toHaveBeenCalledWith(undefined);
     rerender({ selectedTypeId: undefined, filters: {} });
-    expect(setFilters).toHaveBeenCalledWith({ scope: 'my_actions' });
+    expect(setFilters).toHaveBeenCalledWith({ scope: 'my_unread' });
 
     act(() => result.current.toggleOverdue());
     expect(onChangeRole).toHaveBeenCalledWith(undefined);
@@ -108,10 +108,17 @@ describe('useTaskJournalScope (#1962)', () => {
     act(() => result.current.toggleOverdue());
     expect(setFilter).toHaveBeenLastCalledWith('scope', undefined);
 
-    rerender({ selectedTypeId: undefined, filters: { scope: 'my_actions' } });
+    rerender({ selectedTypeId: undefined, filters: { scope: 'my_unread' } });
     act(() => result.current.toggleAttention());
     expect(setFilter).toHaveBeenLastCalledWith('scope', undefined);
 
+    // Переключение на «Требует действия» и возврат в «Требует внимания» (#2028).
+    act(() => result.current.handleChangeMode('my_actions'));
+    expect(setFilter).toHaveBeenLastCalledWith('scope', 'my_actions');
+    expect(onChangeMode).toHaveBeenLastCalledWith('all_mine');
+    rerender({ selectedTypeId: undefined, filters: {} });
+    act(() => result.current.toggleAttention());
+    expect(setFilters).toHaveBeenLastCalledWith({ scope: 'my_unread' });
     rerender({ selectedTypeId: 'type-2', filters: {} });
     act(() => result.current.toggleOverdue());
     expect(onChangeTypeId).toHaveBeenCalledTimes(2);

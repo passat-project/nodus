@@ -332,7 +332,7 @@ export function hasNarrowingTaskFilters(params: {
   if (params.search.trim().length > 0) return true;
   if (params.typeId) return true;
   if (params.role) return true;
-  if (params.mode === 'my_overdue') return true;
+  if (params.mode === 'my_overdue' || params.mode === 'my_unread') return true;
   if (params.hasComplexTree) return true;
   if (params.activeViewId) return true;
 
@@ -349,7 +349,7 @@ export function hasNarrowingTaskFilters(params: {
   if (
     params.activeBuiltinId &&
     params.activeBuiltinId !== BUILTIN_TASK_RECENT_14D_ID &&
-    params.activeBuiltinId !== 'attention' &&
+    params.activeBuiltinId !== 'my-actions' &&
     params.activeBuiltinId !== 'all-available'
   ) {
     return true;

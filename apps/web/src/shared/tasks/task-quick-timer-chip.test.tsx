@@ -30,7 +30,7 @@ vi.mock('sonner', () => ({
 
 import { useAuthStore } from '../auth-store.js';
 import { tasksKeys } from '../api/tasks-keys.js';
-import { TaskLiveSpentCell, TaskQuickTimerChip } from './task-quick-timer-chip.js';
+import { TaskQuickTimerChip, TaskSpentTimerCell } from './task-quick-timer-chip.js';
 import {
   canUserLogTime,
   formatClockHm,
@@ -153,7 +153,7 @@ describe('task-timer-live: чистые хелперы (#1974)', () => {
   });
 });
 
-describe('TaskQuickTimerChip и TaskLiveSpentCell (#1974)', () => {
+describe('TaskQuickTimerChip и TaskSpentTimerCell (#1974, #2028)', () => {
   it('не рендерит чип пользователю без права canLogTime', () => {
     const qc = createClient(null);
     const task = makeTask({ assignee: { id: 'u-other', displayName: 'Другой', avatarUrl: null } });
@@ -240,17 +240,6 @@ describe('TaskQuickTimerChip и TaskLiveSpentCell (#1974)', () => {
     });
   });
 
-  it('TaskLiveSpentCell прибавляет минуты активного таймера в реальном времени', () => {
-    const qc = createClient(makeRunningTimer({ state: 'paused', elapsedSeconds: 1800 })); // +30 мин
-    const task = makeTask({ spentMinutes: 60 });
-    render(
-      <QueryClientProvider client={qc}>
-        <TaskLiveSpentCell task={task} />
-      </QueryClientProvider>,
-    );
-    expect(screen.getByText('1:30')).toBeTruthy();
-  });
-
   it('не показывает кнопку быстрого запуска таймера для задач в статусах done и closed (#1974)', () => {
     const qc = createClient(null);
     const doneTask = makeTask({
@@ -292,5 +281,33 @@ describe('TaskQuickTimerChip и TaskLiveSpentCell (#1974)', () => {
 
     fireEvent.keyDown(btn, { key: 'Escape' });
     expect(parentKeyDown).toHaveBeenCalledTimes(1);
+  });
+
+  it('TaskSpentTimerCell: покой, кнопка старта по ховеру, активная капсула и статика без права (#2028)', () => {
+    const task = makeTask({ spentMinutes: 125 });
+    const renderCell = (timer: RunningTimer | null, item = task) =>
+      render(
+        <QueryClientProvider client={createClient(timer)}>
+          <TaskSpentTimerCell task={item} />
+        </QueryClientProvider>,
+      );
+
+    const idleView = renderCell(null);
+    expect(idleView.container.querySelector('[data-spent-timer-cell]')).not.toBeNull();
+    expect(idleView.container.querySelector('[data-quick-timer="idle"]')).not.toBeNull();
+    idleView.unmount();
+
+    const activeView = renderCell(makeRunningTimer({ state: 'running', elapsedSeconds: 90 }));
+    expect(activeView.container.querySelector('[data-spent-timer-cell]')).toBeNull();
+    expect(activeView.container.querySelector('[data-quick-timer="active"]')).not.toBeNull();
+    activeView.unmount();
+
+    const foreign = makeTask({
+      spentMinutes: 60,
+      assignee: { id: 'u-other', displayName: 'Другой', avatarUrl: null },
+    });
+    const noPermView = renderCell(null, foreign);
+    expect(noPermView.container.querySelector('[data-quick-timer]')).toBeNull();
+    expect(noPermView.getByText('1:00')).toBeTruthy();
   });
 });

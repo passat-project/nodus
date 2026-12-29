@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- единый CQRS-сервис чтений задач: списки, канбан, деталь, ветка и стадии (#438, #2028) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import type {
@@ -191,11 +192,16 @@ export class TasksQueryService {
   }
 
   async list(user: AuthUser, q: ListTasksQuery): Promise<Paginated<TaskListItem>> {
-    const viewer = await this.viewer(user);
+    const [viewer, unreadTaskIds] = await Promise.all([
+      this.viewer(user),
+      q.mode === 'my_unread' && this.messages.unreadTaskIds
+        ? this.messages.unreadTaskIds(user.id)
+        : Promise.resolve(undefined),
+    ]);
     const me = user.id;
     const order = this.order(q);
     const now = new Date();
-    const modeWhere = taskModeWhere(viewer, me, q, now);
+    const modeWhere = taskModeWhere(viewer, me, q, now, unreadTaskIds);
     if (q.role === 'decider') modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
     if (q.parentId && typeof this.reads.isVisible === 'function') {
       const parentVisible = await this.reads.isVisible(
@@ -302,17 +308,29 @@ export class TasksQueryService {
     return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
-  /** Каталог стадий со счётчиками (#378, #438, #1511, #1319). */
+  /** Каталог стадий со счётчиками (#378, #438, #1511, #1319, #2028). */
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
-    const viewer = await this.viewer(user);
+    const [viewer, unreadTaskIds] = await Promise.all([
+      this.viewer(user),
+      q.mode === 'my_unread' && this.messages.unreadTaskIds
+        ? this.messages.unreadTaskIds(user.id)
+        : Promise.resolve(undefined),
+    ]);
     const now = new Date();
     if ((q.filterTree || q.viewId) && this.extRepo) {
-      const sqlWhere = await buildTaskStagesSqlWhere(user, viewer, q, now, {
-        customFields: this.customFields,
-        catalog: this.catalog,
-        savedViews: this.savedViews,
-        actorResolver: this.actorResolver,
-      });
+      const sqlWhere = await buildTaskStagesSqlWhere(
+        user,
+        viewer,
+        q,
+        now,
+        {
+          customFields: this.customFields,
+          catalog: this.catalog,
+          savedViews: this.savedViews,
+          actorResolver: this.actorResolver,
+        },
+        unreadTaskIds,
+      );
       return stagesCatalog(
         this.catalog,
         () => this.extRepo!.stageCountsSql(sqlWhere, now),
@@ -320,7 +338,7 @@ export class TasksQueryService {
         user.id,
       );
     }
-    const where = taskStagesWhere(viewer, user.id, q, now);
+    const where = taskStagesWhere(viewer, user.id, q, now, unreadTaskIds);
     return stagesCatalog(this.catalog, () => this.reads.stageCounts(where, now), q.typeId, user.id);
   }
 }

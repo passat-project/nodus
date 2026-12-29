@@ -214,7 +214,8 @@ describe.skipIf(!process.env.DATABASE_URL)('N+1 SQL Query Count Gate (#1432)', (
     expect(largeBody.items.length).toBeGreaterThanOrEqual(10);
 
     expect(large.count).toBeGreaterThan(0);
-    expect(large.count).toBeLessThanOrEqual(24);
+    // +1 батчевый запрос `taskUnreadCounts` в `TaskDtoMapper.toListItems` (O(1) в Promise.all, #2028).
+    expect(large.count).toBeLessThanOrEqual(25);
     expect(Math.abs(large.count - small.count)).toBeLessThanOrEqual(2);
   });
 

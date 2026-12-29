@@ -274,6 +274,18 @@ describe('taskStagesBaseWhereSql (#1319)', () => {
     expect(allSql).toContain('t.type_id =');
     expect(allSql).toContain('t.project_id =');
     expect(allSql).toContain('t.completed_at >=');
+
+    const qUnread = { scope: 'mine', mode: 'my_unread', limit: 50 } as TaskStagesQuery;
+    const unreadEmptySql = taskStagesBaseWhereSql(user, baseViewer, qUnread, now, [])
+      .map((s) => s.sql)
+      .join(' ');
+    expect(unreadEmptySql).toContain('FALSE');
+
+    const unreadFilledSql = taskStagesBaseWhereSql(user, baseViewer, qUnread, now, [TASK_1])
+      .map((s) => s.sql)
+      .join(' ');
+    expect(unreadFilledSql).toContain("t.system_state <> 'closed'");
+    expect(unreadFilledSql).toContain('t.id = ANY(');
   });
 
   it('обрабатывает все роли (decider с пустым/непустым списком, assignee, creator, coexecutor, observer)', () => {

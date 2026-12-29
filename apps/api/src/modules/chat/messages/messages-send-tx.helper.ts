@@ -286,6 +286,7 @@ export async function executeSendInTx(
   await emitMessageSentEvent(deps.eventBus, tx, {
     conversationId,
     conversationType: conversation.type,
+    ...(conversation.type === 'task' && conversation.taskId ? { taskId: conversation.taskId } : {}),
     inserted,
     userId,
     threadRootId,

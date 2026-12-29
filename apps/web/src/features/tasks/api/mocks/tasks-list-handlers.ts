@@ -25,13 +25,17 @@ export const tasksListHandlers = [
     const actionRequired = demoTasks.filter(
       (t) => t.stage.systemState !== 'closed' && t.assignee?.id === actor.id,
     ).length;
+    const unreadMessages = demoTasks.filter(
+      (t) => t.stage.systemState !== 'closed' && (t.unreadCommentsCount ?? 0) > 0,
+    ).length;
     const empty = { urgent: 0, important: 0, normal: 0, quiet: 0 };
     return HttpResponse.json({
       actionRequired,
+      unreadMessages,
       overdue: 0,
-      buckets: { urgent: 0, important: 0, normal: actionRequired, quiet: 0 },
+      buckets: { urgent: 0, important: 0, normal: unreadMessages, quiet: 0 },
       byRole: {
-        assignee: { urgent: 0, important: 0, normal: actionRequired, quiet: 0 },
+        assignee: { urgent: 0, important: 0, normal: unreadMessages, quiet: 0 },
         creator: { ...empty },
         coexecutor: { ...empty },
         observer: { ...empty },

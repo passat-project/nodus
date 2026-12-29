@@ -14,10 +14,8 @@ import { attributeColumnFields } from '../../../shared/views/attribute-fields.js
 import type { FieldDef } from '../../../shared/views/use-view-fields.js';
 import { TaskStatusBadge } from '../../../shared/ui/task-status-badge.js';
 import { CommentsCount } from '../../../shared/tasks/comments-count.js';
-import {
-  TaskLiveSpentCell,
-  TaskQuickTimerChip,
-} from '../../../shared/tasks/task-quick-timer-chip.js';
+import { TaskSpentTimerCell } from '../../../shared/tasks/task-quick-timer-chip.js';
+import { TaskUnreadBadge } from '../../../shared/tasks/task-unread-badge.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 
 /** Контекст ячейки списка: состояние ветки дерева (счётчик свёрнутых). */
@@ -71,16 +69,25 @@ export const taskListFields: ListFieldDef[] = [
       <>
         <TaskTypeIcon type={task.type} />
         <SourceIcon task={task} />
-        <span className="truncate text-sm font-medium">{task.title}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{task.title}</span>
         {ctx.branchCollapsed && (ctx.childCount ?? 0) > 0 ? (
           <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
             +{ctx.childCount}
           </span>
         ) : null}
-        <TaskQuickTimerChip task={task} variant="row" />
+        <TaskUnreadBadge task={task} variant="row" />
       </>
     ),
     sortValue: (task) => task.title,
+  },
+  {
+    id: 'spent',
+    label: ui.tasks.colSpent,
+    defaultVisible: true,
+    defaultWidth: 100,
+    minWidth: 84,
+    render: (task) => <TaskSpentTimerCell task={task} className={monoCell} />,
+    sortValue: (task) => task.spentMinutes,
   },
   {
     id: 'stage',
@@ -190,20 +197,11 @@ export const taskListFields: ListFieldDef[] = [
   {
     id: 'comments',
     label: ui.tasks.colComments,
-    defaultVisible: true,
+    defaultVisible: false,
     defaultWidth: 60,
     minWidth: 48,
     render: (task) => <CommentsCount task={task} className={monoCell} />,
     sortValue: (task) => task.commentsCount,
-  },
-  {
-    id: 'spent',
-    label: ui.tasks.colSpent,
-    defaultVisible: true,
-    defaultWidth: 72,
-    minWidth: 56,
-    render: (task) => <TaskLiveSpentCell task={task} className={monoCell} />,
-    sortValue: (task) => task.spentMinutes,
   },
   {
     id: 'updated',

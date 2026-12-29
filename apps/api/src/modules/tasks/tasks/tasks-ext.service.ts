@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- расширенный SQL-список задач с фильтрами, группами, итогами и режимами my_unread/my_overdue (#435, #2028) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   extractActorTokens,
@@ -56,6 +57,7 @@ import {
   resolveTaskExtOrderAndCursor,
 } from './tasks-ext-sql.helper.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
+import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
 /**
@@ -76,11 +78,17 @@ export class TasksExtService {
     @Optional() private readonly primaryActions?: TaskPrimaryActionService,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
+    @Optional() @Inject(CHAT_MESSAGE_ACCESS) private readonly chatAccess?: ChatMessageAccess,
   ) {}
 
   async list(user: AuthUser, q: ListTasksQuery): Promise<ListResult<TaskListItem>> {
     const ext = toListQueryExt(q);
-    const viewer = await this.viewers.resolve(user);
+    const [viewer, unreadTaskIds] = await Promise.all([
+      this.viewers.resolve(user),
+      q.mode === 'my_unread' && this.chatAccess?.unreadTaskIds
+        ? this.chatAccess.unreadTaskIds(user.id)
+        : Promise.resolve([]),
+    ]);
     const [defs, stageFlags] = await Promise.all([
       this.customFields.definitions(),
       this.catalog.liveStageFlags('task'),
@@ -89,14 +97,16 @@ export class TasksExtService {
     this.assertFields(ext, ctx);
 
     const stages = buildStageFlagIndex(stageFlags);
-    // Режим экрана (#438, #1511): my_actions = task_action_holders ∩ все видимые;
+    // Режим экрана (#438, #1511, #2028): my_actions = task_action_holders ∩ все видимые;
+    // my_unread = 1:1 с counters.unreadMessages (видимые незакрытые задачи с непрочитанными);
     // my_overdue = 1:1 с counters.overdue (просрочка без наблюдателей и чужих задач);
     // all_mine без узкой роли включает также видимые задачи, где я держатель шага.
     const isMyActions = q.mode === 'my_actions';
+    const isMyUnread = q.mode === 'my_unread';
     const isMyOverdue = q.mode === 'my_overdue';
     const includeActionHoldersInMine = q.mode === 'all_mine' && !q.role;
     const scope: 'mine' | 'all' =
-      isMyActions || isMyOverdue || q.mode === 'all' || q.role === 'decider'
+      isMyActions || isMyUnread || isMyOverdue || q.mode === 'all' || q.role === 'decider'
         ? 'all'
         : q.mode === 'all_mine'
           ? 'mine'
@@ -115,6 +125,13 @@ export class TasksExtService {
           SELECT 1 FROM task_action_holders h
           WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
         )`,
+      );
+    }
+    if (isMyUnread) {
+      whereParts.push(
+        unreadTaskIds.length === 0
+          ? Prisma.sql`FALSE`
+          : Prisma.sql`(t.system_state <> 'closed' AND t.id = ANY(${[...unreadTaskIds]}::uuid[]))`,
       );
     }
     const now = new Date();

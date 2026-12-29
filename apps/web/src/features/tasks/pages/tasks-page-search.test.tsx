@@ -34,7 +34,10 @@ const {
   toolbarProps: { current: null as Record<string, unknown> | null },
   workspaceCalls: [] as Record<string, unknown>[],
   stagesCalls: [] as Record<string, unknown>[],
-  countersState: { data: undefined as { actionRequired: number; overdue: number } | undefined },
+  countersState: {
+    data: undefined as
+      { actionRequired: number; unreadMessages: number; overdue: number } | undefined,
+  },
   viewState: {
     pathname: '/tasks',
     view: 'list',
@@ -240,7 +243,7 @@ describe('TasksPage — серверный поиск (#956)', () => {
 
   it('шапка Задач всегда остаётся однострочной и фиксирует compactSearch на планшетной ширине (<640px) (#1661)', () => {
     const roleName = `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`;
-    countersState.data = { actionRequired: 3, overdue: 2 };
+    countersState.data = { actionRequired: 3, unreadMessages: 3, overdue: 2 };
 
     // Широкая шапка: одна строка, поиск не зафиксирован в компактном режиме.
     widthState.width = 1600;
@@ -337,8 +340,8 @@ describe('TasksPage — серверный поиск (#956)', () => {
     rerender(<TasksPage />);
     expect(workspaceCalls.at(-1)?.viewKey).toBe(`tasks.list.type.${otherTypeId}`);
 
-    // Клик по «Требует действия» из per-type режима сбрасывает тип и применяет scope после смены viewKey.
-    countersState.data = { actionRequired: 3, overdue: 2 };
+    // Клик по «Требует внимания» из per-type режима сбрасывает тип и применяет scope после смены viewKey.
+    countersState.data = { actionRequired: 3, unreadMessages: 3, overdue: 2 };
     widthState.width = 1280;
     rerender(<TasksPage />);
     const attentionBtn = screen.getByRole('button', {
@@ -346,7 +349,7 @@ describe('TasksPage — серверный поиск (#956)', () => {
     });
     fireEvent.click(attentionBtn);
     expect(workspaceCalls.at(-1)?.viewKey).toBe('tasks.list');
-    expect(toolbar.setFilters).toHaveBeenCalledWith({ scope: 'my_actions' });
+    expect(toolbar.setFilters).toHaveBeenCalledWith({ scope: 'my_unread' });
   });
 
   it('синхронизирует поиск/роль в URL, передаёт search в CSV и сбрасывает фильтры по onResetFilters (#1970)', () => {

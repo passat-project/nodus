@@ -34,6 +34,7 @@ import {
   type OpenRoundAwaitingBatchItem,
   type WorkflowPress,
 } from '../../workflows/press/workflow-press.port.js';
+import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { buildTaskAwaiting } from './task-awaiting.helper.js';
 import type { TaskListRow } from './task-row.js';
 
@@ -125,6 +126,7 @@ export class TaskDtoMapper {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
+    @Optional() @Inject(CHAT_MESSAGE_ACCESS) private readonly chatAccess?: ChatMessageAccess,
   ) {}
 
   async refs(userIds: Iterable<string>, tx?: TransactionClient): Promise<RefMap> {
@@ -183,13 +185,18 @@ export class TaskDtoMapper {
       ...new Set(rows.map((r) => r.projectId).filter((id): id is string => Boolean(id))),
     ];
     const openTaskIds = rows.filter((r) => r.systemState !== 'closed').map((r) => r.id);
+    const taskIds = rows.map((r) => r.id);
     const openRoundsPromise =
       openTaskIds.length > 0 && this.press?.openRoundsAwaitingBatch
         ? this.press.openRoundsAwaitingBatch(tx, 'task', openTaskIds)
         : Promise.resolve(new Map<string, OpenRoundAwaitingBatchItem>());
-    // Параллелим `catalogOf` и `projects` с цепочкой `openRounds → refs`, чтобы не
-    // добавлять последовательный RTT на горячем пути канбана и таблиц задач (#2018).
-    const [roundsAndRefs, catalog, projectMap] = await Promise.all([
+    const unreadPromise =
+      actor && taskIds.length > 0 && this.chatAccess?.taskUnreadCounts
+        ? this.chatAccess.taskUnreadCounts(taskIds, actor.id, tx)
+        : Promise.resolve(new Map<string, number>());
+    // Параллелим `catalogOf`, `projects` и `unreadCounts` с цепочкой `openRounds → refs`, чтобы не
+    // добавлять последовательный RTT на горячем пути канбана и таблиц задач (#2018, #2028).
+    const [roundsAndRefs, catalog, projectMap, unreadMap] = await Promise.all([
       openRoundsPromise.then(async (openRounds) => {
         const pressUserIds: string[] = [];
         for (const round of openRounds.values()) {
@@ -207,10 +214,19 @@ export class TaskDtoMapper {
             : this.projects.refsFor(actor, projectIds)
           ).then((refs) => new Map(refs.map((ref) => [ref.id, ref])))
         : Promise.resolve(new Map<string, ProjectRef>()),
+      unreadPromise,
     ]);
     const { openRounds, map } = roundsAndRefs;
     return rows.map((r) =>
-      this.toListItem(r, map, catalog, projectMap, visibleParentIds, openRounds.get(r.id) ?? null),
+      this.toListItem(
+        r,
+        map,
+        catalog,
+        projectMap,
+        visibleParentIds,
+        openRounds.get(r.id) ?? null,
+        unreadMap.get(r.id) ?? 0,
+      ),
     );
   }
 
@@ -221,6 +237,7 @@ export class TaskDtoMapper {
     projects: ReadonlyMap<string, ProjectRef> = new Map(),
     visibleParentIds?: ReadonlySet<string>,
     pressRound?: OpenRoundAwaitingBatchItem | null,
+    unreadCommentsCount = 0,
   ): TaskListItem {
     const project = r.projectId ? (projects.get(r.projectId) ?? null) : null;
     // Внешний участник задачи закрытого проекта (`accessible === false`) не видит
@@ -285,6 +302,7 @@ export class TaskDtoMapper {
       spentMinutes: r.spentMinutes,
       plannedMinutes: r.plannedMinutes,
       commentsCount: r.commentsCount,
+      unreadCommentsCount,
       attachmentsCount: countRow?.attachments ?? 0,
       checklistDone: r.checklistDone,
       checklistTotal: r.checklistTotal,

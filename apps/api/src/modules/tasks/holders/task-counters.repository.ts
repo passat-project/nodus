@@ -6,6 +6,7 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 
 interface TaskCountersRow {
   action_required: number;
+  unread_messages: number;
   overdue: number;
   total_important: number;
   total_normal: number;
@@ -52,21 +53,27 @@ export class TaskCountersRepository {
   }
 
   /**
-   * Полная 4-уровневая сводка счётчиков раздела «Задачи» одним SQL-запросом (#1416, #1676):
+   * Полная 4-уровневая сводка счётчиков раздела «Задачи» одним SQL-запросом (#1416, #1676, #2028):
    * - `important` (красный): **строго 1:1 с реально просроченными открытыми задачами**
    *   (`is_overdue`: `backlog|active|paused` и `deadline < now`) у исполнителя, постановщика,
    *   соисполнителя или держателя шага (наблюдатели и «На утверждении» не краснеют).
-   *   Предупреждение за 1 рабочий день до срока перенесено в системное напоминание
-   *   `task.deadline_soon` (колокольчик + чат задачи без пуша на телефон), чтобы
-   *   красный бейдж модуля всегда 1:1 совпадал с кнопкой «Просрочено».
-   * - `normal` (серый): задача в `task_action_holders`, если не попала в красный.
+   * - `normal` (серый): видимая незакрытая задача с непрочитанными сообщениями в чате (`is_unread`),
+   *   если не попала в красный — обнуляемый живой счётчик вместо перегруженного `action_holders`.
+   * - `unreadMessages`: **строго 1:1 с кнопкой «Требует внимания» (`mode=my_unread`)** — все
+   *   видимые незакрытые задачи, где у пользователя есть непрочитанные сообщения в чате задачи.
    * - `quiet` (точка): только наблюдатель открытой/незакрытой задачи, если не
    *   открывал её после последнего обновления (`task_views.viewed_at < t.updated_at`).
-   *   Цифровых счётчиков у наблюдателя нет никогда.
-   * Бессрочные задачи (`deadline IS NULL`) никогда не краснеют.
-   * Каждая задача в общем итоге `buckets` учитывается не более одного раза.
    */
-  async countSummary(visibleSql: Prisma.Sql, userId: string, now: Date): Promise<TaskCounters> {
+  async countSummary(
+    visibleSql: Prisma.Sql,
+    userId: string,
+    now: Date,
+    unreadTaskIds: readonly string[] = [],
+  ): Promise<TaskCounters> {
+    const unreadPredicate =
+      unreadTaskIds.length > 0
+        ? Prisma.sql`(t.id = ANY(${[...unreadTaskIds]}::uuid[]))`
+        : Prisma.sql`FALSE`;
     const rows = await this.prisma.$queryRaw<TaskCountersRow[]>`
       WITH scoped AS (
         SELECT
@@ -88,6 +95,7 @@ export class TaskCountersRepository {
             SELECT 1 FROM task_action_holders h
             WHERE h.task_id = t.id AND h.user_id = ${userId}::uuid
           ) AS is_holder,
+          ${unreadPredicate} AS is_unread,
           NOT EXISTS (
             SELECT 1 FROM task_views tv
             WHERE tv.task_id = t.id AND tv.user_id = ${userId}::uuid AND tv.viewed_at >= t.updated_at
@@ -121,18 +129,19 @@ export class TaskCountersRepository {
       )
       SELECT
         COUNT(*) FILTER (WHERE is_holder)::int AS action_required,
+        COUNT(*) FILTER (WHERE is_unread)::int AS unread_messages,
         COUNT(*) FILTER (
           WHERE is_overdue AND (is_assignee OR is_creator OR is_coexecutor OR is_holder)
         )::int AS overdue,
         COUNT(*) FILTER (WHERE total_imp)::int AS total_important,
-        COUNT(*) FILTER (WHERE NOT total_imp AND is_holder)::int AS total_normal,
-        COUNT(*) FILTER (WHERE NOT total_imp AND NOT is_holder AND observer_dot)::int AS total_quiet,
+        COUNT(*) FILTER (WHERE NOT total_imp AND is_unread)::int AS total_normal,
+        COUNT(*) FILTER (WHERE NOT total_imp AND NOT is_unread AND observer_dot)::int AS total_quiet,
         COUNT(*) FILTER (WHERE assignee_imp)::int AS assignee_important,
-        COUNT(*) FILTER (WHERE is_assignee AND NOT assignee_imp AND is_holder)::int AS assignee_normal,
+        COUNT(*) FILTER (WHERE is_assignee AND NOT assignee_imp AND is_unread)::int AS assignee_normal,
         COUNT(*) FILTER (WHERE creator_imp)::int AS creator_important,
-        COUNT(*) FILTER (WHERE is_creator AND NOT creator_imp AND is_holder)::int AS creator_normal,
+        COUNT(*) FILTER (WHERE is_creator AND NOT creator_imp AND is_unread)::int AS creator_normal,
         COUNT(*) FILTER (WHERE coexecutor_imp)::int AS coexecutor_important,
-        COUNT(*) FILTER (WHERE is_coexecutor AND NOT coexecutor_imp AND is_holder)::int AS coexecutor_normal,
+        COUNT(*) FILTER (WHERE is_coexecutor AND NOT coexecutor_imp AND is_unread)::int AS coexecutor_normal,
         COUNT(*) FILTER (WHERE observer_dot)::int AS observer_quiet
       FROM flags
     `;
@@ -140,6 +149,7 @@ export class TaskCountersRepository {
     if (!row) {
       return {
         actionRequired: 0,
+        unreadMessages: 0,
         overdue: 0,
         buckets: { ...EMPTY_UNREAD_BUCKETS },
         byRole: {
@@ -152,6 +162,7 @@ export class TaskCountersRepository {
     }
     return {
       actionRequired: Number(row.action_required ?? 0),
+      unreadMessages: Number(row.unread_messages ?? 0),
       overdue: Number(row.overdue ?? 0),
       buckets: bucketsOf(row.total_important, row.total_normal, row.total_quiet),
       byRole: {

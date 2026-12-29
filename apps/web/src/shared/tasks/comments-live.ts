@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /**
- * Живой счётчик комментариев задачи (#252, канон счётчика ответов треда):
- * сообщение в беседе задачи даёт +1 сразу по `chat.message_sent` (удаление —
- * −1), точное серверное значение приходит событием `task.comments_counted`
- * (~1 с, пересчёт) и снимает локальную дельту. Кэши досок/списков не
- * трогаются: борд держит свои подгруженные страницы, рефеч на каждое
- * сообщение в чате на сотни строк был бы лишней нагрузкой.
+ * Живой счётчик общего числа комментариев задачи (#252):
+ * `+1` по `chat.message_sent`, `-1` по `chat.message_deleted`, точное значение
+ * приходит по `task.comments_counted`. Размер словарей ограничен `MAX_ENTRIES`
+ * (FIFO-вытеснение), а при выходе/смене аккаунта состояние очищается через
+ * `registerSessionReset` (#2028).
  */
 interface CommentsLiveState {
   exact: Record<string, number>;
@@ -21,6 +22,22 @@ interface CommentsLiveState {
 /** Уже учтённые сообщения (повторная доставка/свой и чужой сокет). */
 const seen = new Set<string>();
 const SEEN_MAX = 1000;
+const MAX_ENTRIES = 1000;
+
+/** Записывает ключ в словарь с ограничением размера `MAX_ENTRIES` (FIFO-вытеснение старейших). */
+function putBounded(
+  map: Record<string, number>,
+  key: string,
+  value: number,
+): Record<string, number> {
+  if (map[key] === value) return map;
+  const next = { ...map, [key]: value };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_ENTRIES) {
+    delete next[keys[0]!];
+  }
+  return next;
+}
 
 export const useCommentsLive = create<CommentsLiveState>((set) => ({
   exact: {},
@@ -28,18 +45,30 @@ export const useCommentsLive = create<CommentsLiveState>((set) => ({
   touchedAt: {},
   setExact: (taskId, count) =>
     set((s) => {
+      if (s.exact[taskId] === count && !(taskId in s.delta)) return s;
       const delta = { ...s.delta };
       delete delta[taskId];
-      return { exact: { ...s.exact, [taskId]: count }, delta };
+      return { exact: putBounded(s.exact, taskId, count), delta };
     }),
   bump: (taskId, by) =>
     set((s) => {
-      const touchedAt = by > 0 ? { ...s.touchedAt, [taskId]: Date.now() } : s.touchedAt;
+      const touchedAt = by > 0 ? putBounded(s.touchedAt, taskId, Date.now()) : s.touchedAt;
       return s.exact[taskId] !== undefined
-        ? { exact: { ...s.exact, [taskId]: Math.max(0, (s.exact[taskId] ?? 0) + by) }, touchedAt }
-        : { delta: { ...s.delta, [taskId]: (s.delta[taskId] ?? 0) + by }, touchedAt };
+        ? {
+            exact: putBounded(s.exact, taskId, Math.max(0, (s.exact[taskId] ?? 0) + by)),
+            touchedAt,
+          }
+        : { delta: putBounded(s.delta, taskId, (s.delta[taskId] ?? 0) + by), touchedAt };
     }),
 }));
+
+/** Сброс живого счётчика комментариев при выходе/смене пользователя и в тестах. */
+export function resetCommentsLive(): void {
+  seen.clear();
+  useCommentsLive.setState({ exact: {}, delta: {}, touchedAt: {} });
+}
+
+registerSessionReset(resetCommentsLive);
 
 /** Учесть сообщение один раз (ключ — событие + id сообщения). */
 export function bumpCommentsOnce(taskId: string, key: string, by: number): void {

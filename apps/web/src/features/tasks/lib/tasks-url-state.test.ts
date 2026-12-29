@@ -189,9 +189,11 @@ describe('tasks-url-state (#1970)', () => {
         ...base,
         mode: 'my_actions',
         filters: { scope: 'my_actions' },
-        activeBuiltinId: 'attention',
+        activeBuiltinId: 'my-actions',
       }),
     ).toBe(false);
+    // Очередь «Требует внимания» (непрочитанные) — активное сужение выборки (#2028).
+    expect(hasNarrowingTaskFilters({ ...base, mode: 'my_unread' })).toBe(true);
     // Поиск, роль, тип, просрочено или любой фильтр — «Ничего не найдено» + кнопка сброса.
     expect(hasNarrowingTaskFilters({ ...base, search: 'Смета' })).toBe(true);
     expect(hasNarrowingTaskFilters({ ...base, role: 'observer' })).toBe(true);

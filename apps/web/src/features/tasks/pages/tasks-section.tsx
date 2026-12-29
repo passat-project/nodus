@@ -329,9 +329,10 @@ export function TasksSection({
   const counterToggles = (
     <JournalCounterToggles
       attention={{
-        count: taskCounters?.actionRequired ?? 0,
+        count: taskCounters?.unreadMessages ?? 0,
         active: attentionActive,
         label: ui.tasks.summaryAttention,
+        title: ui.tasks.showAttention,
         tone: 'muted',
         onToggle: toggleAttention,
       }}

@@ -10,6 +10,7 @@ import {
 } from '../chat/read-receipt-coalescer.js';
 import { applyReadEvent } from '../chat/ws-apply.js';
 import { hasCachedMessages } from '../chat/ws-apply-read-by.js';
+import { patchTaskUnreadInCache, pushTaskUnreadInvalidations } from '../tasks/task-unread-cache.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { syncOwnRead } from './read-sync.js';
 
@@ -88,5 +89,26 @@ export function dispatchMessageReadInvalidation({
   // Своё прочтение беседы письма гасит индикатор «Новое в чате» в журнале (#465).
   if (conversationId && own && cachedConversation(queryClient, conversationId)?.letter?.id) {
     batcher.push(lettersKeys.lists(), 'list');
+  }
+  // Своё прочтение беседы задачи мгновенно обновляет `💬 [+N]` в кэше, а счётчики/my_unread —
+  // только при полном прочтении (`remaining === 0`) и без `force`, чтобы эхо своей вкладки не дублировало `POST /read` (#2028).
+  if (own) {
+    const taskId =
+      typeof payload.taskId === 'string' && payload.taskId.length > 0
+        ? payload.taskId
+        : conversationId
+          ? (cachedConversation(queryClient, conversationId)?.task?.id ?? '')
+          : '';
+    if (taskId) {
+      const buckets = payload.unread as
+        { urgent?: number; important?: number; normal?: number } | undefined;
+      const remaining = buckets
+        ? (buckets.urgent ?? 0) + (buckets.important ?? 0) + (buckets.normal ?? 0)
+        : 0;
+      patchTaskUnreadInCache(queryClient, taskId, () => remaining);
+      if (remaining === 0) {
+        pushTaskUnreadInvalidations(queryClient, batcher);
+      }
+    }
   }
 }

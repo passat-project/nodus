@@ -28,7 +28,10 @@ export function extractScopedTaskFilterParams(
 ): ScopedTaskFilterParams | undefined {
   const rawScope = filters.scope;
   const mode =
-    rawScope === 'my_actions' || rawScope === 'my_overdue' || rawScope === 'all'
+    rawScope === 'my_actions' ||
+    rawScope === 'my_unread' ||
+    rawScope === 'my_overdue' ||
+    rawScope === 'all'
       ? rawScope
       : undefined;
   const rawRole = filters.role;

@@ -196,6 +196,8 @@ export const chatMessageSentPayloadSchema = z.object({
   /** Тип беседы (#1624): нужен клиенту при холодном кэше списка бесед, чтобы
    *  точно определить приоритет десктоп-попапа (`direct` → `high`, иначе `medium`). */
   conversationType: conversationTypeSchema.optional(),
+  /** Идентификатор задачи для бесед `type === 'task'` (#2028): нужен клиенту на холодном кэше для обновления непрочитанных без F5. */
+  taskId: z.uuid().optional(),
   messageId: z.uuid(),
   /** Порядковый номер в беседе (курсор подписчиков: seq > lastSeen). */
   seq: z.number().int().min(1),
@@ -255,6 +257,8 @@ export type ChatMessageEditedPayload = z.infer<typeof chatMessageEditedPayloadSc
 
 export const chatMessageDeletedPayloadSchema = z.object({
   conversationId: z.uuid(),
+  /** Идентификатор задачи для бесед `type === 'task'` (#2028): позволяет сбросить фантомные непрочитанные при удалении. */
+  taskId: z.uuid().optional(),
   messageId: z.uuid(),
   /** true — бесследно (исчезло из выдач); false — надгробие. */
   obliterated: z.boolean(),
@@ -264,6 +268,8 @@ export type ChatMessageDeletedPayload = z.infer<typeof chatMessageDeletedPayload
 /** Курсор прочтения участника продвинутся (якорь догрузки read-галочек). */
 export const chatMessageReadPayloadSchema = z.object({
   conversationId: z.uuid(),
+  /** Идентификатор задачи для бесед `type === 'task'` (#2028): позволяет синхронно погасить бейдж непрочитанных на карточке/в списке. */
+  taskId: z.uuid().optional(),
   userId: z.uuid(),
   upToSeq: z.number().int().min(0),
   readAt: z.iso.datetime(),

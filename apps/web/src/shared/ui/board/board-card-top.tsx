@@ -1,9 +1,7 @@
-import { Flag, Mail, MessageSquare, Paperclip, SquareCheckBig } from 'lucide-react';
-import { ui, type RunningTimerState, type TaskListItem } from '@nodus/contracts';
+import { Flag, Mail, MessageSquare, SquareCheckBig } from 'lucide-react';
+import { ui, type TaskListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatMinutes } from '../../lib/format.js';
-import { TaskLiveSpentCell } from '../../tasks/task-quick-timer-chip.js';
 import { DeadlineChip } from '../deadline-chip.js';
 import { BoardNonStickyTooltip } from './board-card-people.js';
 
@@ -48,7 +46,7 @@ export function BoardCardTopRow({
         ) : null}
       </span>
 
-      <span className="ml-auto flex shrink-0 items-center gap-1">
+      <span className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
         {priority ? (
           <BoardNonStickyTooltip label={ui.tasks.priority[priority]}>
             <span
@@ -76,78 +74,38 @@ export function BoardCardTopRow({
   );
 }
 
-/** Счётчики карточки канбана: файлы карточки, сообщения чата и затраченное время. */
-export function BoardCardCounters({
-  task,
-  attachmentsCount,
-  commentsCount,
-  spentMinutes,
-  showAttachments,
-  showComments,
-  showSpent,
-  timerState = null,
-  hideSpentOnHover = false,
-  hideSpentWhenActive = false,
+/**
+ * Компактная полоса прогресса чек-листа в карточке канбана:
+ * на узкой карточке (колонка `240px`, content-box ~`198px`) сама полоска скрыта,
+ * остаётся только счётчик `99/99`, освобождая место для вложений и таймера;
+ * начиная с колонки `280px` (content-box ~`238px`, порог `@[225px]/bcard`)
+ * полоска плавно появляется.
+ */
+export function BoardCardChecklistBar({
+  done,
+  total,
+  hideBarOnNarrow = false,
 }: {
-  task?: TaskListItem;
-  attachmentsCount: number;
-  commentsCount: number;
-  spentMinutes: number;
-  showAttachments: boolean;
-  showComments: boolean;
-  showSpent: boolean;
-  timerState?: RunningTimerState | null;
-  /** Скрывает статичное время на ховере, если поверх него в этой строке встаёт кнопка таймера. */
-  hideSpentOnHover?: boolean;
-  /** Скрывает статичное время, когда в этой же строке поверх лежит активная капсула таймера. */
-  hideSpentWhenActive?: boolean;
+  done: number;
+  total: number;
+  /** Скрывать визуальную полоску прогресса на узкой карточке (content-box `< 225px`). */
+  hideBarOnNarrow?: boolean;
 }) {
-  const activeHere = timerState !== null;
-  const renderSpent = showSpent && !(activeHere && hideSpentWhenActive);
-  if (!showAttachments && !showComments && !renderSpent) return null;
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-label-xs text-muted-foreground tabular-nums">
-      {showAttachments ? (
-        <span className="inline-flex items-center gap-0.5">
-          <Paperclip className="size-3 shrink-0" />
-          <span className="optical-center">{attachmentsCount}</span>
-        </span>
-      ) : null}
-      {showComments ? (
-        <span className="inline-flex items-center gap-1">
-          <MessageSquare className="size-3 shrink-0" />
-          <span className="optical-center">{commentsCount}</span>
-        </span>
-      ) : null}
-      {renderSpent ? (
-        activeHere && task ? (
-          <TaskLiveSpentCell task={task} className="optical-center" />
-        ) : (
-          <span
-            className={cn(
-              'optical-center transition-opacity duration-150',
-              hideSpentOnHover && 'group-hover/bcard:opacity-0 group-focus-within/bcard:opacity-0',
-            )}
-          >
-            {formatMinutes(spentMinutes)}
-          </span>
-        )
-      ) : null}
-    </span>
-  );
-}
-
-/** Компактная полоса прогресса чек-листа в карточке канбана. */
-export function BoardCardChecklistBar({ done, total }: { done: number; total: number }) {
   return (
     <>
-      <span className="inline-flex shrink-0 items-center gap-1">
+      <span data-card-checklist-count="" className="inline-flex shrink-0 items-center gap-0.5">
         <SquareCheckBig className="size-3 shrink-0" />
         <span className="optical-center">
           {done}/{total}
         </span>
       </span>
-      <span className="h-[3px] min-w-5 flex-1 overflow-hidden rounded-full bg-edge/30">
+      <span
+        data-card-checklist-bar=""
+        className={cn(
+          'h-[3px] min-w-4 flex-1 overflow-hidden rounded-full bg-edge/30',
+          hideBarOnNarrow && 'hidden @min-[225px]/bcard:block',
+        )}
+      >
         <span
           className="block h-full rounded-full bg-primary"
           style={{ width: `${Math.round((done / total) * 100)}%` }}
