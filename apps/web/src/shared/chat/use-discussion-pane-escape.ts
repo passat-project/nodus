@@ -94,6 +94,10 @@ export function useDiscussionPaneEscape({
         const mine = containerRef.current?.closest('[role="dialog"]') ?? null;
         if (top !== mine) return;
       }
+      // Открытые вложенные окна правой панели (витрина вложений, обратные ссылки,
+      // избранное чата) лежат поверх панели и должны забрать Escape первыми (#2007).
+      const surfaceRoot = containerRef.current?.closest('[role="dialog"]') ?? document;
+      if (surfaceRoot.querySelector('[data-chat-subwindow-open="true"]')) return;
       // Внутренний слой панели (мультивыбор или активный режим композера при потере
       // фокуса из редактора) снимается первым `Escape` раньше закрытия самой панели.
       if (composerScope && useSelectionStore.getState().scope === composerScope) {

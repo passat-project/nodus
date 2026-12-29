@@ -199,6 +199,7 @@ export function ChatFavoritesWindow({
     <div
       ref={containerRef}
       data-chat-favorites-window-open={open ? 'true' : undefined}
+      data-chat-subwindow-open={open ? 'true' : undefined}
       aria-hidden={!open}
       inert={!open}
       className="pointer-events-none absolute inset-0 z-10 flex justify-end"

@@ -121,6 +121,7 @@ export function VaultWindow({
 
   return (
     <div
+      data-chat-subwindow-open={isOpen ? 'true' : undefined}
       aria-hidden={type === null}
       inert={type === null}
       className="pointer-events-none absolute inset-0 z-10 flex justify-end"

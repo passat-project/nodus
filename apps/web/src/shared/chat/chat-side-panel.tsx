@@ -14,6 +14,7 @@ import { ChatFavoritesWindowLazy } from './chat-favorites-window-lazy.js';
 import { ChatProfilePane } from './chat-profile-pane.js';
 import { useFavorites } from './favorites-api.js';
 import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
+import { getOpenThread } from './open-thread.js';
 import { useConversationFavoritesCount } from './vault-api.js';
 import { VaultWindow } from './vault-window.js';
 
@@ -196,6 +197,11 @@ export function ChatSidePanel({
         const mine = panelRef.current?.closest('[role="dialog"]') ?? null;
         if (top !== mine) return;
       }
+      // В 3-колоночном режиме (открыты и боковая панель «О канале», и тред этой же
+      // беседы) без открытого вложенного окна уступаем Escape треду — он сначала
+      // сбросит свою цитату/режим композера, а затем закроется сам (#2007).
+      const hasSubwindow = vaultType !== null || favoritesOpen || backlinksOpen;
+      if (!hasSubwindow && getOpenThread()?.conversationId === conversationId) return;
       event.preventDefault();
       consumeEscape(event);
       if (vaultType !== null) setVaultType(null);
@@ -210,6 +216,7 @@ export function ChatSidePanel({
     return () => document.removeEventListener('keydown', onKey);
   }, [
     columnOpen,
+    conversationId,
     vaultType,
     favoritesOpen,
     backlinksOpen,

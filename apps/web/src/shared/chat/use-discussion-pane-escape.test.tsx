@@ -12,6 +12,7 @@ import { useForwardPending } from './forward-pending.js';
 import { useMediaLightboxStore } from './media-lightbox-store.js';
 import { useSelectionStore } from './selection-store.js';
 import { dismissComposerMode, useDiscussionPaneEscape } from './use-discussion-pane-escape.js';
+import { useSelectionKeys } from './use-selection-keys.js';
 
 const SCOPE = 'thread:root-1';
 
@@ -269,5 +270,53 @@ describe('useDiscussionPaneEscape (#2007)', () => {
 
   it('dismissComposerMode возвращает false на пустом scope', () => {
     expect(dismissComposerMode('thread:empty')).toBe(false);
+  });
+
+  it('уступает открытому вложенному окну правой панели ([data-chat-subwindow-open="true"])', () => {
+    const onClose = vi.fn();
+    render(
+      <>
+        <Harness onClose={onClose} />
+        <div data-chat-subwindow-open="true" />
+      </>,
+    );
+    dispatchEscape(document.body);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('при выделении в левой ленте канала один Escape закрывает только тред, не сбрасывая мультивыбор ленты (#2007)', () => {
+    const onClose = vi.fn();
+    const feedScope = 'feed:conv-1';
+
+    /** Хост левой ленты канала со слушателем мультивыбора `useSelectionKeys`. */
+    function FeedSelectionHost() {
+      useSelectionKeys(feedScope, true, () => []);
+      return null;
+    }
+
+    // Сначала открыт тред (слушатель панели на document), затем активирован мультивыбор в левой ленте.
+    const view = render(<Harness onClose={onClose} />);
+    useSelectionStore.getState().enter(feedScope, 'm-feed-1');
+    view.rerender(
+      <>
+        <Harness onClose={onClose} />
+        <FeedSelectionHost />
+      </>,
+    );
+
+    // 1-й Escape: закрывает тред и потребляет событие — useSelectionKeys левой ленты не срабатывает.
+    dispatchEscape(document.body);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(useSelectionStore.getState().scope).toBe(feedScope);
+
+    // 2-й Escape (уже после закрытия треда): снимает мультивыбор левой ленты.
+    view.rerender(
+      <>
+        <Harness open={false} onClose={onClose} />
+        <FeedSelectionHost />
+      </>,
+    );
+    dispatchEscape(document.body);
+    expect(useSelectionStore.getState().scope).toBeNull();
   });
 });
