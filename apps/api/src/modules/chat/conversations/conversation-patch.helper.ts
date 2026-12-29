@@ -1,0 +1,65 @@
+import type {
+  TransactionClient,
+  TransactionRunner,
+} from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
+import type { ConversationMembersRepository } from './conversation-members.repository.js';
+import type { ConversationsRepository } from './conversations.repository.js';
+
+/** Патч персональных настроек участника беседы (`PATCH /chat/conversations/:id`, #1511, #2021). */
+export interface ConversationMemberPatch {
+  pinned?: boolean;
+  muted?: boolean;
+  mutedUntil?: string | null;
+  muteMode?: 'all' | 'sound_only';
+  snoozed?: boolean;
+  hidden?: boolean;
+}
+
+/**
+ * Обновляет персональные настройки участника беседы (pinned/muted/mutedUntil/muteMode/snoozed/hidden)
+ * с проверкой членства, видимости в ИИ-контексте и доступа к задаче ДО транзакции (defense-in-depth, #1714, #2021).
+ */
+export async function executePatchConversationMember(
+  deps: {
+    repo: Pick<ConversationsRepository, 'findMembership' | 'findTypeAndPermissions' | 'findTaskId'>;
+    memberships: Pick<ConversationMembersRepository, 'updateMemberSettings'>;
+    txRunner: Pick<TransactionRunner, 'run'>;
+    taskChat: Pick<TaskChatReader, 'canView'>;
+    assertAiVisible: (conversationId: string) => Promise<void>;
+    emitUserState: (tx: TransactionClient, userId: string, conversationId: string) => Promise<void>;
+  },
+  actorOrUserId: string | { id: string; permissions: readonly string[] },
+  conversationId: string,
+  patch: ConversationMemberPatch,
+): Promise<void> {
+  const actor =
+    typeof actorOrUserId === 'string'
+      ? { id: actorOrUserId, permissions: [] as readonly string[] }
+      : actorOrUserId;
+  const userId = actor.id;
+  if (!(await deps.repo.findMembership(conversationId, userId))) {
+    throw DomainException.notFound('Conversation not found');
+  }
+  await deps.assertAiVisible(conversationId);
+  if (typeof deps.repo.findTypeAndPermissions === 'function') {
+    const conv = await deps.repo.findTypeAndPermissions(conversationId);
+    if (
+      conv?.type === 'task' &&
+      !(await canViewTaskConversation(
+        conv.taskId ? { findTaskId: async () => conv.taskId } : deps.repo,
+        deps.taskChat,
+        conversationId,
+        actor,
+      ))
+    ) {
+      throw DomainException.notFound('Conversation not found');
+    }
+  }
+  await deps.txRunner.run(async (tx) => {
+    await deps.memberships.updateMemberSettings(conversationId, userId, patch, tx);
+    await deps.emitUserState(tx, userId, conversationId);
+  });
+}

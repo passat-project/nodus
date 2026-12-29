@@ -54,8 +54,11 @@ import {
   executeFindOrCreateDirect,
 } from './conversation-direct.helper.js';
 import { LetterChatService } from '../letter-chat/letter-chat.service.js';
-import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 import { TaskChatService } from '../task-chat/task-chat.service.js';
+import {
+  executePatchConversationMember,
+  type ConversationMemberPatch,
+} from './conversation-patch.helper.js';
 import {
   executeFollowToggle,
   executeJoinFromFeed,
@@ -155,43 +158,21 @@ export class ConversationsService {
   async patch(
     actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
-    patch: {
-      pinned?: boolean;
-      muted?: boolean;
-      mutedUntil?: string | null;
-      muteMode?: 'all' | 'sound_only';
-      snoozed?: boolean;
-      hidden?: boolean;
-    },
+    patch: ConversationMemberPatch,
   ): Promise<ConversationListItem> {
-    const actor =
-      typeof actorOrUserId === 'string'
-        ? { id: actorOrUserId, permissions: [] as readonly string[] }
-        : actorOrUserId;
-    const userId = actor.id;
-    if (!(await this.repo.findMembership(conversationId, userId))) {
-      throw DomainException.notFound('Conversation not found');
-    }
-    // Defense-in-depth (#1714, #2021): проверяем видимость в ИИ-контексте и доступ к задаче ДО мутации.
-    await this.assertAiVisible(conversationId);
-    if (typeof this.repo.findTypeAndPermissions === 'function') {
-      const conv = await this.repo.findTypeAndPermissions(conversationId);
-      if (
-        conv?.type === 'task' &&
-        !(await canViewTaskConversation(
-          conv.taskId ? { findTaskId: async () => conv.taskId } : this.repo,
-          this.taskChat,
-          conversationId,
-          actor,
-        ))
-      ) {
-        throw DomainException.notFound('Conversation not found');
-      }
-    }
-    await this.txRunner.run(async (tx) => {
-      await this.memberships.updateMemberSettings(conversationId, userId, patch, tx);
-      await this.emitUserState(tx, userId, conversationId);
-    });
+    await executePatchConversationMember(
+      {
+        repo: this.repo,
+        memberships: this.memberships,
+        txRunner: this.txRunner,
+        taskChat: this.taskChat,
+        assertAiVisible: (id) => this.assertAiVisible(id),
+        emitUserState: (tx, uid, cid) => this.emitUserState(tx, uid, cid),
+      },
+      actorOrUserId,
+      conversationId,
+      patch,
+    );
     return this.getItemOrThrow(conversationId, actorOrUserId);
   }
 

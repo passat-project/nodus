@@ -1,9 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  isNotificationCategoryPushEnabled,
-  isNotificationPaused,
   NOTIFICATION_EVENTS,
-  notificationCategoryOf,
   type ListNotificationsQuery,
   type Notification,
   type NotificationDelivery,
@@ -35,6 +32,7 @@ import {
   type MessageEditedInsertEvent,
   type MessageSentInsertEvent,
 } from './notification-builders.js';
+import { NotificationDeliveryGate } from './notification-delivery-gate.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import {
   NotificationsRepository,
@@ -42,7 +40,6 @@ import {
   type NotificationInsert,
 } from './notifications.repository.js';
 import { CustomSoundService } from './custom-sound.service.js';
-import { isDndActive } from './dnd.js';
 import { DEFAULT_NOTIFICATION_SETTINGS } from './notification-settings.repository.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
@@ -53,10 +50,6 @@ import { WebPushPrivacyService } from './web-push-privacy.service.js';
  *  ответ `/files/:id/content` — `private` (#1325). */
 const PUSH_AVATAR_URL_TTL_SECONDS = WEB_PUSH_TTL_SECONDS;
 
-/** Кэш настроек для гейта доставки: одно чтение на пачку уведомлений. */
-const SETTINGS_TTL_MS = 30_000;
-const SETTINGS_CACHE_MAX = 1_000;
-
 /**
  * Бизнес-логика журнала уведомлений (ADR-0016): лента/сводка, ознакомление,
  * «ознакомились N из M», настройки, гашение по источнику. Создание строк —
@@ -64,13 +57,8 @@ const SETTINGS_CACHE_MAX = 1_000;
  */
 @Injectable()
 export class NotificationsService {
-  /** Кэш настроек получателя: TTL 30 с, защита от гонки чтение/запись через эпоху. */
-  private readonly settingsCache = new Map<
-    string,
-    { until: number; settings: NotificationSettings }
-  >();
-  /** Монотонный счётчик инвалидаций кэша настроек (защита от записи устаревших данных после `await`). */
-  private settingsCacheEpoch = 0;
+  /** Кэш настроек и гейт доставки (DND, пауза фокуса, категории, защита эпохой, #2021). */
+  private readonly deliveryGate: NotificationDeliveryGate;
 
   constructor(
     private readonly repo: NotificationsRepository,
@@ -81,13 +69,17 @@ export class NotificationsService {
     @Optional() private readonly accessRepo?: NotificationsAccessRepository,
     @Optional() private readonly privacy?: WebPushPrivacyService,
     @Optional() private readonly customSound?: CustomSoundService,
-  ) {}
+  ) {
+    this.deliveryGate = new NotificationDeliveryGate(this.repo);
+  }
 
   /** Страница журнала уведомлений с поиском, автосменой раскладки и фильтром категорий колокольчика (#1807, #2021). */
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
     if (query.cursor !== undefined) parseNotificationSeqBigInt(query.cursor);
     const categories =
-      query.filter !== 'all' ? (await this.settingsForDelivery(userId)).categories : undefined;
+      query.filter !== 'all'
+        ? (await this.deliveryGate.settingsForDelivery(userId)).categories
+        : undefined;
     const { rows, hasMore } = await listNotificationsWithLayout(
       this.repo,
       userId,
@@ -102,7 +94,7 @@ export class NotificationsService {
   }
 
   async summary(userId: string): Promise<NotificationSummary> {
-    const categories = (await this.settingsForDelivery(userId)).categories;
+    const categories = (await this.deliveryGate.settingsForDelivery(userId)).categories;
     const counts = await this.repo.summary(userId, categories);
     return { ...counts, attention: counts.urgent + counts.high + counts.medium };
   }
@@ -152,48 +144,23 @@ export class NotificationsService {
       }
       return updated;
     });
-    this.settingsCacheEpoch += 1;
-    this.settingsCache.delete(userId);
+    this.deliveryGate.invalidate(userId);
     return { ...settings, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
-  /** Проверяет пропуск всплывающего/push-уведомления с учётом DND, паузы фокуса и матрицы категорий (#1142, #2021). */
-  private isPushAllowed(
-    settings: NotificationSettings,
-    priority: string,
-    at: Date,
-    meta?: { kind?: string; sourceType?: string | null },
-  ): boolean {
-    if (priority === 'urgent') return true;
-    if (isDndActive(settings, at)) return false;
-    if (isNotificationPaused(settings.pauseUntil, at)) return false;
-    if (meta?.kind) {
-      const category = notificationCategoryOf(meta.kind, meta.sourceType);
-      if (!isNotificationCategoryPushEnabled(settings.categories, category)) return false;
-    }
-    return true;
-  }
-
-  /**
-   * Гейт серверной доставки (#1142, #2021): в окне «Не беспокоить», во время «Паузы»
-   * или при выключенном пуше категории тост/попап/Web Push не уходит, но строка
-   * журнала остаётся; срочное (`urgent`) пробивает всё (F6).
-   * При вызове внутри активной транзакции принимает `tx`, чтобы не занимать второе соединение пула.
-   */
-  async shouldDeliver(
+  /** Гейт серверной доставки (#1142, #2021): DND, пауза, категории (срочное пробивает всё). */
+  shouldDeliver(
     userId: string,
     priority: string,
     at: Date = new Date(),
     meta?: { kind?: string; sourceType?: string | null },
     tx?: TransactionClient,
   ): Promise<boolean> {
-    if (priority === 'urgent') return true;
-    return this.isPushAllowed(await this.settingsForDelivery(userId, tx), priority, at, meta);
+    return this.deliveryGate.shouldDeliver(userId, priority, at, meta, tx);
   }
 
-  /** Пакетный гейт DND, фокуса и категорий (#1278, #2021): кэш-хиты и промахи фиксируются до `await`,
-   *  а запись в кэш защищена эпохой от гонки с параллельным `updateSettings`. */
-  async shouldDeliverBatch(
+  /** Пакетный гейт DND, фокуса и категорий (#1278, #2021). */
+  shouldDeliverBatch(
     items: ReadonlyArray<{
       userId: string;
       priority: string;
@@ -203,60 +170,7 @@ export class NotificationsService {
     at: Date = new Date(),
     tx?: TransactionClient,
   ): Promise<boolean[]> {
-    const now = Date.now();
-    const resolved = new Map<string, NotificationSettings>();
-    const missSet = new Set<string>();
-    for (const item of items) {
-      if (item.priority === 'urgent' || resolved.has(item.userId)) continue;
-      const cached = this.settingsCache.get(item.userId);
-      if (cached && cached.until > now) resolved.set(item.userId, cached.settings);
-      else missSet.add(item.userId);
-    }
-    if (missSet.size > 0) {
-      const epoch = this.settingsCacheEpoch;
-      const uniqueMisses = [...missSet];
-      const loaded = tx
-        ? await this.repo.readSettingsBatch(uniqueMisses, tx)
-        : await this.repo.readSettingsBatch(uniqueMisses);
-      const canCache = this.settingsCacheEpoch === epoch;
-      if (canCache && this.settingsCache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
-        this.settingsCache.clear();
-      }
-      for (const uid of uniqueMisses) {
-        const settings = loaded.get(uid) ?? DEFAULT_NOTIFICATION_SETTINGS;
-        resolved.set(uid, settings);
-        if (canCache && this.settingsCache.size < SETTINGS_CACHE_MAX) {
-          this.settingsCache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
-        }
-      }
-    }
-    return items.map((item) =>
-      this.isPushAllowed(
-        resolved.get(item.userId) ?? DEFAULT_NOTIFICATION_SETTINGS,
-        item.priority,
-        at,
-        item,
-      ),
-    );
-  }
-
-  private async settingsForDelivery(
-    userId: string,
-    tx?: TransactionClient,
-  ): Promise<NotificationSettings> {
-    const now = Date.now();
-    const cached = this.settingsCache.get(userId);
-    if (cached && cached.until > now) return cached.settings;
-
-    const epoch = this.settingsCacheEpoch;
-    const settings =
-      (tx ? await this.repo.readSettings(userId, tx) : await this.repo.readSettings(userId)) ??
-      DEFAULT_NOTIFICATION_SETTINGS;
-    if (this.settingsCacheEpoch === epoch) {
-      if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
-      this.settingsCache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
-    }
-    return settings;
+    return this.deliveryGate.shouldDeliverBatch(items, at, tx);
   }
 
   /** Гашение по источнику (обработчик chat.message_read): журнал + будило.
