@@ -78,10 +78,17 @@ export interface TaskChatReader {
    *  сообщения их бесед отдаются в поисковый индекс как tombstone (`deleted: true`). */
   deletedTaskIds?(taskIds: readonly string[]): Promise<Set<string>>;
 
-  /** `projectId` и признак завершения/удаления задачи для синхронизации `conversations` (#456). */
+  /** `projectId` и признак завершения/удаления задачи для синхронизации `conversations` и проверки пересылки (#456, #2006). */
   projectIdAndClosed?(
     taskId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null>;
+    tx?: TransactionClient,
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null>;
+
+  /** Батч-чтение приватности и проекта задач под `ORDER BY id ASC FOR SHARE` внутри `tx` (защита от TOCTOU при пересылке, #2006). */
+  forwardPrivacyStates?(
+    taskIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Map<string, { projectId: string | null; confidential: boolean; deleted: boolean }>>;
 
   /** Видимые актору живые задачи в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
    *  Опциональный `onlyIds` сужает проверку до конкретных кандидатов (например, бесед с вложениями). */

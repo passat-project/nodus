@@ -2,6 +2,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { TaskRef } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -206,9 +207,11 @@ export class TaskChatReaderProvider implements TaskChatReader {
 
   async projectIdAndClosed(
     taskId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null> {
-    if (!this.prisma) return null;
-    const row = await this.prisma.task.findUnique({
+    tx?: TransactionClient,
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null> {
+    const client = tx ?? this.prisma;
+    if (!client) return null;
+    const row = await client.task.findUnique({
       where: { id: taskId },
       select: { projectId: true, systemState: true, deletedAt: true },
     });
@@ -216,7 +219,36 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return {
       projectId: row.projectId,
       closed: row.deletedAt !== null || row.systemState === 'closed',
+      deleted: row.deletedAt !== null,
     };
+  }
+
+  /** Батч-чтение приватности и проекта задач под `ORDER BY id ASC FOR SHARE` внутри `tx` (#2006). */
+  async forwardPrivacyStates(
+    taskIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Map<string, { projectId: string | null; confidential: boolean; deleted: boolean }>> {
+    const unique = [...new Set(taskIds)].sort();
+    if (unique.length === 0) return new Map();
+    const rows = await tx.$queryRaw<
+      { id: string; project_id: string | null; confidential: boolean; deleted_at: Date | null }[]
+    >(Prisma.sql`
+      SELECT id, project_id, confidential, deleted_at
+      FROM tasks
+      WHERE id = ANY(${unique}::uuid[])
+      ORDER BY id ASC
+      FOR SHARE
+    `);
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          projectId: row.project_id,
+          confidential: row.confidential,
+          deleted: row.deleted_at !== null,
+        },
+      ]),
+    );
   }
 
   async visibleTaskIdsInProject(

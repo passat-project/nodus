@@ -1,5 +1,3 @@
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { CalendarPrivacyReader } from '../../calendar/ports/calendar-privacy-reader.port.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -7,6 +5,13 @@ import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js'
 import type { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { canBroadcastProjectActivity } from '../conversations/project-feed-access.helper.js';
 import { isConfidentialConversation } from './messages-send-prepare.js';
+
+export {
+  assertForwardConversationsAllowed,
+  ForwardPrivacyRetryError,
+  type ForwardPrivacyDecision,
+} from './message-forward-privacy.helper.js';
+export { ForwardAttachmentCloneRetryError } from './message-forward-attachments.helper.js';
 
 /** Вычисляет флаги приватности отправки сообщения (ADR-0050 OCR, #456 Лента, W15-12 попапы). */
 export async function resolveSendPrivacyState(params: {
@@ -45,46 +50,6 @@ export async function resolveSendPrivacyState(params: {
     broadcastProjectActivity,
   });
   return { confidential, broadcastProjectActivity, masked };
-}
-
-/**
- * Симметричный запрет пересылки сообщений из конфиденциальных бесед и в них (ADR-0050).
- * Проверяется внутри транзакции пересылки, чтобы исключить расхождение при смене флага.
- */
-export async function assertForwardConversationsAllowed(params: {
-  conversations: Partial<
-    Pick<ConversationsRepository, 'findLetterId' | 'findTaskId' | 'findTypeAndPermissions'>
-  >;
-  letterChat?: Pick<LetterChatReader, 'textDeniedLetterIds'>;
-  taskChat?: Pick<TaskChatReader, 'confidentialTaskIds'>;
-  projectReader?: Pick<ProjectReader, 'knowledgeStates'>;
-  sourceConversationId: string;
-  targetConversationId: string;
-  tx: TransactionClient;
-}): Promise<void> {
-  if (params.targetConversationId === params.sourceConversationId) return;
-  const sourceConfidential = await isConfidentialConversation(
-    params.conversations,
-    params.letterChat,
-    params.taskChat,
-    params.sourceConversationId,
-    params.tx,
-    params.projectReader,
-  );
-  if (sourceConfidential) {
-    throw DomainException.forbidden('Forwarding from confidential conversations is forbidden');
-  }
-  const targetConfidential = await isConfidentialConversation(
-    params.conversations,
-    params.letterChat,
-    params.taskChat,
-    params.targetConversationId,
-    params.tx,
-    params.projectReader,
-  );
-  if (targetConfidential) {
-    throw DomainException.forbidden('Forwarding into confidential conversations is forbidden');
-  }
 }
 
 /**

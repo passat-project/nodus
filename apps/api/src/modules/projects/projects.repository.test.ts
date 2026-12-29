@@ -75,4 +75,23 @@ describe('ProjectsRepository.portfolioCounts (#559)', () => {
       }),
     );
   });
+
+  it('knowledgeStatesByIds поддерживает FOR SHARE по отсортированным id в tx (#2006)', async () => {
+    const findMany = vi.fn(async () => [
+      { id: 'p-1', status: 'active', visibility: 'open', name: 'P1' },
+    ]);
+    const tx = {
+      $queryRaw: vi.fn(async () => [
+        { id: 'p-1', status: 'active', visibility: 'secret', name: 'P1' },
+      ]),
+    };
+    const repo = new ProjectsRepository({ project: { findMany } } as never);
+    expect(await repo.knowledgeStatesByIds([])).toEqual([]);
+    expect(await repo.knowledgeStatesByIds(['p-1'])).toHaveLength(1);
+    const locked = await repo.knowledgeStatesByIds(['p-2', 'p-1', 'p-1'], tx as never, {
+      lockForShare: true,
+    });
+    expect(locked[0]?.visibility).toBe('secret');
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+  });
 });

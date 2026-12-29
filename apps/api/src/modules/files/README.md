@@ -13,7 +13,8 @@
 ## Границы (I3/I13)
 
 - Наружу — порты **`FILE_STORAGE`** (`core/ports/file-storage.port.ts`:
-  `save(meta, stream) → {fileId}` и `remove(fileIds)`) и **`AVATAR_PROCESSOR`**
+  `save(meta, stream) → {fileId}`, `remove(fileIds)` и `clone(fileIds, ownerId) → Map<oldId, newId>`
+  — батчевое CAS-клонирование с legacy-фолбэком для изоляции доменов приватности при пересылке, #2006) и **`AVATAR_PROCESSOR`**
   (`core/ports/avatar-processor.port.ts`, #186: валидация PNG/JPEG/WebP ≤10 МБ
   по magic bytes с пиксельным потолком декодирования 4096² (#231, канон #221 —
   декомпрессионные бомбы) → квадратный WebP-дериват ≤640, реализация `avatars/`).

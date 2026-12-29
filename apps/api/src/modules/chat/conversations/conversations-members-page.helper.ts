@@ -68,7 +68,7 @@ export async function queryMembersPage(
 }
 
 /**
- * Читает метаданные типа, системного ключа, матрицы прав и привязок беседы (`project/task/letter`).
+ * Читает метаданные типа, системного ключа, матрицы прав и привязок беседы (`project/task/letter/node`).
  */
 export async function queryConversationTypeAndPermissions(
   client: RawSqlClient,
@@ -81,6 +81,8 @@ export async function queryConversationTypeAndPermissions(
   projectId: string | null;
   taskId: string | null;
   letterId: string | null;
+  nodeId: string | null;
+  entityClosed: boolean;
 } | null> {
   const rows = await client.$queryRaw<
     {
@@ -91,9 +93,12 @@ export async function queryConversationTypeAndPermissions(
       project_id: string | null;
       task_id: string | null;
       letter_id: string | null;
+      node_id: string | null;
+      entity_closed: boolean;
     }[]
   >(Prisma.sql`
-    SELECT id, type, system_key, permissions, project_id, task_id, letter_id FROM conversations
+    SELECT id, type, system_key, permissions, project_id, task_id, letter_id, node_id, entity_closed
+    FROM conversations
     WHERE id = ${conversationId}::uuid LIMIT 1
   `);
   const row = rows[0];
@@ -106,6 +111,8 @@ export async function queryConversationTypeAndPermissions(
         projectId: row.project_id,
         taskId: row.task_id,
         letterId: row.letter_id,
+        nodeId: row.node_id,
+        entityClosed: row.entity_closed,
       }
     : null;
 }

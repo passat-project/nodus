@@ -1,9 +1,9 @@
 import type { ChatMessage, ForwardMessagesBody, Paginated } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { currentSessionEpoch } from '../lib/session-epoch.js';
 import { chatKeys } from './chat-keys.js';
@@ -190,8 +190,14 @@ export function useForwardMessages() {
       // в композере-инициаторе (use-composer-submit).
     },
 
-    onError: () => {
-      toast.error(ui.common.sendError);
+    onError: (error) => {
+      // Доменные запреты пересылки (вынос из секретного проекта, опрос, уволенный собеседник)
+      // показываем русской причиной из словаря контрактов (I15, #2006); при сетевой/500 — общий тост.
+      const mapped =
+        error instanceof ApiError && error.code !== ErrorCode.INTERNAL_ERROR
+          ? errorMessages[error.code as ErrorCode]
+          : undefined;
+      toast.error(mapped ?? ui.common.sendError);
     },
   });
 }

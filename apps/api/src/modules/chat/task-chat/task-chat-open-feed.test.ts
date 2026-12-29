@@ -135,6 +135,7 @@ describe('TaskChatService.openForUser via project feed (#1794)', () => {
           ? {
               projectId: row.projectId,
               closed: row.deletedAt !== null || row.systemState === 'closed',
+              deleted: row.deletedAt !== null,
             }
           : null;
       }

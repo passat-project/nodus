@@ -95,10 +95,17 @@ export interface LetterChatReader {
    */
   deletedLetterIds?(ids: readonly string[]): Promise<Set<string>>;
 
-  /** `projectId` и признак завершения/удаления письма для синхронизации `conversations` (#456). */
+  /** `projectId` и признак завершения/удаления письма для синхронизации `conversations` и проверки пересылки (#456, #2006). */
   projectIdAndClosed?(
     letterId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null>;
+    tx?: TransactionClient,
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null>;
+
+  /** Батч-чтение приватности и проекта писем под `ORDER BY id ASC FOR SHARE` внутри `tx` (защита от TOCTOU при пересылке, #2006). */
+  forwardPrivacyStates?(
+    letterIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Map<string, { projectId: string | null; confidential: boolean; deleted: boolean }>>;
 
   /** Видимые актору живые письма в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
    *  Опциональный `onlyIds` сужает выборку до конкретных кандидатов. */

@@ -109,6 +109,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.CHAT_POLL_OPTION_DUPLICATE]: HttpStatus.CONFLICT,
   [ErrorCode.CHAT_POLL_USER_OPTIONS_LIMIT]: HttpStatus.CONFLICT,
   [ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN]: HttpStatus.BAD_REQUEST,
+  // Пересылка из закрытого проекта или конфиденциальной беседы наружу запрещена (#2006).
+  [ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN]: HttpStatus.FORBIDDEN,
   [ErrorCode.CHAT_POLL_ADD_OPTION_DISABLED]: HttpStatus.FORBIDDEN,
   // Создание опроса в личной переписке запрещено (#1793): как пересылка — 400.
   [ErrorCode.CHAT_POLL_DIRECT_FORBIDDEN]: HttpStatus.BAD_REQUEST,

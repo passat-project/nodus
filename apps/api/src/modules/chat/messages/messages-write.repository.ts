@@ -208,31 +208,88 @@ export class MessagesWriteRepository {
   }
 
   /**
-   * Копии вложений пересылки: новые строки-метаданные с тем же file_id —
-   * «по ссылке» на уровне файла (перекачки нет), у каждого сообщения своя
-   * строка (FK message_id одиночный). Стикеры копируются вместе со
-   * снапшотом пака (sticker_meta), голосовые — с волной и заделом
-   * транскрибации (#1172).
+   * Копии вложений пересылки: новые строки-метаданные с тем же `file_id` (внутри одного
+   * домена приватности) либо в строгом режиме изоляции `opts.isolate = true` — только с
+   * клонированными `file_id`/`thumb_file_id` из `opts.fileIdMap` без fail-open fallback
+   * на оригинальные ID (#2006, ADR-0050). При `opts.stripTranscript = true` не копирует
+   * `transcript_status`/`transcript_text` голосовых. Стикеры сохраняют глобальный `file_id`.
    */
   async copyAttachments(
     sourceMessageId: string,
     targetMessageId: string,
     tx: TransactionClient,
+    opts?: {
+      fileIdMap?: ReadonlyMap<string, string>;
+      ownerId?: string;
+      stripTranscript?: boolean;
+      isolate?: boolean;
+    },
   ): Promise<void> {
-    // Копируем метаданные вложений в новую беседу/сообщение с её conversation_id и seq (#1465).
+    const strip = opts?.stripTranscript === true;
+    const isolate = opts?.isolate === true;
+    const entries = opts?.fileIdMap ? [...opts.fileIdMap.entries()] : [];
+    const ownerId = opts?.ownerId ?? null;
+
+    if (entries.length === 0) {
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO message_attachments (
+          id, message_id, conversation_id, message_seq, file_id, owner_id, name, size, mime, kind,
+          width, height, duration_ms, waveform, transcript_status, transcript_text,
+          thumb_file_id, sort_order, sticker_meta
+        )
+        SELECT gen_random_uuid(), tm.id, tm.conversation_id, tm.seq, ma.file_id, ma.owner_id,
+               ma.name, ma.size, ma.mime, ma.kind, ma.width, ma.height, ma.duration_ms,
+               ma.waveform,
+               ${strip ? Prisma.sql`NULL` : Prisma.sql`ma.transcript_status`},
+               ${strip ? Prisma.sql`NULL` : Prisma.sql`ma.transcript_text`},
+               ma.thumb_file_id, ma.sort_order, ma.sticker_meta
+        FROM message_attachments ma
+        JOIN messages tm ON tm.id = ${targetMessageId}::uuid
+        WHERE ma.message_id = ${sourceMessageId}::uuid
+          ${isolate ? Prisma.sql`AND ma.kind = 'sticker'` : Prisma.empty}
+      `);
+      return;
+    }
+
+    const oldIds = entries.map(([oldId]) => oldId);
+    const newIds = entries.map(([, newId]) => newId);
     await tx.$executeRaw(Prisma.sql`
+      WITH id_map AS (
+        SELECT old_id, new_id
+        FROM unnest(${oldIds}::uuid[], ${newIds}::uuid[]) AS m(old_id, new_id)
+      )
       INSERT INTO message_attachments (
         id, message_id, conversation_id, message_seq, file_id, owner_id, name, size, mime, kind,
         width, height, duration_ms, waveform, transcript_status, transcript_text,
         thumb_file_id, sort_order, sticker_meta
       )
-      SELECT gen_random_uuid(), tm.id, tm.conversation_id, tm.seq, ma.file_id, ma.owner_id,
+      SELECT gen_random_uuid(), tm.id, tm.conversation_id, tm.seq,
+             ${
+               isolate
+                 ? Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.file_id ELSE fm.new_id END`
+                 : Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.file_id ELSE COALESCE(fm.new_id, ma.file_id) END`
+             },
+             CASE
+               WHEN ma.kind <> 'sticker' AND fm.new_id IS NOT NULL AND ${ownerId}::uuid IS NOT NULL
+                 THEN ${ownerId}::uuid
+               ELSE ma.owner_id
+             END,
              ma.name, ma.size, ma.mime, ma.kind, ma.width, ma.height, ma.duration_ms,
-             ma.waveform, ma.transcript_status, ma.transcript_text, ma.thumb_file_id,
+             ma.waveform,
+             ${strip ? Prisma.sql`NULL` : Prisma.sql`ma.transcript_status`},
+             ${strip ? Prisma.sql`NULL` : Prisma.sql`ma.transcript_text`},
+             ${
+               isolate
+                 ? Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.thumb_file_id ELSE tm_map.new_id END`
+                 : Prisma.sql`CASE WHEN ma.kind = 'sticker' THEN ma.thumb_file_id ELSE COALESCE(tm_map.new_id, ma.thumb_file_id) END`
+             },
              ma.sort_order, ma.sticker_meta
       FROM message_attachments ma
       JOIN messages tm ON tm.id = ${targetMessageId}::uuid
+      LEFT JOIN id_map fm ON fm.old_id = ma.file_id
+      LEFT JOIN id_map tm_map ON tm_map.old_id = ma.thumb_file_id
       WHERE ma.message_id = ${sourceMessageId}::uuid
+        ${isolate ? Prisma.sql`AND (ma.kind = 'sticker' OR fm.new_id IS NOT NULL)` : Prisma.empty}
     `);
   }
 

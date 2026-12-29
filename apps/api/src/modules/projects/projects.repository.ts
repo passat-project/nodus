@@ -293,11 +293,28 @@ export class ProjectsRepository {
   }
 
   /** Краткое состояние проектов для БЗ и хранилища без блокировки строк (#1208, #1466). */
-  async knowledgeStatesByIds(ids: readonly string[], tx?: TransactionClient) {
-    if (ids.length === 0) return [];
+  /** Читает состояния проектов для приватности/поиска; с `lockForShare` берёт `ORDER BY id ASC FOR SHARE` в `tx` (#2006). */
+  async knowledgeStatesByIds(
+    ids: readonly string[],
+    tx?: TransactionClient,
+    opts?: { lockForShare?: boolean },
+  ) {
+    const unique = [...new Set(ids)].sort();
+    if (unique.length === 0) return [];
+    if (opts?.lockForShare && tx) {
+      return tx.$queryRaw<
+        { id: string; status: string; visibility: string; name: string }[]
+      >(Prisma.sql`
+        SELECT id, status, visibility, name
+        FROM projects
+        WHERE id = ANY(${unique}::uuid[])
+        ORDER BY id ASC
+        FOR SHARE
+      `);
+    }
     return (tx ?? this.prisma).project.findMany({
       select: { id: true, status: true, visibility: true, name: true },
-      where: { id: { in: [...new Set(ids)] } },
+      where: { id: { in: unique } },
     });
   }
 }

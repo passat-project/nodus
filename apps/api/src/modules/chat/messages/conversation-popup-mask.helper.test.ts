@@ -45,6 +45,8 @@ describe('resolveChatPopupMasked (W15-12)', () => {
             projectId: null,
             taskId: null,
             letterId: null,
+            nodeId: null,
+            entityClosed: false,
             permissions: {},
           })),
         },

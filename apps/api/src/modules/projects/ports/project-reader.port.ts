@@ -228,6 +228,7 @@ export interface ProjectReader extends FilterTreeEvalCapability {
   knowledgeStates(
     projectIds: readonly string[],
     tx?: TransactionClient,
+    opts?: { lockForShare?: boolean },
   ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>>;
 
   /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */

@@ -513,9 +513,10 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   async knowledgeStates(
     projectIds: readonly string[],
     tx?: TransactionClient,
+    opts?: { lockForShare?: boolean },
   ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>> {
     if (projectIds.length === 0 || !(await this.enabled())) return new Map();
-    const rows = await this.projects.knowledgeStatesByIds(projectIds, tx);
+    const rows = await this.projects.knowledgeStatesByIds(projectIds, tx, opts);
     return new Map(
       rows.map((row) => [
         row.id,

@@ -33,6 +33,10 @@ import {
   resolveNonPublicLetterIds,
   resolveTextDeniedLetterIds,
 } from './letter-chat-feed.helper.js';
+import {
+  loadLetterProjectIdAndClosed,
+  loadLettersForwardPrivacyStates,
+} from './letter-forward-privacy.helper.js';
 import type {
   LetterChatReader,
   LetterChatRoster,
@@ -239,19 +243,13 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return new Set(unique.filter((id) => !byId.get(id) || byId.get(id)!.deletedAt !== null));
   }
 
-  async projectIdAndClosed(
-    letterId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null> {
-    if (!this.prisma) return null;
-    const row = await this.prisma.letter.findUnique({
-      where: { id: letterId },
-      select: { projectId: true, systemState: true, deletedAt: true },
-    });
-    if (!row) return null;
-    return {
-      projectId: row.projectId,
-      closed: row.deletedAt !== null || row.systemState === 'closed',
-    };
+  projectIdAndClosed(letterId: string, tx?: TransactionClient) {
+    return loadLetterProjectIdAndClosed(this.prisma, letterId, tx);
+  }
+
+  /** Батч-чтение приватности и проекта писем под `ORDER BY id ASC FOR SHARE` внутри `tx` (#2006). */
+  forwardPrivacyStates(letterIds: readonly string[], tx: TransactionClient) {
+    return loadLettersForwardPrivacyStates(letterIds, tx);
   }
 
   async visibleLetterIdsInProject(
