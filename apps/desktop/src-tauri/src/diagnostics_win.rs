@@ -54,8 +54,28 @@ pub(crate) fn install_main(app: &AppHandle) {
             "диагностика: окружение version={version}, os=Windows({os_build}), \
              webview2={wv2_version}, monitors={monitors}, pid={pid}"
         );
-        if let Err(err) = unsafe { attach_process_failed(&webview, "main") } {
+        if let Err(err) = unsafe { attach_process_failed(&webview, "main", None) } {
             log::warn!("диагностика: подписка WebView2 ProcessFailed не установлена: {err}");
+        }
+    });
+}
+
+/// Подписывает окно плашки таймера (`popup-timer`) на `ICoreWebView2::add_ProcessFailed` (#2014):
+/// логирует сбой без PII и передаёт тип отказа в `timer_widget::on_webview_process_failed`
+/// для автоматического пересоздания или переутверждения композиции.
+pub(crate) fn install_timer_widget(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let app = app.clone();
+    let _ = win.with_webview(move |webview| {
+        let on_failed: Box<dyn Fn(COREWEBVIEW2_PROCESS_FAILED_KIND) + Send + 'static> =
+            Box::new(move |kind| {
+                crate::timer_widget::on_webview_process_failed(&app, kind);
+            });
+        if let Err(err) =
+            unsafe { attach_process_failed(&webview, crate::timer_widget::LABEL, Some(on_failed)) }
+        {
+            log::warn!(
+                "диагностика: подписка WebView2 ProcessFailed на плашку таймера не установлена: {err}"
+            );
         }
     });
 }
@@ -81,6 +101,7 @@ unsafe fn read_webview2_version(webview: &tauri::webview::PlatformWebview) -> Op
 unsafe fn attach_process_failed(
     webview: &tauri::webview::PlatformWebview,
     window_label: &'static str,
+    on_failed: Option<Box<dyn Fn(COREWEBVIEW2_PROCESS_FAILED_KIND) + Send + 'static>>,
 ) -> windows_core::Result<()> {
     let core = webview.controller().CoreWebView2()?;
     let handler = ProcessFailedEventHandler::create(Box::new(
@@ -88,7 +109,10 @@ unsafe fn attach_process_failed(
             let Some(args) = args else {
                 return Ok(());
             };
-            log_process_failed(window_label, &args);
+            let kind = log_process_failed(window_label, &args);
+            if let (Some(cb), Some(kind)) = (&on_failed, kind) {
+                cb(kind);
+            }
             Ok(())
         },
     ));
@@ -97,14 +121,17 @@ unsafe fn attach_process_failed(
     Ok(())
 }
 
-/// Извлекает технические поля события `ProcessFailed` (без URL и PII) и пишет
-/// немедленно сбрасываемую ошибку в `nodus-desktop.log`.
-fn log_process_failed(window_label: &str, args: &ICoreWebView2ProcessFailedEventArgs) {
+/// Извлекает технические поля события `ProcessFailed` (без URL и PII), пишет
+/// немедленно сбрасываемую ошибку в `nodus-desktop.log` и возвращает `ProcessFailedKind`.
+fn log_process_failed(
+    window_label: &str,
+    args: &ICoreWebView2ProcessFailedEventArgs,
+) -> Option<COREWEBVIEW2_PROCESS_FAILED_KIND> {
     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(0);
-    let kind_name = if unsafe { args.ProcessFailedKind(&mut kind) }.is_ok() {
-        describe_failed_kind(kind)
+    let (kind_out, kind_name) = if unsafe { args.ProcessFailedKind(&mut kind) }.is_ok() {
+        (Some(kind), describe_failed_kind(kind))
     } else {
-        "read_error".to_string()
+        (None, "read_error".to_string())
     };
 
     let mut reason_name = "n/a".to_string();
@@ -142,6 +169,7 @@ fn log_process_failed(window_label: &str, args: &ICoreWebView2ProcessFailedEvent
          kind={kind_name}, reason={reason_name}, exit_code={code_text}, proc={desc_text}"
     );
     log::logger().flush();
+    kind_out
 }
 
 /// Преобразует `COREWEBVIEW2_PROCESS_FAILED_KIND` в стабильную текстовую метку.

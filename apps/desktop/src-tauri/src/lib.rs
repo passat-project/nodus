@@ -25,6 +25,7 @@ mod state;
 mod system_presence;
 mod taskbar_watch;
 mod timer_widget;
+mod timer_widget_recovery;
 mod tray_menu;
 mod ui_watchdog;
 mod unc_paths;
@@ -258,17 +259,11 @@ pub fn run() {
             WindowEvent::Moved(_) if window.label() == "main" => {
                 layout::schedule_window_moved_reposition(window.app_handle());
             }
-            // Хват плашки таймера (#1049): Moved-шлейф перетаскивания —
-            // после затихания (debounce) окно примагничивается к ближайшему
-            // разрешённому ребру/углу периметра.
-            WindowEvent::Moved(_) if window.label() == timer_widget::LABEL => {
-                timer_widget::on_moved(window.app_handle());
-            }
-            // Смена DPI монитора (W15-17): пересчитываем геометрию плашки таймера и стека попапов.
+            // Смена DPI монитора (W15-17, #2014): восстанавливаем плашку таймера и стек попапов.
             WindowEvent::ScaleFactorChanged { .. }
                 if window.label() == timer_widget::LABEL || window.label() == "main" =>
             {
-                timer_widget::reposition(window.app_handle());
+                timer_widget::schedule_recovery(window.app_handle(), "dpi_changed");
                 layout::reposition_all(window.app_handle());
             }
             _ => {}

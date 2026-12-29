@@ -200,7 +200,8 @@ pub(crate) fn resolve_polled_locked(
 
 /// Снимает актуальное состояние активности ПК (сессия + таймер простоя) с учётом
 /// защиты от одиночного сбоя WTS при поллинге присутствия (#1844).
-fn sample_presence_polled() -> (PresenceSample, bool) {
+/// Возвращает `(снимок, изменился_ли, разблокировался_ли_экран)`.
+fn sample_presence_polled() -> (PresenceSample, bool, bool) {
     let wts_probe = is_session_locked();
     let idle_raw = system_idle_ms();
     let mut state = POLL_STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -211,7 +212,7 @@ fn sample_presence_polled() -> (PresenceSample, bool) {
     let active = evaluate_active(locked, idle, IDLE_AWAY_MS);
     let sample = PresenceSample { active, locked };
     state.last = Some(sample);
-    (sample, prev != Some(sample))
+    (sample, prev != Some(sample), prev_locked && !locked)
 }
 
 /// Отправляет событие `system-activity` (включая признак блокировки экрана/RDP, #1516) в портал.
@@ -315,9 +316,10 @@ pub(crate) fn can_show_popups() -> bool {
 }
 
 /// Один шаг фонового опроса: пушит событие в портал только при фактической смене
-/// активности или статуса блокировки сессии.
+/// активности или статуса блокировки сессии; при разблокировке экрана запускает
+/// восстановление плашки таймера (#2014).
 fn poll_once(app: &AppHandle) {
-    let (sample, changed) = sample_presence_polled();
+    let (sample, changed, unlocked) = sample_presence_polled();
     if changed {
         log::info!(
             "системная активность: active={} locked={}",
@@ -327,6 +329,9 @@ fn poll_once(app: &AppHandle) {
         if portal::is_ready(app) {
             push_state(app, sample);
         }
+    }
+    if unlocked {
+        crate::timer_widget::schedule_recovery(app, "session_unlock");
     }
     if !sample.locked && can_show_popups() {
         crate::popups::flush_pending_if_allowed(app);
@@ -351,7 +356,7 @@ pub fn start(app: AppHandle) {
 /// Вызывается на `shell_ready` (старт или F5 портала): снимает свежий статус
 /// ПК и безусловно доставляет его порталу, переключая веб-модель в системный режим.
 pub fn on_portal_ready(app: &AppHandle) {
-    let (sample, _) = sample_presence_polled();
+    let (sample, _, _) = sample_presence_polled();
     push_state(app, sample);
 }
 

@@ -31,24 +31,31 @@
 //! док), чистые функции геометрии и их inline-тесты держат один мьютекс и
 //! общие инварианты — по образцу popups.rs.
 
-use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
-use windows::Win32::Foundation::{HWND, POINT};
+use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
-    GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, WS_EX_TRANSPARENT,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsWindow, IsWindowVisible,
+    SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOCOPYBITS,
+    SWP_SHOWWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 use crate::bridge;
 use crate::popups::show_without_activation;
+use crate::timer_widget_recovery::{
+    classify_process_failure, evaluate_window_health, RecoveryDecision, RestartLimiter,
+    WebViewFailureAction, WindowHealthSnapshot,
+};
 
 /// Метка окна плашки таймера. В пространстве `popup-*` — ради capability и
 /// темы (см. шапку), но маршруты стека её не знают.
@@ -80,9 +87,18 @@ pub(crate) const WIN_W: f64 = MAX_W;
 /// курсором за кадр, вне её окно прозрачно для мыши.
 const HIT_POLL_MS: u64 = 16;
 
-/// Затихание Moved-шлейфа перетаскивания: спустя столько тишины считаем
-/// хват завершённым и примагничиваем окно к ближайшему ребру/углу.
-const SNAP_IDLE_MS: u64 = 220;
+/// Задержка первого контрольного восстановления после пробуждения/смены экранов (#2014):
+/// даёт DWM и оболочке Windows время пересобрать рабочий стол и Z-стек.
+const RECOVERY_SETTLE_MS: u64 = 600;
+
+/// Дополнительная задержка второго контрольного восстановления для медленно
+/// просыпающихся DisplayPort-мониторов (#2014; суммарно 2000 мс от события).
+const RECOVERY_LATE_SETTLE_MS: u64 = 1400;
+
+/// Максимум автоматических пересозданий окна плашки при сбоях WebView2 за окно.
+const MAX_AUTO_RESTARTS: usize = 3;
+/// Скользящее окно ограничителя автопересозданий плашки.
+const AUTO_RESTART_WINDOW: Duration = Duration::from_secs(60);
 
 /// Магнит углов (концепт #1049): смещение вдоль ребра ближе этого порога
 /// к концу защёлкивается ровно в угол — «примагнитка в любой угол».
@@ -91,6 +107,11 @@ const CORNER_MAGNET_PX: i32 = 48;
 /// Готовность мини-UI (#305): показ только после применения темы и первого
 /// кадра; не прогрелся за таймаут — показываем как есть (таймер важнее кадра).
 const READY_FALLBACK_MS: u64 = 1200;
+
+/// Страховка от залипания флага `destroying` (#2014): если `win.close()` или
+/// `win.destroy()` был отправлен уже мёртвому HWND и `WindowEvent::Destroyed`
+/// не пришёл, через этот таймаут флаг снимается для текущего поколения `generation`.
+const DESTROY_FALLBACK_MS: u64 = 1200;
 
 /// Ребро периметра рабочей области, к которому примагничена пилюля.
 /// Низа нет — там панель задач; нижние углы достижимы как концы боковых рёбер.
@@ -272,6 +293,9 @@ struct WidgetState {
     /// Создание окна в полёте (async-билд): повторный state-push не плодит
     /// дубли (гонка как у плашки «Скрыть все», #408).
     creating: bool,
+    /// Окно плашки прямо сейчас уничтожается для пересоздания (#2014):
+    /// блокирует параллельный `create_window` до прихода `on_destroyed`.
+    destroying: bool,
     /// `popup_ready` пришёл (или fallback): показывать можно.
     ready: bool,
     /// Окно сейчас видимо.
@@ -286,7 +310,7 @@ struct WidgetState {
     dock: Dock,
     /// Якорь пилюли в окне (см. `anchor_right_for`).
     anchor_right: bool,
-    /// Последняя применённая геометрия окна (физические px) — дедуп перестановок.
+    /// Последняя применённая геометрия окна (физические px) — используется `start_hit_poller`.
     placed: Option<(i32, i32, i32, i32)>,
     /// Пилюля внутри окна (левый край, ширина, высота; физ. px) — зона
     /// попаданий мыши для `start_hit_poller`.
@@ -294,10 +318,6 @@ struct WidgetState {
     /// Сигнатура последнего push геометрии в мини-UI: ребро + направление
     /// стрелки + касания рамок — скругления не отстают от drag (30.11).
     dock_sig: (Edge, bool, (bool, bool, bool, bool)),
-    /// Момент последнего программного ресайза/рельсового кадра: Moved-шлейф
-    /// от собственных перестановок не должен запускать повторный snap —
-    /// иначе пилюля «пружинит» у правого ребра при раскрытии.
-    last_geom_change: Option<std::time::Instant>,
     /// Поколение экземпляра окна плашки: привязывает `READY_FALLBACK_MS` к текущему окну (W15-16).
     generation: u64,
 }
@@ -307,6 +327,7 @@ const fn fresh_state() -> WidgetState {
         payload: None,
         window_live: false,
         creating: false,
+        destroying: false,
         ready: false,
         shown: false,
         width: START_W,
@@ -321,12 +342,25 @@ const fn fresh_state() -> WidgetState {
         placed: None,
         hit: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
-        last_geom_change: None,
         generation: 0,
     }
 }
 
 static WIDGET: Mutex<WidgetState> = Mutex::new(fresh_state());
+
+/// Эпоха запланированных прогонов автовосстановления (#2014): схлопывает залп
+/// событий Windows при пробуждении (`power_resume` + `display_on` + `display_change`).
+static RECOVERY_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Ограничитель автопересоздания плашки при повторяющихся сбоях WebView2 (#2014).
+static RESTART_LIMITER: OnceLock<Mutex<RestartLimiter>> = OnceLock::new();
+
+fn restart_limiter() -> std::sync::MutexGuard<'static, RestartLimiter> {
+    RESTART_LIMITER
+        .get_or_init(|| Mutex::new(RestartLimiter::new(MAX_AUTO_RESTARTS, AUTO_RESTART_WINDOW)))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn state() -> std::sync::MutexGuard<'static, WidgetState> {
     WIDGET
@@ -348,6 +382,12 @@ pub(crate) fn is_live() -> bool {
 /// Закрыть плашку при выходе из учётной записи или смене сервера (W15-10).
 pub(crate) fn close_for_session_reset(app: &AppHandle) {
     close_window(app, "session_reset");
+}
+
+/// Закрыть плашку при штатной перезагрузке портала из меню трея (#2014):
+/// после `location.reload()` портал пришлёт актуальный таймер и поднимет чистое окно.
+pub(crate) fn close_for_reload(app: &AppHandle) {
+    close_window(app, "portal_reload");
 }
 
 /// HWND плашки — гвард фокуса (#709): webview-ребёнок плашки тоже может
@@ -555,23 +595,93 @@ fn work_area_for(app: &AppHandle) -> Option<(WorkArea, f64)> {
     Some(monitor_to_work_area(&monitor))
 }
 
-/// Атомарная перестановка окна (семантика раскладчика стека): позиция+размер
-/// одним `SetWindowPos`, без смены z-порядка и без активации. Синхронно, без
-/// SWP_ASYNCWINDOWPOS: асинхронная очередь переставляла кадры анимации ширины
-/// вразнобой — правый край «пружинил» при раскрытии (вердикт 30.11).
-fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
-    let Ok(hwnd) = win.hwnd() else { return };
+/// Снимает реальное состояние Win32-окна по `HWND` (не из кэша Rust, #2014).
+fn inspect_hwnd_health(hwnd: HWND) -> WindowHealthSnapshot {
     unsafe {
-        let _ = SetWindowPos(
-            HWND(hwnd.0),
-            None,
-            x,
-            y,
-            width,
-            height,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
-        );
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return WindowHealthSnapshot {
+                window_exists: false,
+                is_visible: false,
+                is_topmost: false,
+                actual_rect: None,
+            };
+        }
+        let is_visible = IsWindowVisible(hwnd).as_bool();
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let is_topmost = (ex_style & (WS_EX_TOPMOST.0 as isize)) != 0;
+        let mut rect = RECT::default();
+        let actual_rect = GetWindowRect(hwnd, &mut rect).ok().map(|()| {
+            (
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )
+        });
+        WindowHealthSnapshot {
+            window_exists: true,
+            is_visible,
+            is_topmost,
+            actual_rect,
+        }
     }
+}
+
+/// Снимает реальное состояние окна плашки напрямую из Win32 (не из кэша Rust, #2014).
+fn inspect_window_health(win: Option<&WebviewWindow>) -> WindowHealthSnapshot {
+    let Some(win) = win else {
+        return WindowHealthSnapshot {
+            window_exists: false,
+            is_visible: false,
+            is_topmost: false,
+            actual_rect: None,
+        };
+    };
+    let Ok(raw) = win.hwnd() else {
+        return WindowHealthSnapshot {
+            window_exists: false,
+            is_visible: false,
+            is_topmost: false,
+            actual_rect: None,
+        };
+    };
+    inspect_hwnd_health(HWND(raw.0))
+}
+
+/// Применяет позицию, размер и `HWND_TOPMOST` к `HWND` одним `SetWindowPos`
+/// строго с `SWP_NOACTIVATE` (без перехвата фокуса, #709, #2014).
+fn apply_window_pos_hwnd(
+    hwnd: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    ensure_visible: bool,
+) {
+    let mut flags = SWP_NOACTIVATE | SWP_NOCOPYBITS;
+    if ensure_visible {
+        flags |= SWP_SHOWWINDOW;
+    }
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, width, height, flags);
+    }
+}
+
+/// Атомарная перестановка окна с удержанием `HWND_TOPMOST`: позиция + размер +
+/// верхний слой одним `SetWindowPos`, строго с `SWP_NOACTIVATE` (фокус не крадёт,
+/// #709) и без `SWP_ASYNCWINDOWPOS` (исключает «пружинение» правого края).
+/// При `ensure_visible = true` добавляет `SWP_SHOWWINDOW` — возвращает прозрачное
+/// layered topmost-окно в композицию DWM после сна, блокировки или смены экранов (#2014).
+fn set_window_pos(
+    win: &WebviewWindow,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    ensure_visible: bool,
+) {
+    let Ok(hwnd) = win.hwnd() else { return };
+    apply_window_pos_hwnd(HWND(hwnd.0), x, y, width, height, ensure_visible);
 }
 
 /// Геометрия окна и пилюли в нём (физические px) для текущего дока: окно
@@ -597,13 +707,15 @@ fn anchor_of(st: &WidgetState, area: WorkArea, scale: f64) -> bool {
     anchor_right_for(st.dock, area, chip_w, h)
 }
 
-/// Переставить окно по доку и обновить зону попаданий пилюли. При смене
-/// дисплеев/DPI пересчитывает `anchor_right` и при необходимости пушит мини-UI (W15-17).
+/// Переставить окно по доку и обновить зону попаданий пилюли. Сверка идёт с
+/// реальным `GetWindowRect` окна в Windows, а не только с кэшем `st.placed` (#2014).
 pub(crate) fn reposition(app: &AppHandle) {
     let Some((area, scale)) = work_area_for(app) else {
         return;
     };
-    let (place, anchor_changed) = {
+    let win = app.get_webview_window(LABEL);
+    let snapshot = inspect_window_health(win.as_ref());
+    let (place, anchor_changed, shown) = {
         let mut st = state();
         if !st.window_live {
             return;
@@ -613,17 +725,295 @@ pub(crate) fn reposition(app: &AppHandle) {
         st.anchor_right = next_anchor;
         let (place, hit) = window_geometry(&st, area, scale);
         st.hit = Some(hit);
-        if st.placed == Some(place) && !anchor_changed {
+        let needs_move = snapshot.actual_rect != Some(place) || !snapshot.is_topmost;
+        st.placed = Some(place);
+        if !needs_move && !anchor_changed {
             return;
         }
-        st.placed = Some(place);
-        (place, anchor_changed)
+        (place, anchor_changed, st.shown && st.ready)
     };
-    if let Some(win) = app.get_webview_window(LABEL) {
-        set_window_pos(&win, place.0, place.1, place.2, place.3);
+    if let Some(win) = win {
+        set_window_pos(&win, place.0, place.1, place.2, place.3, shown);
     }
     if anchor_changed {
         push_state_to_window(app);
+    }
+}
+
+/// Планирует дедуплицированное автовосстановление плашки таймера (#2014):
+/// - сразу (если экран не заблокирован);
+/// - контрольно через `RECOVERY_SETTLE_MS` (600 мс), когда DWM и оболочка Windows
+///   завершили пересборку рабочего стола после сна/блокировки;
+/// - повторно через `RECOVERY_LATE_SETTLE_MS` (суммарно 2 с) для медленно
+///   просыпающихся DisplayPort-мониторов.
+pub(crate) fn schedule_recovery(app: &AppHandle, reason: &'static str) {
+    if !is_live() {
+        return;
+    }
+    let epoch = RECOVERY_EPOCH
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !crate::system_presence::is_locked() {
+            recover_on_main_thread(&app, reason, true, true);
+        }
+        tokio::time::sleep(Duration::from_millis(RECOVERY_SETTLE_MS)).await;
+        if RECOVERY_EPOCH.load(Ordering::Acquire) != epoch || !is_live() {
+            return;
+        }
+        if !crate::system_presence::is_locked() {
+            recover_on_main_thread(&app, reason, true, false);
+        }
+        tokio::time::sleep(Duration::from_millis(RECOVERY_LATE_SETTLE_MS)).await;
+        if RECOVERY_EPOCH.load(Ordering::Acquire) != epoch || !is_live() {
+            return;
+        }
+        if !crate::system_presence::is_locked() {
+            recover_on_main_thread(&app, reason, true, false);
+        }
+    });
+}
+
+/// Тихая профилактическая проверка плашки раз в 30 с (из `reanchor.rs`, #2014):
+/// идемпотентно переутверждает композицию DWM/`HWND_TOPMOST` без кражи фокуса;
+/// в лог пишет только при обнаружении фактического отклонения (сдвиг, скрытие,
+/// потеря topmost или исчезновение HWND).
+pub(crate) fn keepalive_check(app: &AppHandle) {
+    if !is_live() {
+        return;
+    }
+    recover_on_main_thread(app, "keepalive", true, false);
+}
+
+/// Выполняет диагностику реального окна плашки и восстановление строго на главном
+/// потоке (`run_on_main_thread`): безопасный доступ к Win32-окнам и без AB-BA дедлоков.
+fn recover_on_main_thread(
+    app: &AppHandle,
+    reason: &'static str,
+    force_reassert: bool,
+    log_always: bool,
+) {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        recover_now(&app_clone, reason, force_reassert, log_always);
+    });
+}
+
+/// Синхронное тело восстановления (вызывается на главном потоке): проверяет реальное
+/// Win32-окно, возвращает его в живой монитор и верхний слой DWM либо пересоздаёт.
+fn recover_now(app: &AppHandle, reason: &'static str, force_reassert: bool, log_always: bool) {
+    let (has_payload, window_live, creating, destroying, ready, shown) = {
+        let st = state();
+        (
+            st.payload.is_some(),
+            st.window_live,
+            st.creating,
+            st.destroying,
+            st.ready,
+            st.shown,
+        )
+    };
+    if !has_payload || creating || destroying {
+        return;
+    }
+    if !window_live {
+        if restart_limiter().allow(Instant::now()) {
+            log::info!("timer-widget: активный таймер без живого окна ({reason}) — создаём заново");
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                create_window(&app);
+            });
+        } else {
+            log::warn!("timer-widget: достигнут лимит автопересоздания окна ({reason})");
+        }
+        return;
+    }
+    // Пока окно не прогрелось (`popup_ready`), не форсируем показ до первого кадра (#305).
+    if !ready || !shown {
+        return;
+    }
+    let Some((area, scale)) = work_area_for(app) else {
+        return;
+    };
+    let win = app.get_webview_window(LABEL);
+    let snapshot = inspect_window_health(win.as_ref());
+    let (target_place, anchor_changed) = {
+        let mut st = state();
+        if !st.window_live || st.payload.is_none() {
+            return;
+        }
+        let next_anchor = anchor_of(&st, area, scale);
+        let anchor_changed = st.anchor_right != next_anchor;
+        st.anchor_right = next_anchor;
+        let (place, hit) = window_geometry(&st, area, scale);
+        st.hit = Some(hit);
+        st.placed = Some(place);
+        (place, anchor_changed)
+    };
+
+    match evaluate_window_health(snapshot, target_place, force_reassert) {
+        RecoveryDecision::Healthy => {
+            if anchor_changed {
+                push_state_to_window(app);
+            }
+        }
+        RecoveryDecision::Recreate => {
+            log::warn!("timer-widget: окно исчезло в ОС ({reason}) — пересоздаём");
+            recreate_window(app, reason);
+        }
+        RecoveryDecision::Reassert { drift } => {
+            if drift.any() || log_always {
+                log::info!(
+                    "timer-widget: восстановление ({reason}) hidden={} lost_topmost={} moved={} target={:?}",
+                    drift.hidden,
+                    drift.lost_topmost,
+                    drift.moved_or_resized,
+                    target_place
+                );
+            }
+            if let Some(win) = win {
+                if drift.hidden {
+                    show_without_activation(&win, LABEL);
+                }
+                set_window_pos(
+                    &win,
+                    target_place.0,
+                    target_place.1,
+                    target_place.2,
+                    target_place.3,
+                    true,
+                );
+            }
+            if anchor_changed {
+                push_state_to_window(app);
+            }
+        }
+    }
+}
+
+/// Обрабатывает сбой дочернего процесса WebView2 в окне плашки таймера (#2014):
+/// - при падении browser/renderer — пересоздаёт окно (с защитой `RestartLimiter`);
+/// - при падении GPU-процесса — планирует переутверждение DWM-композиции.
+pub(crate) fn on_webview_process_failed(app: &AppHandle, kind: COREWEBVIEW2_PROCESS_FAILED_KIND) {
+    if !is_live() {
+        return;
+    }
+    match classify_process_failure(kind) {
+        WebViewFailureAction::Ignore => {}
+        WebViewFailureAction::Reassert => {
+            schedule_recovery(app, "webview2_gpu_exited");
+        }
+        WebViewFailureAction::Recreate => {
+            log::warn!("timer-widget: критический сбой WebView2 — пересоздаём окно плашки");
+            recreate_window(app, "webview2_process_failed");
+        }
+    }
+}
+
+/// Чистое решение fallback-таймера для поколения `gen` (#2014): если флаг
+/// `destroying` всё ещё поднят для того же поколения `gen`, снимает его и
+/// возвращает `Some(should_create)` (`true`, если активен `payload` и окно
+/// нужно пересоздать); для устаревшего поколения возвращает `None`.
+fn release_stale_destroying(st: &mut WidgetState, gen: u64) -> Option<bool> {
+    if !st.destroying || st.generation != gen {
+        return None;
+    }
+    st.destroying = false;
+    Some(st.payload.is_some() && !st.window_live && !st.creating)
+}
+
+/// Страховочный таймер снятия `destroying` для поколения `gen` (#2014):
+/// в `tauri-runtime-wry` `win.close()`/`win.destroy()` лишь ставят сообщение
+/// в event loop и возвращают `Ok(())` даже для мёртвого HWND (`PostMessageW`
+/// тихо игнорируется ОС, `WindowEvent::Destroyed` не приходит). Если событие
+/// не пришло за `DESTROY_FALLBACK_MS`, сбрасываем `destroying` и при наличии
+/// активного `payload` запускаем `create_window`.
+fn spawn_destroy_fallback(app: &AppHandle, gen: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(DESTROY_FALLBACK_MS)).await;
+        let Some(should_create) = release_stale_destroying(&mut state(), gen) else {
+            return;
+        };
+        log::warn!(
+            "timer-widget: WindowEvent::Destroyed не пришёл за {DESTROY_FALLBACK_MS} мс — снимаем флаг destroying"
+        );
+        if should_create {
+            create_window(&app);
+        }
+    });
+}
+
+/// Уничтожает сломанное окно плашки (сохраняя активный `payload` и `dock`) и
+/// пересоздаёт его асинхронно после освобождения метки `popup-timer` (#2014).
+fn recreate_window(app: &AppHandle, reason: &'static str) {
+    let has_window = app.get_webview_window(LABEL);
+    enum RecreateAction {
+        Skip,
+        RateLimited,
+        DestroyThenRecreate(u64),
+        CreateDirectly,
+    }
+    let action = {
+        let mut st = state();
+        if st.payload.is_none() || st.creating || st.destroying {
+            RecreateAction::Skip
+        } else if !restart_limiter().allow(Instant::now()) {
+            RecreateAction::RateLimited
+        } else {
+            st.window_live = false;
+            st.shown = false;
+            st.ready = false;
+            st.placed = None;
+            st.hit = None;
+            st.hwnd = 0;
+            st.generation = st.generation.wrapping_add(1);
+            if has_window.is_some() {
+                st.destroying = true;
+                RecreateAction::DestroyThenRecreate(st.generation)
+            } else {
+                RecreateAction::CreateDirectly
+            }
+        }
+    };
+    match action {
+        RecreateAction::Skip => {}
+        RecreateAction::RateLimited => {
+            log::warn!("timer-widget: пересоздание пропущено — исчерпан лимит ({reason})");
+        }
+        RecreateAction::DestroyThenRecreate(gen) => {
+            if let Some(win) = has_window {
+                log::info!("timer-widget: уничтожаем окно для пересоздания ({reason})");
+                if let Err(e) = win.destroy() {
+                    log::warn!("timer-widget: destroy вернул ошибку ({e}), создаём окно напрямую");
+                    let should_create = {
+                        let mut st = state();
+                        if st.generation == gen {
+                            st.destroying = false;
+                            st.payload.is_some() && !st.window_live && !st.creating
+                        } else {
+                            false
+                        }
+                    };
+                    if should_create {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            create_window(&app);
+                        });
+                    }
+                } else {
+                    // Страховка на случай мёртвого HWND, для которого `Destroyed` не придёт.
+                    spawn_destroy_fallback(app, gen);
+                }
+            }
+        }
+        RecreateAction::CreateDirectly => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                create_window(&app);
+            });
+        }
     }
 }
 
@@ -733,7 +1123,7 @@ fn sync_visibility(app: &AppHandle, reason: &'static str) {
 fn create_window(app: &AppHandle) {
     {
         let mut st = state();
-        if st.window_live || st.creating {
+        if st.window_live || st.creating || st.destroying {
             return;
         }
         st.creating = true;
@@ -826,6 +1216,8 @@ fn create_window(app: &AppHandle) {
             if hwnd_raw != 0 {
                 start_hit_poller(hwnd_raw);
             }
+            // Подписываем окно плашки на падения дочерних процессов WebView2 (#2014).
+            crate::diagnostics_win::install_timer_widget(app, &win);
             crate::reanchor::ensure_ticker(app);
             crate::bridge::apply_ui_theme(&win);
             log::info!("timer-widget: окно создано (показ после popup_ready)");
@@ -892,16 +1284,25 @@ pub async fn set_timer_widget_state(
         return Err("invalid_payload".into());
     }
     let payload = serde_json::to_value(&input).map_err(|_| "invalid_payload")?;
-    let need_window = {
+    let (need_window, reset_limiter) = {
         // Параметр команды зовётся `state` (контракт IPC) и затеняет
         // доступ к мьютексу — обращаемся путём модуля.
         let mut st = self::state();
+        let prev_entry = st
+            .payload
+            .as_ref()
+            .and_then(|v| v.get("entryId"))
+            .and_then(|v| v.as_str());
+        let is_new_entry = prev_entry != Some(input.entry_id.as_str());
         st.payload = Some(payload);
-        !st.window_live
+        (!st.window_live && !st.destroying, is_new_entry)
     };
+    if reset_limiter {
+        restart_limiter().reset();
+    }
     if need_window {
         create_window(&app);
-    } else {
+    } else if self::state().window_live {
         // Живое окно: полный live-push тем же кадром (данные+тема+док).
         push_state_to_window(&app);
         sync_visibility(&app, "новое состояние таймера");
@@ -911,9 +1312,12 @@ pub async fn set_timer_widget_state(
 
 /// Закрыть окно плашки: сброс состояния, close. Destroyed добивает уборку.
 /// Закрываем по факту наличия окна, а не по флагу: застрявший флаг не должен
-/// оставлять «вечную» плашку после стопа (вердикт 30.11).
+/// оставлять «вечную» плашку после стопа (вердикт 30.11). Повторный вызов при
+/// уже запущенном `destroying` не шлёт дубль `close()`, а страхующий таймер
+/// `spawn_destroy_fallback` гарантирует, что `destroying` не залипнет (#2014).
 fn close_window(app: &AppHandle, reason: &'static str) {
-    {
+    let has_window = app.get_webview_window(LABEL);
+    let destroy_gen = {
         let mut st = state();
         st.payload = None;
         st.window_live = false;
@@ -921,12 +1325,30 @@ fn close_window(app: &AppHandle, reason: &'static str) {
         st.ready = false;
         st.placed = None;
         st.hit = None;
-    }
-    let Some(win) = app.get_webview_window(LABEL) else {
+        st.hwnd = 0;
+        if st.destroying || has_window.is_none() {
+            None
+        } else {
+            st.generation = st.generation.wrapping_add(1);
+            st.destroying = true;
+            Some(st.generation)
+        }
+    };
+    let Some(gen) = destroy_gen else {
+        return;
+    };
+    let Some(win) = has_window else {
         return;
     };
     log::info!("timer-widget: окно закрывается ({reason})");
-    let _ = win.close();
+    if win.close().is_err() {
+        let mut st = state();
+        if st.generation == gen {
+            st.destroying = false;
+        }
+    } else {
+        spawn_destroy_fallback(app, gen);
+    }
 }
 
 /// Окно уничтожено (close после null-state или сбой): атомарная очистка под ОДНИМ
@@ -974,13 +1396,14 @@ pub fn timer_widget_set_size(
     if !width.is_finite() || !height.is_finite() {
         return Err("invalid_payload".into());
     }
+    let area = work_area_for(&app);
     {
         let mut st = state();
         // Якорное расширение (30.11): рост ширины идёт в сторону стрелки —
         // mirror: правый край прибит (рост влево), иначе левый (рост вправо).
         let new_w = width.clamp(MIN_W, MAX_W);
         if st.dock.edge == Edge::Top {
-            if let Some((area, scale)) = work_area_for(&app) {
+            if let Some((area, scale)) = area {
                 let old_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
                 let phys_w = (new_w * scale).round() as i32;
                 let (ox, _) = dock_to_xy(st.dock, area, old_w, 1);
@@ -995,99 +1418,9 @@ pub fn timer_widget_set_size(
         }
         st.width = new_w;
         st.height = height.clamp(MIN_H, MAX_H);
-        st.last_geom_change = Some(std::time::Instant::now());
     }
     reposition(&app);
     Ok(())
-}
-
-/// Канал единственного debounce-сторожа перетаскивания. На каждый Moved
-/// поток не создаётся: сторож поднимается один раз за процесс, каждое новое
-/// событие просто перезапускает его таймер тишины.
-static SNAP_TX: OnceLock<mpsc::Sender<AppHandle>> = OnceLock::new();
-
-fn snap_sender() -> &'static mpsc::Sender<AppHandle> {
-    SNAP_TX.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<AppHandle>();
-        std::thread::spawn(move || {
-            // Первое Moved ждём блокирующе — сторож не крутит пустой цикл.
-            while let Ok(first) = rx.recv() {
-                let mut app = first;
-                loop {
-                    match rx.recv_timeout(Duration::from_millis(SNAP_IDLE_MS)) {
-                        // Шлейф продолжается: таймер тишины начинается заново.
-                        Ok(next) => app = next,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            snap_now(&app);
-                            break;
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                    }
-                }
-            }
-        });
-        tx
-    })
-}
-
-/// Moved окна плашки: debounce — после затихания шлейфа примагнитить к
-/// ближайшему ребру/углу.
-pub(crate) fn on_moved(app: &AppHandle) {
-    // Программные перестановки (анимация ширины, рельса) сами шлют Moved —
-    // им snap не нужен: док уже известен точно (вердикт 30.11, «пружина»).
-    if state()
-        .last_geom_change
-        .is_some_and(|t| t.elapsed() < Duration::from_millis(400))
-    {
-        return;
-    }
-    let _ = snap_sender().send(app.clone());
-}
-
-/// Примагнитить окно к ближайшему разрешённому ребру/углу по текущему центру;
-/// док запоминается локально (переживает перезапуск). Мини-UI получает новый
-/// док live-push — зеркало и скругления перестраиваются тем же кадром.
-fn snap_now(app: &AppHandle) {
-    let Some(win) = app.get_webview_window(LABEL) else {
-        return;
-    };
-    let Ok(position) = win.outer_position() else {
-        return;
-    };
-    let Ok(size) = win.outer_size() else { return };
-    let Some((area, scale)) = work_area_for(app) else {
-        return;
-    };
-    let (width, height, anchor_right) = {
-        let st = state();
-        (st.width, st.height, st.anchor_right)
-    };
-    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
-    let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
-    // Центр пилюли, а не окна: пилюля прижата к якорному концу окна.
-    let chip_x = if anchor_right {
-        position.x + size.width as i32 - w
-    } else {
-        position.x
-    };
-    let cx = chip_x + w / 2;
-    let cy = position.y + size.height as i32 / 2;
-    let dock = snap_to_edge(cx, cy, area, w, h);
-    {
-        let mut st = state();
-        st.dock = dock;
-        st.anchor_right = anchor_right_for(dock, area, w, h);
-        // Следующая перестановка обязана примениться даже в ту же точку.
-        st.placed = None;
-    }
-    save_dock(app, dock);
-    reposition(app);
-    push_state_to_window(app);
-    log::info!(
-        "timer-widget: примагничен к {:?} ratio={:.3}",
-        dock.edge,
-        dock.ratio
-    );
 }
 
 /// Настройки плашки приходят частичным патчем: поле может отсутствовать,
@@ -1150,10 +1483,9 @@ pub fn timer_widget_drag_to(
         st.hit = Some(hit);
         let changed = sig != prev;
         st.dock_sig = sig;
-        st.last_geom_change = Some(std::time::Instant::now());
         (place, changed)
     };
-    set_window_pos(&window, place.0, place.1, place.2, place.3);
+    set_window_pos(&window, place.0, place.1, place.2, place.3, false);
     // Зеркало/скругления зависят от ребра и касаний — пушим мини-UI только
     // на смену сигнатуры (кадры вдоль ребра eval не спамят).
     if changed {
@@ -1544,5 +1876,122 @@ mod tests {
         assert!(!update_settings_types_valid(
             &serde_json::json!({ "expanded": null })
         ));
+    }
+
+    /** Живой Win32-тест (#2014): реальное окно с `WS_EX_TOPMOST` после сдвига
+     *  за экран и потери topmost детектируется `inspect_hwnd_health`, а
+     *  `apply_window_pos_hwnd` возвращает и координаты, и `WS_EX_TOPMOST`;
+     *  после `DestroyWindow` состояние требует `Recreate`. */
+    #[test]
+    fn win32_восстановление_координат_и_topmost_на_реальном_окне() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_NOTOPMOST, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_POPUP,
+        };
+
+        /// RAII-гарда, гарантированно уничтожающая тестовое Win32-окно.
+        struct TestHwnd(HWND);
+        impl Drop for TestHwnd {
+            fn drop(&mut self) {
+                if !self.0 .0.is_null() {
+                    unsafe {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+        }
+
+        let target = (120, 80, 400, 40);
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("nodus-timer-recovery-test"),
+                WS_POPUP,
+                target.0,
+                target.1,
+                target.2,
+                target.3,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("тестовое Win32-окно должно создаться")
+        };
+        let mut guard = TestHwnd(hwnd);
+
+        // Имитируем сбой сна Windows: уводим окно за экран и снимаем HWND_TOPMOST.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                -2000,
+                -2000,
+                target.2,
+                target.3,
+                SWP_NOACTIVATE,
+            );
+        }
+        let drifted = inspect_hwnd_health(hwnd);
+        assert!(drifted.window_exists);
+        assert!(!drifted.is_topmost);
+        assert_eq!(
+            drifted.actual_rect,
+            Some((-2000, -2000, target.2, target.3))
+        );
+        let decision = evaluate_window_health(drifted, target, false);
+        assert!(matches!(
+            decision,
+            RecoveryDecision::Reassert { drift } if drift.lost_topmost && drift.moved_or_resized
+        ));
+
+        // Применяем боевую функцию восстановления и проверяем реальные атрибуты ОС.
+        apply_window_pos_hwnd(hwnd, target.0, target.1, target.2, target.3, false);
+        let restored = inspect_hwnd_health(hwnd);
+        assert!(restored.window_exists);
+        assert!(restored.is_topmost);
+        assert_eq!(restored.actual_rect, Some(target));
+
+        // Уничтожаем окно — проверка обязана вернуть `Recreate`.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        guard.0 = HWND(std::ptr::null_mut());
+        let dead = inspect_hwnd_health(hwnd);
+        assert!(!dead.window_exists);
+        assert_eq!(
+            evaluate_window_health(dead, target, false),
+            RecoveryDecision::Recreate
+        );
+    }
+
+    /** Fallback-таймер `release_stale_destroying` (#2014): снимает залипший
+     *  флаг только для своего поколения и запускает пересоздание при живом payload. */
+    #[test]
+    fn fallback_destroying_уважает_поколение_и_возвращает_плашку_при_живом_payload() {
+        let mut st = fresh_state();
+        st.generation = 7;
+        st.destroying = true;
+        st.payload = Some(serde_json::json!({ "entryId": "test" }));
+
+        // Устаревшее поколение не должно трогать флаг.
+        assert_eq!(release_stale_destroying(&mut st, 6), None);
+        assert!(st.destroying);
+
+        // Актуальное поколение снимает флаг и требует пересоздать окно.
+        assert_eq!(release_stale_destroying(&mut st, 7), Some(true));
+        assert!(!st.destroying);
+
+        // Повторный вызов на уже снятом флаге — no-op.
+        assert_eq!(release_stale_destroying(&mut st, 7), None);
+
+        // Без payload флаг снимается без запуска `create_window`.
+        st.generation = 8;
+        st.destroying = true;
+        st.payload = None;
+        assert_eq!(release_stale_destroying(&mut st, 8), Some(false));
+        assert!(!st.destroying);
     }
 }
