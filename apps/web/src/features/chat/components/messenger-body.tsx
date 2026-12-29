@@ -328,6 +328,56 @@ export function MessengerBody({
     (targetSpaceId === activeProject?.id || active?.project?.id === activeProject?.id);
 
   return (
+    <ViewerHostProvider open={openMessengerFile} embedded={false}>
+      <ChatHostNavigationContext.Provider value={hostNavigation}>
+        <ConversationOpenResponder />
+        <VoiceMessengerExitGuard />
+        <div ref={rootRef} className="relative flex h-full">
+          {showList ? (
+            <MessengerSidebar
+              tab={tab}
+              workTab={workTab}
+              isMobile={isMobile}
+              unread={unread}
+              query={query}
+              search={search}
+              searchFocused={searchFocused}
+              unreadOnly={activeUnreadOnly}
+              includeClosed={includeClosed}
+              conversationId={conversationId}
+              activeProjectId={activeProject?.id}
+              projectItems={projectItems}
+              projectsLoading={projectsQuery.isLoading}
+              tabItems={displayedTabItems}
+              tabLoading={tabQuery.isLoading}
+              hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
+              isFetchingNextPage={
+                isProjectsTab ? projectsQuery.isFetchingNextPage : tabQuery.isFetchingNextPage
+              }
+              peopleMatches={peopleMatches}
+              recentSearch={recentSearch}
+              createKind={createKind}
+              onQueryChange={setQuery}
+              onSearchFocus={() => setSearchFocused(true)}
+              onDismissSearch={() => setSearchFocused(false)}
+              onClearRecentSearch={clearRecentSearch}
+              onToggleUnreadOnly={() => {
+                if (unreadOnly) setFrozenUnread(null);
+                else setSearchFocused(false);
+                setUnreadOnly((v) => !v);
+              }}
+              onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
+              onTabChange={onTabChange}
+              onSelectConversation={handleSelectConversation}
+              onRevealAndOpen={handleRevealAndOpen}
+              onOpenDirectChat={handleOpenDirectChat}
+              onSelectProject={selectProject}
+              onLoadMore={() =>
+                void (isProjectsTab ? projectsQuery.fetchNextPage() : tabQuery.fetchNextPage())
+              }
+              onCreateKindChange={setCreateKind}
+            />
+          ) : null}
 
           {showWorkspace ? (
             // Общий фон лежит на правом контейнере на всю высоту (включая зону под топ-баром,
