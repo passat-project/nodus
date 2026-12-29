@@ -58,6 +58,7 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
   ),
   ChatSidePanel: ({
     conversationId,
+    copyLinkOverride,
     open,
     view = 'files',
     onClose,
@@ -65,6 +66,7 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
     onSearchBack,
   }: {
     conversationId: string;
+    copyLinkOverride?: string;
     open: boolean;
     view?: 'files' | 'search';
     onClose: () => void;
@@ -75,6 +77,7 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
       <div
         data-testid="chat-side-panel"
         data-conversation={conversationId}
+        data-copy-link={copyLinkOverride ?? ''}
         data-open={String(open)}
         data-view={view}
       >
@@ -184,6 +187,9 @@ describe('ProjectCard: «О проекте» и системная раскла�
     expect(panel.getAttribute('data-conversation')).toBe('conv-chat');
     expect(panel.getAttribute('data-view')).toBe('search');
     expect(panel.getAttribute('data-open')).toBe('false');
+    expect(panel.getAttribute('data-copy-link')).toBe(
+      `${window.location.origin}/projects?cards=project:p1`,
+    );
 
     // Крестик закрывает standalone-поиск и сбрасывает вид.
     fireEvent.click(screen.getByRole('button', { name: 'close-panel' }));

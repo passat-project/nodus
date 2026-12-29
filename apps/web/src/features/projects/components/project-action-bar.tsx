@@ -1,5 +1,6 @@
 import {
   Archive,
+  Link2,
   LogIn,
   LogOut,
   MoreHorizontal,
@@ -21,6 +22,7 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { copyCardLink } from '../../../shared/lib/card-link.js';
 import { useJoinProject, useLeaveProject } from '../api/project-member-mutations.js';
 import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations.js';
 import { useTogglePinProject } from '../api/project-pin-mutations.js';
@@ -51,7 +53,7 @@ export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
   const pinLabel = pinned ? ui.projects.unpinProject : ui.projects.pinProject;
   const hasArchiveAction = project.access.canArchive || project.access.canUnarchive;
   const hasMembershipAction = project.access.canJoin || project.access.canLeave;
-  const hasMenu = hasArchiveAction || project.access.canTransfer || hasMembershipAction;
+  const hasOtherActions = hasArchiveAction || project.access.canTransfer || hasMembershipAction;
 
   return (
     <>
@@ -98,63 +100,66 @@ export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
         </Button>
       ) : null}
 
-      {hasMenu ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={ui.projects.actionsTitle}
-              title={ui.projects.actionsTitle}
-              className="text-muted-foreground"
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={ui.projects.actionsTitle}
+            title={ui.projects.actionsTitle}
+            className="text-muted-foreground"
+          >
+            <MoreHorizontal className="size-4" strokeWidth={1.75} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuItem onSelect={() => void copyCardLink({ kind: 'project', id: project.id })}>
+            <Link2 className="size-3.5" strokeWidth={1.75} />
+            {ui.common.copyLink}
+          </DropdownMenuItem>
+          {hasOtherActions ? <DropdownMenuSeparator /> : null}
+          {project.access.canArchive ? (
+            <DropdownMenuItem variant="destructive" onClick={() => setArchiveOpen(true)}>
+              <Archive className="size-3.5" strokeWidth={1.75} />
+              {ui.projects.statusArchive}
+            </DropdownMenuItem>
+          ) : null}
+          {project.access.canUnarchive ? (
+            <DropdownMenuItem
+              disabled={unarchive.isPending}
+              onClick={() => unarchive.mutate({ id: project.id })}
             >
-              <MoreHorizontal className="size-4" strokeWidth={1.75} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            {project.access.canArchive ? (
-              <DropdownMenuItem variant="destructive" onClick={() => setArchiveOpen(true)}>
-                <Archive className="size-3.5" strokeWidth={1.75} />
-                {ui.projects.statusArchive}
+              <RotateCcw className="size-3.5" strokeWidth={1.75} />
+              {ui.projects.statusUnarchive}
+            </DropdownMenuItem>
+          ) : null}
+          {project.access.canTransfer ? (
+            <>
+              {hasArchiveAction ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuItem onClick={() => setTransferOpen(true)}>
+                <UserCog className="size-3.5" strokeWidth={1.75} />
+                {ui.projects.transfer}
               </DropdownMenuItem>
-            ) : null}
-            {project.access.canUnarchive ? (
-              <DropdownMenuItem
-                disabled={unarchive.isPending}
-                onClick={() => unarchive.mutate({ id: project.id })}
-              >
-                <RotateCcw className="size-3.5" strokeWidth={1.75} />
-                {ui.projects.statusUnarchive}
-              </DropdownMenuItem>
-            ) : null}
-            {project.access.canTransfer ? (
-              <>
-                {hasArchiveAction ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem onClick={() => setTransferOpen(true)}>
-                  <UserCog className="size-3.5" strokeWidth={1.75} />
-                  {ui.projects.transfer}
-                </DropdownMenuItem>
-              </>
-            ) : null}
-            {hasMembershipAction && (hasArchiveAction || project.access.canTransfer) ? (
-              <DropdownMenuSeparator />
-            ) : null}
-            {project.access.canJoin ? (
-              <DropdownMenuItem disabled={join.isPending} onClick={() => join.mutate()}>
-                <LogIn className="size-3.5" strokeWidth={1.75} />
-                {ui.projects.join}
-              </DropdownMenuItem>
-            ) : null}
-            {project.access.canLeave ? (
-              <DropdownMenuItem disabled={leave.isPending} onClick={() => leave.mutate()}>
-                <LogOut className="size-3.5" strokeWidth={1.75} />
-                {ui.projects.leave}
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
+            </>
+          ) : null}
+          {hasMembershipAction && (hasArchiveAction || project.access.canTransfer) ? (
+            <DropdownMenuSeparator />
+          ) : null}
+          {project.access.canJoin ? (
+            <DropdownMenuItem disabled={join.isPending} onClick={() => join.mutate()}>
+              <LogIn className="size-3.5" strokeWidth={1.75} />
+              {ui.projects.join}
+            </DropdownMenuItem>
+          ) : null}
+          {project.access.canLeave ? (
+            <DropdownMenuItem disabled={leave.isPending} onClick={() => leave.mutate()}>
+              <LogOut className="size-3.5" strokeWidth={1.75} />
+              {ui.projects.leave}
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <ProjectArchiveDialog
         name={project.name}

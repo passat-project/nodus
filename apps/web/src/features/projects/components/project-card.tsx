@@ -8,6 +8,7 @@ import { reportsAvailableForModules } from '../../../shared/api/reports-availabl
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { subscribeProjectFolderActivation } from '../../../shared/lib/card-bridge.js';
+import { cardLink } from '../../../shared/lib/card-link.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
 import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
@@ -293,6 +294,7 @@ export function ProjectCard({
         {chatPanelState.activeConversation ? (
           <ProjectCardChatSidePanel
             conversation={chatPanelState.activeConversation}
+            copyLinkOverride={cardLink({ kind: 'project', id: project.id })}
             panel={chatPanelState.panel}
             rendered={solved.panelRendered}
             instantClose={panelInstantClose}

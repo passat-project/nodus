@@ -77,6 +77,7 @@ export function ChatSidePanel({
   conversationId,
   conversation,
   backlinkTarget,
+  copyLinkOverride,
   open,
   onClose,
   title,
@@ -101,6 +102,8 @@ export function ChatSidePanel({
   conversation?: ConversationListItem | null;
   /** Цель раздела «Обратные ссылки» (#1395); без явной — вычисляется из `conversation`. */
   backlinkTarget?: BacklinkTarget | null;
+  /** URL для кнопки «Копировать ссылку» в профиле (например, карточка проекта вместо беседы, #2001). */
+  copyLinkOverride?: string | null;
   open: boolean;
   onClose: () => void;
   title: string;
@@ -325,6 +328,7 @@ export function ChatSidePanel({
                   conversationId={conversationId}
                   conversation={conversation}
                   backlinkTarget={effectiveBacklinkTarget}
+                  copyLinkOverride={copyLinkOverride}
                   favoritesCount={conversationFavoritesCount}
                   onOpenVaultType={conversationId ? setVaultType : undefined}
                   onOpenFavorites={conversationId ? () => setFavoritesOpen(true) : undefined}

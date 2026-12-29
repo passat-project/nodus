@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   joinMutate: vi.fn(),
   leaveMutate: vi.fn(),
   pinMutate: vi.fn(),
+  copy: vi.fn(async () => undefined),
 }));
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../api/project-mutations.js', () => ({
   useArchiveProject: () => ({ mutate: mocks.archiveMutate, isPending: false }),
@@ -88,7 +91,13 @@ function openActionsMenu() {
   fireEvent.click(trigger);
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: mocks.copy },
+  });
+});
 afterEach(cleanup);
 
 describe('ProjectHeaderActions (#856)', () => {
@@ -135,6 +144,32 @@ describe('ProjectHeaderActions (#856)', () => {
     openActionsMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusUnarchive }));
     expect(mocks.unarchiveMutate).toHaveBeenCalledWith({ id: project.id });
+  });
+
+  it('меню «⋯» всегда доступно и копирует ссылку на проект без прав управления и в архиве (#2001)', async () => {
+    const project = makeProject({
+      archivedAt: '2026-11-10T10:00:00.000Z',
+      access: {
+        canManage: false,
+        canManageMembers: false,
+        canJoin: false,
+        canLeave: false,
+        canPostToChannel: false,
+        canMakeSecret: false,
+        canTransfer: false,
+        canArchive: false,
+        canUnarchive: false,
+      },
+    });
+    render(<ProjectHeaderActions project={project} />);
+
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.common.copyLink }));
+    await waitFor(() =>
+      expect(mocks.copy).toHaveBeenCalledWith(
+        `${window.location.origin}/projects?cards=project:${project.id}`,
+      ),
+    );
   });
 
   it('кнопка скрепки в шапке переключает закрепление проекта', () => {
