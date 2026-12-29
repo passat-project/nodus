@@ -91,19 +91,25 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
   const [flipLeft, setFlipLeft] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
   const activeGroupName = hoveredGroup === undefined ? selectedGroupName : hoveredGroup;
   const activeBucket = useMemo(
     () => (activeGroupName ? namedGroups.find((g) => g.name === activeGroupName) : undefined),
     [activeGroupName, namedGroups],
   );
 
-  /** Пересчитывает сторону открытия подпопапа, чтобы он не уходил за край viewport. */
+  /** Пересчитывает сторону открытия подпопапа под `max-w-[20rem]` (и фактическую ширину), чтобы он не уходил за край viewport. */
   const updateSide = () => {
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect) return;
-    // `w-56` при `1rem = 20px` (ui-scale) занимает ~280px + отступ 16px.
-    const fitsRight = window.innerWidth - rect.right >= 296;
-    const fitsLeft = rect.left >= 296;
+    const rootFontSize =
+      typeof window !== 'undefined'
+        ? parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16
+        : 16;
+    const maxSubmenuPx = Math.round(rootFontSize * 20);
+    const needed = Math.max(submenuRef.current?.offsetWidth ?? 0, maxSubmenuPx) + 16;
+    const fitsRight = window.innerWidth - rect.right >= needed;
+    const fitsLeft = rect.left >= needed;
     setFlipLeft(!fitsRight && fitsLeft);
   };
 
@@ -125,6 +131,15 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
       );
       alignSubmenuToElement(matched ?? null);
     }
+    // Radix Popover применяет финальный Floating UI transform на первом animation frame после монтирования:
+    // повторный замер на rAF гарантирует верный `flipLeft` при первичном автораскрытии подпопапа.
+    const raf =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(updateSide)
+        : 0;
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+    };
   }, [activeBucket, hoveredGroup]);
 
   /** Активирует подпопап группы и позиционирует его ровно напротив строки типа. */
@@ -134,10 +149,21 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
     alignSubmenuToElement(el);
   };
 
+  /** Закрепляет автоматически раскрытую группу, чтобы снятие последнего чекбокса не схлопывало подпопап. */
+  const pinActiveGroup = () => {
+    if (hoveredGroup === undefined && activeGroupName) {
+      setHoveredGroup(activeGroupName);
+    }
+  };
+
   /** Обрабатывает клик по опции статуса в одиночном или множественном режиме. */
   const handlePickItem = (optionValue: string) => {
-    if (props.multiple === true) props.onToggle(optionValue);
-    else props.onSelect(optionValue);
+    if (props.multiple === true) {
+      pinActiveGroup();
+      props.onToggle(optionValue);
+    } else {
+      props.onSelect(optionValue);
+    }
   };
 
   return (
@@ -192,7 +218,12 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
           );
         })}
         {ungroupedItems.length > 0 ? (
-          <div className="mt-1 border-t border-border/60 pt-1">
+          <div
+            role="listbox"
+            aria-label={ui.filters.any}
+            aria-multiselectable={isMultiple || undefined}
+            className="mt-1 border-t border-border/60 pt-1"
+          >
             {ungroupedItems.map((opt) => {
               const checked = selectedSet.has(opt.value);
               return (
@@ -223,8 +254,10 @@ export function FilterCascadeMenu(props: FilterCascadeMenuProps) {
         <div
           className={cn('absolute z-50', flipLeft ? 'right-full pr-1' : 'left-full pl-1')}
           style={{ top: `${submenuTop}px` }}
+          onMouseEnter={pinActiveGroup}
         >
           <div
+            ref={submenuRef}
             role="listbox"
             aria-label={activeBucket.name}
             aria-multiselectable={isMultiple || undefined}

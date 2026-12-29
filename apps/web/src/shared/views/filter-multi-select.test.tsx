@@ -116,9 +116,10 @@ describe('FilterMultiSelect (#1749)', () => {
     expect(screen.queryByText('Стандартный · Ожидает')).toBeNull();
     expect(screen.queryByRole('option', { name: 'На утверждении' })).toBeNull();
 
-    // Наведение на тип открывает правый подпопап со статусами и чекбоксами.
+    // Наведение на тип открывает правый подпопап со статусами и чекбоксами без вложенных listbox.
     fireEvent.mouseEnter(screen.getByRole('button', { name: /Стандартный/ }));
-    expect(screen.getAllByRole('listbox')).toHaveLength(1);
+    expect(screen.getByRole('listbox', { name: 'Стандартный' })).toBeTruthy();
+    expect(document.querySelector('[role="listbox"] [role="listbox"]')).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: 'На утверждении' }));
     expect(onChange).toHaveBeenLastCalledWith(['s2']);
 

@@ -38,16 +38,18 @@ export function JournalCounterToggles({
 
   const renderToggle = (item: CounterToggleItem, key: string) => {
     const isDanger = item.tone === 'danger';
+    const fullLabel = `${item.label}: ${item.count}`;
     return (
       <button
         key={key}
         type="button"
         onClick={item.onToggle}
         aria-pressed={item.active}
-        title={item.title ?? item.label}
+        aria-label={fullLabel}
+        title={item.title ?? fullLabel}
         data-counter-toggle={key}
         className={cn(
-          'flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium whitespace-nowrap transition-colors',
+          'flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium whitespace-nowrap transition-colors @max-[1100px]/header:px-1.5',
           item.active
             ? isDanger
               ? 'border-danger/45 bg-danger/12 text-danger'
@@ -58,7 +60,7 @@ export function JournalCounterToggles({
         )}
       >
         <CountBadge count={item.count} tone={isDanger ? 'danger' : 'muted'} size="xs" />
-        <span className="optical-center">{item.label}</span>
+        <span className="optical-center @max-[1100px]/header:hidden">{item.label}</span>
       </button>
     );
   };

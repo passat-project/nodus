@@ -98,10 +98,40 @@ describe('FilterCascadeMenu (#1319, #1661)', () => {
     fireEvent.click(review);
     expect(onToggle).toHaveBeenLastCalledWith('s3');
 
-    // Внегрупповая опция внизу также работает как чекбокс-опция.
+    // Внегрупповая опция внизу обёрнута в собственный listbox и работает как чекбокс-опция.
     const archived = screen.getByRole('option', { name: 'Архивный этап' });
+    expect(archived.closest('[role="listbox"]')).toBeTruthy();
     expect(archived.getAttribute('aria-selected')).toBe('true');
     fireEvent.click(archived);
     expect(onToggle).toHaveBeenLastCalledWith('s-arch');
+  });
+
+  it('снятие последнего выбранного чекбокса в автоматически открытом подпопапе не схлопывает подпопап', () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <FilterCascadeMenu
+        multiple
+        groups={groupFilterOptions(stageOptions)}
+        values={['s3']}
+        onToggle={onToggle}
+      />,
+    );
+
+    // Подпопап группы «Согласование» раскрыт автоматически при открытии.
+    const review = screen.getByRole('option', { name: 'Проверка' });
+    fireEvent.click(review);
+    expect(onToggle).toHaveBeenCalledWith('s3');
+
+    // После обновления values на [] подпопап остаётся открытым (группа закреплена).
+    rerender(
+      <FilterCascadeMenu
+        multiple
+        groups={groupFilterOptions(stageOptions)}
+        values={[]}
+        onToggle={onToggle}
+      />,
+    );
+    expect(screen.getByRole('listbox', { name: 'Согласование' })).toBeDefined();
+    expect(screen.getByRole('option', { name: 'Проверка' })).toBeDefined();
   });
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, User, Users } from 'lucide-react';
 import { ui, type TaskListMode, type TaskRoleBuckets } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -150,13 +150,18 @@ export function TaskModeSwitch({
       aria-expanded={open}
       title={isAllAvailable ? ui.tasks.scopeAll : ui.tasks.modeAllMineHint}
       className={cn(
-        'flex h-8 min-w-[6.5rem] shrink-0 items-center justify-between gap-2 rounded-lg border border-input px-2.5 text-sm whitespace-nowrap transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+        'flex h-8 min-w-[6.5rem] shrink-0 items-center justify-between gap-2 rounded-lg border border-input px-2.5 text-sm whitespace-nowrap transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 @max-[540px]/header:min-w-0 @max-[540px]/header:gap-1 @max-[540px]/header:px-2',
         isAllAvailable ? 'border-primary/40 bg-primary/8 text-primary' : 'text-foreground',
       )}
     >
       {/* Минимальная ширина `min-w-[6.5rem]` (130px) расширяется под «Все доступные» без обрезки;
-          галочки в списке нет, счётчики и точки выровнены ровно по правому краю (#1416, #1962). */}
-      <span className="optical-center text-left">{triggerLabel}</span>
+          на планшетной ширине `<540px` рабочей зоны сжимается до иконки с тултипом (#1416, #1661, #1962). */}
+      {isAllAvailable ? (
+        <Users className="hidden size-[0.8rem] shrink-0 @max-[540px]/header:block" aria-hidden />
+      ) : (
+        <User className="hidden size-[0.8rem] shrink-0 @max-[540px]/header:block" aria-hidden />
+      )}
+      <span className="optical-center text-left @max-[540px]/header:hidden">{triggerLabel}</span>
       <ChevronDown
         className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-180')}
         strokeWidth={1.75}
