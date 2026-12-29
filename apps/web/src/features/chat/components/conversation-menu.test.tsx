@@ -79,4 +79,72 @@ describe('ConversationMenu — «Скрыть» (#1092)', () => {
     expect(await screen.findByText(ui.chat.leaveChat)).toBeTruthy();
     expect(screen.queryByText(ui.chat.adminDeleteChat)).toBeNull();
   });
+
+  it('открывает Telegram-подменю «Уведомления» и отправляет режим «Без звука» (#2021)', async () => {
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ConversationMenu
+          conversation={
+            {
+              id: 'c-mute',
+              pinned: false,
+              muted: false,
+              mutedUntil: null,
+              muteMode: 'all',
+              snoozed: false,
+            } as ConversationListItem
+          }
+        >
+          <div>чат-тишина</div>
+        </ConversationMenu>
+      </QueryClientProvider>,
+    );
+    fireEvent.contextMenu(screen.getByText('чат-тишина'));
+    const trigger = await screen.findByText(ui.chat.convMenuNotifications);
+    fireEvent.pointerMove(trigger);
+    fireEvent.click(trigger);
+
+    fireEvent.click(await screen.findByText(ui.chat.convMenuMuteSoundOnly));
+    await vi.waitFor(() =>
+      expect(h.api).toHaveBeenCalledWith('/chat/conversations/c-mute', {
+        method: 'PATCH',
+        body: { muteMode: 'sound_only' },
+      }),
+    );
+  });
+
+  it('для заглушённого чата показывает «Включить уведомления» и сбрасывает тишину (#2021)', async () => {
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ConversationMenu
+          conversation={
+            {
+              id: 'c-mute',
+              pinned: false,
+              muted: true,
+              mutedUntil: null,
+              muteMode: 'all',
+              snoozed: false,
+            } as ConversationListItem
+          }
+        >
+          <div>чат-тишина</div>
+        </ConversationMenu>
+      </QueryClientProvider>,
+    );
+    fireEvent.contextMenu(screen.getByText('чат-тишина'));
+    const trigger = await screen.findByText(ui.chat.convMenuNotifications);
+    fireEvent.pointerMove(trigger);
+    fireEvent.click(trigger);
+
+    fireEvent.click(await screen.findByText(ui.chat.convMenuUnmuteAll));
+    await vi.waitFor(() =>
+      expect(h.api).toHaveBeenCalledWith('/chat/conversations/c-mute', {
+        method: 'PATCH',
+        body: { muted: false, mutedUntil: null, muteMode: 'all' },
+      }),
+    );
+  });
 });

@@ -1,4 +1,5 @@
 import { registerSessionReset } from '../../../shared/session-reset.js';
+import { resetNotificationDeliveryPrefs } from '../../../shared/notifications/notification-delivery-prefs.js';
 import { resetNotificationSoundSession } from '../../../shared/notifications/notification-sound.js';
 import { useNotificationDetailStore } from './detail-store.js';
 import { useNotificationsToastStore } from './toast-store.js';
@@ -19,6 +20,7 @@ export function startNotificationsSession(): void {
   registerSessionReset(() => {
     useNotificationsToastStore.getState().resetSession();
     useNotificationDetailStore.getState().reset();
+    resetNotificationDeliveryPrefs();
     resetNotificationSoundSession();
   });
 }

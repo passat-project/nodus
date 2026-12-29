@@ -72,14 +72,18 @@ export function buildInsertsFromMessageEvent(
   event: MessageSentInsertEvent,
   state: ChatConversationState,
   threadWatcherIds: string[],
+  threadReadCursors?: ReadonlyMap<string, ChatThreadReadCursor>,
 ): NotificationInsert[] {
   // #771/#2021: получатель, уже прочитавший свою область (ленту для корневого
-  // сообщения или беседу для ответа треда) до seq сообщения, уведомления не получает.
+  // сообщения или конкретный тред по `threadReadCursors` для ответа треда)
+  // до seq сообщения, уведомления не получает.
   const members = state.members.filter((m) => {
     const readSeq =
       event.payload.threadRootId === null
         ? (m.lastFeedReadSeq ?? m.lastReadSeq ?? 0)
-        : (m.lastReadSeq ?? 0);
+        : threadReadCursors
+          ? (threadReadCursors.get(m.userId)?.lastReadSeq ?? 0)
+          : (m.lastReadSeq ?? 0);
     return readSeq < event.payload.seq;
   });
   const resolved = resolveMessageNotifications({

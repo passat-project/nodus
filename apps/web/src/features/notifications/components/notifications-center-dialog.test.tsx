@@ -205,14 +205,29 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
     expect((searchInput as HTMLInputElement).value).toBe('');
   });
 
-  it('настройки DND из шапки Центра отправляют PATCH /notifications/settings', async () => {
+  it('настройки DND, паузы, категорий и звука из шапки Центра отправляют PATCH /notifications/settings', async () => {
     vi.mocked(api).mockImplementation(async (url) => {
       const path = String(url);
       if (path.includes('/notifications/summary')) {
         return { attention: 0, urgent: 0, high: 0, medium: 0, low: 1 };
       }
       if (path.includes('/notifications/settings')) {
-        return { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' };
+        return {
+          dndEnabled: true,
+          dndStart: '22:00',
+          dndEnd: '08:00',
+          pauseUntil: null,
+          categories: {
+            direct: { bell: false, push: true },
+            mentions: { bell: true, push: true },
+            groups: { bell: false, push: true },
+            entity_chats: { bell: true, push: true },
+            tasks: { bell: true, push: true },
+            work_other: { bell: true, push: true },
+          },
+          soundEnabled: true,
+          soundPreset: 'nodus',
+        };
       }
       return { items: [], nextCursor: null, lastSeq: 0 } satisfies NotificationPage;
     });
@@ -220,7 +235,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
     useNotificationDetailStore.getState().openCenter();
     renderWithQuery(<NotificationsCenterDialog />);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.notifications.dndTitle }));
+    fireEvent.click(screen.getByRole('button', { name: ui.notifications.settingsButton }));
     const sw = await screen.findByRole('switch', { name: ui.notifications.dndTitle });
     await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
     fireEvent.click(sw);
@@ -232,7 +247,21 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
       });
     });
 
-    // Отдельная кнопка настроек звука в шапке Центра (#2017): выбор мелодии, тест срочного и тумблер.
+    // Включаем личные сообщения в колокольчике из матрицы категорий (#2021)
+    const directBellSwitch = screen.getByRole('switch', {
+      name: `${ui.notifications.categoryLabels.direct}: ${ui.notifications.categoryColBell}`,
+    });
+    fireEvent.click(directBellSwitch);
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith('/notifications/settings', {
+        method: 'PATCH',
+        body: { categories: { direct: { bell: true } } },
+      });
+    });
+
+    // Возвращаемся к списку и проверяем кнопку настроек звука (#2017)
+    fireEvent.click(screen.getByRole('button', { name: ui.notifications.backToList }));
+
     fireEvent.click(screen.getByRole('button', { name: ui.notifications.soundTitle }));
     const knockRadio = await screen.findByRole('radio', { name: /Стук/i });
     fireEvent.click(knockRadio);

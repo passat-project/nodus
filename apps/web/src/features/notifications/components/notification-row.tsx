@@ -1,4 +1,4 @@
-import { MessageSquare, MessageSquareReply, Zap } from 'lucide-react';
+import { Check, MessageSquare, MessageSquareReply, Zap } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { Notification, NotificationPriority } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -69,14 +69,19 @@ function PriorityMark({ priority, muted }: { priority: NotificationPriority; mut
 export function NotificationRow({
   group,
   onOpen,
+  onMarkRead,
   read = false,
 }: {
   group: NotificationGroup;
   onOpen: (item: Notification, sourceRect?: SourceRect) => void;
+  /** Быстрая галочка «Прочитано» (#2021): гасит только записи колокольчика (не чат в Мессенджере). */
+  onMarkRead?: (group: NotificationGroup) => void;
   read?: boolean;
 }) {
   const item = group.latest;
   const view = presentFeedNotification(item);
+  const isRead = read || item.readAt !== null;
+  const canMarkRead = !isRead && item.priority !== 'urgent' && onMarkRead !== undefined;
   function handleClick(e: MouseEvent<HTMLElement>) {
     onOpen(item, rowSourceRect(e));
   }
@@ -84,11 +89,15 @@ export function NotificationRow({
   return (
     <article
       className={cn(
-        'node-panel transition-colors hover:bg-accent/60',
+        'group/row relative node-panel transition-colors hover:bg-accent/60',
         read && 'bg-card/60 opacity-75 hover:opacity-100',
       )}
     >
-      <button type="button" onClick={handleClick} className="block w-full px-3.5 py-3 text-left">
+      <button
+        type="button"
+        onClick={handleClick}
+        className={cn('block w-full px-3.5 py-3 text-left', canMarkRead && 'pr-11')}
+      >
         <div className="flex items-start gap-3">
           {item.actor === null ? (
             <NotificationKindIcon kind={item.kind} className="size-9" />
@@ -157,6 +166,17 @@ export function NotificationRow({
           </div>
         </div>
       </button>
+      {canMarkRead ? (
+        <button
+          type="button"
+          onClick={() => onMarkRead(group)}
+          title={ui.notifications.markReadAction}
+          aria-label={ui.notifications.markReadAction}
+          className="absolute top-2.5 right-2.5 flex size-[1.8rem] items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100"
+        >
+          <Check className="size-[0.8rem]" strokeWidth={2} />
+        </button>
+      ) : null}
     </article>
   );
 }

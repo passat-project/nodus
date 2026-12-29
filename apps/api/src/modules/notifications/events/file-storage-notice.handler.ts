@@ -42,6 +42,16 @@ export class FileStorageNoticeHandler {
       ? payload.note.trim().slice(0, 280)
       : 'Администратор просит проверить и очистить крупные вложения в чатах';
 
+    // Предвычисляем гейт доставки ДО открытия транзакции `txRunner.run` (без вложенного пула, #2021).
+    const deliver = this.notifications
+      ? await this.notifications.shouldDeliver(
+          payload.targetUserId,
+          KIND_PRIORITY['file.storage_notice'],
+          undefined,
+          { kind: 'file.storage_notice', sourceType: 'storage' },
+        )
+      : true;
+
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         [
@@ -67,12 +77,6 @@ export class FileStorageNoticeHandler {
         tx,
       );
       for (const row of created) {
-        const deliver = this.notifications
-          ? await this.notifications.shouldDeliver(row.user_id, row.priority, undefined, {
-              kind: row.kind,
-              sourceType: 'storage',
-            })
-          : true;
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,

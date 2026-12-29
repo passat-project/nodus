@@ -95,7 +95,7 @@ export async function dispatchCreatedNotifications(opts: {
   } = opts;
   if (created.length === 0) return [];
 
-  // #1142/#1278/#2021: DND, паузу фокуса и категории пушей проверяем одним батчем.
+  // #1142/#1278/#2021: DND, паузу фокуса и категории пушей проверяем одним батчем в активной `tx`.
   const deliverFlags =
     typeof service.shouldDeliverBatch === 'function'
       ? await service.shouldDeliverBatch(
@@ -105,13 +105,21 @@ export async function dispatchCreatedNotifications(opts: {
             kind: row.kind,
             sourceType: sourceType ?? null,
           })),
+          undefined,
+          tx,
         )
       : await Promise.all(
           created.map((row) =>
-            service.shouldDeliver(row.user_id, row.priority, undefined, {
-              kind: row.kind,
-              sourceType: sourceType ?? null,
-            }),
+            service.shouldDeliver(
+              row.user_id,
+              row.priority,
+              undefined,
+              {
+                kind: row.kind,
+                sourceType: sourceType ?? null,
+              },
+              tx,
+            ),
           ),
         );
 

@@ -114,17 +114,20 @@ export const ACTIVITY_EXPR = (userId: string): Prisma.Sql => Prisma.sql`
   END`;
 
 /** Эффективный признак выключенных уведомлений беседы: постоянный `muted` или активный `muted_until` (#2021). */
-const EFFECTIVE_MUTED_SQL = Prisma.sql`(cm.muted = true OR (cm.muted_until IS NOT NULL AND cm.muted_until > now()))`;
+export const EFFECTIVE_MUTED_SQL = Prisma.sql`(cm.muted = true OR (cm.muted_until IS NOT NULL AND cm.muted_until > now()))`;
 
-/** Условие прямого обращения (`@упоминание`, `@all` или прямой `reply` на моё сообщение):
+/** Условие прямого обращения (`@упоминание`, `@all` или прямой `reply` на моё сообщение в этой же беседе):
  *  пробивает беззвучный режим чата (`muted` / `muted_until`), #2021. */
-const MENTION_OR_REPLY_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
+export const MENTION_OR_REPLY_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
   (um.mentioned_user_ids IS NOT NULL AND (
     um.mentioned_user_ids @> to_jsonb(${userId}::text)
     OR um.mentioned_user_ids @> to_jsonb('all'::text)
   ))
   OR (um.reply_to_id IS NOT NULL AND EXISTS (
-    SELECT 1 FROM messages rm WHERE rm.id = um.reply_to_id AND rm.author_id = ${userId}::uuid
+    SELECT 1 FROM messages rm
+    WHERE rm.id = um.reply_to_id
+      AND rm.conversation_id = c.id
+      AND rm.author_id = ${userId}::uuid
   ))
 )`;
 
@@ -161,37 +164,33 @@ export const NOT_CLOSED_ENTITY_QUIET_SQL = Prisma.sql`NOT (c.type IN ('task', 'l
  */
 export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
   const imp = IMPORTANT_FOR_USER_SQL(userId);
-  // Предикат «строка попала в непрочитанные только из-за осознанной правки» (#1624):
-  // такие строки всегда идут в серый счётчик `unread_normal` (или `unread_quiet` при mute),
-  // не зажигая красный `unread_urgent` или синий `unread_important` (даже в личке).
-  const isEditOnly = Prisma.sql`
-    (CASE
-      WHEN um.thread_root_id IS NULL THEN um.seq <= cm.last_feed_read_seq
-      ELSE false
-    END)
-  `;
+  // Три индексируемые взаимоисключающие ветки с short-circuit (#2021):
+  // 1) новые корни ленты (`c.last_seq > cm.last_feed_read_seq` + индекс `(conversation_id, seq)`);
+  // 2) осознанные правки прочитанных корней (`c.last_edit_notified_at > cm.last_feed_read_at`, `is_edit_only = true`);
+  // 3) непрочитанные ответы в наблюдаемых тредах (partial-индекс `(conversation_id, thread_root_id, seq)`).
+  // `cm.user_id IS NOT NULL` позволяет безопасно использовать LATERAL и после `LEFT JOIN conversation_members cm`.
   return Prisma.sql`
     LEFT JOIN LATERAL (
       SELECT
-        CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
-          WHERE um.urgent = true AND NOT ${isEditOnly}
+        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+          WHERE um.urgent = true AND NOT um.is_edit_only
         )::int END AS unread_urgent,
-        CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
-          WHERE NOT um.urgent AND NOT ${isEditOnly} AND um.kind <> 'system' AND ${imp}
+        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+          WHERE NOT um.urgent AND NOT um.is_edit_only AND um.kind <> 'system' AND ${imp}
         )::int END AS unread_important,
-        CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
           WHERE NOT ${EFFECTIVE_MUTED_SQL} AND cm.following = true
             AND (
-              (${isEditOnly} AND um.kind <> 'system')
-              OR (NOT ${isEditOnly} AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})
+              (um.is_edit_only AND um.kind <> 'system')
+              OR (NOT um.is_edit_only AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})
             )
         )::int END AS unread_normal,
-        CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
           WHERE cm.following = true
             AND (
-              (${isEditOnly} AND um.kind <> 'system' AND ${EFFECTIVE_MUTED_SQL})
+              (um.is_edit_only AND um.kind <> 'system' AND ${EFFECTIVE_MUTED_SQL})
               OR (
-                NOT ${isEditOnly} AND NOT um.urgent
+                NOT um.is_edit_only AND NOT um.urgent
                 AND (
                   (um.kind = 'system' AND um.payload->>'event' = 'company_member_joined')
                   OR (um.kind <> 'system'
@@ -201,27 +200,51 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
               )
             )
         )::int END AS unread_quiet
-      FROM messages um
-      WHERE NOT cm.snoozed
-        AND um.conversation_id = c.id
-        AND um.author_id <> ${userId}::uuid
-        AND (um.kind <> 'system' OR um.payload->>'event' = 'company_member_joined')
-        AND um.deleted_at IS NULL
-        AND NOT um.obliterated
-        AND (
-          CASE
-            WHEN um.thread_root_id IS NULL THEN
-              um.seq > cm.last_feed_read_seq
-              OR (um.edit_notified_at IS NOT NULL
-                  AND (cm.last_feed_read_at IS NULL OR um.edit_notified_at > cm.last_feed_read_at))
-            ELSE
-              EXISTS (
-                SELECT 1 FROM thread_participants tp
-                WHERE tp.thread_root_id = um.thread_root_id
-                  AND tp.user_id = ${userId}::uuid
-                  AND um.seq > tp.last_read_seq)
-          END
-        )
+      FROM (
+        SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only
+        FROM messages um
+        WHERE cm.user_id IS NOT NULL
+          AND NOT cm.snoozed
+          AND c.last_seq > cm.last_feed_read_seq
+          AND um.conversation_id = c.id
+          AND um.thread_root_id IS NULL
+          AND um.seq > cm.last_feed_read_seq
+          AND um.author_id <> ${userId}::uuid
+          AND (um.kind <> 'system' OR um.payload->>'event' = 'company_member_joined')
+          AND um.deleted_at IS NULL
+          AND NOT um.obliterated
+        UNION ALL
+        SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, true AS is_edit_only
+        FROM messages um
+        WHERE cm.user_id IS NOT NULL
+          AND NOT cm.snoozed
+          AND c.last_edit_notified_at IS NOT NULL
+          AND (cm.last_feed_read_at IS NULL OR c.last_edit_notified_at > cm.last_feed_read_at)
+          AND um.conversation_id = c.id
+          AND um.thread_root_id IS NULL
+          AND um.seq <= cm.last_feed_read_seq
+          AND um.edit_notified_at IS NOT NULL
+          AND (cm.last_feed_read_at IS NULL OR um.edit_notified_at > cm.last_feed_read_at)
+          AND um.author_id <> ${userId}::uuid
+          AND um.kind <> 'system'
+          AND um.deleted_at IS NULL
+          AND NOT um.obliterated
+        UNION ALL
+        SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only
+        FROM thread_participants tp
+        JOIN messages root ON root.id = tp.thread_root_id AND root.conversation_id = c.id
+        JOIN messages um ON um.conversation_id = c.id
+          AND um.thread_root_id = tp.thread_root_id
+          AND um.seq > tp.last_read_seq
+        WHERE cm.user_id IS NOT NULL
+          AND NOT cm.snoozed
+          AND tp.user_id = ${userId}::uuid
+          AND c.last_seq > tp.last_read_seq
+          AND um.author_id <> ${userId}::uuid
+          AND (um.kind <> 'system' OR um.payload->>'event' = 'company_member_joined')
+          AND um.deleted_at IS NULL
+          AND NOT um.obliterated
+      ) um
     ) ub ON true
   `;
 };

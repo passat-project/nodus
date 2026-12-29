@@ -40,6 +40,7 @@ export function UnreadFeedBody({
   isEmpty,
   emptyTitle,
   onOpen,
+  onMarkRead,
 }: {
   attentionGroups: NotificationGroup[];
   backgroundGroups: NotificationGroup[];
@@ -55,6 +56,7 @@ export function UnreadFeedBody({
   isEmpty: boolean;
   emptyTitle: string;
   onOpen: (item: Notification) => void;
+  onMarkRead?: (group: NotificationGroup) => void;
 }) {
   if (isEmpty) {
     // На вкладках со счётчиком > 0 подходящие записи могут лежать на следующей
@@ -85,7 +87,12 @@ export function UnreadFeedBody({
       {attentionGroups.length > 0 ? (
         <section className="flex flex-col gap-2.5" aria-label={ui.notifications.attentionSection}>
           {attentionGroups.map((group) => (
-            <NotificationRow key={group.key} group={group} onOpen={onOpen} />
+            <NotificationRow
+              key={group.key}
+              group={group}
+              onOpen={onOpen}
+              onMarkRead={onMarkRead}
+            />
           ))}
           {hasMoreAttention ? (
             <LoadMoreButton loading={loadingMoreAttention} onClick={onLoadMoreAttention} />
@@ -110,7 +117,12 @@ export function UnreadFeedBody({
           {backgroundOpen ? (
             <>
               {backgroundGroups.map((group) => (
-                <NotificationRow key={group.key} group={group} onOpen={onOpen} />
+                <NotificationRow
+                  key={group.key}
+                  group={group}
+                  onOpen={onOpen}
+                  onMarkRead={onMarkRead}
+                />
               ))}
               {hasMoreBackground ? (
                 <LoadMoreButton loading={loadingMoreBackground} onClick={onLoadMoreBackground} />

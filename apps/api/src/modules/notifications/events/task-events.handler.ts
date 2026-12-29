@@ -78,14 +78,8 @@ class TaskNotificationWriter {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const taskId = event.payload.taskId;
     if (typeof taskId !== 'string') return;
-    // Автогашение устаревших напоминаний ДО создания нового уведомления об итоге (#2021).
+    // Определяем устаревшие напоминания задачи для автогашения (#2021).
     const obsoleteKinds = obsoleteTaskKindsFor(event.type, event.payload);
-    if (
-      obsoleteKinds.length > 0 &&
-      typeof this.notifications.markReadBySourceKinds === 'function'
-    ) {
-      await this.notifications.markReadBySourceKinds('task', taskId, obsoleteKinds);
-    }
     let notices = taskNotices(event.type, event.payload, event.actorId);
     // Отфильтрованная `payload.audience` не включает выбывших участников закрытого
     // проекта — пересекаем уведомления с `audience` для всех событий задач (W3-04).
@@ -109,12 +103,27 @@ class TaskNotificationWriter {
       const allowed = new Set([...toIds(event.payload.audience), ...extra]);
       notices = notices.filter((n) => allowed.has(n.userId));
     }
-    if (notices.length === 0) return;
+    if (notices.length === 0) {
+      if (
+        obsoleteKinds.length > 0 &&
+        typeof this.notifications.markReadBySourceKinds === 'function'
+      ) {
+        await this.notifications.markReadBySourceKinds('task', taskId, obsoleteKinds);
+      }
+      return;
+    }
     const masked = await resolveBatchMasked(this.notifications, {
       sourceType: 'task',
       sourceId: taskId,
     });
     const urgentIds = await this.txRunner.run(async (tx) => {
+      // Гасим устаревшие напоминания в одной транзакции с записью итоговых уведомлений (#2021).
+      if (
+        obsoleteKinds.length > 0 &&
+        typeof this.notifications.markReadBySourceKinds === 'function'
+      ) {
+        await this.notifications.markReadBySourceKinds('task', taskId, obsoleteKinds, tx);
+      }
       const created = await this.repo.createFromEvent(
         notices.map((n) => ({
           id: randomUUID(),

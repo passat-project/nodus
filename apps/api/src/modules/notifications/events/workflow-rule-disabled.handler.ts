@@ -55,6 +55,14 @@ export class WorkflowRuleDisabledHandler {
     const subjectTitle = ruleName;
     const preview = `Правило отключено после ${RULE_LIMITS.failuresToDisable} сбоев подряд`;
 
+    // Предвычисляем гейт доставки ДО открытия транзакции `txRunner.run` (без вложенного пула, #2021).
+    const deliver = this.notifications
+      ? await this.notifications.shouldDeliver(ownerId, KIND_PRIORITY['rule_disabled'], undefined, {
+          kind: 'rule_disabled',
+          sourceType: 'workflow',
+        })
+      : true;
+
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         [
@@ -81,12 +89,6 @@ export class WorkflowRuleDisabledHandler {
         tx,
       );
       for (const row of created) {
-        const deliver = this.notifications
-          ? await this.notifications.shouldDeliver(row.user_id, row.priority, undefined, {
-              kind: row.kind,
-              sourceType: 'workflow',
-            })
-          : true;
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,

@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import {
   companyMinutesOfDay,
   DEFAULT_COMPANY_TIMEZONE,
+  isNotificationCategoryPushEnabled,
+  isNotificationPaused,
+  notificationCategoryOf,
+  type NotificationCategoriesSettings,
   type NotificationSnapshot,
 } from '@nodus/contracts';
 
@@ -14,6 +18,7 @@ import {
 } from '../../../shared/chat/open-conversation.js';
 import { getOpenThread, isOpenThreadAtBottom } from '../../../shared/chat/open-thread.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge-global.js';
+import { getNotificationDeliveryPrefs } from '../../../shared/notifications/notification-delivery-prefs.js';
 import { playNotificationSound } from '../../../shared/notifications/notification-sound.js';
 
 /**
@@ -36,12 +41,14 @@ const STACK_WINDOW_MS = 60_000;
 export const PERSONAL_TOAST_TTL_MS = 8_000;
 
 /** Виды «новое сообщение чата»: при схлопывании показывают ПЕРВЫЙ текст (B7);
- *  все прочие виды обновляют превью на свежее событие (#1032). */
+ *  все прочие виды обновляют превью на свежее событие (#1032, #2021). */
 const CHAT_NEW_MESSAGE_KINDS = new Set<string>([
   'chat.direct_message',
   'chat.mention',
   'chat.thread_reply',
   'chat.channel_post',
+  'chat.task_message',
+  'chat.letter_message',
 ]);
 
 export interface PersonalToast {
@@ -125,6 +132,10 @@ export function shouldToast(
     muted: ReadonlySet<string>;
     snoozed: ReadonlySet<string>;
     dnd: { enabled: boolean; start: string; end: string };
+    /** Режим концентрации («Пауза» до ISO UTC, клиентский фолбэк при `silent === undefined`, #2021). */
+    pauseUntil?: string | null;
+    /** Матрица категорий (клиентский фолбэк при `silent === undefined`, #2021). */
+    categories?: NotificationCategoriesSettings;
     /** Часовой пояс компании для локального расчёта окна DND (по умолчанию DEFAULT_COMPANY_TIMEZONE). */
     timeZone?: string;
     /** Пользователь реально смотрит (#770): окно на виду + ввод за 30 с. */
@@ -136,10 +147,15 @@ export function shouldToast(
   if (snapshot.userId !== ctx.viewerId) return null; // чужие будила
   if (snapshot.priority === 'low') return null; // F4: низкий — никогда
   if (snapshot.priority !== 'urgent') {
-    // Серверный silent имеет приоритет; локальный DND-расчёт применяем только при silent === undefined (W14-12).
+    // Серверный silent имеет приоритет; локальные DND/пауза/категории применяем только при silent === undefined (W14-12, #2021).
     if (snapshot.silent === true) return null;
-    if (snapshot.silent === undefined && inDndWindow(ctx.dnd, ctx.now, ctx.timeZone)) {
-      return null; // F6
+    if (snapshot.silent === undefined) {
+      if (inDndWindow(ctx.dnd, ctx.now, ctx.timeZone)) return null; // F6
+      if (isNotificationPaused(ctx.pauseUntil, ctx.now)) return null;
+      if (ctx.categories) {
+        const category = notificationCategoryOf(snapshot.kind, snapshot.sourceType);
+        if (!isNotificationCategoryPushEnabled(ctx.categories, category)) return null;
+      }
     }
   }
   if (snapshot.conversationId && ctx.muted.has(snapshot.conversationId)) {
@@ -188,6 +204,7 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       ? isOpenConversationAtBottom(openConversationId)
       : true;
     const openThreadAtBottom = openThread ? isOpenThreadAtBottom(openThread) : true;
+    const deliveryPrefs = getNotificationDeliveryPrefs();
     const lane = shouldToast(snapshot, attempt, {
       viewerId: authUser?.id ?? null,
       openConversationId,
@@ -197,6 +214,8 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       muted: state.mutedConversations,
       snoozed: state.snoozedConversations,
       dnd: state.dnd,
+      pauseUntil: deliveryPrefs.pauseUntil,
+      categories: deliveryPrefs.categories,
       timeZone: authUser?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE,
       // Модальный слой (#809): пользователь в окне/просмотрщике — чат под ним
       // не «активно просматриваемый», тост обязан прийти.

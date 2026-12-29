@@ -27,6 +27,7 @@ import {
   CHAT_MEMBERSHIP_READER,
   type ChatConversationState,
   type ChatMembershipReader,
+  type ChatThreadReadCursor,
 } from '../chat/membership-reader.port.js';
 import {
   buildInsertsFromEditedEvent,
@@ -63,11 +64,13 @@ const SETTINGS_CACHE_MAX = 1_000;
  */
 @Injectable()
 export class NotificationsService {
-  /** Кэш настроек получателя: TTL 30 с, инвалидация при PATCH настроек. */
+  /** Кэш настроек получателя: TTL 30 с, защита от гонки чтение/запись через эпоху. */
   private readonly settingsCache = new Map<
     string,
     { until: number; settings: NotificationSettings }
   >();
+  /** Монотонный счётчик инвалидаций кэша настроек (защита от записи устаревших данных после `await`). */
+  private settingsCacheEpoch = 0;
 
   constructor(
     private readonly repo: NotificationsRepository,
@@ -136,19 +139,21 @@ export class NotificationsService {
     return { ...persisted, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
-  /** Обновляет личные настройки уведомлений, сбрасывает кэш и при изменении категорий
-   *  синхронизирует бейдж колокольчика во всех открытых вкладках пользователя (#2021). */
+  /** Обновляет личные настройки уведомлений и outbox-событие в одной транзакции (I9),
+   *  инвалидируя кэш со сменой эпохи для защиты от гонки параллельных чтений (#2021). */
   async updateSettings(
     userId: string,
     patch: Partial<UpdateNotificationSettingsBody>,
   ): Promise<NotificationSettings> {
-    const settings = await this.repo.upsertSettings(userId, patch);
-    this.settingsCache.delete(userId);
-    if (patch.categories !== undefined) {
-      await this.txRunner.run(async (tx) => {
+    const settings = await this.txRunner.run(async (tx) => {
+      const updated = await this.repo.upsertSettings(userId, patch, tx);
+      if (patch.categories !== undefined) {
         await this.emitRead(tx, userId, null, null);
-      });
-    }
+      }
+      return updated;
+    });
+    this.settingsCacheEpoch += 1;
+    this.settingsCache.delete(userId);
     return { ...settings, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
@@ -173,18 +178,21 @@ export class NotificationsService {
    * Гейт серверной доставки (#1142, #2021): в окне «Не беспокоить», во время «Паузы»
    * или при выключенном пуше категории тост/попап/Web Push не уходит, но строка
    * журнала остаётся; срочное (`urgent`) пробивает всё (F6).
+   * При вызове внутри активной транзакции принимает `tx`, чтобы не занимать второе соединение пула.
    */
   async shouldDeliver(
     userId: string,
     priority: string,
     at: Date = new Date(),
     meta?: { kind?: string; sourceType?: string | null },
+    tx?: TransactionClient,
   ): Promise<boolean> {
     if (priority === 'urgent') return true;
-    return this.isPushAllowed(await this.settingsForDelivery(userId), priority, at, meta);
+    return this.isPushAllowed(await this.settingsForDelivery(userId, tx), priority, at, meta);
   }
 
-  /** Пакетный гейт DND, фокуса и категорий (#1278, #2021): кэш-хиты и промахи фиксируются до `await`. */
+  /** Пакетный гейт DND, фокуса и категорий (#1278, #2021): кэш-хиты и промахи фиксируются до `await`,
+   *  а запись в кэш защищена эпохой от гонки с параллельным `updateSettings`. */
   async shouldDeliverBatch(
     items: ReadonlyArray<{
       userId: string;
@@ -193,6 +201,7 @@ export class NotificationsService {
       sourceType?: string | null;
     }>,
     at: Date = new Date(),
+    tx?: TransactionClient,
   ): Promise<boolean[]> {
     const now = Date.now();
     const resolved = new Map<string, NotificationSettings>();
@@ -204,15 +213,19 @@ export class NotificationsService {
       else missSet.add(item.userId);
     }
     if (missSet.size > 0) {
+      const epoch = this.settingsCacheEpoch;
       const uniqueMisses = [...missSet];
-      const loaded = await this.repo.readSettingsBatch(uniqueMisses);
-      if (this.settingsCache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
+      const loaded = tx
+        ? await this.repo.readSettingsBatch(uniqueMisses, tx)
+        : await this.repo.readSettingsBatch(uniqueMisses);
+      const canCache = this.settingsCacheEpoch === epoch;
+      if (canCache && this.settingsCache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
         this.settingsCache.clear();
       }
       for (const uid of uniqueMisses) {
         const settings = loaded.get(uid) ?? DEFAULT_NOTIFICATION_SETTINGS;
         resolved.set(uid, settings);
-        if (this.settingsCache.size < SETTINGS_CACHE_MAX) {
+        if (canCache && this.settingsCache.size < SETTINGS_CACHE_MAX) {
           this.settingsCache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
         }
       }
@@ -227,14 +240,22 @@ export class NotificationsService {
     );
   }
 
-  private async settingsForDelivery(userId: string): Promise<NotificationSettings> {
+  private async settingsForDelivery(
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<NotificationSettings> {
     const now = Date.now();
     const cached = this.settingsCache.get(userId);
     if (cached && cached.until > now) return cached.settings;
 
-    const settings = (await this.repo.readSettings(userId)) ?? DEFAULT_NOTIFICATION_SETTINGS;
-    if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
-    this.settingsCache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
+    const epoch = this.settingsCacheEpoch;
+    const settings =
+      (tx ? await this.repo.readSettings(userId, tx) : await this.repo.readSettings(userId)) ??
+      DEFAULT_NOTIFICATION_SETTINGS;
+    if (this.settingsCacheEpoch === epoch) {
+      if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
+      this.settingsCache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
+    }
     return settings;
   }
 
@@ -266,20 +287,23 @@ export class NotificationsService {
   }
 
   /** Автогашение устаревших уведомлений заданных `kinds` по сущности у всех затронутых (#2021):
-   *  например, при закрытии задачи или переносе её срока в будущее. */
+   *  например, при закрытии задачи или переносе её срока в будущее.
+   *  При передаче `tx` выполняется внутри уже открытой транзакции вызывающего обработчика. */
   async markReadBySourceKinds(
     sourceType: string,
     sourceId: string,
     kinds: readonly NotificationKind[],
+    tx?: TransactionClient,
   ): Promise<number> {
     if (kinds.length === 0) return 0;
-    return this.txRunner.run(async (tx) => {
-      const affected = await this.repo.markReadBySourceKinds(sourceType, sourceId, kinds, tx);
+    const execute = async (client: TransactionClient): Promise<number> => {
+      const affected = await this.repo.markReadBySourceKinds(sourceType, sourceId, kinds, client);
       for (const userId of affected) {
-        await this.emitRead(tx, userId, sourceId, null, sourceType);
+        await this.emitRead(client, userId, sourceId, null, sourceType);
       }
       return affected.length;
-    });
+    };
+    return tx ? execute(tx) : this.txRunner.run(execute);
   }
 
   /** Стоп повторов по реакции получателя (C3, обработчик chat.reaction_added). */
@@ -398,8 +422,9 @@ export class NotificationsService {
     event: MessageSentInsertEvent,
     state: ChatConversationState,
     threadWatcherIds: string[],
+    threadReadCursors?: ReadonlyMap<string, ChatThreadReadCursor>,
   ): NotificationInsert[] {
-    return buildInsertsFromMessageEvent(event, state, threadWatcherIds);
+    return buildInsertsFromMessageEvent(event, state, threadWatcherIds, threadReadCursors);
   }
 
   /** Сборка строк журнала из события message_edited (правила первого тэга —

@@ -1,5 +1,16 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react';
-import { BellOff, BellRing, Clock, EyeOff, LogOut, Pin, PinOff } from 'lucide-react';
+import {
+  BellOff,
+  BellRing,
+  Clock,
+  EyeOff,
+  LogOut,
+  Moon,
+  Pin,
+  PinOff,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -7,6 +18,10 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
 
@@ -23,12 +38,18 @@ const LeaveConversationDialog = lazy(() =>
   })),
 );
 
+/** Возвращает UTC ISO «завтра в 09:00» локального времени для пункта «Выключить до завтра». */
+function tomorrowMorningIso(): string {
+  const next = new Date();
+  next.setDate(next.getDate() + 1);
+  next.setHours(9, 0, 0, 0);
+  return next.toISOString();
+}
+
 /**
- * Контекстное меню беседы (ПКМ по строке списка, реф Битрикс24, вердикт
- * владельца 14.09.2026): «Посмотреть позже» / закрепить / выключить звук /
- * скрыть. Порядок пунктов — как в рефе; состояния читаются на строке
- * (глифы и счётчик), меню отражает текущее состояние глаголом
- * (Закрепить ⇄ Открепить, Выключить ⇄ Включить звук).
+ * Контекстное меню беседы (ПКМ по строке списка, #2021 — упрощённая модель Telegram):
+ * «Посмотреть позже» / закрепить / подменю «Уведомления» (Без звука · На 1 час ·
+ * До завтра · Выключить навсегда · Включить уведомления) / скрыть / выйти.
  */
 export function ConversationMenu({
   conversation,
@@ -44,6 +65,9 @@ export function ConversationMenu({
   const canLeave = canLeaveConversation(conversation);
   const leaveLabel =
     conversation.type === 'project_channel' ? ui.chat.leaveChannel : ui.chat.leaveChat;
+  const isMuted = conversation.muted;
+  const isSoundOnly = !isMuted && conversation.muteMode === 'sound_only';
+  const hasAnySilence = isMuted || isSoundOnly;
 
   const longPress = useLongPress(() => setSheetOpen(true), {
     enabled: isTouchOrMobile,
@@ -51,6 +75,25 @@ export function ConversationMenu({
 
   function patch(body: Parameters<typeof update.mutate>[0]['body']) {
     update.mutate({ id: conversation.id, body });
+  }
+  function unmuteAll() {
+    patch({ muted: false, mutedUntil: null, muteMode: 'all' });
+  }
+  function muteForOneHour() {
+    patch({ mutedUntil: new Date(Date.now() + 60 * 60_000).toISOString() });
+  }
+  function muteUntilTomorrow() {
+    patch({ mutedUntil: tomorrowMorningIso() });
+  }
+  function muteForever() {
+    patch({ muted: true });
+  }
+  function toggleSoundOnly() {
+    if (isSoundOnly) {
+      unmuteAll();
+    } else {
+      patch({ muteMode: 'sound_only' });
+    }
   }
   // #1092: скрытие не выглядит удалением — подсказка, как вернуть, и отмена.
   function hide() {
@@ -86,14 +129,51 @@ export function ConversationMenu({
             )}
             {conversation.pinned ? ui.chat.convMenuUnpin : ui.chat.convMenuPin}
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => patch({ muted: !conversation.muted })}>
-            {conversation.muted ? (
-              <BellRing className="size-4" strokeWidth={1.75} />
-            ) : (
-              <BellOff className="size-4" strokeWidth={1.75} />
-            )}
-            {conversation.muted ? ui.chat.convMenuUnmute : ui.chat.convMenuMute}
-          </ContextMenuItem>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              {isMuted ? (
+                <BellOff className="size-4" strokeWidth={1.75} />
+              ) : isSoundOnly ? (
+                <VolumeX className="size-4" strokeWidth={1.75} />
+              ) : (
+                <BellRing className="size-4" strokeWidth={1.75} />
+              )}
+              {ui.chat.convMenuNotifications}
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent sideOffset={2} className="w-56">
+              {hasAnySilence ? (
+                <>
+                  <ContextMenuItem onClick={unmuteAll}>
+                    <BellRing className="size-4" strokeWidth={1.75} />
+                    {ui.chat.convMenuUnmuteAll}
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                </>
+              ) : null}
+              <ContextMenuItem onClick={toggleSoundOnly}>
+                {isSoundOnly ? (
+                  <Volume2 className="size-4" strokeWidth={1.75} />
+                ) : (
+                  <VolumeX className="size-4" strokeWidth={1.75} />
+                )}
+                {isSoundOnly ? ui.chat.convMenuUnmuteSoundOnly : ui.chat.convMenuMuteSoundOnly}
+              </ContextMenuItem>
+              <ContextMenuItem onClick={muteForOneHour}>
+                <Clock className="size-4" strokeWidth={1.75} />
+                {ui.chat.convMenuMute1h}
+              </ContextMenuItem>
+              <ContextMenuItem onClick={muteUntilTomorrow}>
+                <Moon className="size-4" strokeWidth={1.75} />
+                {ui.chat.convMenuMuteTomorrow}
+              </ContextMenuItem>
+              {!isMuted || conversation.mutedUntil ? (
+                <ContextMenuItem variant="destructive" onClick={muteForever}>
+                  <BellOff className="size-4" strokeWidth={1.75} />
+                  {ui.chat.convMenuMuteForever}
+                </ContextMenuItem>
+              ) : null}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
           <ContextMenuItem onClick={hide}>
             <EyeOff className="size-4" strokeWidth={1.75} />
             {ui.chat.convMenuHide}
@@ -139,21 +219,55 @@ export function ConversationMenu({
               )}
               <span>{conversation.pinned ? ui.chat.convMenuUnpin : ui.chat.convMenuPin}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSheetOpen(false);
-                patch({ muted: !conversation.muted });
-              }}
-              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
-            >
-              {conversation.muted ? (
+            {hasAnySilence ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetOpen(false);
+                  unmuteAll();
+                }}
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+              >
                 <BellRing className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              ) : (
-                <BellOff className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              )}
-              <span>{conversation.muted ? ui.chat.convMenuUnmute : ui.chat.convMenuMute}</span>
-            </button>
+                <span>{ui.chat.convMenuUnmuteAll}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetOpen(false);
+                    toggleSoundOnly();
+                  }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+                >
+                  <VolumeX className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{ui.chat.convMenuMuteSoundOnly}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetOpen(false);
+                    muteForOneHour();
+                  }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+                >
+                  <Clock className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{ui.chat.convMenuMute1h}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetOpen(false);
+                    muteForever();
+                  }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+                >
+                  <BellOff className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{ui.chat.convMenuMuteForever}</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {

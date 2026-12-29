@@ -6,14 +6,17 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import type {
-  ListNotificationsQuery,
-  Notification,
-  NotificationFilter,
-  NotificationPage,
-  NotificationSettings,
-  NotificationSummary,
-  UpdateNotificationSettingsBody,
+import {
+  mergeNotificationCategories,
+  notificationCategoryOf,
+  type ListNotificationsQuery,
+  type Notification,
+  type NotificationFilter,
+  type NotificationPage,
+  type NotificationSettings,
+  type NotificationSummary,
+  type ReadNotificationsBySourceBody,
+  type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
@@ -129,10 +132,42 @@ export function useReadNotification() {
   });
 }
 
-/** Последовательный счётчик активных мутаций настроек: защита от гонки ответов при быстрых кликах. */
+/** Быстрая галочка «Прочитано» на строке/группе Центра (#2021):
+ *  гасит ТОЛЬКО записи в журнале колокольчика (не трогает статус прочтения
+ *  чата в Мессенджере). Для одиночной строки — `POST /:id/read`, для группы
+ *  из нескольких строк — `POST /read-by-source` (с защитой `urgent` на бэке). */
+export function useMarkNotificationGroupRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { latest: Notification; count: number }): Promise<unknown> => {
+      if (params.count <= 1) {
+        return api<Notification>(`/notifications/${params.latest.id}/read`, { method: 'POST' });
+      }
+      const sourceType =
+        params.latest.sourceType === 'message' ? 'conversation' : params.latest.sourceType;
+      const sourceId =
+        sourceType === 'conversation'
+          ? (params.latest.conversationId ?? params.latest.sourceId)
+          : params.latest.sourceId;
+      const body: ReadNotificationsBySourceBody = {
+        sourceType: sourceType as ReadNotificationsBySourceBody['sourceType'],
+        sourceId,
+      };
+      return api<{ read: number }>('/notifications/read-by-source', { method: 'POST', body });
+    },
+    onMutate: async ({ latest, count }) =>
+      count <= 1 ? applyGone(queryClient, latest.id) : applyGroupGone(queryClient, latest),
+    onError: (_error, _params, context) => rollbackGone(queryClient, context),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
+    },
+  });
+}
+
+/** Последовательный счётчик активных мутаций настроек: защита от гонки ответов при быстрых кликах (#2017). */
 let settingsMutationSeq = 0;
 
-/** Оптимистичная правка настроек уведомлений (DND и звук; I4 < 100 мс с откатом и защитой от гонок). */
+/** Оптимистичная правка настроек уведомлений (DND, пауза фокуса, категории и звук; I4 < 100 мс с откатом и защитой от гонок). */
 export function useUpdateNotificationSettings() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -143,9 +178,18 @@ export function useUpdateNotificationSettings() {
       await queryClient.cancelQueries({ queryKey: notificationsKeys.settings() });
       const prev = queryClient.getQueryData<NotificationSettings>(notificationsKeys.settings());
       if (prev) {
+        const nextCategories = body.categories
+          ? mergeNotificationCategories(body.categories, prev.categories)
+          : prev.categories;
         queryClient.setQueryData<NotificationSettings>(notificationsKeys.settings(), {
           ...prev,
-          ...body,
+          ...(body.dndEnabled !== undefined ? { dndEnabled: body.dndEnabled } : {}),
+          ...(body.dndStart !== undefined ? { dndStart: body.dndStart } : {}),
+          ...(body.dndEnd !== undefined ? { dndEnd: body.dndEnd } : {}),
+          ...(body.pauseUntil !== undefined ? { pauseUntil: body.pauseUntil } : {}),
+          ...(body.soundEnabled !== undefined ? { soundEnabled: body.soundEnabled } : {}),
+          ...(body.soundPreset !== undefined ? { soundPreset: body.soundPreset } : {}),
+          categories: nextCategories,
         });
       }
       if (body.soundEnabled !== undefined || body.soundPreset !== undefined) {
@@ -176,9 +220,12 @@ export function useUpdateNotificationSettings() {
         });
       }
     },
-    onSettled: (_data, _error, _body, context) => {
+    onSettled: (_data, _error, body, context) => {
       if (context && context.seq !== settingsMutationSeq) return;
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
+      if (body.categories !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
+      }
     },
   });
 }
@@ -211,15 +258,19 @@ function isPageData(value: CachedListData): value is NotificationPage {
 function findMetaInCache(
   lists: Array<[readonly unknown[], CachedListData]>,
   id: string,
-): { priority: Notification['priority']; kind: Notification['kind'] } | null {
+): {
+  priority: Notification['priority'];
+  kind: Notification['kind'];
+  sourceType: Notification['sourceType'];
+} | null {
   for (const [, data] of lists) {
     if (isPageData(data)) {
       const hit = data.items.find((n) => n.id === id);
-      if (hit) return { priority: hit.priority, kind: hit.kind };
+      if (hit) return { priority: hit.priority, kind: hit.kind, sourceType: hit.sourceType };
     } else if (isInfiniteData(data)) {
       for (const page of data.pages) {
         const hit = page.items.find((n) => n.id === id);
-        if (hit) return { priority: hit.priority, kind: hit.kind };
+        if (hit) return { priority: hit.priority, kind: hit.kind, sourceType: hit.sourceType };
       }
     }
   }
@@ -262,6 +313,87 @@ function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
       low: Math.max(0, summary.low - (meta.priority === 'low' ? 1 : 0)),
       ...(summary.mentions !== undefined
         ? { mentions: Math.max(0, summary.mentions - (meta.kind === 'chat.mention' ? 1 : 0)) }
+        : {}),
+      ...(summary.tasks !== undefined
+        ? {
+            tasks: Math.max(
+              0,
+              summary.tasks -
+                (notificationCategoryOf(meta.kind, meta.sourceType) === 'tasks' ? 1 : 0),
+            ),
+          }
+        : {}),
+      ...(summary.taskChats !== undefined
+        ? {
+            taskChats: Math.max(0, summary.taskChats - (meta.kind === 'chat.task_message' ? 1 : 0)),
+          }
+        : {}),
+    } satisfies NotificationSummary);
+  }
+  return { lists, summary };
+}
+
+/** Убирает всю группу не-срочных уведомлений одного источника из живых страниц кэша до ответа сервера (#2021). */
+function applyGroupGone(queryClient: QueryClient, latest: Notification): GoneSnapshot {
+  const lists = queryClient.getQueriesData<CachedListData>({
+    queryKey: notificationsKeys.all,
+  });
+  const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
+  const groupKey = latest.conversationId ?? latest.sourceId;
+  const removed = new Map<string, Notification>();
+  const matches = (n: Notification) =>
+    n.priority !== 'urgent' && (n.conversationId ?? n.sourceId) === groupKey;
+
+  for (const [key, data] of lists) {
+    if (!data || isHistoryKey(key)) continue;
+    if (isPageData(data)) {
+      for (const n of data.items) if (matches(n)) removed.set(n.id, n);
+      queryClient.setQueryData(key, {
+        ...data,
+        items: data.items.filter((n) => !matches(n)),
+      } satisfies NotificationPage);
+    } else if (isInfiniteData(data)) {
+      for (const page of data.pages) {
+        for (const n of page.items) if (matches(n)) removed.set(n.id, n);
+      }
+      queryClient.setQueryData(key, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: page.items.filter((n) => !matches(n)),
+        })),
+      } satisfies InfiniteData<NotificationPage>);
+    }
+  }
+  if (summary && removed.size > 0) {
+    let attention = 0;
+    let high = 0;
+    let medium = 0;
+    let low = 0;
+    let mentions = 0;
+    let tasks = 0;
+    let taskChats = 0;
+    for (const n of removed.values()) {
+      if (n.priority === 'low') low += 1;
+      else attention += 1;
+      if (n.priority === 'high') high += 1;
+      if (n.priority === 'medium') medium += 1;
+      if (n.kind === 'chat.mention') mentions += 1;
+      if (notificationCategoryOf(n.kind, n.sourceType) === 'tasks') tasks += 1;
+      if (n.kind === 'chat.task_message') taskChats += 1;
+    }
+    queryClient.setQueryData(notificationsKeys.summary(), {
+      ...summary,
+      attention: Math.max(0, summary.attention - attention),
+      high: Math.max(0, summary.high - high),
+      medium: Math.max(0, summary.medium - medium),
+      low: Math.max(0, summary.low - low),
+      ...(summary.mentions !== undefined
+        ? { mentions: Math.max(0, summary.mentions - mentions) }
+        : {}),
+      ...(summary.tasks !== undefined ? { tasks: Math.max(0, summary.tasks - tasks) } : {}),
+      ...(summary.taskChats !== undefined
+        ? { taskChats: Math.max(0, summary.taskChats - taskChats) }
         : {}),
     } satisfies NotificationSummary);
   }

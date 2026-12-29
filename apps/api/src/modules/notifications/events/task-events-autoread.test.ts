@@ -62,6 +62,7 @@ describe('TaskNotificationWriter: автогашение устаревших у
         'task.awaiting_approval',
         'task.stage_action',
       ]),
+      'TX',
     );
   });
 
@@ -103,10 +104,12 @@ describe('TaskNotificationWriter: автогашение устаревших у
       },
     });
 
-    expect(notifications.markReadBySourceKinds).toHaveBeenCalledWith('task', TASK_ID, [
-      'action.deadline',
-      'task.deadline_soon',
-    ]);
+    expect(notifications.markReadBySourceKinds).toHaveBeenCalledWith(
+      'task',
+      TASK_ID,
+      ['action.deadline', 'task.deadline_soon'],
+      'TX',
+    );
 
     vi.clearAllMocks();
     await writer.write({
@@ -124,10 +127,12 @@ describe('TaskNotificationWriter: автогашение устаревших у
         creatorId: CREATOR,
       },
     });
-    expect(notifications.markReadBySourceKinds).toHaveBeenCalledWith('task', TASK_ID, [
-      'action.deadline',
-      'task.deadline_soon',
-    ]);
+    expect(notifications.markReadBySourceKinds).toHaveBeenCalledWith(
+      'task',
+      TASK_ID,
+      ['action.deadline', 'task.deadline_soon'],
+      'TX',
+    );
   });
 
   it('не гасит просрочку, если перенесённый срок всё ещё в прошлом', async () => {

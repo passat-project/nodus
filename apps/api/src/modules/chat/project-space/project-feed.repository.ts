@@ -3,6 +3,11 @@ import type { ProjectFeedCardKind, UnreadBuckets } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import {
+  EFFECTIVE_MUTED_SQL,
+  MENTION_OR_REPLY_PREDICATE,
+  UNREAD_BUCKETS_LATERAL,
+} from '../conversations/conversations-list.select.js';
 import { loadProjectFeedPreviewsAndAuthors } from './project-feed-previews.helper.js';
 
 /** Сырая строка-кандидат карточки «Ленты» проекта из SQL. */
@@ -49,18 +54,6 @@ export interface ListProjectFeedParams {
   cursor?: { at: string; id: string };
 }
 
-/** Предикат «важное сообщение (`high`)» для расчёта 4 бакетов внутри «Ленты» (#1677):
- *  только `@упоминания` / `@all` и прямые ответы (`reply`) на сообщения пользователя. */
-const feedImportantSql = (userId: string): Prisma.Sql => Prisma.sql`(
-  (um.mentioned_user_ids IS NOT NULL AND (
-    um.mentioned_user_ids @> to_jsonb(${userId}::text)
-    OR um.mentioned_user_ids @> to_jsonb('all'::text)
-  ))
-  OR (um.reply_to_id IS NOT NULL AND EXISTS (
-    SELECT 1 FROM messages rm WHERE rm.id = um.reply_to_id AND rm.author_id = ${userId}::uuid
-  ))
-)`;
-
 /**
  * SQL-репозиторий общей «Ленты» проекта (#456): собирает страницу кандидатов
  * (`channel_post`, `project_chat`, `project_node`, видимые `task`/`letter` с ≥ 1
@@ -78,7 +71,7 @@ export class ProjectFeedRepository {
     const visLetters = [...params.visibleLetterIds];
     const confTasks = [...params.confidentialTaskIds];
     const confLetters = [...params.confidentialLetterIds];
-    const imp = feedImportantSql(userId);
+    const imp = MENTION_OR_REPLY_PREDICATE(userId);
     const cursorWhere = cursor
       ? Prisma.sql`WHERE (at, id) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)`
       : Prisma.empty;
@@ -144,17 +137,17 @@ export class ProjectFeedRepository {
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
                  ELSE COUNT(*) FILTER (WHERE um.urgent = true AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq))::int END AS unread_urgent,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT cm.muted AND ${imp})::int END AS unread_important,
+                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND ${imp})::int END AS unread_important,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT cm.muted AND cm.following = true
+                 ELSE COUNT(*) FILTER (WHERE NOT ${EFFECTIVE_MUTED_SQL} AND cm.following = true
                    AND ((um.id = m.id AND um.seq <= cm.last_feed_read_seq)
                         OR (NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})))::int END AS unread_normal,
             CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
                  ELSE COUNT(*) FILTER (WHERE cm.following = true
-                   AND (((um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND cm.muted = true)
+                   AND (((um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND ${EFFECTIVE_MUTED_SQL})
                         OR (NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT um.urgent
-                            AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
-                            AND NOT (NOT cm.muted AND ${imp}))))::int END AS unread_quiet
+                            AND (${EFFECTIVE_MUTED_SQL} OR um.kind NOT IN ('text', 'poll'))
+                            AND NOT ${imp})))::int END AS unread_quiet
           FROM messages um
           WHERE cm.user_id IS NOT NULL
             AND um.conversation_id = c.id
@@ -210,33 +203,7 @@ export class ProjectFeedRepository {
             AND m.deleted_at IS NULL
             AND NOT m.obliterated
         ) st ON st.msg_count > 0
-        LEFT JOIN LATERAL (
-          SELECT
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE um.urgent = true AND NOT (um.seq <= cm.last_read_seq))::int END AS unread_urgent,
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT (um.seq <= cm.last_read_seq) AND NOT cm.muted AND ${imp})::int END AS unread_important,
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE NOT cm.muted AND cm.following = true
-                   AND ((um.seq <= cm.last_read_seq)
-                        OR (NOT (um.seq <= cm.last_read_seq) AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})))::int END AS unread_normal,
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
-                 ELSE COUNT(*) FILTER (WHERE cm.following = true
-                   AND (((um.seq <= cm.last_read_seq) AND cm.muted = true)
-                        OR (NOT (um.seq <= cm.last_read_seq) AND NOT um.urgent
-                            AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
-                            AND NOT (NOT cm.muted AND ${imp}))))::int END AS unread_quiet
-          FROM messages um
-          WHERE cm.user_id IS NOT NULL
-            AND um.conversation_id = c.id
-            AND um.author_id <> ${userId}::uuid
-            AND um.kind <> 'system'
-            AND um.deleted_at IS NULL
-            AND NOT um.obliterated
-            AND (um.seq > cm.last_read_seq
-                 OR (um.edit_notified_at IS NOT NULL
-                     AND (cm.last_read_at IS NULL OR um.edit_notified_at > cm.last_read_at)))
-        ) ub ON true
+        ${UNREAD_BUCKETS_LATERAL(userId)}
         WHERE c.project_id = ${projectId}::uuid
           AND (
             c.type = 'project_chat'

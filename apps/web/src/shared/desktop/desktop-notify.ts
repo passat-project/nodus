@@ -17,6 +17,7 @@ import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-co
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { threadNotifyAllowed } from '../chat/thread-notify-gate.js';
 import { getOwnReadWatermark } from '../socket/read-sync.js';
+import { shouldSuppressDesktopChatPopup } from '../notifications/notification-delivery-prefs.js';
 import {
   desktopFlashTaskbar,
   desktopLogPopupDecision,
@@ -115,9 +116,41 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
         ? 'scrolled_up'
         : 'other_conversation';
 
+  const mentionedMe = mentionedUserIds.includes(meId) || mentionedUserIds.includes('all');
+  const isReplyToMe = incoming.reply?.author?.id === meId;
+  const convType = conversationType ?? cached?.type;
+  const effectivelyMuted =
+    Boolean(cached?.muted) ||
+    (cached?.mutedUntil != null && Date.parse(cached.mutedUntil) > Date.now());
+  const silentSound = !urgent && cached?.muteMode === 'sound_only';
+
   if (!urgent) {
-    // Используем `cachedConversation` (#1624) — видит и scoped-кэши/проекты.
-    if (cached?.muted) {
+    // DND, пауза фокуса и матрица категорий пушей (#2021): единые правила с вебом и Web Push.
+    if (
+      shouldSuppressDesktopChatPopup({
+        conversationType: convType,
+        urgent,
+        mentionedMe,
+        isReplyToMe,
+        threadRootId: incoming.threadRootId,
+      })
+    ) {
+      record(ids, 'muted', 'prefs');
+      return;
+    }
+    // Папка проекта с выключенной подпиской `following=false`: пропускаем обычные сообщения (#2021).
+    if (
+      convType === 'project_node' &&
+      cached?.following === false &&
+      !mentionedMe &&
+      !isReplyToMe
+    ) {
+      record(ids, 'muted', 'unfollowed');
+      return;
+    }
+    // `@упоминания` и прямые `reply` в групповых/рабочих чатах пробивают mute (#2021).
+    const breaksMute = mentionedMe || (isReplyToMe && convType !== 'direct');
+    if (effectivelyMuted && !breaksMute) {
       record(ids, 'muted');
       return;
     }
@@ -162,9 +195,6 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
   function showPopup(): void {
     // Приоритет карточки в стеке оболочки (#1624, #1677):
     // urgent > high (direct / @упоминание / прямой reply на моё сообщение) > medium.
-    const mentionedMe = mentionedUserIds.includes(meId) || mentionedUserIds.includes('all');
-    const isReplyToMe = incoming.reply?.author?.id === meId;
-    const convType = conversationType ?? cached?.type;
     const priority: PopupPriority = urgent
       ? 'urgent'
       : mentionedMe || isReplyToMe || convType === 'direct'
@@ -175,18 +205,21 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     record(ids, 'not_active', passDetail);
     const hideContent = shouldMaskDesktopPopup(masked);
     if (hideContent) {
-      void desktopShowPopup({
-        id: incoming.id,
-        conversationId,
-        threadRootId: incoming.threadRootId ?? undefined,
-        title: redactedPopupTitle(urgent),
-        preview: redactedPopupPreview('generic'),
-        messageSeq: incoming.seq,
-        urgent,
-        priority,
-        canReply: false,
-        ...(inActiveChat ? { inActiveChat: true } : {}),
-      })
+      void desktopShowPopup(
+        {
+          id: incoming.id,
+          conversationId,
+          threadRootId: incoming.threadRootId ?? undefined,
+          title: redactedPopupTitle(urgent),
+          preview: redactedPopupPreview('generic'),
+          messageSeq: incoming.seq,
+          urgent,
+          priority,
+          canReply: false,
+          ...(inActiveChat ? { inActiveChat: true } : {}),
+        },
+        silentSound ? { silentSound: true } : undefined,
+      )
         .then((delivery) => {
           record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
         })
@@ -240,21 +273,24 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       threadRootId: incoming.threadRootId,
       authorName: incoming.author.displayName,
     });
-    void desktopShowPopup({
-      id: incoming.id,
-      conversationId,
-      // Клик по попапу раскрывает окно треда, если попап об ответе в нём (#300).
-      threadRootId: incoming.threadRootId ?? undefined,
-      title: heading.title || withoutPatronymic(incoming.author.displayName),
-      avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
-      preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
-      previewAttachment,
-      messageSeq: incoming.seq,
-      urgent,
-      priority,
-      canReply: true,
-      ...(inActiveChat ? { inActiveChat: true } : {}),
-    })
+    void desktopShowPopup(
+      {
+        id: incoming.id,
+        conversationId,
+        // Клик по попапу раскрывает окно треда, если попап об ответе в нём (#300).
+        threadRootId: incoming.threadRootId ?? undefined,
+        title: heading.title || withoutPatronymic(incoming.author.displayName),
+        avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
+        preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
+        previewAttachment,
+        messageSeq: incoming.seq,
+        urgent,
+        priority,
+        canReply: true,
+        ...(inActiveChat ? { inActiveChat: true } : {}),
+      },
+      silentSound ? { silentSound: true } : undefined,
+    )
       .then((delivery) => {
         record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
       })

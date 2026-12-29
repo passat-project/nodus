@@ -1,5 +1,11 @@
 import { HttpResponse, http } from 'msw';
-import { readNotificationsBySourceBodySchema, type Notification } from '@nodus/contracts';
+import {
+  DEFAULT_NOTIFICATION_CATEGORIES,
+  mergeNotificationCategories,
+  notificationCategoryOf,
+  readNotificationsBySourceBodySchema,
+  type Notification,
+} from '@nodus/contracts';
 
 import { demoBackgroundBulk, demoNotifications } from './notification-mock-data.js';
 
@@ -159,6 +165,8 @@ export const notificationsHandlers = [
       low: items.filter((n) => n.priority === 'low').length + demoBackgroundBulk.length,
       attention: items.filter((n) => n.priority !== 'low').length,
       mentions: items.filter((n) => n.kind === 'chat.mention').length,
+      tasks: items.filter((n) => notificationCategoryOf(n.kind, n.sourceType) === 'tasks').length,
+      taskChats: items.filter((n) => n.kind === 'chat.task_message').length,
     });
   }),
 
@@ -167,6 +175,8 @@ export const notificationsHandlers = [
       dndEnabled: true,
       dndStart: '22:00',
       dndEnd: '08:00',
+      pauseUntil: null,
+      categories: DEFAULT_NOTIFICATION_CATEGORIES,
       soundEnabled: true,
       soundPreset: 'nodus',
       customSound: null,
@@ -179,6 +189,8 @@ export const notificationsHandlers = [
       dndEnabled: (body.dndEnabled as boolean) ?? true,
       dndStart: (body.dndStart as string) ?? '22:00',
       dndEnd: (body.dndEnd as string) ?? '08:00',
+      pauseUntil: (body.pauseUntil as string | null) ?? null,
+      categories: mergeNotificationCategories(body.categories),
       soundEnabled: (body.soundEnabled as boolean) ?? true,
       soundPreset: (body.soundPreset as string) ?? 'nodus',
       customSound: null,

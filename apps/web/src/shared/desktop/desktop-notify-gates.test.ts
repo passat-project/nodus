@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { resetAttentionForTests } from '../attention/attention-store.js';
@@ -9,6 +10,10 @@ import {
   resetOpenConversationRegistry,
 } from '../chat/open-conversation.js';
 import { acquireOpenThread, resetOpenThreadRegistry } from '../chat/open-thread.js';
+import {
+  resetNotificationDeliveryPrefs,
+  syncNotificationDeliveryPrefs,
+} from '../notifications/notification-delivery-prefs.js';
 import { notifyDesktopMessage } from './desktop-notify.js';
 import {
   CONV,
@@ -33,6 +38,13 @@ beforeEach(() => {
   resetModalLayersForTests();
   resetPopupDecisionsForTests();
   resetAttentionForTests();
+  resetNotificationDeliveryPrefs();
+  syncNotificationDeliveryPrefs({
+    dndEnabled: false,
+    dndStart: '22:00',
+    dndEnd: '08:00',
+    pauseUntil: null,
+  });
   useAuthStore.setState({ user: { id: ME, displayName: 'Я', avatarUrl: null } } as never);
 });
 
@@ -131,5 +143,70 @@ describe('notifyDesktopMessage: модальный слой и диагност�
       expect.objectContaining({ reason: 'not_active', detail: 'scrolled_up' }),
     );
     release();
+  });
+
+  it('#2021: уважает паузу, матрицу категорий, following=false, muteMode=sound_only и пробивает mute @упоминанием/reply', () => {
+    // 1. Пауза фокуса глушит обычные, но urgent пробивает.
+    syncNotificationDeliveryPrefs({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    notifyDesktopMessage(messagePayload(), queryClientWith({}));
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+
+    notifyDesktopMessage(messagePayload({ urgent: true }), queryClientWith({}));
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    // 2. Снимаем паузу, выключаем пуши категории `groups`: групповой чат молчит, @упоминание приходит.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    syncNotificationDeliveryPrefs({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: null,
+      categories: { ...DEFAULT_NOTIFICATION_CATEGORIES, groups: { bell: false, push: false } },
+    });
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith({}, {}, { type: 'group', title: 'Отдел' }),
+    );
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+
+    notifyDesktopMessage(
+      messagePayload({ mentionedUserIds: [ME] }),
+      queryClientWith({}, {}, { type: 'group', title: 'Отдел' }),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    // 3. В muted-чате @упоминание и прямой reply пробивают тишину; muteMode=sound_only показывает попап.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    resetNotificationDeliveryPrefs();
+    syncNotificationDeliveryPrefs({ dndEnabled: false, pauseUntil: null });
+    notifyDesktopMessage(
+      messagePayload({ mentionedUserIds: [ME] }),
+      queryClientWith({ muted: true }, {}, { type: 'group', title: 'Отдел' }),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith(
+        { muted: false },
+        {},
+        { type: 'group', title: 'Отдел', muteMode: 'sound_only' },
+      ),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    // 4. В `project_node` при `following: false` обычные сообщения молчат.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith({}, {}, { type: 'project_node', title: 'Папка КР', following: false }),
+    );
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
   });
 });

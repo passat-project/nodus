@@ -54,6 +54,7 @@ import {
   executeFindOrCreateDirect,
 } from './conversation-direct.helper.js';
 import { LetterChatService } from '../letter-chat/letter-chat.service.js';
+import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 import { TaskChatService } from '../task-chat/task-chat.service.js';
 import {
   executeFollowToggle,
@@ -163,9 +164,29 @@ export class ConversationsService {
       hidden?: boolean;
     },
   ): Promise<ConversationListItem> {
-    const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
+    const actor =
+      typeof actorOrUserId === 'string'
+        ? { id: actorOrUserId, permissions: [] as readonly string[] }
+        : actorOrUserId;
+    const userId = actor.id;
     if (!(await this.repo.findMembership(conversationId, userId))) {
       throw DomainException.notFound('Conversation not found');
+    }
+    // Defense-in-depth (#1714, #2021): проверяем видимость в ИИ-контексте и доступ к задаче ДО мутации.
+    await this.assertAiVisible(conversationId);
+    if (typeof this.repo.findTypeAndPermissions === 'function') {
+      const conv = await this.repo.findTypeAndPermissions(conversationId);
+      if (
+        conv?.type === 'task' &&
+        !(await canViewTaskConversation(
+          conv.taskId ? { findTaskId: async () => conv.taskId } : this.repo,
+          this.taskChat,
+          conversationId,
+          actor,
+        ))
+      ) {
+        throw DomainException.notFound('Conversation not found');
+      }
     }
     await this.txRunner.run(async (tx) => {
       await this.memberships.updateMemberSettings(conversationId, userId, patch, tx);

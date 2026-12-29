@@ -10,6 +10,10 @@ import {
 } from '@nodus/contracts';
 
 import type { PrismaService } from '../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
+
+/** Клиент БД для чтения/записи настроек уведомлений: обычный `PrismaService` или активная транзакция. */
+type SettingsDbClient = PrismaService | TransactionClient;
 
 /** Дефолты настроек уведомлений до создания строки в БД (зеркало DEFAULT колонок, #1578, #2017, #2021). */
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
@@ -72,7 +76,7 @@ function buildCategoriesUpdateSql(patch: UpdateNotificationSettingsBody['categor
 
 /** Читает строку личных настроек уведомлений пользователя (null — применять дефолты). */
 export async function queryNotificationSettings(
-  prisma: PrismaService,
+  prisma: SettingsDbClient,
   userId: string,
 ): Promise<NotificationSettings | null> {
   const rows = await prisma.$queryRaw<NotificationSettingsRow[]>(Prisma.sql`
@@ -85,7 +89,7 @@ export async function queryNotificationSettings(
 
 /** Пакетно читает настройки получателей одним SQL-запросом (групповой fan-out, #1278). */
 export async function queryNotificationSettingsBatch(
-  prisma: PrismaService,
+  prisma: SettingsDbClient,
   userIds: readonly string[],
 ): Promise<Map<string, NotificationSettings>> {
   const unique = [...new Set(userIds)];
@@ -106,7 +110,7 @@ export async function queryNotificationSettingsBatch(
 
 /** Атомарный частичный upsert настроек через `ON CONFLICT DO UPDATE` с `COALESCE` и глубоким merge `categories`. */
 export async function upsertNotificationSettings(
-  prisma: PrismaService,
+  prisma: SettingsDbClient,
   userId: string,
   patch: Partial<UpdateNotificationSettingsBody>,
 ): Promise<NotificationSettings> {

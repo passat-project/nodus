@@ -322,6 +322,68 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     // HIT_DND НЕ потерял DND (не скатился в DEFAULT_SETTINGS) даже после очистки записи кэша.
     expect(flags).toEqual([false, true]);
   });
+
+  it('#2021: updateSettings выполняет upsertSettings и emitRead в одной транзакции и защищает кэш эпохой от гонки', async () => {
+    const RACE_USER = '99999999-9999-4000-8000-999999999911';
+    const txToken = { txId: 'settings-single-tx' };
+    const emit = vi.fn().mockResolvedValue(undefined);
+    let resolveStaleRead!: (v: unknown) => void;
+    const staleReadPromise = new Promise((res) => {
+      resolveStaleRead = res;
+    });
+    const raceRepo = {
+      readSettings: vi
+        .fn()
+        .mockImplementationOnce(() => staleReadPromise)
+        .mockResolvedValue({
+          dndEnabled: false,
+          dndStart: '22:00',
+          dndEnd: '08:00',
+          pauseUntil: new Date(Date.now() + 3600_000).toISOString(),
+        }),
+      upsertSettings: vi.fn().mockResolvedValue({
+        dndEnabled: false,
+        dndStart: '22:00',
+        dndEnd: '08:00',
+        pauseUntil: new Date(Date.now() + 3600_000).toISOString(),
+      }),
+    };
+    const singleTxRunner = { run: vi.fn((cb: (tx: unknown) => unknown) => cb(txToken)) };
+    const raceSvc = new NotificationsService(
+      raceRepo as never,
+      singleTxRunner as never,
+      { emit } as never,
+      {} as never,
+      {} as never,
+    );
+
+    // Запускаем чтение старых настроек (зависает на await).
+    const staleCall = raceSvc.shouldDeliver(RACE_USER, 'high', new Date('2026-12-01T12:00:00Z'));
+    // Пока чтение в полёте, приходит updateSettings (upsert + emitRead в одной tx).
+    await raceSvc.updateSettings(RACE_USER, { categories: { direct: { bell: true } } });
+    expect(singleTxRunner.run).toHaveBeenCalledTimes(1);
+    expect(raceRepo.upsertSettings).toHaveBeenCalledWith(
+      RACE_USER,
+      { categories: { direct: { bell: true } } },
+      txToken,
+    );
+    expect(emit).toHaveBeenCalledWith(
+      txToken,
+      'notification.read',
+      expect.objectContaining({ userId: RACE_USER, sourceId: null }),
+      expect.anything(),
+    );
+
+    // Старое чтение завершается ПОСЛЕ updateSettings — оно не должно отравить settingsCache!
+    resolveStaleRead({ dndEnabled: false, dndStart: '22:00', dndEnd: '08:00', pauseUntil: null });
+    await staleCall;
+
+    // Следующий вызов должен перечитать свежие настройки из БД (pauseUntil в будущем → false).
+    await expect(
+      raceSvc.shouldDeliver(RACE_USER, 'high', new Date('2026-12-01T12:00:00Z')),
+    ).resolves.toBe(false);
+    expect(raceRepo.readSettings).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('NotificationsService.actorRef (#1325)', () => {

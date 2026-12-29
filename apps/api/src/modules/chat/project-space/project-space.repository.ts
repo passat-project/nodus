@@ -5,6 +5,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
+  EFFECTIVE_MUTED_SQL,
   NOT_CLOSED_ENTITY_QUIET_SQL,
   UNREAD_BUCKETS_LATERAL,
 } from '../conversations/conversations-list.select.js';
@@ -120,7 +121,7 @@ export class ProjectSpaceRepository {
       SELECT
         c.project_id,
         COALESCE(BOOL_OR(cm.pinned) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS pinned,
-        COALESCE(BOOL_AND(cm.muted) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted,
+        COALESCE(BOOL_AND(${EFFECTIVE_MUTED_SQL}) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted,
         COALESCE(BOOL_OR(NOT cm.hidden AND c.type = 'letter'), false) AS has_letters,
         COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_urgent,
         COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_important,
@@ -300,7 +301,7 @@ export class ProjectSpaceRepository {
     if (patch.muted !== undefined) {
       await tx.$executeRaw(Prisma.sql`
         UPDATE conversation_members cm
-        SET muted = ${patch.muted}, updated_at = now()
+        SET muted = ${patch.muted}, muted_until = NULL, mute_mode = 'all', updated_at = now()
         FROM conversations c
         WHERE cm.conversation_id = c.id
           AND cm.user_id = ${userId}::uuid
@@ -310,7 +311,7 @@ export class ProjectSpaceRepository {
     const rows = await tx.$queryRaw<Array<{ pinned: boolean; muted: boolean }>>(Prisma.sql`
       SELECT
         COALESCE(BOOL_OR(cm.pinned), false) AS pinned,
-        COALESCE(BOOL_AND(cm.muted), false) AS muted
+        COALESCE(BOOL_AND(${EFFECTIVE_MUTED_SQL}), false) AS muted
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id
       WHERE cm.user_id = ${userId}::uuid

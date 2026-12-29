@@ -6,6 +6,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
+import { useMarkNotificationGroupRead } from '../api/notifications-api.js';
 import { groupNotifications, sortAttentionGroups } from '../model/group-notifications.js';
 import { useOpenNotification } from '../model/open-notification.js';
 import { computeFeedTabCounts, ensureActiveTab, resolveTabs } from '../model/feed-tabs.js';
@@ -78,6 +79,7 @@ export function NotificationsFeed({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const openNotification = useOpenNotification({ fromList: true });
+  const markGroupRead = useMarkNotificationGroupRead();
 
   const tabs = useMemo(() => resolveTabs(custom, hiddenSystem), [custom, hiddenSystem]);
   const activeId = ensureActiveTab(tab, tabs);
@@ -203,6 +205,9 @@ export function NotificationsFeed({
                 : ui.notifications.allClean
             }
             onOpen={openNotification}
+            onMarkRead={(group) =>
+              markGroupRead.mutate({ latest: group.latest, count: group.count })
+            }
           />
         ) : isHistoryEmpty ? (
           <div className="flex h-full items-center justify-center">

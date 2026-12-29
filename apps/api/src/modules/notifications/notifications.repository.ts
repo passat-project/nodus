@@ -429,22 +429,26 @@ export class NotificationsRepository {
     `);
   }
 
-  /** Настройки пользователя (одна строка; null — дефолты). */
-  readSettings(userId: string): Promise<NotificationSettings | null> {
-    return queryNotificationSettings(this.prisma, userId);
+  /** Настройки пользователя (одна строка; null — дефолты; поддерживает активную транзакцию `tx`). */
+  readSettings(userId: string, tx?: TransactionClient): Promise<NotificationSettings | null> {
+    return queryNotificationSettings(tx ?? this.prisma, userId);
   }
 
   /** Пакетное чтение настроек получателей (1 SQL вместо N при групповом fan-out, #1278, #2017). */
-  readSettingsBatch(userIds: readonly string[]): Promise<Map<string, NotificationSettings>> {
-    return queryNotificationSettingsBatch(this.prisma, userIds);
+  readSettingsBatch(
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, NotificationSettings>> {
+    return queryNotificationSettingsBatch(tx ?? this.prisma, userIds);
   }
 
   /** Атомарный частичный upsert настроек уведомлений через `ON CONFLICT DO UPDATE` с `COALESCE`. */
   upsertSettings(
     userId: string,
     patch: Partial<UpdateNotificationSettingsBody>,
+    tx?: TransactionClient,
   ): Promise<NotificationSettings> {
-    return upsertNotificationSettings(this.prisma, userId, patch);
+    return upsertNotificationSettings(tx ?? this.prisma, userId, patch);
   }
 
   /** Запись доставки по каналу (журнал доставок, C11/D6). */

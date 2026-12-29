@@ -1,4 +1,4 @@
-import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
+import { BellOff, Clock, EyeOff, Pin, VolumeX } from 'lucide-react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -122,7 +122,23 @@ export function ConversationListRow({
                   aria-label={ui.chat.convMenuMute}
                   className="size-3 shrink-0 text-muted-foreground"
                   strokeWidth={1.75}
-                />
+                >
+                  {conversation.mutedUntil ? (
+                    <title>
+                      {`${ui.chat.convMenuMutedUntilPrefix} ${new Date(
+                        conversation.mutedUntil,
+                      ).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}
+                    </title>
+                  ) : null}
+                </BellOff>
+              ) : conversation.muteMode === 'sound_only' ? (
+                <VolumeX
+                  aria-label={ui.chat.convMenuMuteSoundOnly}
+                  className="size-3 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                >
+                  <title>{ui.chat.convMenuMuteSoundOnly}</title>
+                </VolumeX>
               ) : null}
               {conversation.snoozed ? (
                 <Clock
