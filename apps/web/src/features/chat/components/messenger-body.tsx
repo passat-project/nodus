@@ -15,6 +15,7 @@ import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placehol
 import {
   useActiveConversation,
   useChatUnreadSummary,
+  useConversationById,
   useScopedConversations,
 } from '../../../shared/chat/chat-queries.js';
 import { useRemovedConversationRedirect } from '../../../shared/chat/use-removed-conversation-redirect.js';
@@ -23,11 +24,8 @@ import { ConversationOpenResponder } from '../../../shared/chat/conversation-ope
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
 import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
-import {
-  captureFrozenUnreadRow,
-  withFrozenUnreadRow,
-  type FrozenUnreadRow,
-} from '../../../shared/chat/unread-filter-freeze.js';
+import { withFrozenUnreadRow } from '../../../shared/chat/unread-filter-freeze.js';
+import { useUnreadFilterFreeze } from '../../../shared/chat/use-unread-filter-freeze.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useConversations } from '../api/chat-api.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
@@ -116,15 +114,11 @@ export function MessengerBody({
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [frozenUnread, setFrozenUnread] = useState<FrozenUnreadRow | null>(null);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [prevTab, setPrevTab] = useState<ChatTab>(tab);
   if (prevTab !== tab) {
     setPrevTab(tab);
     setIncludeClosed(false);
-    setUnreadOnly(false);
-    setFrozenUnread(null);
     setQuery('');
     setSearchFocused(false);
   }
@@ -132,20 +126,14 @@ export function MessengerBody({
   const effectiveConversationId = conversationId || undefined;
   const hasUnreadInTab =
     totalUnreadBuckets(tab === 'projects' ? unread?.projects : unread?.chats) > 0;
-  // Пока открыт чат из «• Новые», его строка заморожена на месте (методика
-  // плашки «Непрочитанные сообщения»): фильтр не выключается мгновенно от
-  // прочтения единственного чата — только когда активная заморозка снята.
-  const heldByFrozen =
-    unreadOnly && frozenUnread !== null && frozenUnread.conversationId === effectiveConversationId;
-  const activeUnreadOnly = unreadOnly && (hasUnreadInTab || heldByFrozen);
-  useEffect(() => {
-    if (unreadOnly && unread !== undefined && !hasUnreadInTab && !heldByFrozen) {
-      setUnreadOnly(false);
-    }
-  }, [hasUnreadInTab, heldByFrozen, unread, unreadOnly]);
-  useEffect(() => {
-    if (!effectiveConversationId || !unreadOnly) setFrozenUnread(null);
-  }, [effectiveConversationId, unreadOnly]);
+  const { activeUnreadOnly, frozenConversationId, frozenFor, toggleUnreadOnly, freezeRowOnSelect } =
+    useUnreadFilterFreeze({
+      hasUnread: hasUnreadInTab,
+      loaded: unread !== undefined,
+      conversationId: effectiveConversationId,
+      resetKey: tab,
+      onEnable: () => setSearchFocused(false),
+    });
 
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
   const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
@@ -182,29 +170,16 @@ export function MessengerBody({
     () => filterConversations(tabItems),
     [filterConversations, tabItems],
   );
-  const frozenLatestRow =
-    frozenUnread !== null
-      ? (data?.items.find((item) => item.id === frozenUnread.conversationId) ?? null)
-      : null;
+  const frozenActive = frozenFor(effectiveConversationId);
+  const frozenLatestRow = useConversationById(frozenConversationId ?? undefined);
   const displayedTabItems = useMemo(
     () =>
       withFrozenUnreadRow(
         visibleTabItems,
-        activeUnreadOnly &&
-          search.length === 0 &&
-          frozenUnread?.conversationId === effectiveConversationId
-          ? frozenUnread
-          : null,
-        frozenLatestRow,
+        search.length === 0 ? frozenActive : null,
+        frozenLatestRow ?? null,
       ),
-    [
-      activeUnreadOnly,
-      effectiveConversationId,
-      frozenLatestRow,
-      frozenUnread,
-      search.length,
-      visibleTabItems,
-    ],
+    [frozenActive, frozenLatestRow, search.length, visibleTabItems],
   );
 
   const { openDirectChat, revealAndOpen } = useOpenDirectChat({
@@ -232,11 +207,7 @@ export function MessengerBody({
     void openDirectChat(userId);
   }
   function handleSelectConversation(conversationId: string, type?: string) {
-    if (activeUnreadOnly) {
-      setFrozenUnread(captureFrozenUnreadRow(displayedTabItems, conversationId));
-    } else {
-      setFrozenUnread(null);
-    }
+    freezeRowOnSelect(displayedTabItems, conversationId);
     if (!isMobile && query.trim()) {
       const conversation =
         displayedTabItems.find((item) => item.id === conversationId) ??
@@ -361,11 +332,7 @@ export function MessengerBody({
               onSearchFocus={() => setSearchFocused(true)}
               onDismissSearch={() => setSearchFocused(false)}
               onClearRecentSearch={clearRecentSearch}
-              onToggleUnreadOnly={() => {
-                if (unreadOnly) setFrozenUnread(null);
-                else setSearchFocused(false);
-                setUnreadOnly((v) => !v);
-              }}
+              onToggleUnreadOnly={toggleUnreadOnly}
               onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
               onTabChange={onTabChange}
               onSelectConversation={handleSelectConversation}

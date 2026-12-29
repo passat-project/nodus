@@ -23,6 +23,13 @@ type ParsedUnreadOnlyKey =
 
 type ConversationPages = InfiniteData<Paginated<ConversationListItem>>;
 
+/** Окно коалесинга точечных переспросов «Новые» (без синхронного удара в API из WS-пути). */
+const INVALIDATE_DELAY_MS = 400;
+const INVALIDATE_JITTER_MS = 400;
+
+const invalidateTimers = new WeakMap<QueryClient, Map<string, ReturnType<typeof setTimeout>>>();
+const flightWatchers = new WeakMap<QueryClient, Set<string>>();
+
 function isFilterOptions(value: unknown): value is FilterOptions {
   return typeof value === 'object' && value !== null;
 }
@@ -78,6 +85,27 @@ function matchesScope(scope: ConversationScope, conversation: ConversationListIt
   }
 }
 
+/** Беседа меняет список проектов (есть проектная сущность/канал проекта). */
+function affectsProjectsList(conversation: ConversationListItem): boolean {
+  if (conversation.type === 'task' || conversation.type === 'letter') return true;
+  if (conversation.project == null) return false;
+  return (
+    conversation.type === 'project_channel' ||
+    conversation.type === 'project_chat' ||
+    conversation.type === 'project_node'
+  );
+}
+
+/** Беседа относится к конкретному проектному пространству (включая «Без проекта»). */
+function matchesProjectSpace(
+  parsed: Extract<ParsedUnreadOnlyKey, { family: 'project-conversations' }>,
+  conversation: ConversationListItem,
+): boolean {
+  if (conversation.type !== parsed.kind) return false;
+  if (parsed.projectId === NO_PROJECT_SPACE_ID) return conversation.project == null;
+  return conversation.project?.id === parsed.projectId;
+}
+
 /** Закрытая задача/письмо с одними тихими непрочитанными скрыта серверным фильтром. */
 function hiddenByClosedEntity(conversation: ConversationListItem, options: FilterOptions): boolean {
   if (options.includeClosed) return false;
@@ -99,22 +127,23 @@ function upsertConversation(
   conversation: ConversationListItem,
   insert: boolean,
 ): ConversationPages {
-  let found = false;
+  const exists = old.pages.some((page) => page.items.some((item) => item.id === conversation.id));
   let changed = false;
+  let inserted = exists || !insert;
   const pages = old.pages.map((page, index) => {
     let pageChanged = false;
     const items = page.items.map((item) => {
       if (item.id !== conversation.id) return item;
-      found = true;
       if (item === conversation) return item;
       pageChanged = true;
       return conversation;
     });
-    if (pageChanged) changed = true;
-    if (!found && index === 0 && insert) {
+    if (!inserted && index === 0) {
+      inserted = true;
       changed = true;
       return { ...page, items: [conversation, ...items] };
     }
+    if (pageChanged) changed = true;
     return pageChanged ? { ...page, items } : page;
   });
   return changed ? { ...old, pages } : old;
@@ -130,12 +159,59 @@ function removeConversation(old: ConversationPages, conversationId: string): Con
   return changed ? { ...old, pages } : old;
 }
 
+function scheduleUnreadOnlyInvalidation(queryClient: QueryClient, key: readonly unknown[]): void {
+  let timers = invalidateTimers.get(queryClient);
+  if (!timers) {
+    timers = new Map();
+    invalidateTimers.set(queryClient, timers);
+  }
+  const stamp = JSON.stringify(key);
+  if (timers.has(stamp)) return;
+  const delay = INVALIDATE_DELAY_MS + Math.floor(Math.random() * INVALIDATE_JITTER_MS);
+  const timer = setTimeout(() => {
+    timers.delete(stamp);
+    void queryClient.invalidateQueries({ queryKey: key, exact: true });
+  }, delay);
+  timers.set(stamp, timer);
+}
+
+/**
+ * Наблюдает за летящим запросом отфильтрованного списка: после его завершения
+ * один раз переспрашивает ключ, чтобы отставший ответ не стёр локальный патч (#2000).
+ */
+function refetchUnreadOnlyAfterFlight(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+): void {
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  if (!query || query.state.fetchStatus !== 'fetching') {
+    scheduleUnreadOnlyInvalidation(queryClient, queryKey);
+    return;
+  }
+  let watchers = flightWatchers.get(queryClient);
+  if (!watchers) {
+    watchers = new Set();
+    flightWatchers.set(queryClient, watchers);
+  }
+  const stamp = JSON.stringify(queryKey);
+  if (watchers.has(stamp)) return;
+  watchers.add(stamp);
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query !== query) return;
+    if (query.state.fetchStatus === 'fetching' && event.type !== 'removed') return;
+    unsubscribe();
+    watchers.delete(stamp);
+    if (event.type !== 'removed') scheduleUnreadOnlyInvalidation(queryClient, queryKey);
+  });
+}
+
 /**
  * Живое членство отфильтрованных списков «Новые» (#2000): приходит каноническая
  * обновлённая строка беседы (после входящего сообщения или квитанции прочтения) —
  * добавляем/обновляем её в подходящих кэшах с `unreadOnly: true` либо убираем,
  * когда непрочитанных не осталось. Активный поиск, список проектов и виртуальный
- * «Без проекта» не угадываются — точечно инвалидируются (только свои ключи).
+ * «Без проекта» не угадываются — точечно инвалидируются (только свои ключи и
+ * коалесцированно, без синхронного рефетча из WS-пути).
  */
 export function syncUnreadOnlyConversationCaches(
   queryClient: QueryClient,
@@ -150,23 +226,31 @@ export function syncUnreadOnlyConversationCaches(
     const parsed = parseUnreadOnlyKey(query.queryKey);
     if (!parsed) continue;
     if (parsed.family === 'projects') {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      if (affectsProjectsList(conversation)) {
+        scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
+      }
       continue;
     }
-    if (hasSearch(parsed.options)) {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
-      continue;
-    }
-    if (parsed.family === 'project-conversations' && parsed.projectId === NO_PROJECT_SPACE_ID) {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
-      continue;
-    }
-    if (query.state.data === undefined) continue;
-    const include =
-      (parsed.family === 'scoped'
+    const relevant =
+      parsed.family === 'scoped'
         ? matchesScope(parsed.scope, conversation)
-        : conversation.type === parsed.kind && conversation.project?.id === parsed.projectId) &&
-      isUnreadOnlyMember(conversation, parsed.options);
+        : matchesProjectSpace(parsed, conversation);
+    if (!relevant) continue;
+    if (
+      hasSearch(parsed.options) ||
+      (parsed.family === 'project-conversations' && parsed.projectId === NO_PROJECT_SPACE_ID)
+    ) {
+      scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
+      continue;
+    }
+    const fetching = query.state.fetchStatus === 'fetching';
+    if (query.state.data === undefined) {
+      if (fetching) refetchUnreadOnlyAfterFlight(queryClient, query.queryKey);
+      else scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
+      continue;
+    }
+    if (fetching) refetchUnreadOnlyAfterFlight(queryClient, query.queryKey);
+    const include = isUnreadOnlyMember(conversation, parsed.options);
     queryClient.setQueryData<ConversationPages>(query.queryKey, (old) => {
       if (!old || !Array.isArray(old.pages)) return old;
       return include
@@ -182,6 +266,6 @@ export function invalidateActiveUnreadOnlyQueries(queryClient: QueryClient): voi
     predicate: (query) => parseUnreadOnlyKey(query.queryKey) !== null,
   });
   for (const query of queries) {
-    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
   }
 }

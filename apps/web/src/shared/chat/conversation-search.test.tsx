@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
 import { api } from '../api-client.js';
+import { chatKeys } from './chat-keys.js';
 import { useConversationSearch, useScopedConversations } from './chat-queries.js';
 
 vi.mock('../api-client.js', () => ({ api: vi.fn() }));
@@ -60,5 +61,23 @@ describe('серверный поиск бесед (#956)', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const url = String(apiMock.mock.calls[0]?.[0]);
     expect(url).toBe('/chat/conversations?scope=chats');
+  });
+
+  it('«• Новые» переспрашивает список при включении, даже если кэш свежий (#2000)', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+    });
+    client.setQueryData(chatKeys.scoped('chats', undefined, false, true), {
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [null],
+    });
+    const freshWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    renderHook(() => useScopedConversations('chats', undefined, false, true), {
+      wrapper: freshWrapper,
+    });
+
+    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(1));
   });
 });

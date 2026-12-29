@@ -50,6 +50,7 @@ vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useScopedConversations: (...args: unknown[]) => scopedConversationsSpy(...args),
   useActiveConversation: () => conversation,
   useChatUnreadSummary: () => ({ data: ids.unread }),
+  useConversationById: (id?: string) => (id ? { ...conversation, id } : undefined),
 }));
 vi.mock('../../../shared/chat/use-removed-conversation-redirect.js', () => ({
   useRemovedConversationRedirect: () => undefined,

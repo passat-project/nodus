@@ -11,6 +11,7 @@ import {
 import { chatKeys } from './chat-keys.js';
 import {
   affectedProjectSpaceIds,
+  findProjectSpaceIdsByConversation,
   invalidateProjectSpaceDerived,
   isProjectConversationsKey,
 } from './conversation-rows.js';
@@ -49,6 +50,33 @@ function summaryTab(conversation: ConversationListItem): 'chats' | 'projects' {
   return inChats ? 'chats' : 'projects';
 }
 
+function hasCachedProjectSpace(queryClient: QueryClient, spaceId: string): boolean {
+  return (
+    queryClient.getQueryCache().findAll({
+      predicate: (q) =>
+        q.queryKey[0] === 'chat' && q.queryKey[1] === 'projects' && q.queryKey[2] === spaceId,
+    }).length > 0
+  );
+}
+
+/**
+ * Пространство задачи/письма для локальной дельты сводки (#2000): приоритет у
+ * кэша списка/ленты, где реально лежит строка (наблюдатель открытого проекта
+ * живёт в «Без проекта» несмотря на `project.id`), затем — проектные кэши.
+ */
+function resolveProjectSpaceId(
+  queryClient: QueryClient,
+  conversation: ConversationListItem,
+): string {
+  const cached = findProjectSpaceIdsByConversation(queryClient, conversation.id);
+  if (cached.includes(NO_PROJECT_SPACE_ID)) return NO_PROJECT_SPACE_ID;
+  if (cached[0]) return cached[0];
+  const projectId = conversation.project?.id;
+  if (projectId && hasCachedProjectSpace(queryClient, projectId)) return projectId;
+  if (hasCachedProjectSpace(queryClient, NO_PROJECT_SPACE_ID)) return NO_PROJECT_SPACE_ID;
+  return projectId ?? NO_PROJECT_SPACE_ID;
+}
+
 /** Тихий непрочитанный в закрытой задаче/письме не входит в сводку (как в SQL). */
 function quietExcludedFromSummary(
   conversation: ConversationListItem,
@@ -72,7 +100,13 @@ export function addIncomingUnreadToSummaries(
   conversation: ConversationListItem,
   bucket: UnreadBucketKey,
 ): void {
-  if (conversation.snoozed || quietExcludedFromSummary(conversation, bucket)) return;
+  if (
+    conversation.hidden ||
+    conversation.snoozed ||
+    quietExcludedFromSummary(conversation, bucket)
+  ) {
+    return;
+  }
   const tab = summaryTab(conversation);
   queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
     if (!old) return old;
@@ -84,7 +118,7 @@ export function addIncomingUnreadToSummaries(
   });
   if (tab !== 'projects') return;
   if (conversation.type !== 'task' && conversation.type !== 'letter') return;
-  const spaceId = conversation.project?.id ?? NO_PROJECT_SPACE_ID;
+  const spaceId = resolveProjectSpaceId(queryClient, conversation);
   queryClient.setQueryData<ProjectSpaceSummary>(chatKeys.projectSpaceSummary(spaceId), (old) => {
     if (!old) return old;
     return conversation.type === 'task'
@@ -101,7 +135,7 @@ function adjustProjectSpaceSummaryOnRead(
 ): void {
   if (before.snoozed) return;
   if (before.type !== 'task' && before.type !== 'letter') return;
-  const spaceId = before.project?.id ?? NO_PROJECT_SPACE_ID;
+  const spaceId = resolveProjectSpaceId(queryClient, before);
   queryClient.setQueryData<ProjectSpaceSummary>(chatKeys.projectSpaceSummary(spaceId), (old) => {
     if (!old) return old;
     const prev = before.unread;

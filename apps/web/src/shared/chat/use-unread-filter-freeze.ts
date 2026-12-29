@@ -12,13 +12,25 @@ export function useUnreadFilterFreeze({
   hasUnread,
   loaded,
   conversationId,
+  resetKey,
+  onEnable,
 }: {
   hasUnread: boolean;
   loaded: boolean;
   conversationId?: string | null;
+  /** Смена ключа (например вкладки мессенджера) сбрасывает фильтр и заморозку. */
+  resetKey?: string | number;
+  /** Побочный эффект включения фильтра (например погасить фокус поиска). */
+  onEnable?: () => void;
 }) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [frozenUnread, setFrozenUnread] = useState<FrozenUnreadRow | null>(null);
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    setUnreadOnly(false);
+    setFrozenUnread(null);
+  }
   const heldByFrozen =
     unreadOnly && conversationId != null && frozenUnread?.conversationId === conversationId;
   const activeUnreadOnly = unreadOnly && (hasUnread || heldByFrozen);
@@ -33,11 +45,18 @@ export function useUnreadFilterFreeze({
     activeUnreadOnly && frozenUnread?.conversationId === id ? frozenUnread : null;
   const toggleUnreadOnly = () => {
     if (unreadOnly) setFrozenUnread(null);
+    else onEnable?.();
     setUnreadOnly((v) => !v);
   };
   const freezeRowOnSelect = (items: ConversationListItem[], rowId: string) => {
     setFrozenUnread(activeUnreadOnly ? captureFrozenUnreadRow(items, rowId) : null);
   };
 
-  return { activeUnreadOnly, frozenFor, toggleUnreadOnly, freezeRowOnSelect };
+  return {
+    activeUnreadOnly,
+    frozenConversationId: frozenUnread?.conversationId ?? null,
+    frozenFor,
+    toggleUnreadOnly,
+    freezeRowOnSelect,
+  };
 }
