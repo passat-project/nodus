@@ -8,6 +8,7 @@ import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { ListExportFileAccessContributor } from './list-export-file-access.provider.js';
 import { ListExportsRepository } from './list-exports.repository.js';
 import { ListExportService } from './list-export.service.js';
 import { ViewsStorageUsageContributor } from './storage-usage.provider.js';
@@ -50,6 +51,8 @@ import { ViewsPortsModule } from './views-ports.module.js';
     ListExportService,
     // Контрибьютор принадлежности CSV-выгрузок для «Хранилища» (#1238).
     ViewsStorageUsageContributor,
+    // Защита скачивания привилегированных CSV-выгрузок через `/files/:id/view` (#2018).
+    ListExportFileAccessContributor,
     // Источники строк выгрузки по сущностям (Nest не мержит один токен из
     // нескольких модулей — собираем массив фабрикой).
     {

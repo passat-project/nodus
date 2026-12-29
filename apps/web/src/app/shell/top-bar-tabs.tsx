@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ChevronDown, Plus } from 'lucide-react';
 import { ui, type UnreadBuckets } from '@nodus/contracts';
@@ -18,7 +18,6 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { TabUnreadBadge } from '../../shared/chat/tab-unread-badge.js';
-import { useElementWidth } from '../../shared/ui/use-element-width.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
 import type { NavModuleDef, NavTabDef } from './nav-registry.js';
 import { fitTopBarTabs, TOP_BAR_MORE_WIDTH_FALLBACK } from './top-bar-tabs-overflow.js';
@@ -61,6 +60,11 @@ function tabUrl(module: NavModuleDef, tab: NavTabDef, currentSearch?: URLSearchP
 const TAB_LINK_CLASS =
   'relative flex h-full shrink-0 items-center px-4 text-sm font-medium transition-colors';
 
+interface TopBarTabsLayout {
+  measured: boolean;
+  visibleCount: number;
+}
+
 /**
  * Полоса моно-вкладок TopBar (#1881): фактическая ширина вкладок измеряется
  * скрытым рядом, и при нехватке места хвост сворачивается в меню «Ещё» с
@@ -81,29 +85,105 @@ export function TopBarTabs({
   inShell: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const containerWidth = useElementWidth(wrapRef);
   const measureRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const moreMeasureRef = useRef<HTMLSpanElement | null>(null);
-  const [widths, setWidths] = useState<number[]>([]);
-  const [moreWidth, setMoreWidth] = useState(0);
+  const containerWidthRef = useRef(0);
+  const widthsRef = useRef<number[]>([]);
+  const moreWidthRef = useRef(0);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  // В state — только итог раскладки. Числовая ширина рейки меняется каждый
+  // кадр анимации; держим её в ref, чтобы не перерисовывать полосу, пока
+  // visibleCount не изменился (#2002).
+  const layoutRef = useRef<TopBarTabsLayout>({
+    measured: false,
+    visibleCount: items.length,
+  });
+  const [layout, setLayout] = useState<TopBarTabsLayout>(layoutRef.current);
+  // Скрытый ряд замера нужен только при реальной ширине полосы (в jsdom её
+  // нет — лишние aria-hidden дубли бейджей ломали бы запросы по тексту).
+  const hasWidthRef = useRef(false);
+  const [hasWidth, setHasWidth] = useState(false);
+  // Догрузка Onest Variable меняет метрики вкладок: перечитываем ширины один
+  // раз после fonts.ready, как в use-fitted-columns (иначе остаёмся на fallback).
+  const [fontsSettled, setFontsSettled] = useState(false);
+  useEffect(() => {
+    if (fontsSettled) return;
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+    if (!fonts) return;
+    let alive = true;
+    void fonts.ready.then(() => {
+      if (alive) setFontsSettled(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [fontsSettled]);
+
+  const recomputeLayout = useCallback(() => {
+    const currentItems = itemsRef.current;
+    const widths = widthsRef.current;
+    const containerWidth = containerWidthRef.current;
+    const measured =
+      containerWidth > 0 &&
+      widths.length === currentItems.length &&
+      widths.some((width) => width > 0);
+    const visibleCount = measured
+      ? fitTopBarTabs(widths, containerWidth, moreWidthRef.current || TOP_BAR_MORE_WIDTH_FALLBACK)
+      : currentItems.length;
+    const prev = layoutRef.current;
+    if (prev.measured === measured && prev.visibleCount === visibleCount) return;
+    const next = { measured, visibleCount };
+    layoutRef.current = next;
+    setLayout(next);
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = wrapRef.current;
+    if (!element) return;
+    const applyWidth = (layoutWidth?: number) => {
+      const next = Math.round(layoutWidth ?? element.offsetWidth);
+      if (next === containerWidthRef.current) return;
+      containerWidthRef.current = next;
+      if (next > 0 && !hasWidthRef.current) {
+        hasWidthRef.current = true;
+        setHasWidth(true);
+      }
+      recomputeLayout();
+    };
+    applyWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[0]?.borderBoxSize?.[0];
+      applyWidth(box?.inlineSize ?? element.offsetWidth);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [recomputeLayout]);
+
+  const measureKey = items
+    .map(({ tab, unread }) => `${tab.id}\u0000${tab.label}\u0000${JSON.stringify(unread ?? null)}`)
+    .join('\u0001');
 
   // Измеряем все вкладки в скрытом ряду с теми же шрифтами/отступами/бейджами,
-  // что и видимые; setState только при реальном изменении, чтобы не зациклиться.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- разметка скрытого ряда меняется с каждым рендером (бейджи/подписи)
+  // что и видимые; пересчёт только при смене подписей/бейджей, ширины полосы
+  // или кнопки «Ещё» — без лишних layout-чтений на каждом рендере.
   useLayoutEffect(() => {
-    const next = items.map((_, index) => Math.round(measureRefs.current[index]?.offsetWidth ?? 0));
-    const nextMore = Math.round(moreMeasureRef.current?.offsetWidth ?? 0);
-    setWidths((prev) =>
-      prev.length === next.length && prev.every((width, i) => width === next[i]) ? prev : next,
+    const currentItems = itemsRef.current;
+    const next = currentItems.map((_, index) =>
+      Math.round(measureRefs.current[index]?.offsetWidth ?? 0),
     );
-    setMoreWidth((prev) => (prev === nextMore ? prev : nextMore));
-  });
+    const nextMore = Math.round(moreMeasureRef.current?.offsetWidth ?? 0);
+    const prev = widthsRef.current;
+    const widthsChanged = prev.length !== next.length || prev.some((width, i) => width !== next[i]);
+    const moreChanged = moreWidthRef.current !== nextMore;
+    if (widthsChanged) widthsRef.current = next;
+    if (moreChanged) moreWidthRef.current = nextMore;
+    if (widthsChanged || moreChanged) recomputeLayout();
+    // measureKey кодирует все поля скрытого ряда, влияющие на ширину.
+  }, [fontsSettled, hasWidth, measureKey, recomputeLayout]);
 
-  const measured =
-    containerWidth > 0 && widths.length === items.length && widths.some((width) => width > 0);
-  const visibleCount = measured
-    ? fitTopBarTabs(widths, containerWidth, moreWidth || TOP_BAR_MORE_WIDTH_FALLBACK)
-    : items.length;
+  const visibleCount = Math.min(layout.visibleCount, items.length);
   const hidden = items.slice(visibleCount);
   const activeHidden = hidden.find((item) => item.active);
 
@@ -217,8 +297,8 @@ export function TopBarTabs({
       </nav>
 
       {/* Скрытый ряд для замера natural-ширины вкладок и кнопки «Ещё».
-          В jsdom/без ширины не рендерится — там все вкладки и так видны. */}
-      {containerWidth > 0 ? (
+          Невидим и не занимает места; без ширины (jsdom) все вкладки и так видны. */}
+      {hasWidth ? (
         <div
           aria-hidden
           className="pointer-events-none invisible absolute top-0 left-0 flex h-0 overflow-hidden"

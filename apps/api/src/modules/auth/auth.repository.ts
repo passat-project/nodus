@@ -41,6 +41,8 @@ export interface SessionRow {
   ip: string | null;
   expiresAt: Date;
   revokedAt: Date | null;
+  /** Момент окончания активного «Режима администратора» на этой сессии (#2018). */
+  adminElevatedUntil?: Date | null;
   createdAt: Date;
   /** Время последней ротации — основа leeway-окна reuse-detection. */
   updatedAt: Date;
@@ -142,9 +144,14 @@ export class AuthRepository {
     newHash: string,
     expiresAt: Date,
     tx?: TransactionClient,
+    requireAdminElevatedUntil?: Date | null,
   ): Promise<boolean> {
     const client = tx ?? this.prisma;
     const now = new Date();
+    // При выпуске `adm`-токена CAS проверяет, что параллельный disable/expire не сбросил режим (#2018).
+    const adminCondition = requireAdminElevatedUntil
+      ? Prisma.sql`AND admin_elevated_until = ${requireAdminElevatedUntil} AND admin_elevated_until > ${now}`
+      : Prisma.empty;
     const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
       UPDATE sessions SET
         previous_refresh_token_hash = refresh_token_hash,
@@ -155,6 +162,7 @@ export class AuthRepository {
         AND refresh_token_hash = ${expectedCurrentHash}
         AND revoked_at IS NULL
         AND expires_at > ${now}
+        ${adminCondition}
       RETURNING id
     `);
     return rows.length === 1;
@@ -162,7 +170,99 @@ export class AuthRepository {
 
   async revokeSession(id: string, tx?: TransactionClient): Promise<void> {
     const client = tx ?? this.prisma;
-    await client.session.update({ where: { id }, data: { revokedAt: new Date() } });
+    await client.session.update({
+      where: { id },
+      data: { revokedAt: new Date(), adminElevatedUntil: null },
+    });
+  }
+
+  /**
+   * Атомарный CAS включения «Режима администратора» на живой сессии пользователя (#2018):
+   * закрывает TOCTOU-гонку между проверкой пароля (Argon2id) и параллельным logout/отзывом.
+   */
+  async elevateSessionAdminMode(
+    id: string,
+    userId: string,
+    until: Date,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    const client = tx ?? this.prisma;
+    const now = new Date();
+    const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE sessions
+      SET admin_elevated_until = ${until}, updated_at = ${now}
+      WHERE id = ${id}::uuid
+        AND user_id = ${userId}::uuid
+        AND revoked_at IS NULL
+        AND expires_at > ${now}
+      RETURNING id
+    `);
+    return rows.length === 1;
+  }
+
+  /**
+   * Сбрасывает `admin_elevated_until = NULL` на конкретной сессии пользователя (в т.ч. в tx)
+   * и возвращает прежнее значение `admin_elevated_until` (`null`, если режим не был активен, #2018).
+   */
+  async clearSessionAdminElevatedUntilForUser(
+    id: string,
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<Date | null> {
+    const client = tx ?? this.prisma;
+    const rows = await client.$queryRaw<{ prev_until: Date | null }[]>(Prisma.sql`
+      UPDATE sessions s
+      SET admin_elevated_until = NULL, updated_at = ${new Date()}
+      FROM (
+        SELECT id, admin_elevated_until
+        FROM sessions
+        WHERE id = ${id}::uuid AND user_id = ${userId}::uuid AND admin_elevated_until IS NOT NULL
+        FOR UPDATE
+      ) prev
+      WHERE s.id = prev.id
+      RETURNING prev.admin_elevated_until AS prev_until
+    `);
+    return rows[0]?.prev_until ?? null;
+  }
+
+  /** Сбрасывает `admin_elevated_until = NULL` на всех сессиях пользователя (при отзыве роли `admin`). */
+  async clearUserAdminElevatedUntil(userId: string, tx?: TransactionClient): Promise<string[]> {
+    const client = tx ?? this.prisma;
+    const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE sessions
+      SET admin_elevated_until = NULL, updated_at = ${new Date()}
+      WHERE user_id = ${userId}::uuid AND admin_elevated_until IS NOT NULL
+      RETURNING id
+    `);
+    return rows.map((row) => row.id);
+  }
+
+  /** Устанавливает или сбрасывает срок «Режима администратора» на живой сессии (#2018). */
+  async setSessionAdminElevatedUntil(
+    id: string,
+    until: Date | null,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    const client = tx ?? this.prisma;
+    await client.session.update({
+      where: { id },
+      data: { adminElevatedUntil: until },
+    });
+  }
+
+  /**
+   * Атомарно сбрасывает `admin_elevated_until = NULL`, только если он был установлен (#2018).
+   * Возвращает `true`, если именно этот вызов снял флаг (дедупликация аудита `auth.admin_mode_expired`).
+   */
+  async clearSessionAdminElevatedUntilIfSet(id: string, tx?: TransactionClient): Promise<boolean> {
+    const client = tx ?? this.prisma;
+    const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
+      UPDATE sessions
+      SET admin_elevated_until = NULL, updated_at = ${new Date()}
+      WHERE id = ${id}::uuid AND admin_elevated_until IS NOT NULL
+      RETURNING id
+    `);
+    return rows.length === 1;
   }
 
   /** Отзыв всех активных сессий пользователя (кроме exceptId — текущей). Возвращает отозванные id. */
@@ -176,13 +276,13 @@ export class AuthRepository {
     const rows = exceptId
       ? await client.$queryRaw<{ id: string }[]>(Prisma.sql`
           UPDATE sessions
-          SET revoked_at = ${now}
+          SET revoked_at = ${now}, admin_elevated_until = NULL
           WHERE user_id = ${userId}::uuid AND revoked_at IS NULL AND id <> ${exceptId}::uuid
           RETURNING id
         `)
       : await client.$queryRaw<{ id: string }[]>(Prisma.sql`
           UPDATE sessions
-          SET revoked_at = ${now}
+          SET revoked_at = ${now}, admin_elevated_until = NULL
           WHERE user_id = ${userId}::uuid AND revoked_at IS NULL
           RETURNING id
         `);
@@ -203,7 +303,7 @@ export class AuthRepository {
     const rows = await client.$queryRaw<{ id: string }[]>(Prisma.sql`
       WITH newly_revoked AS (
         UPDATE sessions
-        SET revoked_at = ${now}
+        SET revoked_at = ${now}, admin_elevated_until = NULL
         WHERE user_id = ${userId}::uuid AND revoked_at IS NULL AND created_at <= ${before}
         RETURNING id
       )

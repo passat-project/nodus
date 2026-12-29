@@ -20,6 +20,7 @@ interface DispatchPayload {
     messageId: string | null;
     threadRootId: string | null;
     preview: string | null;
+    silent?: boolean;
   };
   attempt: number;
   seq: number;
@@ -87,7 +88,10 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     // Исключённые типы (правки сообщений #1624 и предупреждения «скоро срок» #1676)
     // на телефон не отправляются никогда — см. WEB_PUSH_EXCLUDED_KINDS.
     const kind = alive.kind ?? snapshot.kind;
-    if (webPushEnabled && alive.priority !== 'low' && !isWebPushExcludedKind(kind)) {
+    // При серверной тишине (`snapshot.silent === true`: DND, пауза фокуса или выключен пуш категории)
+    // не ставим задачу в Web Push — кроме срочных (`urgent`), которые пробивают всё (#2021).
+    const suppressed = snapshot.silent === true && alive.priority !== 'urgent';
+    if (webPushEnabled && alive.priority !== 'low' && !suppressed && !isWebPushExcludedKind(kind)) {
       const hasSubscription = this.pushRepo
         ? (await this.pushRepo.findSubscribedUserIds([snapshot.userId])).has(snapshot.userId)
         : true;

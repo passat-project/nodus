@@ -5,6 +5,7 @@ export function taskListInclude(_viewerId?: string) {
   void _viewerId;
   return {
     participants: { orderBy: { createdAt: 'asc' } },
+    actionHolders: { select: { userId: true }, orderBy: { createdAt: 'asc' } },
     parent: { select: { number: true, title: true, stageId: true, deletedAt: true } },
     _count: {
       select: {
@@ -56,6 +57,7 @@ export function taskListSelect(_viewerId?: string) {
     createdAt: true,
     updatedAt: true,
     participants: { orderBy: { createdAt: 'asc' } },
+    actionHolders: { select: { userId: true }, orderBy: { createdAt: 'asc' } },
     parent: { select: { number: true, title: true, stageId: true, deletedAt: true } },
     _count: {
       select: {

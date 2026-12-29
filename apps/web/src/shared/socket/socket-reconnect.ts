@@ -63,3 +63,37 @@ export function bindWindowOnlineReconnect(
     window.removeEventListener('online', onOnline);
   };
 }
+
+/** Вычисляет задержку экспоненциального ретрая WS с джиттером ±25% и half-open cooldown (W1-03). */
+export function computeWsRetryDelay(
+  attempt: number,
+  maxAttempts: number,
+  baseMs: number,
+  maxMs: number,
+  cooldownMs: number,
+): number {
+  const isCooldown = attempt >= maxAttempts;
+  const base = isCooldown ? cooldownMs : Math.min(baseMs * 2 ** attempt, maxMs);
+  return Math.round(base * (0.75 + Math.random() * 0.5));
+}
+
+/** Создаёт типизированный менеджер одного отменяемого таймера для `socket-client`. */
+export function createTimerSlot() {
+  let id: ReturnType<typeof setTimeout> | null = null;
+  return {
+    get active(): boolean {
+      return id !== null;
+    },
+    clear(): void {
+      if (id !== null) clearTimeout(id);
+      id = null;
+    },
+    set(fn: () => void, ms: number): void {
+      if (id !== null) clearTimeout(id);
+      id = setTimeout(() => {
+        id = null;
+        fn();
+      }, ms);
+    },
+  };
+}

@@ -4,6 +4,7 @@ import { io, type Socket } from 'socket.io-client';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { isPresenceActive } from '../attention/attention-store.js';
 import { useAuthStore } from '../auth-store.js';
+import { registerAdminModeChangeHandler } from '../auth-admin-mode.js';
 import { registerSessionReset } from '../session-reset.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
 import { usePresenceStore } from './presence-store.js';
@@ -15,7 +16,11 @@ import {
 } from './socket-data-listeners.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
 import { DOMAIN_EVENTS } from './socket-domain-events.js';
-import { bindWindowOnlineReconnect } from './socket-reconnect.js';
+import {
+  bindWindowOnlineReconnect,
+  computeWsRetryDelay,
+  createTimerSlot,
+} from './socket-reconnect.js';
 import {
   joinConversationRoom,
   leaveConversationRoom,
@@ -50,48 +55,24 @@ let presenceReporter: PresenceReporter | null = null;
 let revertedToClassicUpgrade = false;
 /** Был ли хотя бы один успешный `connect` в текущей сессии (PERF-14). */
 let hasConnectedOnce = false;
-/** Таймер случайного джиттера реконнект-инвалидаций (против шторма 170 клиентов, #1431). */
-let reconnectSyncTimer: ReturnType<typeof setTimeout> | null = null;
+/** Пропустить дублирующий `invalidateAfterReconnect` после явного переподключения режима админа (#2018). */
+let skipNextReconnectSync = false;
+const reconnectSync = createTimerSlot();
+const reauthSlot = createTimerSlot();
+const authRetrySlot = createTimerSlot();
 const RECONNECT_JITTER_MAX_MS = 6_000;
-/** Таймер случайного джиттера при auth:reauth (смена прав роли у отдела, #1431). */
-let reauthTimer: ReturnType<typeof setTimeout> | null = null;
 const REAUTH_JITTER_MIN_MS = 1_000;
 const REAUTH_JITTER_MAX_MS = 3_000;
-/** Снятие слушателей `window` `'offline'`/`'online'` (перезапуск half-open WS и догон, #1622). */
 let onlineCleanup: (() => void) | null = null;
-/** Отписка от обновлений `accessToken` в `useAuthStore` (восстановление после circuit breaker). */
 let authTokenUnsubscribe: (() => void) | null = null;
-/** Токен, переданный в последнем WS-хендшейке (защита от лишнего `/auth/refresh` на 2+ вкладках). */
 let lastHandshakeToken: string | null = null;
-/** Флаг собственного `tryRefresh()` в полёте (исключает синхронный рекурсивный сброс backoff). */
 let isSocketRefreshing = false;
-/** Разрешена одна попытка `tryRefresh()` на цикл half-open cooldown (восстановление после долгого простоя). */
 let halfOpenRefreshed = false;
-
-function clearReconnectSync(): void {
-  if (reconnectSyncTimer !== null) clearTimeout(reconnectSyncTimer);
-  reconnectSyncTimer = null;
-}
-
-function clearReauthTimer(): void {
-  if (reauthTimer !== null) clearTimeout(reauthTimer);
-  reauthTimer = null;
-}
-
-/** Повтор хендшейка, когда refresh не удался, а сессия жива (сервер
- *  недоступен / 429): экспонента 1 → 30 с, сброс на успешном connect. */
-let authRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let authRetryAttempt = 0;
 const AUTH_RETRY_BASE_MS = 1_000;
 const AUTH_RETRY_MAX_MS = 30_000;
-/** Circuit breaker: после 8 подряд неудачных попыток переходим в редкий half-open интервал 90 с (W1-03). */
 const AUTH_RETRY_MAX_ATTEMPTS = 8;
 const AUTH_RETRY_COOLDOWN_MS = 90_000;
-
-function clearAuthRetry(): void {
-  if (authRetryTimer !== null) clearTimeout(authRetryTimer);
-  authRetryTimer = null;
-}
 
 export const getChatSocket = (): Socket | null => socket;
 
@@ -126,36 +107,28 @@ export function connectChatSocket(queryClient: QueryClient): void {
   presenceReporter = createPresenceReporter(client);
   const status = useSocketStatusStore.getState();
 
-  /** Планирует джиттерованную синхронизацию кэша (сбрасывает предыдущий таймер, исключая залп и двойную волну). */
   const scheduleReconnectSync = (sync: () => void) => {
-    clearReconnectSync();
     const delay = Math.floor(Math.random() * RECONNECT_JITTER_MAX_MS);
-    reconnectSyncTimer = setTimeout(() => {
-      reconnectSyncTimer = null;
-      if (socket !== client) return;
-      sync();
+    reconnectSync.set(() => {
+      if (socket === client) sync();
     }, delay);
   };
 
-  // Выход из кратковременного офлайна (`window` `'offline'` → `'online'`, #1622):
-  // сбрасываем backoff, перезапускаем half-open WS и планируем джиттерованный догон (снимается при `'connect'`).
   onlineCleanup = bindWindowOnlineReconnect(
     client,
     () => socket === client,
     () => {
       authRetryAttempt = 0;
-      clearAuthRetry();
+      authRetrySlot.clear();
       scheduleReconnectSync(() => invalidateAfterOnline(queryClient));
     },
   );
-  // Внешнее обновление `accessToken` (HTTP-клиент / другая вкладка) будит WS из cooldown,
-  // но не сбрасывает `authRetryAttempt` до фактического `connect` и не срывает свой refresh/reauthTimer.
   authTokenUnsubscribe =
     useAuthStore.subscribe?.((state, prev) => {
       if (
         socket === client &&
         authRetryAttempt >= AUTH_RETRY_MAX_ATTEMPTS &&
-        reauthTimer === null &&
+        !reauthSlot.active &&
         !isSocketRefreshing &&
         state.status === 'authenticated' &&
         state.user?.id === socketUserId &&
@@ -165,7 +138,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
         !client.connected
       ) {
         halfOpenRefreshed = false;
-        clearAuthRetry();
+        authRetrySlot.clear();
         client.connect();
       }
     }) ?? null;
@@ -177,7 +150,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     pendingReauthReason = null;
     halfOpenRefreshed = false;
     status.setConnected(true);
-    clearAuthRetry();
+    authRetrySlot.clear();
     authRetryAttempt = 0;
     presenceReporter?.onConnect();
     wsDebugLog('connect', 'transport:', client.io.engine.transport.name);
@@ -187,11 +160,15 @@ export function connectChatSocket(queryClient: QueryClient): void {
     // Reconnect (PERF-14): при первом старте SPA кэш и так грузится сам —
     // делаем только join бесед; при реальном переподключении после обрыва
     // сглаживаем рефечи случайным джиттером (0–1.5 с) и точечным списком бесед.
+    // При штатном переподключении после смены режима админа кэш уже сброшен/инвалидирован —
+    // пропускаем дублирующий `invalidateAfterReconnect` (#2018).
     const isReconnect = hasConnectedOnce;
+    const shouldSync = isReconnect && !skipNextReconnectSync;
+    skipNextReconnectSync = false;
     hasConnectedOnce = true;
     invalidator?.flush();
     rejoinAllConversations(getChatSocket);
-    if (isReconnect) {
+    if (shouldSync) {
       scheduleReconnectSync(() => invalidateAfterReconnect(queryClient));
     }
   });
@@ -204,22 +181,23 @@ export function connectChatSocket(queryClient: QueryClient): void {
   // закрыл сессию — локально выходим и сбрасываем карточки/таймеры без попытки refresh.
   client.on('auth:revoked', () => {
     pendingReauthReason = null;
-    clearReauthTimer();
+    reauthSlot.clear();
     if (socket !== client) return;
     useAuthStore.getState().forceLogout();
   });
-  /** Повтор хендшейка с экспонентой, джиттером ±25% и half-open cooldown после потолка (W1-03, #1431). */
   const scheduleRetry = (allowHalfOpen = true) => {
-    if (authRetryTimer !== null) return;
+    if (authRetrySlot.active) return;
     const isCooldown = authRetryAttempt >= AUTH_RETRY_MAX_ATTEMPTS;
     if (isCooldown && !allowHalfOpen) return;
-    const base = isCooldown
-      ? AUTH_RETRY_COOLDOWN_MS
-      : Math.min(AUTH_RETRY_BASE_MS * 2 ** authRetryAttempt, AUTH_RETRY_MAX_MS);
-    const delay = Math.round(base * (0.75 + Math.random() * 0.5));
+    const delay = computeWsRetryDelay(
+      authRetryAttempt,
+      AUTH_RETRY_MAX_ATTEMPTS,
+      AUTH_RETRY_BASE_MS,
+      AUTH_RETRY_MAX_MS,
+      AUTH_RETRY_COOLDOWN_MS,
+    );
     if (!isCooldown) authRetryAttempt += 1;
-    authRetryTimer = setTimeout(() => {
-      authRetryTimer = null;
+    authRetrySlot.set(() => {
       if (socket === client && useAuthStore.getState().status === 'authenticated') {
         client.connect();
       }
@@ -260,25 +238,22 @@ export function connectChatSocket(queryClient: QueryClient): void {
       });
   };
   client.on('disconnect', (reason) => {
-    clearReconnectSync();
+    reconnectSync.clear();
     status.setConnected(false);
     presenceReporter?.onDisconnect();
     wsDebugLog('disconnect:', reason);
     if (reason === 'io server disconnect' && pendingReauthReason !== null) {
       const reauthReason = pendingReauthReason;
       pendingReauthReason = null;
-      clearReauthTimer();
-      // Джиттер при массовом auth:reauth (#1431): минимум 1 с для смены прав/пароля (новая секунда iat, W1-03).
+      reauthSlot.clear();
       const minDelay =
         reauthReason === 'role_access_changed' || reauthReason === 'password_changed'
           ? REAUTH_JITTER_MIN_MS
           : 0;
       const reauthDelay = minDelay + Math.floor(Math.random() * REAUTH_JITTER_MAX_MS);
-      reauthTimer = setTimeout(() => {
-        reauthTimer = null;
+      reauthSlot.set(() => {
         if (socket !== client) return;
         refreshAndReconnect(() => {
-          // После смены прав роли перечитываем `/auth/me` и точечно инвалидируем зависимые кэши (#1639).
           if (reauthReason === 'role_access_changed') {
             const refreshMe = useAuthStore.getState().refreshMe;
             void (refreshMe ? refreshMe() : Promise.resolve()).then(() => {
@@ -334,27 +309,21 @@ export { dispatchNotification, isFirstDelivery } from './socket-dispatch-helpers
 
 export function disconnectChatSocket(): void {
   const prevSocket = socket;
-  socket = null;
-  socketUserId = null;
-  lastHandshakeToken = null;
-  isSocketRefreshing = false;
-  halfOpenRefreshed = false;
+  socket = socketUserId = lastHandshakeToken = null;
+  isSocketRefreshing = halfOpenRefreshed = false;
   if (prevSocket === null) return;
   onlineCleanup?.();
-  onlineCleanup = null;
   authTokenUnsubscribe?.();
-  authTokenUnsubscribe = null;
-  clearAuthRetry();
-  clearReconnectSync();
-  clearReauthTimer();
-  hasConnectedOnce = false;
+  onlineCleanup = authTokenUnsubscribe = null;
+  authRetrySlot.clear();
+  reconnectSync.clear();
+  reauthSlot.clear();
+  hasConnectedOnce = revertedToClassicUpgrade = skipNextReconnectSync = false;
   authRetryAttempt = 0;
   presenceReporter?.dispose();
-  presenceReporter = null;
   invalidator?.dispose();
-  invalidator = null;
+  presenceReporter = invalidator = null;
   resetConversationRooms();
-  revertedToClassicUpgrade = false;
   prevSocket.removeAllListeners?.();
   prevSocket.disconnect();
   useSocketStatusStore.getState().setConnected(false);
@@ -362,13 +331,21 @@ export function disconnectChatSocket(): void {
   usePresenceStore.getState().reset();
 }
 
-/** Подписка, отписка и принудительный ре-джоин комнаты беседы (членство проверяет gateway). */
-export const joinConversation = (conversationId: string): void =>
-  joinConversationRoom(conversationId, getChatSocket);
-export const leaveConversation = (conversationId: string): void =>
-  leaveConversationRoom(conversationId, getChatSocket);
-export const rejoinConversation = (conversationId: string): void =>
-  rejoinConversationRoom(conversationId, getChatSocket);
+export const joinConversation = (id: string): void => joinConversationRoom(id, getChatSocket);
+export const leaveConversation = (id: string): void => leaveConversationRoom(id, getChatSocket);
+export const rejoinConversation = (id: string): void => rejoinConversationRoom(id, getChatSocket);
 
-// Синхронный разрыв WS при любом сбросе сессии (logout, смена аккаунта, истёкший refresh, W1-01).
+/** Переподключает живой WS с новым `accessToken` при смене режима администратора (#2018). */
+export function reconnectChatSocketWithFreshToken(): void {
+  if (!socket || useAuthStore.getState().status !== 'authenticated') return;
+  authRetrySlot.clear();
+  reauthSlot.clear();
+  authRetryAttempt = 0;
+  halfOpenRefreshed = false;
+  skipNextReconnectSync = true;
+  if (socket.connected || socket.active) socket.disconnect();
+  socket.connect();
+}
+
 registerSessionReset(disconnectChatSocket);
+registerAdminModeChangeHandler(reconnectChatSocketWithFreshToken);

@@ -20,7 +20,11 @@ import {
 import { useFolderTableFields } from '../views/folder-table-fields.js';
 import { useLetterFilterDefs } from '../views/use-letter-filter-defs.js';
 import { useLetterTableFields } from '../views/letter-table-fields.js';
-import { listFieldOfColumn, type ListExtParams } from '../views/list-ext/list-ext-query.js';
+import {
+  listFieldOfColumn,
+  sortableListFieldOfColumn,
+  type ListExtParams,
+} from '../views/list-ext/list-ext-query.js';
 import {
   folderRowValue,
   letterRowValue,
@@ -99,8 +103,9 @@ export function ScopedTasksTable({
       ext={{
         serverSort,
         onServerSortCycle: (fieldId) =>
-          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'task')),
-        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'task') !== null,
+          ext.cycleColumnSort(fieldId, (id) => sortableListFieldOfColumn(id, 'task')),
+        isServerSortable: (field: { id: string }) =>
+          sortableListFieldOfColumn(field.id, 'task') !== null,
         groups: extParams.group
           ? {
               buckets: query.data?.pages[0]?.groups ?? [],

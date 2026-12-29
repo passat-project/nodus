@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
+import { isConversationEffectivelyMuted } from './conversations.js';
 import {
   cachedConversation,
   conversationRowKeys,
@@ -155,12 +156,13 @@ export function patchConversationReadAtBatch(
  * `reply.author === null`) — в таком случае нужен рефетч списка бесед.
  */
 export function classifyUnreadBucket(
-  conversation: Pick<ConversationListItem, 'type' | 'muted' | 'following'>,
+  conversation: Pick<ConversationListItem, 'type' | 'muted' | 'mutedUntil' | 'following'>,
   message: Pick<
     ChatMessage,
     'urgent' | 'kind' | 'block' | 'mentionedUserIds' | 'replyToId' | 'reply'
   >,
   meId: string,
+  now: number = Date.now(),
 ): 'urgent' | 'important' | 'normal' | 'quiet' | 'none' | null {
   // Приветствие нового сотрудника в «Общем чате» (`company_member_joined`) считается тихой точкой
   // (`unread_quiet` синхронно с `UNREAD_BUCKETS_LATERAL`); прочие системные логи — `none` (#733, #1590).
@@ -170,16 +172,20 @@ export function classifyUnreadBucket(
   if (message.urgent) return 'urgent';
   if (message.replyToId !== null && !message.reply?.author) return null;
   const mentions = message.mentionedUserIds ?? [];
-  const isImportant =
-    conversation.type === 'direct' ||
+  const effectivelyMuted = isConversationEffectivelyMuted(conversation, now);
+  // `@упоминания`, `@all` и прямой `reply` в не-`direct` беседах пробивают `muted` (#2021).
+  const isMentionOrReply =
     mentions.includes(meId) ||
     mentions.includes('all') ||
-    (message.replyToId !== null && message.reply?.author?.id === meId);
-  if (!conversation.muted && isImportant) return 'important';
+    (conversation.type !== 'direct' &&
+      message.replyToId !== null &&
+      message.reply?.author?.id === meId);
+  if (isMentionOrReply) return 'important';
+  if (!effectivelyMuted && conversation.type === 'direct') return 'important';
   if (conversation.following === false) return 'none';
   const isRegularKind =
     message.kind === undefined || message.kind === 'text' || message.kind === 'poll';
-  if (!conversation.muted && isRegularKind) return 'normal';
+  if (!effectivelyMuted && isRegularKind) return 'normal';
   return 'quiet';
 }
 

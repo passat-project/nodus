@@ -85,7 +85,7 @@ export async function showEditPopup(
   queryClient: QueryClient,
   snapshot: NotificationSnapshot,
   conversationId: string,
-  options?: { inActiveChat?: boolean },
+  options?: { inActiveChat?: boolean; silentSound?: boolean },
 ): Promise<void> {
   const meId = useAuthStore.getState().user?.id ?? null;
   if (meId === null) return;
@@ -99,7 +99,7 @@ export async function showEditPopup(
   const isMention = snapshot.kind === 'chat.mention';
 
   const emitMasked = () => {
-    void desktopShowPopup({
+    const payload = {
       id,
       conversationId,
       threadRootId: snapshot.threadRootId ?? undefined,
@@ -107,10 +107,13 @@ export async function showEditPopup(
       title: redactedPopupTitle(false),
       preview: redactedPopupPreview('generic'),
       urgent: false,
-      priority: isMention ? 'high' : 'medium',
+      priority: (isMention ? 'high' : 'medium') as 'high' | 'medium',
       canReply: false,
       ...(options?.inActiveChat ? { inActiveChat: true } : {}),
-    });
+    };
+    void (options?.silentSound
+      ? desktopShowPopup(payload, { silentSound: true })
+      : desktopShowPopup(payload));
     void desktopFlashTaskbar(false);
   };
 
@@ -159,7 +162,7 @@ export async function showEditPopup(
     : heading.byline
       ? ui.desktop.popupEditedBy(heading.byline, text)
       : ui.desktop.popupEdited(text);
-  void desktopShowPopup({
+  const popupPayload = {
     id,
     conversationId,
     threadRootId: snapshot.threadRootId ?? undefined,
@@ -170,10 +173,13 @@ export async function showEditPopup(
     avatarUrl: resolveAvatarUrl(author?.avatarUrl),
     preview,
     urgent: false,
-    priority: isMention ? 'high' : 'medium',
+    priority: (isMention ? 'high' : 'medium') as 'high' | 'medium',
     canReply: true,
     ...(options?.inActiveChat ? { inActiveChat: true } : {}),
-  });
+  };
+  void (options?.silentSound
+    ? desktopShowPopup(popupPayload, { silentSound: true })
+    : desktopShowPopup(popupPayload));
   void desktopFlashTaskbar(false);
 }
 

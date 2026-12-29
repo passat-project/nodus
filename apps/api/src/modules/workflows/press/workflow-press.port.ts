@@ -13,6 +13,15 @@ import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js'
 import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
 import type { OpenRoundSummary } from './press-submittable.js';
 
+/** Данные открытого раунда сбора для вычисления `TaskAwaitingSummary` батчем на список (#2018). */
+export interface OpenRoundAwaitingBatchItem {
+  stageId: string;
+  transitionName: string;
+  order: 'parallel' | 'sequential';
+  quorum: { kind: 'all' | 'any' | 'count'; min?: number };
+  entries: readonly { userId: string; order: number; state: string }[];
+}
+
 /** Состояние открытого раунда в батч-чтении для страницы записей (#PERF-01, #1360, #1441, #1440). */
 export interface OpenRoundBatchState {
   hasOpenRound: boolean;
@@ -130,6 +139,13 @@ export interface WorkflowPress {
     recordIds: readonly string[],
     actorId: string,
   ): Promise<Map<string, OpenRoundBatchState>>;
+
+  /** Батч открытых раундов для построения сводки ожидающих `TaskAwaitingSummary` (#2018): 1 SQL на страницу. */
+  openRoundsAwaitingBatch?(
+    tx: TransactionClient | undefined,
+    category: PressCategory,
+    recordIds: readonly string[],
+  ): Promise<Map<string, OpenRoundAwaitingBatchItem>>;
 
   /** Раунд текущей стадии для карточки (после кворума — последний). */
   viewForRecord(

@@ -34,10 +34,22 @@ NotificationPriority>` не даст собрать код без строки.
 
 ## Контракты
 
-- `@nodus/contracts/notifications/`: `notificationSchema` (строка журнала),
-  `notificationSummarySchema` (число+точка + `mentions` для точных счётчиков вкладок Центра, #1967), `listNotificationsQuerySchema`
+- `@nodus/contracts/notifications/`: `notificationSchema` (строка журнала, включая
+  `chat.task_message` и `chat.letter_message` #2021),
+  `notificationSummarySchema` (число+точка + `mentions`/`tasks`/`taskChats` для точных счётчиков вкладок Центра, #1967, #2021), `listNotificationsQuerySchema`
   (фильтры пилюль + q + afterSeq-дельта), `urgentPolicySchema` (остаток
-  дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND).
+  дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND,
+  режим концентрации `pauseUntil`, матрица 6 настраиваемых категорий `categories`
+  - системная `urgent`, звук `#2017`).
+- Матрица 7 фиксированных категорий (`notification-categories.ts` +
+  `notification-bell-filter.sql.ts`, #2021): `urgent` (всегда вкл.), `direct`,
+  `mentions`, `groups`, `entity_chats`, `tasks`, `work_other`. По умолчанию
+  `direct` и `groups` имеют `{ bell: false, push: true }`, остальные `{ bell: true, push: true }`.
+  Фильтр `buildBellVisibilityWhere` применяется в `list` (для `filter !== 'all'`) и
+  `summary`, не удаляя строки из истории (`filter = 'all'`). При смене категорий
+  `updateSettings` в одной транзакции с `upsertSettings` эмитит `notification.read`
+  для мгновенной синхронизации бейджа во всех вкладках (I9), а `settingsCache`
+  защищён монотонным счётчиком эпохи `settingsCacheEpoch` от гонки с параллельными чтениями.
 - События: `notification.dispatch_requested` (одиночная доставка/повтор; snapshot для
   тоста), `notification.dispatch_batch` (пакет до 200 получателей при групповом fan-out, #1278),
   `notification.read` (гашение — синхронизация вкладок D2; несёт `sourceType`, чтобы клиент
@@ -52,16 +64,19 @@ NotificationPriority>` не даст собрать код без строки.
   (правило процесса для `rule_disabled`, #1110), preview (текст сообщения или
   причина события), subject_title (название объекта-источника для 2-строчных
   карточек, #1626), urgent_text (полный текст важного), read_at,
-  repeats_stopped_at; дедуп `(event_id, user_id)`. Поиск `?q=` ищет по
-  `preview`, `subject_title` и `conversation_title`. При диспетчеризации
+  repeats_stopped_at; дедуп `(event_id, user_id)`. Умный поиск `?q=` (`buildSmartSearchSql`, #1964, #2021)
+  ищет многословно в любом порядке (`ё ↔ е`, игнор разделителей для шифров/номеров,
+  автосмена раскладки) по `preview`, `urgent_text`, `subject_title`, `conversation_title`
+  и ФИО автора (`actor_id` через `USER_PROFILE_READER.searchAllByDisplayName`). При диспетчеризации
   `snapshot` несёт `subjectTitle`, `actorId` и подписанный `actorAvatarUrl`
   для тостов.
 - `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
-- `notification_settings` — DND-расписание и настройки звука всплывающих уведомлений
-  per user (`dnd_enabled` 22:00–08:00 по умолчанию #1578; `sound_enabled = true`,
-  `sound_preset = 'nodus'` #2017). Частичный патч — один `INSERT … ON CONFLICT DO UPDATE`
-  с `COALESCE` (поле вне патча остаётся из строки/дефолта; параллельные патчи разных
-  полей не теряются). Опциональное серверное переопределение звука (`CustomSoundService`,
+- `notification_settings` — DND-расписание, режим концентрации («Пауза» `pause_until`),
+  матрица 6 категорий `categories` JSONB (`{ bell, push }`, #2021) и настройки звука
+  всплывающих уведомлений per user (`dnd_enabled` 22:00–08:00 по умолчанию #1578;
+  `sound_enabled = true`, `sound_preset = 'nodus'` #2017). Частичный патч — один
+  `INSERT … ON CONFLICT DO UPDATE` с `COALESCE` и глубоким JSONB-слиянием категорий
+  (поле вне патча остаётся из строки/дефолта; параллельные патчи разных полей не теряются). Опциональное серверное переопределение звука (`CustomSoundService`,
   переменные `NOTIFY_CUSTOM_SOUND_*`) отдаётся строго пользователям из белого списка UUID
   в активном окне дат: `GET /notifications/settings` включает read-only поле `customSound`,
   а `GET /notifications/custom-sound` отдаёт проверенный по magic bytes аудиофайл (≤ 256 КБ,
@@ -112,9 +127,18 @@ NotificationPriority>` не даст собрать код без строки.
   `@упоминания`, добавленные при правке, всегда формируют `chat.mention` (`high`),
   независимо от `notifyReaders`;
   приоритеты `urgent | high | medium | low` (обычный ответ в отслеживаемом треде
-  `chat.thread_reply` — `medium`, личное `@упоминание` в треде — `chat.mention` `high`, #1677);
+  `chat.thread_reply` — `medium`, сообщения в чатах задач/писем — `chat.task_message` /
+  `chat.letter_message` `medium`, личное `@упоминание` и прямой ответ `reply` на
+  сообщение пользователя — `high`, #1677, #2021);
   kind по контексту события; priority из декларативной таблицы `KIND_PRIORITY`;
-  mute понижает до `low` (срочное пробивает). Snooze/DND/«открытый чат» —
+  эффективная тишина беседы (`muted = true` или `muted_until > now()` при `mute_mode = 'all'`)
+  понижает обычные сообщения до `low`, но `urgent`, `@упоминания` и прямые `reply`
+  пробивают тишину; режим `mute_mode = 'sound_only'` сохраняет обычный приоритет и попап
+  без звука (#2021). При закрытии/отмене задачи и переносе срока в будущее/снятии
+  `TaskNotificationWriter` автоматически гасит устаревшие рабочие уведомления задачи
+  (`markReadBySourceKinds`) в той же транзакции, что и запись итогового уведомления (#2021).
+  Для ответов тредов `buildInsertsFromMessageEvent` проверяет курсор прочтения конкретного
+  треда (`threadReadCursors`), а не общий курсор ленты. Snooze/«открытый чат» —
   подавления клиента (контекст вкладки), журнал честен.
 - **Уведомления задач (`task-notifications.ts`, #1616)**: при `task.created` помимо `action.assignment` (ответственному) и `task.assigned` (соисполнителям) внешним решающим начального статуса (`payload.deciderIds`) уходит `action.decision` (с более высоким приоритетом при дедупе), а держателям ролевых кнопок (`payload.roleActionUserIds`) — `task.stage_action`.
 - **Прочитано на любом устройстве (#771, #1624)**: `ChatMembershipReader.conversationState`

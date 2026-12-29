@@ -78,7 +78,7 @@ export function TaskTypePicker({
                 ? 'border-primary/40 bg-primary/10 text-primary'
                 : 'border-input bg-card text-foreground active:bg-accent',
             )
-          : 'h-8 gap-1.5 border-input px-2.5 text-sm text-muted-foreground hover:bg-accent/40 hover:text-foreground',
+          : 'h-8 gap-1.5 border-input px-2.5 text-sm text-muted-foreground hover:bg-accent/40 hover:text-foreground @max-[640px]/header:px-2',
       )}
     >
       {selected ? (
@@ -92,7 +92,12 @@ export function TaskTypePicker({
       ) : (
         <Layers className="size-3.5 shrink-0" aria-hidden />
       )}
-      <span className={cn('truncate leading-none pt-px', isMobile ? 'max-w-44' : 'max-w-44')}>
+      <span
+        className={cn(
+          'truncate leading-none pt-px',
+          isMobile ? 'max-w-44' : 'max-w-44 @max-[640px]/header:hidden',
+        )}
+      >
         {triggerLabel}
       </span>
       <ChevronDown

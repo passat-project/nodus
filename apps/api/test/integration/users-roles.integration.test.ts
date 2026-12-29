@@ -40,6 +40,37 @@ describe('Назначение ролей сотрудникам (#490)', () => 
     return { ...user, token };
   };
 
+  /** Минтит access-токен пользователя с активным режимом администратора и реальной сессией (#2018). */
+  const mintActiveAdmin = async (user: { id: string; email: string; displayName: string }) => {
+    const adminModeUntil = new Date(Date.now() + 60 * 60 * 1000);
+    const session = await chat.prisma.session.create({
+      data: {
+        userId: user.id,
+        refreshTokenHash: randomUUID(),
+        userAgent: 'integration-test',
+        ip: '127.0.0.1',
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        adminElevatedUntil: adminModeUntil,
+      },
+      select: { id: true },
+    });
+    const identity = await chat.app
+      .get(IdentityLoader)
+      .load(user.id, undefined, { adminMode: true });
+    expect(identity).not.toBeNull();
+    const token = await chat.app.get(TokenService).signAccessToken(
+      {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        permissions: identity!.permissions,
+      },
+      session.id,
+      { adminModeUntil },
+    );
+    return { ...user, token };
+  };
+
   let roleSeq = 0;
   const role = async (code: string, permissions: Permission[]) => {
     roleSeq += 1;
@@ -267,8 +298,8 @@ describe('Назначение ролей сотрудникам (#490)', () => 
       );
       expect(deniedDeactivate.status).toBe(403);
 
-      // Действующий администратор (`limited`) снимает роль `admin` со второго (`employee`).
-      const activeAdmin = await mint(chat.users.limited);
+      // Действующий администратор (`limited` в режиме администратора #2018) снимает роль `admin` со второго (`employee`).
+      const activeAdmin = await mintActiveAdmin(chat.users.limited);
       const first = await chat.api(activeAdmin, 'PATCH', `/directory/users/${employee.id}`, {
         key: randomUUID(),
         body: { roleIds: [] },

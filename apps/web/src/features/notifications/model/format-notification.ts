@@ -2,6 +2,7 @@
 export {
   presentFeedNotification,
   presentNotification,
+  type ChatNotificationSourceKind,
   type NotificationPresentation,
   type PresentableNotification,
 } from '../../../shared/notifications/format-notification.js';

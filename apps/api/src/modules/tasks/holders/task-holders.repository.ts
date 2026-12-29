@@ -47,14 +47,14 @@ export class TaskHoldersRepository {
     return row !== null;
   }
 
-  /** Минимальная информация о задаче для решения о пересчёте держателей. */
+  /** Минимальная информация о задаче для решения о пересчёте держателей и аудитории WS (#2018). */
   findTaskState(
     taskId: string,
     tx?: TransactionClient,
-  ): Promise<{ id: string; deletedAt: Date | null } | null> {
+  ): Promise<{ id: string; deletedAt: Date | null; creatorId: string; assigneeId: string } | null> {
     return (tx ?? this.prisma).task.findUnique({
       where: { id: taskId },
-      select: { id: true, deletedAt: true },
+      select: { id: true, deletedAt: true, creatorId: true, assigneeId: true },
     });
   }
 
@@ -65,6 +65,23 @@ export class TaskHoldersRepository {
       select: { taskId: true },
     });
     return rows.map((row) => row.taskId);
+  }
+
+  /** Батч-чтение держателей действий `task_action_holders` по пачке задач (CSV-экспорт, #2018). */
+  async holdersByTaskIds(taskIds: readonly string[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (taskIds.length === 0) return out;
+    const rows = await this.prisma.taskActionHolder.findMany({
+      where: { taskId: { in: [...taskIds] } },
+      orderBy: { createdAt: 'asc' },
+      select: { taskId: true, userId: true },
+    });
+    for (const row of rows) {
+      const list = out.get(row.taskId);
+      if (list) list.push(row.userId);
+      else out.set(row.taskId, [row.userId]);
+    }
+    return out;
   }
 
   /** Пачка живых задач (для первичного прогрева пустой проекции, keyset по id). */

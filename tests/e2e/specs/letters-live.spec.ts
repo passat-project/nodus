@@ -67,6 +67,25 @@ async function apiLogin(email: string, password: string, keySuffix = ''): Promis
   return ((await res.json()) as { accessToken: string }).accessToken;
 }
 
+/** Включает временный режим администратора для сессии (#2018) и возвращает повышенный JWT. */
+async function apiEnableAdminMode(
+  baseToken: string,
+  password: string,
+  keySuffix = '',
+): Promise<string> {
+  const res = await fetch(`${BASE_URL}/api/v1/auth/admin-mode/enable`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${baseToken}`,
+      'content-type': 'application/json',
+      'Idempotency-Key': `e2e-letter-admin-mode-${RUN}${keySuffix}`,
+    },
+    body: JSON.stringify({ password }),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  return ((await res.json()) as { accessToken: string }).accessToken;
+}
+
 async function loginUi(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/');
   await expect(page).toHaveURL(/\/login$/);
@@ -110,12 +129,14 @@ test.describe('живая корреспонденция (#56)', () => {
     expect(officeRole, 'системная роль «Канцелярия» (office) в каталоге').toBeTruthy();
     officeRoleId = officeRole!.id;
 
+    // Управление ролями требует активного режима администратора (#2018).
+    const elevatedAdminToken = await apiEnableAdminMode(baseAdminToken, ADMIN.password, '-assign');
     const assignRes = await fetch(
       `${BASE_URL}/api/v1/directory/roles/${officeRoleId}/members/users/${adminUserId}`,
       {
         method: 'PUT',
         headers: {
-          authorization: `Bearer ${baseAdminToken}`,
+          authorization: `Bearer ${elevatedAdminToken}`,
           'Idempotency-Key': `e2e-letter-assign-office-${RUN}`,
         },
       },
@@ -164,7 +185,8 @@ test.describe('живая корреспонденция (#56)', () => {
     if (!assignedOffice || !officeRoleId || !adminUserId) return;
     // Гарантируем, что токен очистки выпущен строго позже события назначения роли (#1770).
     await waitNextSecond(assignCompletedSec);
-    const token = await apiLogin(ADMIN.email, ADMIN.password, '-cleanup');
+    const baseToken = await apiLogin(ADMIN.email, ADMIN.password, '-cleanup');
+    const token = await apiEnableAdminMode(baseToken, ADMIN.password, '-cleanup');
     const removeRes = await fetch(
       `${BASE_URL}/api/v1/directory/roles/${officeRoleId}/members/users/${adminUserId}`,
       {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   FILE_EVENTS,
   NOTIFICATION_EVENTS,
@@ -13,6 +13,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 
 /**
  * Уведомление сотруднику от администратора хранилища (#1238):
@@ -28,6 +29,7 @@ export class FileStorageNoticeHandler {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async handle(event: DomainEvent<FileStorageNoticePayload>): Promise<void> {
@@ -39,6 +41,16 @@ export class FileStorageNoticeHandler {
     const preview = payload.note?.trim()
       ? payload.note.trim().slice(0, 280)
       : 'Администратор просит проверить и очистить крупные вложения в чатах';
+
+    // Предвычисляем гейт доставки ДО открытия транзакции `txRunner.run` (без вложенного пула, #2021).
+    const deliver = this.notifications
+      ? await this.notifications.shouldDeliver(
+          payload.targetUserId,
+          KIND_PRIORITY['file.storage_notice'],
+          undefined,
+          { kind: 'file.storage_notice', sourceType: 'storage' },
+        )
+      : true;
 
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
@@ -83,6 +95,7 @@ export class FileStorageNoticeHandler {
               preview: row.preview,
               subjectTitle,
               actorName: null,
+              silent: !deliver,
             },
             attempt: 0,
             seq: Number(row.seq),

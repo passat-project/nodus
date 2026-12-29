@@ -5,6 +5,7 @@ import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { formatDateTime } from '../../../shared/lib/format.js';
+import { TaskAwaitingTableCell } from '../../../shared/ui/board/task-awaiting-hover.js';
 import { DeadlineChip } from '../../../shared/ui/deadline-chip.js';
 import { monoCell, PersonCell } from '../../../shared/ui/person-cell.js';
 import { TaskTypeIcon } from '../../../shared/ui/task-type-icon.js';
@@ -122,6 +123,20 @@ export const taskListFields: ListFieldDef[] = [
     minWidth: 110,
     render: (task) => <PersonCell user={task.assignee} />,
     sortValue: (task) => task.assignee?.displayName ?? null,
+  },
+  {
+    id: 'awaiting',
+    label: ui.tasks.awaitingLabel,
+    defaultVisible: false,
+    defaultWidth: 180,
+    minWidth: 130,
+    render: (task) => (
+      <TaskAwaitingTableCell
+        awaiting={task.awaiting}
+        assignee={task.assignee}
+        creator={task.creator}
+      />
+    ),
   },
   {
     id: 'creator',

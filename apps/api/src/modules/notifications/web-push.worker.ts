@@ -17,6 +17,7 @@ import {
   type ChatMembershipReader,
 } from '../chat/membership-reader.port.js';
 import { NotificationsRepository } from './notifications.repository.js';
+import { isMemberEffectivelyMuted } from './priority-resolver.js';
 import { WEB_PUSH_QUEUE, WEB_PUSH_QUEUE_PREFIX, type WebPushJobData } from './web-push.queue.js';
 import { WebPushService } from './web-push.service.js';
 
@@ -87,7 +88,16 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
         row.thread_root_id,
       );
       if (!member) return 'skipped';
-      if ((member.snoozed || member.muted) && row.priority !== 'urgent') {
+      // Отложенная беседа (`snoozed`) глушит не-срочный push;
+      // заглушённая (`muted`/`mutedUntil`) пропускает `@упоминание` и прямой `reply` (`high` вне direct, #2021).
+      if (member.snoozed && row.priority !== 'urgent') {
+        return 'skipped';
+      }
+      const breaksMute =
+        row.priority === 'urgent' ||
+        row.kind === 'chat.mention' ||
+        (row.priority === 'high' && row.kind !== 'chat.direct_message');
+      if (isMemberEffectivelyMuted(member) && !breaksMute) {
         return 'skipped';
       }
       const areaReadSeq =

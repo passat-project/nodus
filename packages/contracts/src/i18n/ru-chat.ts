@@ -77,6 +77,15 @@ export const chatStrings = {
   convMenuUnpin: 'Открепить',
   convMenuMute: 'Выключить звук',
   convMenuUnmute: 'Включить звук',
+  /** Подменю уведомлений чата в стиле Telegram (#2021). */
+  convMenuNotifications: 'Уведомления',
+  convMenuMuteSoundOnly: 'Без звука',
+  convMenuUnmuteSoundOnly: 'Включить звук',
+  convMenuMute1h: 'Выключить на 1 час',
+  convMenuMuteTomorrow: 'Выключить до завтра',
+  convMenuMuteForever: 'Выключить уведомления',
+  convMenuUnmuteAll: 'Включить уведомления',
+  convMenuMutedUntilPrefix: 'Выключены до',
   convMenuHide: 'Скрыть',
   /** Выход из группового чата или канала (#1687). */
   leaveChat: 'Покинуть чат',

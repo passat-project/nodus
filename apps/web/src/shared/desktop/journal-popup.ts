@@ -6,6 +6,7 @@ import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { cachedConversation } from '../chat/chat-queries.js';
+import { isConversationEffectivelyMuted, isConversationSoundOnly } from '../chat/conversations.js';
 import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-conversation.js';
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { presentNotification } from '../notifications/format-notification.js';
@@ -66,26 +67,32 @@ export function notifyDesktopJournal(
     showUrgentRepeat(snapshot, queryClient);
     return;
   }
-  // Уведомления задач и проектов (#1416): все рабочие и срочные (`priority !== 'low'`)
-  // события поднимают всплывающий попап Tauri; клик открывает карточку сущности.
+  // Уведомления задач, проектов и прочих событий писем (#1416, #2021): все рабочие и срочные
+  // (`priority !== 'low'`) события поднимают всплывающий попап Tauri; клик открывает карточку сущности.
   // Исключение (#1545): `task.deleted` — карточка удалённой задачи даёт 404,
   // уведомление остаётся в журнале/Центре (клик там идёт через sourceCardOf → ридер).
   if (
     snapshot.priority !== 'low' &&
     snapshot.silent !== true &&
     snapshot.kind !== 'task.deleted' &&
-    (snapshot.sourceType === 'task' || snapshot.sourceType === 'project')
+    (snapshot.sourceType === 'task' ||
+      snapshot.sourceType === 'project' ||
+      snapshot.sourceType === 'letter')
   ) {
     const priority: PopupPriority =
       snapshot.priority === 'urgent' ? 'urgent' : snapshot.priority === 'high' ? 'high' : 'medium';
     const urgent = snapshot.priority === 'urgent';
     const masked = shouldMaskDesktopPopup(snapshot.masked);
     const view = masked ? null : presentNotification(snapshot);
+    const target =
+      snapshot.sourceType === 'task'
+        ? { taskId: snapshot.sourceId }
+        : snapshot.sourceType === 'project'
+          ? { projectId: snapshot.sourceId }
+          : { letterId: snapshot.sourceId };
     void desktopShowPopup({
       id: snapshot.notificationId,
-      ...(snapshot.sourceType === 'task'
-        ? { taskId: snapshot.sourceId }
-        : { projectId: snapshot.sourceId }),
+      ...target,
       title: masked ? redactedPopupTitle(urgent) : view!.title.slice(0, 200),
       preview: masked ? redactedPopupPreview('generic') : view!.reason.slice(0, 500),
       avatarUrl: masked ? undefined : resolveAvatarUrl(snapshot.actorAvatarUrl),
@@ -120,8 +127,11 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
       : getOpenConversation() === conversationId;
   const inActiveChat = active && !modalOpen && lookingAtChat && !lookingAtBottom;
   const flags = cachedConversation(queryClient, conversationId);
-  if (flags?.muted || flags?.snoozed) return;
-  void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat });
+  const effectivelyMuted = isConversationEffectivelyMuted(flags);
+  const breaksMute = snapshot.kind === 'chat.mention';
+  if ((effectivelyMuted && !breaksMute) || flags?.snoozed) return;
+  const silentSound = isConversationSoundOnly(flags);
+  void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat, silentSound });
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.

@@ -52,6 +52,7 @@ import type { RelationsRepository } from '../activity/relations.repository.js';
 import type { ResultsRepository } from '../activity/results.repository.js';
 import type { TaskAttachmentsRepository } from '../attachments/task-attachments.repository.js';
 import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
+import { buildTaskAwaiting, pressViewToAwaitingRound } from './task-awaiting.helper.js';
 import { selfChainNode, type TaskDtoMapper } from './task-dto.mapper.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
 import { taskFilterSqlSpec, taskStagesBaseWhereSql } from './task-filter-sql.js';
@@ -238,8 +239,38 @@ export async function assembleTaskDetail(
     }
   }
   const resultFilesById = result ? await hydrateTaskResultFiles(row.id, [result], deps) : new Map();
+  // Управлять раундом сбора отметок (возврат/исключение) может полный владелец
+  // либо ответственный активной задачи, но НЕ соисполнитель — даже с `task.assignee_edit` (#1961).
+  const press = await deps.press.viewForRecord(
+    'task',
+    full.id,
+    full.stageId,
+    user.id,
+    canManageTaskPress(roles, user.permissions, accessOpts),
+  );
+  // Собираем сводку ожидающих решения карточки с учётом уже загруженного `press` (#2018).
+  const awaitingRefs = new Map(refs);
+  if (press && !press.completed) {
+    const missingPressUserIds = press.entries
+      .filter((entry) => entry.state !== 'excluded' && !awaitingRefs.has(entry.userId))
+      .map((entry) => entry.userId);
+    if (missingPressUserIds.length > 0) {
+      const extraRefs = await deps.mapper.refs(missingPressUserIds);
+      for (const [uid, ref] of extraRefs) awaitingRefs.set(uid, ref);
+    }
+  }
+  const detailHolders =
+    (row as { actionHolders?: readonly { userId: string }[] }).actionHolders ?? [];
+  const detailAwaiting = buildTaskAwaiting({
+    systemState: row.systemState,
+    stageId: row.stageId,
+    actionHolderUserIds: detailHolders.map((h) => h.userId),
+    pressRound: pressViewToAwaitingRound(press),
+    refs: awaitingRefs,
+  });
   return {
     ...withFormulasParent!,
+    awaiting: detailAwaiting,
     parentId: parentVisible ? withFormulasParent!.parentId : null,
     workflowId: full.workflowId,
     description: full.description,
@@ -284,15 +315,7 @@ export async function assembleTaskDetail(
     nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
     access,
     attachments,
-    // Управлять раундом сбора отметок (возврат/исключение) может полный владелец
-    // либо ответственный активной задачи, но НЕ соисполнитель — даже с `task.assignee_edit` (#1961).
-    press: await deps.press.viewForRecord(
-      'task',
-      full.id,
-      full.stageId,
-      user.id,
-      canManageTaskPress(roles, user.permissions, accessOpts),
-    ),
+    press,
     createdAt: full.createdAt.toISOString(),
   };
 }

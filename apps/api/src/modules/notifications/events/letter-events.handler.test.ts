@@ -266,8 +266,14 @@ describe('LetterNotificationWriter (#464)', () => {
       [expect.objectContaining({ user_id: 'u-2', source_type: 'letter', source_id: 'l-1' })],
       expect.anything(),
     );
-    // При активном DND (`shouldDeliver` = false) событие доставки уходит с `silent: true` (BIZ-07).
-    expect(notifications.shouldDeliver).toHaveBeenCalledWith('u-2', 'normal');
+    // При активном DND (`shouldDeliver` = false) событие доставки уходит с `silent: true` (BIZ-07), чтение через `tx`.
+    expect(notifications.shouldDeliver).toHaveBeenCalledWith(
+      'u-2',
+      'normal',
+      undefined,
+      { kind: 'step_notice', sourceType: 'letter' },
+      expect.anything(),
+    );
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       'notification.dispatch_requested',

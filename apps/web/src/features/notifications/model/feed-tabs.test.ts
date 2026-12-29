@@ -78,16 +78,22 @@ describe('feed-tabs: кастомные фильтры', () => {
 });
 
 describe('feed-tabs: правила защиты и резолв', () => {
-  it('«Все» нельзя скрыть: скрытые системные фильтруются только urgent/high/mentions', () => {
+  it('«Все» нельзя скрыть: скрытые системные фильтруются только кроме all (#189, #2021)', () => {
     const tabs = resolveTabs([], ['all', 'urgent']);
-    expect(tabs.map((t) => t.id)).toEqual(['all', 'high', 'mentions']);
+    expect(tabs.map((t) => t.id)).toEqual(['all', 'tasks', 'task_chats', 'mentions', 'high']);
     const highTab = tabs.find((t) => t.id === 'high')!;
     expect(highTab.match(notif('chat.mention', 'high'))).toBe(true);
     expect(highTab.match(notif('urgent.message', 'urgent'))).toBe(false);
+    const tasksTab = tabs.find((t) => t.id === 'tasks')!;
+    expect(tasksTab.match(notif('action.deadline', 'medium'))).toBe(true);
+    expect(tasksTab.match(notif('chat.task_message', 'medium'))).toBe(false);
+    const taskChatsTab = tabs.find((t) => t.id === 'task_chats')!;
+    expect(taskChatsTab.match(notif('chat.task_message', 'medium'))).toBe(true);
+    expect(taskChatsTab.match(notif('chat.group_message', 'medium'))).toBe(false);
   });
 
   it('скрытые системные исчезают; кастомные идут после системных', () => {
-    const tabs = resolveTabs([TAB_POSTS], ['mentions']);
+    const tabs = resolveTabs([TAB_POSTS], ['mentions', 'tasks', 'task_chats']);
     expect(tabs.map((t) => t.id)).toEqual(['all', 'urgent', 'high', 't1']);
   });
 

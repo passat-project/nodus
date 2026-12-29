@@ -22,6 +22,7 @@ import { taskHierarchyStrings, ui } from '@nodus/contracts';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { TaskLockBadge } from '../../../shared/forms/field-lock-ui.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
+import { taskAwaitingFieldDefs } from '../../../shared/ui/board/task-awaiting-hover.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { EntityFields, type EntityFieldDef } from '../../../shared/ui/entity-fields.js';
@@ -242,6 +243,7 @@ export const TaskFields = memo(function TaskFields({
       label: ui.tasks.fieldStage,
       render: () => <TaskStageField task={task} onOpenSubtask={onOpenSubtask} />,
     },
+    ...taskAwaitingFieldDefs(task),
     {
       key: 'observers',
       icon: <Eye className="size-3.5" />,

@@ -1,6 +1,10 @@
 import type { PinoLogger } from 'nestjs-pino';
 
 import type { AssistantMemoryService } from '../assistant-memory.service.js';
+import {
+  createEmptySecuritySlot,
+  RequestSecurityContext,
+} from '../../../core/http/request-security-context.js';
 import type { AssistantRepository } from '../assistant.repository.js';
 import type { McpSettingsService } from '../mcp/mcp-settings.service.js';
 import type { ResolvedProvider } from '../providers/ai-settings.service.js';
@@ -198,4 +202,12 @@ export async function prepareRunContext(input: {
     preCompact,
     toolContext,
   };
+}
+
+/** Запускает фоновый прогон в чистом слоте `RequestSecurityContext` с сохранением `clientIp` (#2018). */
+export function runClean(fn: () => Promise<void>, onError: (error: unknown) => void): void {
+  const slot = createEmptySecuritySlot(RequestSecurityContext.current()?.clientIp ?? null);
+  RequestSecurityContext.run(slot, () => {
+    void fn().catch(onError);
+  });
 }

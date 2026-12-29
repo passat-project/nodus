@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   PERMISSION_CATALOG,
+  SERVER_MANAGED_PERMISSIONS,
   accessModuleSchema,
+  isServerManagedPermission,
   permissionsOfModule,
 } from './permission-catalog.js';
 import { Permission } from './permission.js';
@@ -50,28 +52,27 @@ describe('каталог прав (#379)', () => {
     ]);
   });
 
-  it('«Проекты» — создание, управление, канал, системный надзор (#52)', () => {
+  it('«Проекты» — создание, управление, канал (без серверного project.view_secret, #2018)', () => {
     expect(permissionsOfModule('projects').map((entry) => entry.permission)).toEqual([
       Permission.PROJECT_CREATE,
       Permission.PROJECT_MANAGE,
       Permission.PROJECT_CHANNEL_POST,
-      Permission.PROJECT_VIEW_SECRET,
     ]);
+    expect(isServerManagedPermission(Permission.PROJECT_VIEW_SECRET)).toBe(true);
   });
 
-  it('«Письма» — регистрация, решения и конфиденциальные; права v2 удалены (#55, #461)', () => {
+  it('«Письма» — регистрация и решения (без серверного correspondence.view_confidential, #2018)', () => {
     const letters = permissionsOfModule('correspondence');
     expect(letters.map((entry) => entry.permission)).toEqual([
       Permission.CORRESPONDENCE_REGISTER,
       Permission.CORRESPONDENCE_RESOLVE,
-      Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
     ]);
     expect(letters.map((entry) => entry.label)).toEqual([
       'Регистрировать письма',
       'Принимать решения по письмам',
-      'Видеть конфиденциальные письма',
     ]);
     expect(letters[0]?.description).toContain('Вкладка «Новые»');
+    expect(isServerManagedPermission(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL)).toBe(true);
     expect(Object.values(Permission)).not.toContain('correspondence.create');
     expect(Object.values(Permission)).not.toContain('correspondence.archive');
   });
@@ -92,11 +93,14 @@ describe('каталог прав (#379)', () => {
     expect(accessModuleSchema.options).not.toContain('kb');
   });
 
-  it('срез раздела не теряет и не переставляет права', () => {
+  it('срез раздела не теряет и не переставляет назначаемые права (кроме SERVER_MANAGED_PERMISSIONS)', () => {
     const all = accessModuleSchema.options.flatMap((module) =>
       permissionsOfModule(module).map((entry) => entry.permission),
     );
-    expect(all).toEqual(PERMISSION_CATALOG.map((entry) => entry.permission));
+    const expected = PERMISSION_CATALOG.map((entry) => entry.permission).filter(
+      (permission) => !SERVER_MANAGED_PERMISSIONS.includes(permission),
+    );
+    expect(all).toEqual(expected);
   });
 });
 

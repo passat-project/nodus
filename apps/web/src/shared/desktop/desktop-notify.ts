@@ -1,9 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query';
 import {
   chatMessageSentPayloadSchema,
-  stripMentionTokens,
-  stripRichTextToPlain,
   ui,
+  type ConversationListItem,
   type PopupPriority,
 } from '@nodus/contracts';
 
@@ -17,12 +16,14 @@ import { getOpenConversation, isOpenConversationAtBottom } from '../chat/open-co
 import { isOpenThreadAtBottom, isOpenThreadMatch } from '../chat/open-thread.js';
 import { threadNotifyAllowed } from '../chat/thread-notify-gate.js';
 import { getOwnReadWatermark } from '../socket/read-sync.js';
+import { shouldSuppressDesktopChatPopup } from '../notifications/notification-delivery-prefs.js';
 import {
   desktopFlashTaskbar,
   desktopLogPopupDecision,
   desktopShowPopup,
   isDesktopShell,
 } from './desktop-bridge.js';
+import { evaluateDesktopMemberGates, fetchConversationForPopup } from './desktop-notify-gates.js';
 import { recordPopupDecision, type PopupGateReason } from './popup-diagnostics.js';
 import { popupHeading } from './popup-heading.js';
 import {
@@ -31,6 +32,14 @@ import {
   shouldMaskDesktopPopup,
 } from './popup-privacy.js';
 import { rememberPopupTarget } from './popup-targets.js';
+import {
+  formatBridgeError,
+  formatIncomingPopupPreview,
+  rawId,
+  resolveAvatarUrl,
+} from './desktop-notify-format.js';
+
+export { resolveAvatarUrl };
 
 /**
  * Попапы десктоп-оболочки по WS-событию chat.message_sent (ADR-0019): правила
@@ -115,37 +124,77 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
         ? 'scrolled_up'
         : 'other_conversation';
 
-  if (!urgent) {
-    // Используем `cachedConversation` (#1624) — видит и scoped-кэши/проекты.
-    if (cached?.muted) {
-      record(ids, 'muted');
+  const mentionedMe = mentionedUserIds.includes(meId) || mentionedUserIds.includes('all');
+  const isReplyToMe = incoming.reply?.author?.id === meId;
+  const companyTimeZone = useAuthStore.getState().user?.companyTimezone;
+
+  function proceedAfterConversation(conv: ConversationListItem | null | undefined): void {
+    const gate = evaluateDesktopMemberGates({
+      conv,
+      conversationType,
+      urgent,
+      mentionedMe,
+      isReplyToMe,
+      threadRootId: incoming.threadRootId,
+      companyTimeZone,
+    });
+    if (!gate.allowed) {
+      record(ids, gate.reason, gate.detail);
       return;
     }
-    if (cached?.snoozed) {
-      record(ids, 'snoozed');
+    if (incoming.threadRootId !== null) {
+      void threadNotifyAllowed(
+        queryClient,
+        meId,
+        conversationId,
+        incoming.threadRootId,
+        mentionedUserIds,
+      ).then((allowed) => {
+        if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
+          return;
+        }
+        if (!allowed) {
+          record(ids, 'thread_wait');
+          return;
+        }
+        const freshReadSeq = Math.max(
+          cachedConversation(queryClient, conversationId)?.myLastReadSeq ?? 0,
+          getOwnReadWatermark(conversationId)?.upToSeq ?? 0,
+        );
+        if (freshReadSeq >= incoming.seq) {
+          record(ids, 'read');
+          return;
+        }
+        showPopup(gate.silentSound, gate.convType);
+      });
       return;
     }
+    showPopup(gate.silentSound, gate.convType);
   }
 
-  // Ответ в трэде — гейт наблюдателя (асинхронный: холодный кэш состояний
-  // трэдов догоняется одним запросом; корневые сообщения идут синхронно).
-  if (message.threadRootId !== null) {
-    void threadNotifyAllowed(
-      queryClient,
-      meId,
-      conversationId,
-      message.threadRootId,
-      mentionedUserIds,
-    ).then((allowed) => {
+  // Холодный кэш беседы (#2021): догружаем состояние беседы по `GET /chat/conversations/:id`,
+  // чтобы `muted`/`mutedUntil`/`snoozed`/`following`/`muteMode` никогда не игнорировались.
+  if (!cached && !urgent) {
+    if (
+      conversationType &&
+      shouldSuppressDesktopChatPopup({
+        conversationType,
+        urgent,
+        mentionedMe,
+        isReplyToMe,
+        threadRootId: incoming.threadRootId,
+        timeZone: companyTimeZone,
+      })
+    ) {
+      record(ids, 'muted', 'prefs');
+      return;
+    }
+    void fetchConversationForPopup(queryClient, conversationId).then((fetched) => {
       if (currentSessionEpoch() !== sessionEpoch || useAuthStore.getState().user?.id !== meId) {
         return;
       }
-      if (!allowed) {
-        record(ids, 'thread_wait');
-        return;
-      }
-      // Повторная проверка после await (#1624): за время HTTP-запроса могли прочитать.
       const freshReadSeq = Math.max(
+        fetched?.myLastReadSeq ?? 0,
         cachedConversation(queryClient, conversationId)?.myLastReadSeq ?? 0,
         getOwnReadWatermark(conversationId)?.upToSeq ?? 0,
       );
@@ -153,18 +202,27 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
         record(ids, 'read');
         return;
       }
-      showPopup();
+      if (
+        isUserActive() &&
+        !isModalLayerOpen() &&
+        isLookingAtMessageBottom(conversationId, incoming.threadRootId)
+      ) {
+        record(ids, 'looking');
+        return;
+      }
+      proceedAfterConversation(fetched);
     });
     return;
   }
-  showPopup();
 
-  function showPopup(): void {
+  proceedAfterConversation(cached);
+
+  function showPopup(
+    silentSound: boolean,
+    convType: ConversationListItem['type'] | undefined,
+  ): void {
     // Приоритет карточки в стеке оболочки (#1624, #1677):
     // urgent > high (direct / @упоминание / прямой reply на моё сообщение) > medium.
-    const mentionedMe = mentionedUserIds.includes(meId) || mentionedUserIds.includes('all');
-    const isReplyToMe = incoming.reply?.author?.id === meId;
-    const convType = conversationType ?? cached?.type;
     const priority: PopupPriority = urgent
       ? 'urgent'
       : mentionedMe || isReplyToMe || convType === 'direct'
@@ -175,53 +233,31 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     record(ids, 'not_active', passDetail);
     const hideContent = shouldMaskDesktopPopup(masked);
     if (hideContent) {
-      void desktopShowPopup({
-        id: incoming.id,
-        conversationId,
-        threadRootId: incoming.threadRootId ?? undefined,
-        title: redactedPopupTitle(urgent),
-        preview: redactedPopupPreview('generic'),
-        messageSeq: incoming.seq,
-        urgent,
-        priority,
-        canReply: false,
-        ...(inActiveChat ? { inActiveChat: true } : {}),
-      })
+      void desktopShowPopup(
+        {
+          id: incoming.id,
+          conversationId,
+          threadRootId: incoming.threadRootId ?? undefined,
+          title: redactedPopupTitle(urgent),
+          preview: redactedPopupPreview('generic'),
+          messageSeq: incoming.seq,
+          urgent,
+          priority,
+          canReply: false,
+          ...(inActiveChat ? { inActiveChat: true } : {}),
+        },
+        silentSound ? { silentSound: true } : undefined,
+      )
         .then((delivery) => {
           record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
         })
         .catch((error: unknown) => {
-          record(
-            ids,
-            'rejected',
-            typeof error === 'string'
-              ? error
-              : error instanceof Error
-                ? error.message
-                : 'bridge_error',
-          );
+          record(ids, 'rejected', formatBridgeError(error));
         });
       void desktopFlashTaskbar(urgent);
       return;
     }
-    // Превью: текст сообщения; без текста — метка вложения («Фотография»),
-    // попап красит её акцентом (модель Telegram, фидбек 08.10).
-    const attachments = incoming.attachments ?? [];
-    const text = (
-      incoming.textFormat === 'markdown'
-        ? stripRichTextToPlain(incoming.text)
-        : stripMentionTokens(incoming.text)
-    ).trim();
-    let preview: string;
-    let previewAttachment = false;
-    if (text) {
-      preview = text.slice(0, 200);
-    } else if (attachments.length > 0) {
-      preview = attachmentLabel(attachments, ui.desktop);
-      previewAttachment = true;
-    } else {
-      preview = ui.chat.notificationEmpty;
-    }
+    const { preview, previewAttachment } = formatIncomingPopupPreview(incoming);
 
     // Цель быстрого ответа (#1077, #1677): тип беседы, тред и seq сообщения — ответ из попапа
     // уходит туда же, куда ответ из интерфейса, даже при холодном кэше.
@@ -240,37 +276,29 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       threadRootId: incoming.threadRootId,
       authorName: incoming.author.displayName,
     });
-    void desktopShowPopup({
-      id: incoming.id,
-      conversationId,
-      // Клик по попапу раскрывает окно треда, если попап об ответе в нём (#300).
-      threadRootId: incoming.threadRootId ?? undefined,
-      title: heading.title || withoutPatronymic(incoming.author.displayName),
-      avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
-      preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
-      previewAttachment,
-      messageSeq: incoming.seq,
-      urgent,
-      priority,
-      canReply: true,
-      ...(inActiveChat ? { inActiveChat: true } : {}),
-    })
+    void desktopShowPopup(
+      {
+        id: incoming.id,
+        conversationId,
+        // Клик по попапу раскрывает окно треда, если попап об ответе в нём (#300).
+        threadRootId: incoming.threadRootId ?? undefined,
+        title: heading.title || withoutPatronymic(incoming.author.displayName),
+        avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
+        preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
+        previewAttachment,
+        messageSeq: incoming.seq,
+        urgent,
+        priority,
+        canReply: true,
+        ...(inActiveChat ? { inActiveChat: true } : {}),
+      },
+      silentSound ? { silentSound: true } : undefined,
+    )
       .then((delivery) => {
         record(ids, delivery === 'sent' ? 'sent' : 'rejected', delivery);
       })
       .catch((error: unknown) => {
-        // Tauri `invoke` реджектит СЕРИАЛИЗОВАННЫМ значением `Err`: для
-        // `Err("invalid_payload")` это строка, не Error (tauri core.js /
-        // ipc/protocol.rs). Код причины обязан доехать до журнала.
-        record(
-          ids,
-          'rejected',
-          typeof error === 'string'
-            ? error
-            : error instanceof Error
-              ? error.message
-              : 'bridge_error',
-        );
+        record(ids, 'rejected', formatBridgeError(error));
       });
     void desktopFlashTaskbar(urgent);
   }
@@ -310,57 +338,4 @@ function record(
   // в оболочке URL не принимает query, поэтому лог — основной путь владельца.
   recordPopupDecision(decision);
   desktopLogPopupDecision(decision);
-}
-
-/** id из сырого payload (только для журнала; никаких имён/текста). */
-function rawId(payload: unknown, key: string): string | null {
-  if (typeof payload !== 'object' || payload === null) return null;
-  const value = (payload as Record<string, unknown>)[key];
-  return typeof value === 'string' ? value : null;
-}
-
-/** Метка вложения для превью попапа: вид носителя + число (как Telegram).
- *  Голосовое — по `kind`, а не по `previewKind`: серверная классификация
- *  относит весь звук к медиапросмотрщику (`video`), и без этой ветки
- *  голосовое подписывалось «Видеозаписью» (#1293). */
-function attachmentLabel(
-  attachments: { kind: string; previewKind?: string; mime: string }[],
-  t: typeof ui.desktop,
-): string {
-  const first = attachments[0];
-  if (!first) return t.attachmentFile;
-  const mime = first.mime.toLowerCase();
-  const label =
-    first.kind === 'sticker'
-      ? t.attachmentSticker
-      : first.kind === 'voice'
-        ? ui.chat.voice
-        : first.previewKind === 'image'
-          ? attachments.length > 1
-            ? t.attachmentImages
-            : t.attachmentImage
-          : first.previewKind === 'video'
-            ? t.attachmentVideo
-            : first.previewKind === 'pdf'
-              ? t.attachmentPdf
-              : first.previewKind === 'office'
-                ? t.attachmentOffice
-                : mime.startsWith('audio/')
-                  ? t.attachmentAudio
-                  : t.attachmentFile;
-  return attachments.length > 1 ? `${label} ×${attachments.length}` : label;
-}
-
-/** Аватар для мини-UI попапа: окно живёт в tauri-origine (index.html), поэтому
- * ОТНОСИТЕЛЬНЫЙ подписанный путь `/api/v1/files/…` там не резолвится (img →
- * onError → инициалы). Абсолютизируем против origin портала — exp/sig
- * сохраняются, CSP мини-UI `img-src https: http:` пускает (#880, замечание
- * валидатора). Уже абсолютный URL не меняется; null/undefined — инициалы. */
-export function resolveAvatarUrl(url: string | null | undefined): string | undefined {
-  if (!url) return undefined;
-  try {
-    return new URL(url, window.location.origin).href;
-  } catch {
-    return undefined;
-  }
 }

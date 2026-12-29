@@ -91,7 +91,7 @@ function BoardTaskCardInner({
   const observers = task.observers ?? [];
 
   const showCreator = isVisible('creator') && Boolean(task.creator);
-  const showAssignee = isVisible('assignee') && Boolean(task.assignee);
+  const showAssignee = isVisible('assignee') && (Boolean(task.assignee) || Boolean(task.awaiting));
   const showCoexecutors = isVisible('coexecutors') && coexecutors.length > 0;
   const showObservers = isVisible('observers') && observers.length > 0;
   const hasPeople = showCreator || showAssignee || showCoexecutors || showObservers;
@@ -286,6 +286,7 @@ function BoardTaskCardInner({
               assignee={task.assignee}
               coexecutors={coexecutors}
               observers={observers}
+              awaiting={task.awaiting ?? null}
               showCreator={showCreator}
               showAssignee={showAssignee}
               showCoexecutors={showCoexecutors}

@@ -36,6 +36,14 @@ export const ErrorCode = {
   /** Учётка существует, но приглашение ещё не принято (#101) — вход до
    *  активации; отдельный код осознанно (решение владельца, В10). */
   AUTH_ACCOUNT_NOT_ACTIVATED: 'AUTH_ACCOUNT_NOT_ACTIVATED',
+  /** Пользователь без роли `admin` пытается включить режим администратора (#2018) — 403. */
+  AUTH_ADMIN_MODE_FORBIDDEN: 'AUTH_ADMIN_MODE_FORBIDDEN',
+  /** Запрос на включение режима администратора пришёл вне доверенной сети/VPN (#2018) — 403. */
+  AUTH_ADMIN_MODE_NETWORK_DENIED: 'AUTH_ADMIN_MODE_NETWORK_DENIED',
+  /** Режим администратора истёк, выключен, отозван или сеть/VPN сменилась (#2018) — 401. */
+  AUTH_ADMIN_MODE_EXPIRED: 'AUTH_ADMIN_MODE_EXPIRED',
+  /** Попытка выдать через API/UI право серверного надзора (`SERVER_MANAGED_PERMISSIONS`, #2018) — 403. */
+  ROLE_PERMISSION_SERVER_MANAGED: 'ROLE_PERMISSION_SERVER_MANAGED',
   /** Пользователь с таким email уже существует. */
   DIRECTORY_EMAIL_TAKEN: 'DIRECTORY_EMAIL_TAKEN',
   /** Ссылка оргструктуры на несуществующий/неактивный объект или чужой вид

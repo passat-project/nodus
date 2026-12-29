@@ -1,15 +1,16 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type {
-  ListNotificationsQuery,
-  Notification,
-  NotificationDelivery,
-  NotificationPage,
-  NotificationSettings,
-  NotificationSummary,
-  UpdateNotificationSettingsBody,
-  UserRef,
+import {
+  NOTIFICATION_EVENTS,
+  type ListNotificationsQuery,
+  type Notification,
+  type NotificationDelivery,
+  type NotificationKind,
+  type NotificationPage,
+  type NotificationSettings,
+  type NotificationSummary,
+  type UpdateNotificationSettingsBody,
+  type UserRef,
 } from '@nodus/contracts';
-import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
@@ -23,6 +24,7 @@ import {
   CHAT_MEMBERSHIP_READER,
   type ChatConversationState,
   type ChatMembershipReader,
+  type ChatThreadReadCursor,
 } from '../chat/membership-reader.port.js';
 import {
   buildInsertsFromEditedEvent,
@@ -30,6 +32,11 @@ import {
   type MessageEditedInsertEvent,
   type MessageSentInsertEvent,
 } from './notification-builders.js';
+import { NotificationDeliveryGate } from './notification-delivery-gate.js';
+import {
+  executePurgeBySourcesForUsers,
+  executePurgeByUserSources,
+} from './notification-purge.helper.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import {
   NotificationsRepository,
@@ -37,7 +44,6 @@ import {
   type NotificationInsert,
 } from './notifications.repository.js';
 import { CustomSoundService } from './custom-sound.service.js';
-import { isDndActive } from './dnd.js';
 import { DEFAULT_NOTIFICATION_SETTINGS } from './notification-settings.repository.js';
 import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
@@ -48,10 +54,6 @@ import { WebPushPrivacyService } from './web-push-privacy.service.js';
  *  ответ `/files/:id/content` — `private` (#1325). */
 const PUSH_AVATAR_URL_TTL_SECONDS = WEB_PUSH_TTL_SECONDS;
 
-/** Кэш настроек для гейта доставки: одно чтение на пачку уведомлений. */
-const SETTINGS_TTL_MS = 30_000;
-const SETTINGS_CACHE_MAX = 1_000;
-
 /**
  * Бизнес-логика журнала уведомлений (ADR-0016): лента/сводка, ознакомление,
  * «ознакомились N из M», настройки, гашение по источнику. Создание строк —
@@ -59,11 +61,8 @@ const SETTINGS_CACHE_MAX = 1_000;
  */
 @Injectable()
 export class NotificationsService {
-  /** Кэш настроек получателя: TTL 30 с, инвалидация при PATCH настроек. */
-  private readonly settingsCache = new Map<
-    string,
-    { until: number; settings: NotificationSettings }
-  >();
+  /** Кэш настроек и гейт доставки (DND, пауза фокуса, категории, защита эпохой, #2021). */
+  private readonly deliveryGate: NotificationDeliveryGate;
 
   constructor(
     private readonly repo: NotificationsRepository,
@@ -74,12 +73,23 @@ export class NotificationsService {
     @Optional() private readonly accessRepo?: NotificationsAccessRepository,
     @Optional() private readonly privacy?: WebPushPrivacyService,
     @Optional() private readonly customSound?: CustomSoundService,
-  ) {}
+  ) {
+    this.deliveryGate = new NotificationDeliveryGate(this.repo);
+  }
 
-  /** Страница журнала уведомлений с поиском и автосменой раскладки (кроме дельты `afterSeq`, #1807). */
+  /** Страница журнала уведомлений с поиском, автосменой раскладки и фильтром категорий колокольчика (#1807, #2021). */
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
     if (query.cursor !== undefined) parseNotificationSeqBigInt(query.cursor);
-    const { rows, hasMore } = await listNotificationsWithLayout(this.repo, userId, query);
+    const categories =
+      query.filter !== 'all'
+        ? (await this.deliveryGate.settingsForDelivery(userId)).categories
+        : undefined;
+    const { rows, hasMore } = await listNotificationsWithLayout(
+      this.repo,
+      userId,
+      query,
+      categories,
+    );
     return {
       items: await this.repo.toDtos(rows),
       nextCursor: hasMore && rows.length > 0 ? String(rows[rows.length - 1]!.seq) : null,
@@ -88,7 +98,8 @@ export class NotificationsService {
   }
 
   async summary(userId: string): Promise<NotificationSummary> {
-    const counts = await this.repo.summary(userId);
+    const categories = (await this.deliveryGate.settingsForDelivery(userId)).categories;
+    const counts = await this.repo.summary(userId, categories);
     return { ...counts, attention: counts.urgent + counts.high + counts.medium };
   }
 
@@ -124,69 +135,46 @@ export class NotificationsService {
     return { ...persisted, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
-  /** Обновляет личные настройки уведомлений и сбрасывает кэш DND-гейта. */
+  /** Обновляет личные настройки уведомлений и outbox-событие в одной транзакции (I9),
+   *  инвалидируя кэш со сменой эпохи для защиты от гонки параллельных чтений (#2021). */
   async updateSettings(
     userId: string,
     patch: Partial<UpdateNotificationSettingsBody>,
   ): Promise<NotificationSettings> {
-    const settings = await this.repo.upsertSettings(userId, patch);
-    this.settingsCache.delete(userId);
+    const settings = await this.txRunner.run(async (tx) => {
+      const updated = await this.repo.upsertSettings(userId, patch, tx);
+      if (patch.categories !== undefined) {
+        await this.emitRead(tx, userId, null, null);
+      }
+      return updated;
+    });
+    this.deliveryGate.invalidate(userId);
     return { ...settings, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
-  /**
-   * Гейт серверной доставки (#1142): в окне «Не беспокоить» тост не уходит,
-   * но строка журнала остаётся; срочное (`urgent`) пробивает DND (F6).
-   */
-  async shouldDeliver(userId: string, priority: string, at: Date = new Date()): Promise<boolean> {
-    if (priority === 'urgent') return true;
-    return !isDndActive(await this.settingsForDelivery(userId), at);
-  }
-
-  /** Пакетный гейт DND (#1278): кэш-хиты и промахи фиксируются в локальной Map до `await`. */
-  async shouldDeliverBatch(
-    items: ReadonlyArray<{ userId: string; priority: string }>,
+  /** Гейт серверной доставки (#1142, #2021): DND, пауза, категории (срочное пробивает всё). */
+  shouldDeliver(
+    userId: string,
+    priority: string,
     at: Date = new Date(),
-  ): Promise<boolean[]> {
-    const now = Date.now();
-    const resolved = new Map<string, NotificationSettings>();
-    const missSet = new Set<string>();
-    for (const item of items) {
-      if (item.priority === 'urgent' || resolved.has(item.userId)) continue;
-      const cached = this.settingsCache.get(item.userId);
-      if (cached && cached.until > now) resolved.set(item.userId, cached.settings);
-      else missSet.add(item.userId);
-    }
-    if (missSet.size > 0) {
-      const uniqueMisses = [...missSet];
-      const loaded = await this.repo.readSettingsBatch(uniqueMisses);
-      if (this.settingsCache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
-        this.settingsCache.clear();
-      }
-      for (const uid of uniqueMisses) {
-        const settings = loaded.get(uid) ?? DEFAULT_NOTIFICATION_SETTINGS;
-        resolved.set(uid, settings);
-        if (this.settingsCache.size < SETTINGS_CACHE_MAX) {
-          this.settingsCache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
-        }
-      }
-    }
-    return items.map((item) =>
-      item.priority === 'urgent'
-        ? true
-        : !isDndActive(resolved.get(item.userId) ?? DEFAULT_NOTIFICATION_SETTINGS, at),
-    );
+    meta?: { kind?: string; sourceType?: string | null },
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    return this.deliveryGate.shouldDeliver(userId, priority, at, meta, tx);
   }
 
-  private async settingsForDelivery(userId: string): Promise<NotificationSettings> {
-    const now = Date.now();
-    const cached = this.settingsCache.get(userId);
-    if (cached && cached.until > now) return cached.settings;
-
-    const settings = (await this.repo.readSettings(userId)) ?? DEFAULT_NOTIFICATION_SETTINGS;
-    if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
-    this.settingsCache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
-    return settings;
+  /** Пакетный гейт DND, фокуса и категорий (#1278, #2021). */
+  shouldDeliverBatch(
+    items: ReadonlyArray<{
+      userId: string;
+      priority: string;
+      kind?: string;
+      sourceType?: string | null;
+    }>,
+    at: Date = new Date(),
+    tx?: TransactionClient,
+  ): Promise<boolean[]> {
+    return this.deliveryGate.shouldDeliverBatch(items, at, tx);
   }
 
   /** Гашение по источнику (обработчик chat.message_read): журнал + будило.
@@ -214,6 +202,26 @@ export class NotificationsService {
       if (read > 0) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return read;
     });
+  }
+
+  /** Автогашение устаревших уведомлений заданных `kinds` по сущности у всех затронутых (#2021):
+   *  например, при закрытии задачи или переносе её срока в будущее.
+   *  При передаче `tx` выполняется внутри уже открытой транзакции вызывающего обработчика. */
+  async markReadBySourceKinds(
+    sourceType: string,
+    sourceId: string,
+    kinds: readonly NotificationKind[],
+    tx?: TransactionClient,
+  ): Promise<number> {
+    if (kinds.length === 0) return 0;
+    const execute = async (client: TransactionClient): Promise<number> => {
+      const affected = await this.repo.markReadBySourceKinds(sourceType, sourceId, kinds, client);
+      for (const userId of affected) {
+        await this.emitRead(client, userId, sourceId, null, sourceType);
+      }
+      return affected.length;
+    };
+    return tx ? execute(tx) : this.txRunner.run(execute);
   }
 
   /** Стоп повторов по реакции получателя (C3, обработчик chat.reaction_added). */
@@ -256,52 +264,38 @@ export class NotificationsService {
     });
   }
 
-  /**
-   * Пакетная чистка множества источников у набора пользователей в одной транзакции:
-   * эмитит не более ОДНОГО `notification.read` (`sourceId: null`) на затронутого пользователя,
-   * предотвращая шторм outbox/WS при смене видимости крупных проектов.
-   */
-  async purgeBySourcesForUsers(
+  /** Пакетная чистка множества источников у набора пользователей в одной tx (не более 1 `notification.read` на пользователя). */
+  purgeBySourcesForUsers(
     sourceType: string,
     sourceIds: readonly string[],
     userIds: readonly string[],
   ): Promise<number> {
-    if (sourceIds.length === 0 || userIds.length === 0) return 0;
-    if (!this.accessRepo) {
-      let total = 0;
-      for (const sourceId of sourceIds) {
-        total += await this.purgeBySourceForUsers(sourceType, sourceId, [...userIds]);
-      }
-      return total;
-    }
-    const accessRepo = this.accessRepo;
-    return this.txRunner.run(async (tx) => {
-      const affected = await accessRepo.deleteBySourcesForUsers(sourceType, sourceIds, userIds, tx);
-      for (const userId of affected) await this.emitRead(tx, userId, null, null, sourceType);
-      return affected.length;
-    });
+    return executePurgeBySourcesForUsers(this.purgeDeps(), sourceType, sourceIds, userIds);
   }
 
   /** Пакетная чистка множества источников у одного пользователя с одним `notification.read`. */
-  async purgeByUserSources(
+  purgeByUserSources(
     sourceType: string,
     userId: string,
     sourceIds: readonly string[],
   ): Promise<boolean> {
-    if (sourceIds.length === 0) return false;
-    if (!this.accessRepo) {
-      let removed = false;
-      for (const sourceId of sourceIds) {
-        if ((await this.purgeBySourceForUsers(sourceType, sourceId, [userId])) > 0) removed = true;
-      }
-      return removed;
-    }
-    const accessRepo = this.accessRepo;
-    return this.txRunner.run(async (tx) => {
-      const removed = await accessRepo.deleteByUserAndSources(sourceType, userId, sourceIds, tx);
-      if (removed) await this.emitRead(tx, userId, null, null, sourceType);
-      return removed;
-    });
+    return executePurgeByUserSources(this.purgeDeps(), sourceType, userId, sourceIds);
+  }
+
+  private purgeDeps() {
+    return {
+      accessRepo: this.accessRepo,
+      txRunner: this.txRunner,
+      purgeBySourceForUsers: (st: string, sid: string, uids: string[]) =>
+        this.purgeBySourceForUsers(st, sid, uids),
+      emitRead: (
+        tx: TransactionClient,
+        uid: string,
+        sid: string | null,
+        nids: string[] | null,
+        st?: string,
+      ) => this.emitRead(tx, uid, sid, nids, st),
+    };
   }
 
   private async emitRead(
@@ -332,8 +326,9 @@ export class NotificationsService {
     event: MessageSentInsertEvent,
     state: ChatConversationState,
     threadWatcherIds: string[],
+    threadReadCursors?: ReadonlyMap<string, ChatThreadReadCursor>,
   ): NotificationInsert[] {
-    return buildInsertsFromMessageEvent(event, state, threadWatcherIds);
+    return buildInsertsFromMessageEvent(event, state, threadWatcherIds, threadReadCursors);
   }
 
   /** Сборка строк журнала из события message_edited (правила первого тэга —

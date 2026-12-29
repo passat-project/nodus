@@ -4,6 +4,10 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../correspondence/ports/letter-chat-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import type {
   ChatConversationRef,
@@ -17,6 +21,8 @@ import type {
 interface MemberStateRow {
   user_id: string;
   muted: boolean;
+  muted_until: Date | null;
+  mute_mode: string;
   snoozed: boolean;
   following: boolean;
   last_read_seq: bigint;
@@ -34,6 +40,8 @@ interface ThreadReadRow {
 interface ConversationStateRow {
   type: string;
   title: string | null;
+  task_id: string | null;
+  letter_id: string | null;
 }
 
 /** Реализация read-порта членства (таблицы чата — только из модуля chat). */
@@ -45,15 +53,37 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     @Inject(TASK_CHAT_READER) private readonly taskChat: TaskChatReader,
     @Optional() private readonly flags?: FeatureFlagService,
     @Optional() @Inject(USER_PROFILE_READER) private readonly userProfiles?: UserProfileReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
   ) {}
 
   async conversationState(conversationId: string): Promise<ChatConversationState | null> {
     const conversation = await this.prisma.$queryRaw<ConversationStateRow[]>(Prisma.sql`
-      SELECT type, title FROM conversations WHERE id = ${conversationId}::uuid
+      SELECT type, title, task_id, letter_id FROM conversations WHERE id = ${conversationId}::uuid
     `);
     if (conversation.length === 0) return null;
+    const conv = conversation[0]!;
+    // Для чатов задач и писем `conversations.title` = NULL — подтягиваем название сущности через read-порт (#2021),
+    // чтобы в Центре уведомлений (вкладка «Чаты задач»), тостах и пушах сразу было видно, о какой задаче речь.
+    let resolvedTitle = conv.title;
+    if (
+      !resolvedTitle &&
+      conv.type === 'task' &&
+      conv.task_id &&
+      typeof this.taskChat?.refs === 'function'
+    ) {
+      const [ref] = await this.taskChat.refs([conv.task_id]);
+      resolvedTitle = ref?.title ?? null;
+    } else if (
+      !resolvedTitle &&
+      conv.type === 'letter' &&
+      conv.letter_id &&
+      typeof this.letterChat?.refs === 'function'
+    ) {
+      const [ref] = await this.letterChat.refs([conv.letter_id]);
+      resolvedTitle = ref?.subject || ref?.regNumber || null;
+    }
     const members = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at,
+      SELECT user_id, muted, muted_until, mute_mode, snoozed, following, last_read_seq, last_read_at,
              last_feed_read_seq, last_feed_read_at
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND hidden = false
@@ -65,11 +95,13 @@ export class MembershipReaderProvider implements ChatMembershipReader {
         : null;
     const activeMembers = activeIds ? members.filter((m) => activeIds.has(m.user_id)) : members;
     return {
-      type: conversation[0]!.type as ChatConversationState['type'],
-      title: conversation[0]!.title,
+      type: conv.type as ChatConversationState['type'],
+      title: resolvedTitle,
       members: activeMembers.map((m) => ({
         userId: m.user_id,
         muted: m.muted,
+        mutedUntil: m.muted_until?.toISOString() ?? null,
+        muteMode: m.mute_mode === 'sound_only' ? 'sound_only' : 'all',
         snoozed: m.snoozed,
         following: m.following,
         lastReadSeq: Number(m.last_read_seq),
@@ -89,7 +121,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     threadRootId?: string | null,
   ): Promise<ChatMemberState | null> {
     const rows = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, snoozed, following, last_read_seq, last_read_at,
+      SELECT user_id, muted, muted_until, mute_mode, snoozed, following, last_read_seq, last_read_at,
              last_feed_read_seq, last_feed_read_at
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid
@@ -116,6 +148,8 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     return {
       userId: m.user_id,
       muted: m.muted,
+      mutedUntil: m.muted_until?.toISOString() ?? null,
+      muteMode: m.mute_mode === 'sound_only' ? 'sound_only' : 'all',
       snoozed: m.snoozed,
       following: m.following,
       lastReadSeq,

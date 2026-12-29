@@ -5,6 +5,9 @@ import { FeatureFlagsModule } from '../../core/feature-flags/feature-flags.modul
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { AUTH_PROVIDER } from './auth-provider.js';
+import { AdminModeConfig } from './admin-mode.config.js';
+import { AdminModeController } from './admin-mode.controller.js';
+import { AdminModeService } from './admin-mode.service.js';
 import { getAuthConfig } from './auth.config.js';
 import { AuthController } from './auth.controller.js';
 import { AuthRepository } from './auth.repository.js';
@@ -41,9 +44,11 @@ import { TokenService } from './token.service.js';
       verifyOptions: { algorithms: ['HS256'] },
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, AdminModeController],
   providers: [
     AuthService,
+    AdminModeConfig,
+    AdminModeService,
     AuthRepository,
     IdentityLoader,
     TokenService,
@@ -62,6 +67,6 @@ import { TokenService } from './token.service.js';
     { provide: AUTH_PROVIDER, useClass: LocalAuthProvider },
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
   ],
-  exports: [JwtAuthGuard, TokenService, JwtModule],
+  exports: [JwtAuthGuard, TokenService, AdminModeService, JwtModule],
 })
 export class AuthModule {}

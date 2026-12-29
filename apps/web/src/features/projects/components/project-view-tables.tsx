@@ -25,6 +25,7 @@ import {
 } from '../../../shared/views/list-ext/list-field-values.js';
 import {
   listFieldOfColumn,
+  sortableListFieldOfColumn,
   type ListExtParams,
 } from '../../../shared/views/list-ext/list-ext-query.js';
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
@@ -104,8 +105,9 @@ export function ProjectViewTasksTable({
       ext={{
         serverSort,
         onServerSortCycle: (fieldId) =>
-          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'task')),
-        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'task') !== null,
+          ext.cycleColumnSort(fieldId, (id) => sortableListFieldOfColumn(id, 'task')),
+        isServerSortable: (field: { id: string }) =>
+          sortableListFieldOfColumn(field.id, 'task') !== null,
         groups: extParams.group
           ? {
               buckets: query.data?.pages[0]?.groups ?? [],

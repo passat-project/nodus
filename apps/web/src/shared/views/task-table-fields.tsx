@@ -7,6 +7,7 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { formatDateTime } from '../lib/format.js';
 import { TaskLiveSpentCell, TaskQuickTimerChip } from '../tasks/task-quick-timer-chip.js';
+import { TaskAwaitingTableCell } from '../ui/board/task-awaiting-hover.js';
 import { DeadlineChip } from '../ui/deadline-chip.js';
 import { identityTone } from '../ui/identity-tone.js';
 import { monoCell, PersonCell } from '../ui/person-cell.js';
@@ -118,6 +119,20 @@ export function makeTaskTableFields({
       minWidth: 110,
       render: (task) => <PersonCell user={task.assignee} />,
       sortValue: (task) => task.assignee?.displayName ?? null,
+    },
+    {
+      id: 'awaiting',
+      label: ui.tasks.awaitingLabel,
+      defaultVisible: false,
+      defaultWidth: 180,
+      minWidth: 130,
+      render: (task) => (
+        <TaskAwaitingTableCell
+          awaiting={task.awaiting}
+          assignee={task.assignee}
+          creator={task.creator}
+        />
+      ),
     },
     {
       id: 'creator',

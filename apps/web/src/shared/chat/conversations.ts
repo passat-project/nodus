@@ -9,6 +9,38 @@ import { plural, withoutPatronymic } from '../lib/format.js';
  * реэкспортирует отсюда, потребители не меняются).
  */
 
+/**
+ * Проверяет, выключены ли сейчас уведомления беседы с учётом срока `mutedUntil` (#2021):
+ * если задан `mutedUntil`, тишина активна ровно пока метка в будущем (без ожидания рефетча/F5);
+ * если `mutedUntil` нет — опираемся на постоянный флаг `muted`.
+ */
+export function isConversationEffectivelyMuted(
+  conversation: { muted?: boolean; mutedUntil?: string | null } | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (!conversation) return false;
+  if (conversation.mutedUntil != null) {
+    const untilMs = Date.parse(conversation.mutedUntil);
+    return Number.isFinite(untilMs) && untilMs > now;
+  }
+  return Boolean(conversation.muted);
+}
+
+/**
+ * Проверяет, включён ли у беседы режим «Без звука» (попапы и счётчики приходят,
+ * но звуковой сигнал подавляется, #2021).
+ */
+export function isConversationSoundOnly(
+  conversation:
+    { muted?: boolean; mutedUntil?: string | null; muteMode?: string | null } | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (!conversation) return false;
+  return (
+    !isConversationEffectivelyMuted(conversation, now) && conversation.muteMode === 'sound_only'
+  );
+}
+
 /** Диалог с самим собой — «Избранное» (модель Битрикс24, вердикт владельца
  *  13.09.2026): единственный участник = текущий пользователь. */
 export function isNotesConversation(

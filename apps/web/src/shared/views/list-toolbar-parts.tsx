@@ -161,6 +161,8 @@ export function ListToolbarSearchField<T>({
   toolbar,
   activeDefs,
   openAdvanced,
+  keepPanelOpenOnInput = false,
+  onEnterSubmit,
 }: {
   inputRef: MutableRefObject<HTMLInputElement | null>;
   fromPointer: MutableRefObject<boolean>;
@@ -175,6 +177,10 @@ export function ListToolbarSearchField<T>({
   toolbar: ListToolbarState;
   activeDefs: FilterFieldDef<T>[];
   openAdvanced: (editViewId?: string | null) => void;
+  /** Не скрывать поповер при вводе текста (когда поле поиска находится внутри самого поповера, `compactSearch`). */
+  keepPanelOpenOnInput?: boolean;
+  /** Закрытие компактного поповера по Enter после ввода поискового запроса. */
+  onEnterSubmit?: () => void;
 }) {
   return (
     <div
@@ -191,7 +197,7 @@ export function ListToolbarSearchField<T>({
         'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
       )}
     >
-      <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
+      <Search className="pointer-events-none size-[0.8rem] shrink-0 text-muted-foreground" />
       {searchAssist?.prefix}
       <DesktopToolbarChips
         toolbar={toolbar}
@@ -208,13 +214,20 @@ export function ListToolbarSearchField<T>({
         aria-controls={searchAssist?.open ? searchAssist.listId : undefined}
         aria-activedescendant={searchAssist?.open ? searchAssist.activeId : undefined}
         aria-autocomplete={searchAssist ? 'list' : undefined}
-        onKeyDown={searchAssist?.onKeyDown}
+        onKeyDown={(e) => {
+          searchAssist?.onKeyDown?.(e);
+          if (!e.defaultPrevented && e.key === 'Enter' && onEnterSubmit) {
+            onEnterSubmit();
+          }
+        }}
         value={toolbar.query}
         onChange={(e) => {
           const next = e.target.value;
           toolbar.setQuery(next);
           searchAssist?.onOpenChange(!!next.trim());
-          // Ввод текстового запроса скрывает панель фильтров, чтобы не перекрывать выдачу (#1298).
+          // Ввод текстового запроса скрывает панель фильтров, чтобы не перекрывать выдачу (#1298);
+          // в компактном поповере (`keepPanelOpenOnInput`) само поле живёт внутри панели, поэтому не закрываем.
+          if (keepPanelOpenOnInput) return;
           if (searchAssist) setPanelOpen(!next.trim() && hasPanel);
           else if (next.length > 0 && panelOpen) setPanelOpen(false);
         }}
@@ -237,7 +250,7 @@ export function ListToolbarSearchField<T>({
           aria-label={ui.filters.reset}
           className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
         >
-          <X className="size-3.5" strokeWidth={1.75} />
+          <X className="size-[0.8rem]" strokeWidth={1.75} />
         </button>
       ) : null}
     </div>

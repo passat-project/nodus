@@ -6,6 +6,8 @@ import { DIRECTORY_EVENTS, ErrorCode, Permission, roleSchema } from '@nodus/cont
 
 import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
 import { REDIS_CLIENT } from '../../src/core/redis/redis.module.js';
+import { IdentityLoader } from '../../src/modules/auth/identity.loader.js';
+import { TokenService } from '../../src/modules/auth/token.service.js';
 import { dispatchOwnEvent } from './outbox-test-utils.js';
 import { setupRolesFixture } from './roles-fixtures.js';
 
@@ -86,6 +88,34 @@ describe('Роли: состав (#379)', () => {
     expect(response.status).toBe(200);
     return ((await response.json()) as { permissions: string[] }).permissions;
   };
+  /** Токен действующего администратора с активным режимом администратора и сессией в БД (#2018). */
+  const mintActiveAdmin = async (user: typeof f.users.manager) => {
+    const adminModeUntil = new Date(Date.now() + 60 * 60 * 1000);
+    const session = await f.prisma.session.create({
+      data: {
+        userId: user.id,
+        refreshTokenHash: randomUUID(),
+        userAgent: 'integration-test',
+        ip: '127.0.0.1',
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        adminElevatedUntil: adminModeUntil,
+      },
+      select: { id: true },
+    });
+    const identity = await f.app.get(IdentityLoader).load(user.id, undefined, { adminMode: true });
+    expect(identity).not.toBeNull();
+    const token = await f.app.get(TokenService).signAccessToken(
+      {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        permissions: identity!.permissions,
+      },
+      session.id,
+      { adminModeUntil },
+    );
+    return { ...user, token };
+  };
 
   it('12. участник получает права роли, после удаления — теряет', async () => {
     const roleId = await f.createRole('Проба 12', [Permission.CUSTOM_FIELD_MANAGE]);
@@ -146,9 +176,10 @@ describe('Роли: состав (#379)', () => {
           { roleId: f.adminRoleId, userId: f.users.employee.id },
         ],
       });
+      const activeAdmin = await mintActiveAdmin(f.users.manager);
 
       const first = await f.api(
-        f.users.manager,
+        activeAdmin,
         'DELETE',
         membersUrl(f.adminRoleId, 'users', f.users.employee.id),
         { key: randomUUID() },
@@ -157,7 +188,7 @@ describe('Роли: состав (#379)', () => {
 
       // Последний действующий админ (`manager`) не может снять роль даже с самого себя → 409.
       const last = await f.api(
-        f.users.manager,
+        activeAdmin,
         'DELETE',
         membersUrl(f.adminRoleId, 'users', f.users.manager.id),
         { key: randomUUID() },
@@ -232,8 +263,9 @@ describe('Роли: состав (#379)', () => {
       skipDuplicates: true,
     });
     try {
+      const activeAdmin = await mintActiveAdmin(f.users.manager);
       const response = await f.api(
-        f.users.manager,
+        activeAdmin,
         'PUT',
         membersUrl(f.adminRoleId, 'departments', neighbor),
         { key: randomUUID() },

@@ -101,6 +101,23 @@ const PERMISSION_MODULE = {
   'core.admin': 'core',
 } as const satisfies Record<Permission, AccessModule>;
 
+/**
+ * Права серверного надзора (#2018): не назначаются ролям через UI/API «Права доступа»,
+ * выдаются исключительно сервером при активном «Режиме администратора» для email из
+ * переменной окружения `ADMIN_SUPERVISION_EMAILS`.
+ */
+export const SERVER_MANAGED_PERMISSIONS: readonly Permission[] = [
+  Permission.PROJECT_VIEW_SECRET,
+  Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+] as const;
+
+const SERVER_MANAGED_SET: ReadonlySet<string> = new Set(SERVER_MANAGED_PERMISSIONS);
+
+/** Проверяет, управляется ли право исключительно серверным `.env` (запрещено выдавать в UI/API ролей). */
+export function isServerManagedPermission(permission: string): boolean {
+  return SERVER_MANAGED_SET.has(permission);
+}
+
 /** Каталог прав: право, раздел, название и описание (тексты — i18n, I15). */
 export const PERMISSION_CATALOG: readonly PermissionCatalogEntry[] = (
   Object.keys(PERMISSION_MODULE) as Permission[]
@@ -110,7 +127,9 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogEntry[] = (
   ...accessStrings.permissions[permission],
 }));
 
-/** Права раздела в порядке каталога — строки вкладки «Права доступа». */
+/** Права раздела в порядке каталога — строки вкладки «Права доступа» (без серверных прав надзора #2018). */
 export function permissionsOfModule(module: AccessModule): PermissionCatalogEntry[] {
-  return PERMISSION_CATALOG.filter((entry) => entry.module === module);
+  return PERMISSION_CATALOG.filter(
+    (entry) => entry.module === module && !isServerManagedPermission(entry.permission),
+  );
 }

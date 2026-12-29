@@ -33,9 +33,13 @@ export interface UserProfileReader {
   /** Подстрочный поиск по отображаемому имени (только `active`, ILIKE, без курсора — объём ≤ штата). */
   searchByDisplayName(query: string, limit: number): Promise<UserRef[]>;
 
-  /** Подстрочный поиск по отображаемому имени среди ВСЕХ статусов (включая уволенных, #1686):
+  /** Подстрочный поиск по отображаемому имени среди ВСЕХ статусов (вкл. уволенных, #1686):
    *  нужен для поиска существующих `direct`-чатов и поиска в секции «Уволенные» беседы. */
   searchAllByDisplayName?(query: string, limit: number): Promise<UserRef[]>;
+
+  /** Лёгкий поиск только `id` сотрудников всех статусов по ФИО без подписи URL аватаров (#2021):
+   *  используется для сопоставления `actor_id` в поиске уведомлений без лишней нагрузки HMAC. */
+  searchAllIdsByDisplayName?(query: string, limit: number): Promise<string[]>;
 
   /** Активные сотрудники из списка id (#176, chat): @упоминание уведомляет
    *  только действующих — деактивированный остаётся чипом-ссылкой в истории.
@@ -76,6 +80,12 @@ export interface UserProfileReader {
     departmentIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<string[]>;
+
+  /** Email сотрудника по id для проверки `ADMIN_SUPERVISION_EMAILS` в фоновых воркерах (#2018). */
+  findEmailById?(userId: string, tx?: TransactionClient): Promise<string | null>;
+
+  /** Проверяет, есть ли у сотрудника живая сессия с активным «Режимом администратора» (#2018). */
+  hasActiveAdminMode?(userId: string, tx?: TransactionClient): Promise<boolean>;
 }
 
 /** Профиль для Excel-выгрузки опроса (#1121). */

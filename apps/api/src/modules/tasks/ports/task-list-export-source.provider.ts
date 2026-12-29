@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   getLayoutFallbackQuery,
   listsStrings,
@@ -30,6 +30,7 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { ViewerResolver, visibleTasksSql } from '../access/task-visibility.js';
+import { TaskHoldersRepository } from '../holders/task-holders.repository.js';
 import { TaskDtoMapper } from '../tasks/task-dto.mapper.js';
 import { taskFilterSqlSpec } from '../tasks/task-filter-sql.js';
 import { buildTaskSearchSql } from '../tasks/tasks-ext-sql.helper.js';
@@ -58,6 +59,7 @@ export class TaskListExportSource implements ListExportSource {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Optional() private readonly holders?: TaskHoldersRepository,
   ) {}
 
   supports(entity: ListEntity): boolean {
@@ -168,18 +170,32 @@ export class TaskListExportSource implements ListExportSource {
     rows: Awaited<ReturnType<TasksExtRepository['exportPage']>>['rows'],
     defOf: ReadonlyMap<string, CustomFieldDefinition>,
   ): AsyncGenerator<ListExportRow, void, void> {
-    const [stages, types, users, projects, cfRefs] = await Promise.all([
+    const openTaskIds = rows.filter((r) => r.systemState !== 'closed').map((r) => r.id);
+    const holdersPromise =
+      openTaskIds.length > 0 && this.holders && typeof this.holders.holdersByTaskIds === 'function'
+        ? this.holders.holdersByTaskIds(openTaskIds)
+        : Promise.resolve(new Map<string, string[]>());
+    // Параллелим батч держателей (только открытые задачи) с загрузкой стадий, типов, проектов и CF (#2018).
+    const [stages, types, holdersAndUsers, projects, cfRefs] = await Promise.all([
       this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))]),
       this.catalog.typeRefs([...new Set(rows.map((r) => r.typeId))]),
-      this.mapper.refs([
-        ...new Set(
-          rows.flatMap((r) => [
-            r.assigneeId,
-            ...(r.creatorId ? [r.creatorId] : []),
-            ...(r.decidedBy ? [r.decidedBy] : []),
+      holdersPromise.then(async (holdersByTask) => {
+        const holderUserIds: string[] = [];
+        for (const ids of holdersByTask.values()) {
+          for (const uid of ids) holderUserIds.push(uid);
+        }
+        const users = await this.mapper.refs([
+          ...new Set([
+            ...rows.flatMap((r) => [
+              r.assigneeId,
+              ...(r.creatorId ? [r.creatorId] : []),
+              ...(r.decidedBy ? [r.decidedBy] : []),
+            ]),
+            ...holderUserIds,
           ]),
-        ),
-      ]),
+        ]);
+        return { holdersByTask, users };
+      }),
       this.projects.refsFor(
         actor,
         rows.map((r) => r.projectId).filter((id): id is string => id !== null),
@@ -189,6 +205,7 @@ export class TaskListExportSource implements ListExportSource {
         actor,
       ),
     ]);
+    const { holdersByTask, users } = holdersAndUsers;
     const stageNames = new Map(stages.map((s) => [s.id, s.name]));
     const typeNames = new Map(types.map((t) => [t.id, t.name]));
     const projectNames = new Map(projects.map((p) => [p.id, p.name]));
@@ -206,6 +223,12 @@ export class TaskListExportSource implements ListExportSource {
 
     for (const row of rows) {
       const canSeeFolder = !row.projectId || projectNames.has(row.projectId);
+      const awaitingNames =
+        row.systemState === 'closed'
+          ? []
+          : [...new Set(holdersByTask.get(row.id) ?? [])]
+              .map((uid) => users.get(uid)?.displayName)
+              .filter((name): name is string => Boolean(name));
       const values: Record<string, string | number | null> = {
         number: `ПП-${row.number}`,
         title: row.title,
@@ -214,6 +237,7 @@ export class TaskListExportSource implements ListExportSource {
         createdAt: row.createdAt.toISOString(),
         assignee: row.assigneeId ? (users.get(row.assigneeId)?.displayName ?? null) : null,
         creator: row.creatorId ? (users.get(row.creatorId)?.displayName ?? null) : null,
+        awaiting: awaitingNames.length > 0 ? awaitingNames.join(', ') : null,
         type: typeNames.get(row.typeId) ?? null,
         project: row.projectId ? (projectNames.get(row.projectId) ?? null) : null,
         folder: canSeeFolder && row.nodeId ? (nodeNames.get(row.nodeId) ?? null) : null,

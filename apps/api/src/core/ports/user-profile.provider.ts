@@ -76,6 +76,30 @@ export class UserProfileProvider implements UserProfileReader {
     }));
   }
 
+  /** Возвращает email сотрудника для проверки серверного надзора в фоновых воркерах (#2018). */
+  async findEmailById(userId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await (tx ?? this.prisma).user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    return row?.email ?? null;
+  }
+
+  /** Проверяет наличие активного окна `admin_elevated_until > now` среди живых сессий пользователя (#2018). */
+  async hasActiveAdminMode(userId: string, tx?: TransactionClient): Promise<boolean> {
+    const now = new Date();
+    const row = await (tx ?? this.prisma).session.findFirst({
+      where: {
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        adminElevatedUntil: { gt: now },
+      },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
   /** Умный многословный поиск активных сотрудников по ФИО (любой порядок слов + ё↔е, #1964). */
   async searchByDisplayName(query: string, limit: number): Promise<UserRef[]> {
     const predicate = buildSmartSearchSql(query, [{ expr: Prisma.sql`display_name` }]);
@@ -101,6 +125,19 @@ export class UserProfileProvider implements UserProfileReader {
       LIMIT ${limit}::int
     `);
     return rows.map((row) => this.toRef(row));
+  }
+
+  /** Лёгкий поиск только `id` сотрудников всех статусов по ФИО без генерации подписанных аватаров (#2021). */
+  async searchAllIdsByDisplayName(query: string, limit: number): Promise<string[]> {
+    const predicate = buildSmartSearchSql(query, [{ expr: Prisma.sql`display_name` }]);
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id::text AS id
+      FROM users
+      WHERE ${predicate}
+      ORDER BY last_name ASC, first_name ASC, id ASC
+      LIMIT ${limit}::int
+    `);
+    return rows.map((row) => row.id);
   }
 
   /** Активные сотрудники из списка id (#176): уведомление @упоминания летит

@@ -36,6 +36,11 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.AUTH_SESSION_INVALID]: HttpStatus.UNAUTHORIZED,
   // Вход приглашённого до активации (#101, O1): учётка есть, пароля нет.
   [ErrorCode.AUTH_ACCOUNT_NOT_ACTIVATED]: HttpStatus.FORBIDDEN,
+  // Временный «Режим администратора» и серверный надзор (#2018).
+  [ErrorCode.AUTH_ADMIN_MODE_FORBIDDEN]: HttpStatus.FORBIDDEN,
+  [ErrorCode.AUTH_ADMIN_MODE_NETWORK_DENIED]: HttpStatus.FORBIDDEN,
+  [ErrorCode.AUTH_ADMIN_MODE_EXPIRED]: HttpStatus.UNAUTHORIZED,
+  [ErrorCode.ROLE_PERMISSION_SERVER_MANAGED]: HttpStatus.FORBIDDEN,
   // Одноразовые ссылки приглашения/сброса (#101): негодная/просроченная/
   // отозванная — 400, израсходованная — 409 (UI показывает разный текст).
   [ErrorCode.INVITATION_INVALID]: HttpStatus.BAD_REQUEST,

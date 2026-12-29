@@ -194,9 +194,14 @@ export class AuthController {
   @ApiOperation({ summary: 'Текущий пользователь (перечитывается из БД — свежие права)' })
   @ApiOkResponse({ standardSchema: authUserSchema })
   @ApiErrors(401)
-  me(@GetUser() user: AuthUser): Promise<AuthUser> {
-    // Перечитываем из БД: свежие права и имя, а не снимок из JWT.
-    return this.authService.getMe(user.id);
+  me(@GetUser() user: AuthUser, @Req() request: FastifyRequest): Promise<AuthUser> {
+    // Перечитываем из БД: свежие права, режим администратора и имя, а не снимок из JWT.
+    return this.authService.getMe(
+      user.id,
+      this.currentSessionId(request),
+      clientIp(request),
+      userAgent(request),
+    );
   }
 
   @Get('sessions')

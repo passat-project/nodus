@@ -59,8 +59,7 @@ export function applyExtParams(params: URLSearchParams, ext: ListExtParams): URL
 
 /** Серверное поле списка из id колонки реестра: системные поля журнала
  *  называются как в контракте (совпадение id — прямое), атрибуты cf.<uuid>
- *  проходят насквозь; null — колонка сервером не сортируется/не группируется
- *  (численные агрегаты UI и «Обновлено» — клиентские оси). */
+ *  проходят насквозь; используется для сохранения колонок вида (`SavedView`) и CSV-экспорта. */
 export function listFieldOfColumn(entityId: string, entity: ListEntity): string | null {
   if (entityId.startsWith('cf.')) return entityId;
   if (entity === 'folder' && (entityId.startsWith('ind.') || entityId.startsWith('ancestor.'))) {
@@ -68,6 +67,16 @@ export function listFieldOfColumn(entityId: string, entity: ListEntity): string 
   }
   const allowed = LIST_SYSTEM_FIELDS_BY_ENTITY[entity] as readonly string[];
   return allowed.includes(entityId) ? entityId : null;
+}
+
+/**
+ * Серверное поле, поддерживающее сортировку/группировку из id колонки (#2018):
+ * вычисляемое поле `awaiting` задач сохраняется в `SavedView` и выгружается в CSV,
+ * но не поддерживает серверную сортировку (API отвечает `422 LIST_FIELD_INVALID`).
+ */
+export function sortableListFieldOfColumn(entityId: string, entity: ListEntity): string | null {
+  if (entity === 'task' && entityId === 'awaiting') return null;
+  return listFieldOfColumn(entityId, entity);
 }
 
 /** Источник определений атрибутов (массив или Map) для распознавания моментных полей. */

@@ -58,13 +58,41 @@ export async function setupTypeFormsFixture(): Promise<TypeFormsFixture> {
       'integration-test-session',
     ),
   });
-  const admin = await sign(fx.users.admin, [
+  // Активная админ-сессия (#2018): `admin` действует в режиме администратора,
+  // поэтому обход ограничений доступа к типу процесса работает через штатную проверку сессии.
+  const adminModeUntil = new Date(Date.now() + 60 * 60 * 1000);
+  const adminSession = await fx.prisma.session.create({
+    data: {
+      userId: fx.users.admin.id,
+      refreshTokenHash: crypto.randomUUID(),
+      userAgent: 'integration-test',
+      ip: '127.0.0.1',
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      adminElevatedUntil: adminModeUntil,
+    },
+    select: { id: true },
+  });
+  const adminPermissions = [
+    Permission.CORE_ADMIN,
     Permission.TASK_CREATE,
     Permission.TASK_MANAGE_ANY,
     Permission.WORKFLOW_MANAGE,
     Permission.CUSTOM_FIELD_MANAGE,
     Permission.DIRECTORY_READ,
-  ]);
+  ];
+  const admin: ChatUser = {
+    ...fx.users.admin,
+    token: await tokens.signAccessToken(
+      {
+        id: fx.users.admin.id,
+        email: fx.users.admin.email,
+        displayName: fx.users.admin.displayName,
+        permissions: adminPermissions,
+      },
+      adminSession.id,
+      { adminModeUntil },
+    ),
+  };
   const alice = await sign(fx.users.alice, [Permission.TASK_CREATE]);
   const bob = await sign(fx.users.bob, [Permission.TASK_CREATE]);
   // Роль «Администратор» — по КОДУ роли, а не по правам токена (Р6).

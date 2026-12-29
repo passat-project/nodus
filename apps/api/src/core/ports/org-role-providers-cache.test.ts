@@ -21,14 +21,23 @@ describe('Кэширование OrgStructureProvider и RoleMembershipProvider 
     const tx = { $queryRaw: txQueryRaw };
     const provider = new RoleMembershipProvider(prisma as never);
 
-    expect(await provider.effectiveRoleIds('u1')).toEqual(['r1']);
-    expect(await provider.effectiveRoleIds('u1')).toEqual(['r1']);
+    const bypass = { bypassSecurityContext: true };
+    expect(await provider.effectiveRoleIds('u1', undefined, bypass)).toEqual(['r1']);
+    expect(await provider.effectiveRoleIds('u1', undefined, bypass)).toEqual(['r1']);
 
-    expect(await provider.effectiveRoles('u1')).toEqual([{ id: 'r1', code: 'admin' }]);
-    expect(await provider.effectiveRoles('u1')).toEqual([{ id: 'r1', code: 'admin' }]);
+    expect(await provider.effectiveRoles('u1', undefined, bypass)).toEqual([
+      { id: 'r1', code: 'admin' },
+    ]);
+    expect(await provider.effectiveRoles('u1', undefined, bypass)).toEqual([
+      { id: 'r1', code: 'admin' },
+    ]);
 
-    expect(await provider.effectivePermissions('u1')).toEqual([Permission.TASK_CREATE]);
-    expect(await provider.effectivePermissions('u1')).toEqual([Permission.TASK_CREATE]);
+    expect(await provider.effectivePermissions('u1', undefined, bypass)).toEqual([
+      Permission.TASK_CREATE,
+    ]);
+    expect(await provider.effectivePermissions('u1', undefined, bypass)).toEqual([
+      Permission.TASK_CREATE,
+    ]);
 
     expect(await provider.holdersOf(Permission.TASK_CREATE)).toEqual([
       { id: 'u1', displayName: 'Иван' },
@@ -41,7 +50,7 @@ describe('Кэширование OrgStructureProvider и RoleMembershipProvider 
     expect(queryRaw).toHaveBeenCalledTimes(4);
 
     // При переданном tx кэш обходится.
-    expect(await provider.effectiveRoleIds('u1', tx as never)).toEqual(['r-tx']);
+    expect(await provider.effectiveRoleIds('u1', tx as never, bypass)).toEqual(['r-tx']);
     expect(txQueryRaw).toHaveBeenCalledTimes(1);
   });
 

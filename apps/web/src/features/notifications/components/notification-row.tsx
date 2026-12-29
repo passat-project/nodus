@@ -1,4 +1,13 @@
-import { MessageSquare, MessageSquareReply, Zap } from 'lucide-react';
+import {
+  Check,
+  ListChecks,
+  Mail,
+  Megaphone,
+  MessageCircle,
+  MessageSquareReply,
+  Users,
+  Zap,
+} from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { Notification, NotificationPriority } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,7 +18,10 @@ import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { NotificationKindGlyph, NotificationKindIcon } from './notification-kind-icon.js';
 import { formatListTimestamp } from '../../../shared/lib/format.js';
-import { presentFeedNotification } from '../model/format-notification.js';
+import {
+  presentFeedNotification,
+  type ChatNotificationSourceKind,
+} from '../model/format-notification.js';
 import { formatCount, type NotificationGroup } from '../model/group-notifications.js';
 import { rowSourceRect } from '../model/open-notification.js';
 import type { SourceRect } from '../../../app/shell/slider-panel.js';
@@ -59,24 +71,50 @@ function PriorityMark({ priority, muted }: { priority: NotificationPriority; mut
   );
 }
 
+/** Компактная иконка типа чат-источника в нижней строке карточки (личка / группа / канал / ветка / задача / письмо, #2021). */
+function ChatSourceIcon({ kind }: { kind: ChatNotificationSourceKind }) {
+  const cls = 'size-3 shrink-0';
+  switch (kind) {
+    case 'direct':
+      return <MessageCircle className={cls} strokeWidth={1.75} aria-hidden />;
+    case 'group':
+      return <Users className={cls} strokeWidth={1.75} aria-hidden />;
+    case 'channel':
+      return <Megaphone className={cls} strokeWidth={1.75} aria-hidden />;
+    case 'thread':
+      return <MessageSquareReply className={cls} strokeWidth={1.75} aria-hidden />;
+    case 'task':
+      return <ListChecks className={cls} strokeWidth={1.75} aria-hidden />;
+    case 'letter':
+      return <Mail className={cls} strokeWidth={1.75} aria-hidden />;
+  }
+}
+
 /**
- * Строка Центра уведомлений (#100, #1199, #1511, #1626):
- * - для чатов: аватар автора · сообщение · беседа;
+ * Строка Центра уведомлений (#100, #1199, #1511, #1626, #2021):
+ * - для чатов: аватар автора · сообщение · явная подпись источника (личное / группа / канал / чат задачи);
  * - для сущностей (задачи, письма, встречи, проекты, система): иконка события или аватар,
  *   сверху название объекта (без кода ПП-), снизу подробная причина.
- * Прочитанные записи в «Истории» приглушены.
+ * В ленте «Новые» все строки (включая `urgent`) держат единый правый слот под hover-галочку,
+ * чтобы столбец времени стоял строго по одной вертикали (`Δx = 0px`).
  */
 export function NotificationRow({
   group,
   onOpen,
+  onMarkRead,
   read = false,
 }: {
   group: NotificationGroup;
   onOpen: (item: Notification, sourceRect?: SourceRect) => void;
+  /** Быстрая галочка «Прочитано» (#2021): гасит только записи колокольчика (не чат в Мессенджере). */
+  onMarkRead?: (group: NotificationGroup) => void;
   read?: boolean;
 }) {
   const item = group.latest;
   const view = presentFeedNotification(item);
+  const isRead = read || item.readAt !== null;
+  const reserveActionSlot = !read && onMarkRead !== undefined;
+  const canMarkRead = !isRead && item.priority !== 'urgent' && onMarkRead !== undefined;
   function handleClick(e: MouseEvent<HTMLElement>) {
     onOpen(item, rowSourceRect(e));
   }
@@ -84,11 +122,15 @@ export function NotificationRow({
   return (
     <article
       className={cn(
-        'node-panel transition-colors hover:bg-accent/60',
+        'group/row relative node-panel transition-colors hover:bg-accent/60',
         read && 'bg-card/60 opacity-75 hover:opacity-100',
       )}
     >
-      <button type="button" onClick={handleClick} className="block w-full px-3.5 py-3 text-left">
+      <button
+        type="button"
+        onClick={handleClick}
+        className={cn('block w-full px-3.5 py-3 text-left', reserveActionSlot && 'pr-12')}
+      >
         <div className="flex items-start gap-3">
           {item.actor === null ? (
             <NotificationKindIcon kind={item.kind} className="size-9" />
@@ -106,7 +148,7 @@ export function NotificationRow({
               </span>
               <span
                 className={cn(
-                  'min-w-0 flex-1 text-sm leading-snug',
+                  'min-w-0 flex-1 text-sm leading-snug [overflow-wrap:anywhere]',
                   view.layout === 'entity' ? 'line-clamp-2' : 'truncate',
                   read ? 'font-medium text-foreground/80' : 'font-semibold text-foreground',
                 )}
@@ -138,25 +180,33 @@ export function NotificationRow({
                 <MentionSnippet text={view.reason} />
               </span>
             </div>
-            {view.context ? (
-              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                {item.kind === 'chat.thread_reply' ? (
-                  <MessageSquareReply className="size-3 shrink-0" strokeWidth={1.75} />
-                ) : item.priority === 'urgent' ? (
-                  <Zap
-                    className="size-3 shrink-0 text-primary"
-                    strokeWidth={0}
-                    fill="currentColor"
-                  />
-                ) : (
-                  <MessageSquare className="size-3 shrink-0" strokeWidth={1.75} />
-                )}
-                <span className="truncate">{view.context}</span>
+            {view.chatSource ? (
+              <div
+                data-chat-source={view.chatSource.kind}
+                className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+              >
+                <ChatSourceIcon kind={view.chatSource.kind} />
+                <span className="min-w-0 truncate">
+                  {view.context
+                    ? `${view.chatSource.label} · ${view.context}`
+                    : view.chatSource.label}
+                </span>
               </div>
             ) : null}
           </div>
         </div>
       </button>
+      {canMarkRead ? (
+        <button
+          type="button"
+          onClick={() => onMarkRead(group)}
+          title={ui.notifications.markReadAction}
+          aria-label={ui.notifications.markReadAction}
+          className="absolute top-1/2 right-2 flex size-[1.8rem] -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 max-md:opacity-100"
+        >
+          <Check className="size-[0.8rem]" strokeWidth={2} />
+        </button>
+      ) : null}
     </article>
   );
 }

@@ -82,6 +82,14 @@ export class ListExportsRepository {
     return this.prisma.listExport.findUnique({ where: { id } });
   }
 
+  /** Поиск метаданных выгрузки по `fileId` для проверки прав на скачивание (#2018). */
+  findByFileId(fileId: string) {
+    return this.prisma.listExport.findFirst({
+      where: { fileId },
+      select: { requestedBy: true, actorJson: true },
+    });
+  }
+
   /** Активные (queued/running) заказы пользователя — лимит одновременных
    *  фоновых выгрузок на одного (анти-абраз эксплуатации). Считаются только
    *  свежие (час): джоба живёт в Redis, и при его флеше/пересоздании строка

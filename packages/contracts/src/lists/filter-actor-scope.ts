@@ -7,6 +7,7 @@ export const TASK_ACTOR_FILTER_FIELDS: ReadonlySet<string> = new Set([
   'coexecutor',
   'observer',
   'decidedBy',
+  'awaiting',
 ]);
 
 /** Проверяет, указывает ли одно значение правила на другого сотрудника, отдел или роль. */

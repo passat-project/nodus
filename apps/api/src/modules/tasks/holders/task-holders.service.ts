@@ -6,6 +6,10 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import { invalidateAllTaskDecidersCaches } from '../access/task-deciders.service.js';
 import {
   WORKFLOW_ENGINE,
@@ -32,6 +36,7 @@ export class TaskHoldersService implements OnApplicationBootstrap {
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Optional() private readonly txRunner?: TransactionRunner,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   /** Однократный прогрев пустой таблицы проекции на существующей БД после миграции #438. */
@@ -91,7 +96,14 @@ export class TaskHoldersService implements OnApplicationBootstrap {
       this.eventBus &&
       (diff.added.length > 0 || diff.removed.length > 0)
     ) {
-      const audience = [...new Set([...diff.added, ...diff.removed])];
+      // Включаем активных постановщика и ответственного в аудиторию `task.holders_changed`,
+      // чтобы плитка канбана и карточка обновляли «Ожидает решения» без F5 (#2018, F3).
+      const watchIds = [task.creatorId, task.assigneeId].filter((id): id is string => Boolean(id));
+      const activeWatchIds =
+        watchIds.length > 0 && typeof this.profiles?.filterActiveUserIds === 'function'
+          ? await this.profiles.filterActiveUserIds(watchIds, tx)
+          : watchIds;
+      const audience = [...new Set([...diff.added, ...diff.removed, ...activeWatchIds])];
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.HOLDERS_CHANGED,

@@ -66,7 +66,10 @@
 - **Пачка** — карточки одного сообщения агента: `assistant_action_batches`
   (`message_id` уникален; `open` → `continued` → `closed`). Автопродолжение —
   только когда решены ВСЕ карточки (`failed` считается решённой), максимум одно
-  на пачку; таймеров нет.
+  на пачку; таймеров нет. При продолжении прогона сохраняется режим исходного
+  запроса без фоновой эскалации роли `admin` (`excludeAdmin: !wasAdminMode`, #2018),
+  а сам фоновый агентный цикл запускается в чистом `RequestSecurityContext` с
+  пробросом реального `clientIp` в `fastify.inject`.
 - **Гонки:** два прогона одной сессии не идут параллельно (`runner.isSessionActive`).
   Решение, пришедшее пока агент печатает, РЕЗЕРВИРУЕТСЯ (`queued`-прогон + захват
   пачки в `continued`) и стартует по `RunCompletionNotifier`; клиент получает
@@ -204,7 +207,7 @@ ADR-0051: рабочий диапазон 18–30, ниже порога дег�
 | me            | `get` (профиль, руководитель, отдел, подчинённые)                                                                                                                                                                                        |
 | crm           | `list`, `get`, `create`, `update` (контрагенты)                                                                                                                                                                                          |
 | dictionaries  | `list`, `items`, `item_create`, `item_update`                                                                                                                                                                                            |
-| notifications | `settings`, `update_settings` (режим «не беспокоить»)                                                                                                                                                                                    |
+| notifications | `settings`, `update_settings` (DND, пауза концентрации, звук и матрица категорий колокольчик/пуши)                                                                                                                                       |
 | workflows     | `process_types`                                                                                                                                                                                                                          |
 | служебные     | `context.get`, `tools.search`, `tools.call`, `ui.open_entity`                                                                                                                                                                            |
 | ext (Ф3)      | `exa.web_search_exa`, `exa.web_fetch_exa`                                                                                                                                                                                                |

@@ -5,6 +5,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import {
   ACTIVITY_EXPR,
+  EFFECTIVE_MUTED_SQL,
   LIST_SELECT,
   NOT_CLOSED_ENTITY_QUIET_SQL,
   UNREAD_BUCKETS_LATERAL,
@@ -236,7 +237,7 @@ export class ProjectSpaceEntitiesRepository {
         COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS letters_quiet,
         COALESCE(BOOL_OR(NOT cm.hidden AND c.type = 'letter'), false) AS has_letters,
         COALESCE(BOOL_OR(cm.pinned) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS pinned,
-        COALESCE(BOOL_AND(cm.muted) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted
+        COALESCE(BOOL_AND(${EFFECTIVE_MUTED_SQL}) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id
       ${UNREAD_BUCKETS_LATERAL(userId)}

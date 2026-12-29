@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type Notification, type NotificationPriority } from '@nodus/contracts';
 
@@ -99,5 +99,101 @@ describe('NotificationRow — маркировка важности и отоб�
     expect(screen.getByText('Разработать платформу NormaCore')).toBeTruthy();
     expect(screen.getByText(/Истёк срок выполнения задачи · был до 14\.12 18:00/)).toBeTruthy();
     expect(screen.queryByText(/ПП-14784/)).toBeNull();
+  });
+
+  it('показывает быструю кнопку «Прочитано» только для непрочитанных не-urgent строк и вызывает onMarkRead без onOpen (#2021)', () => {
+    const onOpen = vi.fn();
+    const onMarkRead = vi.fn();
+    const { rerender } = render(
+      <NotificationRow
+        group={{ key: 'k-unread', latest: makeNotification('medium'), count: 1 }}
+        onOpen={onOpen}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    const btn = screen.getByRole('button', { name: ui.notifications.markReadAction });
+    fireEvent.click(btn);
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // Для срочных (urgent) и уже прочитанных быстрая галочка скрыта.
+    rerender(
+      <NotificationRow
+        group={{ key: 'k-urgent', latest: makeNotification('urgent'), count: 1 }}
+        onOpen={onOpen}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: ui.notifications.markReadAction })).toBeNull();
+
+    rerender(
+      <NotificationRow
+        group={{
+          key: 'k-read',
+          latest: { ...makeNotification('medium'), readAt: '2026-12-14T11:00:00.000Z' },
+          count: 1,
+        }}
+        onOpen={onOpen}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: ui.notifications.markReadAction })).toBeNull();
+  });
+
+  it('различает источники чат-уведомлений (личка, группа, чат задачи) и резервирует единый правый слот для urgent и обычных строк (#2021)', () => {
+    const onMarkRead = vi.fn();
+    const { container, rerender } = render(
+      <NotificationRow
+        group={{
+          key: 'k-direct',
+          latest: {
+            ...makeNotification('high'),
+            kind: 'chat.direct_message',
+            conversationTitle: null,
+          },
+          count: 1,
+        }}
+        onOpen={vi.fn()}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(container.querySelector('[data-chat-source="direct"]')).toBeTruthy();
+    expect(screen.getByText(ui.notifications.chatSourceDirect)).toBeTruthy();
+    expect(container.querySelector('button')?.className).toContain('pr-12');
+
+    // Срочное в «Новые» тоже держит pr-12, чтобы столбец времени не прыгал относительно других строк.
+    rerender(
+      <NotificationRow
+        group={{
+          key: 'k-urgent-direct',
+          latest: { ...makeNotification('urgent'), conversationTitle: null },
+          count: 1,
+        }}
+        onOpen={vi.fn()}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(container.querySelector('[data-chat-source="direct"]')).toBeTruthy();
+    expect(container.querySelector('button')?.className).toContain('pr-12');
+
+    rerender(
+      <NotificationRow
+        group={{
+          key: 'k-task-chat',
+          latest: {
+            ...makeNotification('medium'),
+            kind: 'chat.task_message',
+            conversationTitle: 'Согласовать КР-2',
+          },
+          count: 1,
+        }}
+        onOpen={vi.fn()}
+        onMarkRead={onMarkRead}
+      />,
+    );
+    expect(container.querySelector('[data-chat-source="task"]')).toBeTruthy();
+    expect(
+      screen.getByText(`${ui.notifications.chatSourceTaskChat} · Согласовать КР-2`),
+    ).toBeTruthy();
   });
 });

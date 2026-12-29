@@ -7,6 +7,12 @@ import { cachedConversation } from '../../../shared/chat/chat-queries.js';
 import { desktopDismissPopups, isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
 import { dismissPwaNotifications } from '../../../shared/lib/pwa-service-worker.js';
+import { syncNotificationDeliveryPrefs } from '../../../shared/notifications/notification-delivery-prefs.js';
+import {
+  installNotificationSoundUnlock,
+  syncNotificationSoundSettings,
+} from '../../../shared/notifications/notification-sound.js';
+import { useNotificationSettings } from '../api/notifications-api.js';
 import { useNotificationsToastStore } from './toast-store.js';
 
 /**
@@ -24,6 +30,21 @@ import { useNotificationsToastStore } from './toast-store.js';
 export function useNotificationSink(): void {
   const queryClient = useQueryClient();
   const push = useNotificationsToastStore((s) => s.push);
+  // Синхронизация настроек уведомлений (DND, пауза фокуса, категории и звук) при старте
+  // И в браузере, И в десктоп-оболочке (где `NotificationToasts` не монтируется, #2021).
+  const settings = useNotificationSettings();
+  useEffect(() => {
+    installNotificationSoundUnlock();
+  }, []);
+  useEffect(() => {
+    if (!settings.data) return;
+    syncNotificationDeliveryPrefs(settings.data);
+    syncNotificationSoundSettings({
+      soundEnabled: settings.data.soundEnabled,
+      soundPreset: settings.data.soundPreset,
+      customSound: settings.data.customSound ?? null,
+    });
+  }, [settings.data]);
 
   useEffect(() => {
     registerNotificationSink({

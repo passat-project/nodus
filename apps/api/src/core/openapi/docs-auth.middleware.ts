@@ -1,6 +1,8 @@
 import type { FastifyRequest } from 'fastify';
 import { ErrorCode, Permission } from '@nodus/contracts';
 
+import { DomainException } from '../errors/domain-exception.js';
+
 /** Верифицированный payload access-токена для проверки доступа к `/api/docs*`. */
 export interface DocsAuthPayload {
   sub: string;
@@ -8,8 +10,11 @@ export interface DocsAuthPayload {
   permissions?: readonly string[];
 }
 
-/** Верификация access-токена с проверкой стоп-листа `RevokedUsersStore` (W17-14). */
-export type VerifyAccessToken = (token: string) => Promise<DocsAuthPayload | unknown>;
+/** Верификация access-токена с проверкой стоп-листа `RevokedUsersStore` и режима админа (#2018, W17-14). */
+export type VerifyAccessToken = (
+  token: string,
+  request?: FastifyRequest,
+) => Promise<DocsAuthPayload | unknown>;
 
 /** Все варианты публикации спеки и UI: /api/docs, /api/docs-json, /api/docs-yaml, ассеты. */
 export const DOCS_URL_PREFIX = '/api/docs';
@@ -107,8 +112,16 @@ export function createDocsAuthHook(
 
     let payload: DocsAuthPayload | unknown;
     try {
-      payload = await verifyAccessToken(token);
-    } catch {
+      payload = await verifyAccessToken(token, request as FastifyRequest);
+    } catch (error) {
+      if (error instanceof DomainException && error.code === ErrorCode.AUTH_ADMIN_MODE_EXPIRED) {
+        await reply.code(401).send({
+          code: ErrorCode.AUTH_ADMIN_MODE_EXPIRED,
+          message: 'Admin mode expired or revoked',
+          traceId: String(request.id),
+        });
+        return;
+      }
       await reply.code(401).send({
         code: ErrorCode.UNAUTHENTICATED,
         message: 'Access token expired or invalid',

@@ -1,9 +1,5 @@
 import { create } from 'zustand';
-import {
-  companyMinutesOfDay,
-  DEFAULT_COMPANY_TIMEZONE,
-  type NotificationSnapshot,
-} from '@nodus/contracts';
+import { DEFAULT_COMPANY_TIMEZONE, type NotificationSnapshot } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isUserActive } from '../../../shared/attention/attention-store.js';
@@ -14,7 +10,11 @@ import {
 } from '../../../shared/chat/open-conversation.js';
 import { getOpenThread, isOpenThreadAtBottom } from '../../../shared/chat/open-thread.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge-global.js';
+import { getNotificationDeliveryPrefs } from '../../../shared/notifications/notification-delivery-prefs.js';
 import { playNotificationSound } from '../../../shared/notifications/notification-sound.js';
+import { shouldToast } from './toast-gate.js';
+
+export { shouldToast };
 
 /**
  * Тост-контур уведомлений (#100, вердикты 30.09): стак личного (каждое
@@ -36,12 +36,14 @@ const STACK_WINDOW_MS = 60_000;
 export const PERSONAL_TOAST_TTL_MS = 8_000;
 
 /** Виды «новое сообщение чата»: при схлопывании показывают ПЕРВЫЙ текст (B7);
- *  все прочие виды обновляют превью на свежее событие (#1032). */
+ *  все прочие виды обновляют превью на свежее событие (#1032, #2021). */
 const CHAT_NEW_MESSAGE_KINDS = new Set<string>([
   'chat.direct_message',
   'chat.mention',
   'chat.thread_reply',
   'chat.channel_post',
+  'chat.task_message',
+  'chat.letter_message',
 ]);
 
 export interface PersonalToast {
@@ -59,8 +61,12 @@ interface NotificationsToastState {
   personal: PersonalToast[];
   /** Сводная карточка действий: персистентна до открытия (F3). */
   actions: { count: number; latest: NotificationSnapshot | null };
-  /** Muted-беседы: без тостов (B3). */
+  /** Muted-беседы: без тостов (B3); временные метки хранятся в `mutedUntilByConversation`. */
   mutedConversations: ReadonlySet<string>;
+  /** Метки истечения временного mute (`mutedUntil` в мс), чтобы тишина снималась без F5 (#2021). */
+  mutedUntilByConversation: ReadonlyMap<string, number>;
+  /** Беседы в режиме «Без звука» (`muteMode === 'sound_only'`): тост виден, звук подавляется (#2021). */
+  soundOnlyConversations: ReadonlySet<string>;
   /** Snoozed-беседы: тихое накопление (B4). */
   snoozedConversations: ReadonlySet<string>;
   /** DND-окно (F6): тосты глушатся, срочное пробивается. */
@@ -84,6 +90,8 @@ interface NotificationsToastState {
   setConversationFlags: (flags: {
     muted: ReadonlySet<string>;
     snoozed: ReadonlySet<string>;
+    mutedUntil?: ReadonlyMap<string, number>;
+    soundOnly?: ReadonlySet<string>;
   }) => void;
   setDnd: (dnd: { enabled: boolean; start: string; end: string }) => void;
   /** Полный сброс состояния тост-контура при завершении или смене сессии (W14-13). */
@@ -92,88 +100,12 @@ interface NotificationsToastState {
 
 const DEFAULT_DND = { enabled: true, start: '22:00', end: '08:00' } as const;
 
-function inDndWindow(
-  dnd: { enabled: boolean; start: string; end: string },
-  now: Date,
-  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
-): boolean {
-  if (!dnd.enabled) return false;
-  const minutes = companyMinutesOfDay(now, timeZone);
-  const [sh, sm] = dnd.start.split(':').map(Number);
-  const [eh, em] = dnd.end.split(':').map(Number);
-  if (!Number.isFinite(sh) || !Number.isFinite(eh) || sh === undefined || eh === undefined) {
-    return false;
-  }
-  const start = sh * 60 + (sm || 0);
-  const end = eh * 60 + (em || 0);
-  return start <= end ? minutes >= start && minutes < end : minutes >= start || minutes < end;
-}
-
-/** Чистая функция решения о тосте (юнит-покрыта): приоритет/контекст → показать? */
-export function shouldToast(
-  snapshot: NotificationSnapshot,
-  attempt: number,
-  ctx: {
-    viewerId: string | null;
-    openConversationId: string | null;
-    /** Находится ли открытая беседа в зоне автодогона у низа (#1460; дефолт true). */
-    openConversationAtBottom?: boolean;
-    /** Открытое окно треда (#1072): область тишины ответа в треде. */
-    openThread: { conversationId: string; threadRootId: string } | null;
-    /** Находится ли открытый тред у низа ленты (#1460; дефолт true). */
-    openThreadAtBottom?: boolean;
-    muted: ReadonlySet<string>;
-    snoozed: ReadonlySet<string>;
-    dnd: { enabled: boolean; start: string; end: string };
-    /** Часовой пояс компании для локального расчёта окна DND (по умолчанию DEFAULT_COMPANY_TIMEZONE). */
-    timeZone?: string;
-    /** Пользователь реально смотрит (#770): окно на виду + ввод за 30 с. */
-    userActive: boolean;
-    now: Date;
-  },
-): 'personal' | 'actions' | null {
-  void attempt;
-  if (snapshot.userId !== ctx.viewerId) return null; // чужие будила
-  if (snapshot.priority === 'low') return null; // F4: низкий — никогда
-  if (snapshot.priority !== 'urgent') {
-    // Серверный silent имеет приоритет; локальный DND-расчёт применяем только при silent === undefined (W14-12).
-    if (snapshot.silent === true) return null;
-    if (snapshot.silent === undefined && inDndWindow(ctx.dnd, ctx.now, ctx.timeZone)) {
-      return null; // F6
-    }
-  }
-  if (snapshot.conversationId && ctx.muted.has(snapshot.conversationId)) {
-    if (snapshot.priority !== 'urgent') return null; // B3 (срочное пробивает)
-  }
-  if (
-    snapshot.conversationId &&
-    ctx.snoozed.has(snapshot.conversationId) &&
-    snapshot.priority !== 'urgent'
-  ) {
-    return null; // B4: копится в журнал, тост по экспирации — сводной
-  }
-  // B6: открытый активный КОНКРЕТНЫЙ чат-источник — только счётчики; события
-  // без беседы (действия) null-сравнением не гасятся (bug: null === null).
-  // Ответ в треде (#1072) гасится только открытым окном ЭТОГО треда: лента
-  // канала ответов не показывает — «в канале» ≠ «вижу тред».
-  if (snapshot.priority !== 'urgent' && snapshot.conversationId !== null && ctx.userActive) {
-    const looking =
-      snapshot.threadRootId !== null
-        ? ctx.openThread !== null &&
-          ctx.openThread.conversationId === snapshot.conversationId &&
-          ctx.openThread.threadRootId === snapshot.threadRootId &&
-          (ctx.openThreadAtBottom ?? true)
-        : ctx.openConversationId === snapshot.conversationId &&
-          (ctx.openConversationAtBottom ?? true);
-    if (looking) return null;
-  }
-  return snapshot.priority === 'medium' ? 'actions' : 'personal';
-}
-
 export const useNotificationsToastStore = create<NotificationsToastState>((set, get) => ({
   personal: [],
   actions: { count: 0, latest: null },
   mutedConversations: new Set<string>(),
+  mutedUntilByConversation: new Map<string, number>(),
+  soundOnlyConversations: new Set<string>(),
   snoozedConversations: new Set<string>(),
   // Начальное окно тихих часов до ответа `/notifications/settings` (#1578).
   dnd: { ...DEFAULT_DND },
@@ -188,6 +120,7 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       ? isOpenConversationAtBottom(openConversationId)
       : true;
     const openThreadAtBottom = openThread ? isOpenThreadAtBottom(openThread) : true;
+    const deliveryPrefs = getNotificationDeliveryPrefs();
     const lane = shouldToast(snapshot, attempt, {
       viewerId: authUser?.id ?? null,
       openConversationId,
@@ -195,8 +128,11 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       openThread,
       openThreadAtBottom,
       muted: state.mutedConversations,
+      mutedUntil: state.mutedUntilByConversation,
       snoozed: state.snoozedConversations,
       dnd: state.dnd,
+      pauseUntil: deliveryPrefs.pauseUntil,
+      categories: deliveryPrefs.categories,
       timeZone: authUser?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE,
       // Модальный слой (#809): пользователь в окне/просмотрщике — чат под ним
       // не «активно просматриваемый», тост обязан прийти.
@@ -204,10 +140,17 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       now: new Date(),
     });
     if (lane === null) return;
-    // Мягкая волна `wave` (usePauseEscalation) по задумке беззвучна; остальные
-    // всплывающие тосты в браузере сопровождаются звуком 1-в-1 с показом (#2017).
+    // Мягкая волна `wave` (usePauseEscalation) и чаты в режиме «Без звука» (`sound_only`,
+    // кроме `urgent`) беззвучны; остальные тосты сопровождаются звуком 1-в-1 (#2017, #2021).
     const emitToastSound = () => {
       if (snapshot.sourceId === 'wave' || isDesktopShell()) return;
+      if (
+        snapshot.priority !== 'urgent' &&
+        snapshot.conversationId &&
+        state.soundOnlyConversations.has(snapshot.conversationId)
+      ) {
+        return;
+      }
       void playNotificationSound({
         urgent: snapshot.priority === 'urgent',
         dedupKey: `toast:${snapshot.messageId ?? snapshot.notificationId}:${attempt}`,
@@ -322,13 +265,20 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
     if (actions.count > 0) set({ actions: { count: 0, latest: null } });
   },
   setConversationFlags: (flags) =>
-    set({ mutedConversations: flags.muted, snoozedConversations: flags.snoozed }),
+    set({
+      mutedConversations: flags.muted,
+      mutedUntilByConversation: flags.mutedUntil ?? new Map<string, number>(),
+      soundOnlyConversations: flags.soundOnly ?? new Set<string>(),
+      snoozedConversations: flags.snoozed,
+    }),
   setDnd: (dnd) => set({ dnd }),
   resetSession: () =>
     set({
       personal: [],
       actions: { count: 0, latest: null },
       mutedConversations: new Set<string>(),
+      mutedUntilByConversation: new Map<string, number>(),
+      soundOnlyConversations: new Set<string>(),
       snoozedConversations: new Set<string>(),
       dnd: { ...DEFAULT_DND },
     }),
