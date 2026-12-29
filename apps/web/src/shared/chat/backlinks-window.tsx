@@ -99,6 +99,7 @@ export function BacklinksWindow({
 
   return (
     <div
+      data-chat-subwindow-open={open ? 'true' : undefined}
       aria-hidden={!open}
       inert={!open}
       className={cn(
