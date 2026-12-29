@@ -1,13 +1,53 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Profiler } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NavModuleDef, NavTabDef } from './nav-registry.js';
 
-const h = vi.hoisted(() => ({ width: 343, openInNewTab: vi.fn() }));
-
-vi.mock('../../shared/ui/use-element-width.js', () => ({
-  useElementWidth: () => h.width,
+const h = vi.hoisted(() => ({
+  width: 343,
+  openInNewTab: vi.fn(),
+  observers: [] as Array<{ callback: ResizeObserverCallback; targets: Element[] }>,
 }));
+
+class ResizeObserverMock {
+  private readonly record: { callback: ResizeObserverCallback; targets: Element[] };
+
+  constructor(callback: ResizeObserverCallback) {
+    this.record = { callback, targets: [] };
+    h.observers.push(this.record);
+  }
+
+  observe(target: Element) {
+    this.record.targets.push(target);
+  }
+
+  unobserve(target: Element) {
+    this.record.targets = this.record.targets.filter((item) => item !== target);
+  }
+
+  disconnect() {
+    const index = h.observers.indexOf(this.record);
+    if (index >= 0) h.observers.splice(index, 1);
+  }
+}
+
+/** Эмулирует кадр изменения ширины полосы (анимация реек/ресайз окна). */
+function resizeTabs(width: number) {
+  act(() => {
+    h.width = width;
+    for (const observer of [...h.observers]) {
+      observer.callback(
+        observer.targets.map((target) => ({
+          target,
+          borderBoxSize: [{ inlineSize: width, blockSize: 0 }],
+        })) as unknown as ResizeObserverEntry[],
+        {} as ResizeObserver,
+      );
+    }
+  });
+}
+
 vi.mock('../../shared/lib/tab-bridge.js', () => ({
   openInNewTab: (...args: unknown[]) => h.openInNewTab(...args),
 }));
@@ -74,9 +114,12 @@ function items(activeId: string): TopBarTabItem[] {
 beforeEach(() => {
   h.width = 343;
   h.openInNewTab.mockReset();
+  h.observers = [];
+  vi.stubGlobal('ResizeObserver', ResizeObserverMock);
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() {
+      if (this.tagName !== 'SPAN') return 0;
       const text = this.textContent ?? '';
       if (text.includes('Мои отчёты')) return 118;
       if (text === 'Общие') return 79;
@@ -89,12 +132,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
 });
 
 describe('TopBarTabs — компактное меню «Ещё» на узком экране (#1881)', () => {
   it('на 1024 px хвостовые вкладки сворачиваются в «Ещё», активная скрытая остаётся портом контура', async () => {
     render(<TopBarTabs module={moduleDef} items={items('access')} inShell={false} />);
+    resizeTabs(343);
 
     const more = await screen.findByRole('button', { name: 'Ещё: Права доступа' });
     expect(more.getAttribute('data-tab-port')).toBe('');
@@ -113,6 +158,7 @@ describe('TopBarTabs — компактное меню «Ещё» на узко�
 
   it('когда активная вкладка видима, «Ещё» не притворяется портом активной', async () => {
     render(<TopBarTabs module={moduleDef} items={items('personal')} inShell={false} />);
+    resizeTabs(343);
     const more = await screen.findByRole('button', { name: 'Ещё' });
     expect(more.getAttribute('data-tab-port')).toBeNull();
     expect(more.getAttribute('data-active')).toBeNull();
@@ -139,6 +185,7 @@ describe('TopBarTabs — компактное меню «Ещё» на узко�
         inShell
       />,
     );
+    resizeTabs(343);
 
     const navLinks = (await screen.findAllByRole('link')).filter(
       (link) => !link.closest('[data-testid="more-menu"]'),
@@ -150,5 +197,40 @@ describe('TopBarTabs — компактное меню «Ещё» на узко�
 
     const moreLinks = Array.from(screen.getByTestId('more-menu').querySelectorAll('a'));
     expect(moreLinks[0]?.getAttribute('href')).toBe('/reports/templates?type=t-1&view=board');
+  });
+
+  it('не перерисовывается при изменении ширины в том же visibleCount и переключает вкладки на границе (#2002)', () => {
+    const onRender = vi.fn();
+    render(
+      <Profiler id="top-bar-tabs" onRender={onRender}>
+        <TopBarTabs module={moduleDef} items={items('personal')} inShell={false} />
+      </Profiler>,
+    );
+    resizeTabs(343);
+    const commits = onRender.mock.calls.length;
+    const visibleLabels = () =>
+      screen
+        .getAllByRole('link')
+        .filter((link) => !link.closest('[data-testid="more-menu"]'))
+        .map((link) => link.textContent);
+    expect(visibleLabels()).toEqual(['Мои отчёты', 'Общие']);
+    expect(screen.getByTestId('more-menu').textContent).toContain('Шаблоны');
+
+    // Ширина меняется в пределах того же visibleCount — новых коммитов нет.
+    resizeTabs(360);
+    expect(onRender.mock.calls.length).toBe(commits);
+    expect(visibleLabels()).toEqual(['Мои отчёты', 'Общие']);
+
+    // Пересечение границы: «Шаблоны» возвращаются из «Ещё» ровно один раз.
+    resizeTabs(380);
+    expect(onRender.mock.calls.length).toBe(commits + 1);
+    expect(visibleLabels()).toEqual(['Мои отчёты', 'Общие', 'Шаблоны']);
+    expect(screen.getByTestId('more-menu').textContent).toContain('Права доступа');
+
+    // Все вкладки помещаются — меню «Ещё» исчезает.
+    resizeTabs(450);
+    expect(onRender.mock.calls.length).toBe(commits + 2);
+    expect(visibleLabels()).toEqual(['Мои отчёты', 'Общие', 'Шаблоны', 'Права доступа']);
+    expect(screen.queryByRole('button', { name: /Ещё/ })).toBeNull();
   });
 });
