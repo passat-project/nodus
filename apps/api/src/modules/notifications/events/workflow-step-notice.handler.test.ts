@@ -127,7 +127,10 @@ describe('шаг «Уведомить» (#634): уведомление по за
     const { handler, eventBus, notifications } = setup({ shouldDeliver: false });
     await handler.handle(event());
 
-    expect(notifications.shouldDeliver).toHaveBeenCalledWith(RECIPIENT_A, 'medium');
+    expect(notifications.shouldDeliver).toHaveBeenCalledWith(RECIPIENT_A, 'medium', undefined, {
+      kind: 'step_notice',
+      sourceType: 'task',
+    });
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       'notification.dispatch_requested',

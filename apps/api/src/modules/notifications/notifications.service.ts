@@ -1,15 +1,19 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type {
-  ListNotificationsQuery,
-  Notification,
-  NotificationDelivery,
-  NotificationPage,
-  NotificationSettings,
-  NotificationSummary,
-  UpdateNotificationSettingsBody,
-  UserRef,
+import {
+  isNotificationCategoryPushEnabled,
+  isNotificationPaused,
+  NOTIFICATION_EVENTS,
+  notificationCategoryOf,
+  type ListNotificationsQuery,
+  type Notification,
+  type NotificationDelivery,
+  type NotificationKind,
+  type NotificationPage,
+  type NotificationSettings,
+  type NotificationSummary,
+  type UpdateNotificationSettingsBody,
+  type UserRef,
 } from '@nodus/contracts';
-import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
@@ -76,10 +80,17 @@ export class NotificationsService {
     @Optional() private readonly customSound?: CustomSoundService,
   ) {}
 
-  /** Страница журнала уведомлений с поиском и автосменой раскладки (кроме дельты `afterSeq`, #1807). */
+  /** Страница журнала уведомлений с поиском, автосменой раскладки и фильтром категорий колокольчика (#1807, #2021). */
   async list(userId: string, query: ListNotificationsQuery): Promise<NotificationPage> {
     if (query.cursor !== undefined) parseNotificationSeqBigInt(query.cursor);
-    const { rows, hasMore } = await listNotificationsWithLayout(this.repo, userId, query);
+    const categories =
+      query.filter !== 'all' ? (await this.settingsForDelivery(userId)).categories : undefined;
+    const { rows, hasMore } = await listNotificationsWithLayout(
+      this.repo,
+      userId,
+      query,
+      categories,
+    );
     return {
       items: await this.repo.toDtos(rows),
       nextCursor: hasMore && rows.length > 0 ? String(rows[rows.length - 1]!.seq) : null,
@@ -88,7 +99,8 @@ export class NotificationsService {
   }
 
   async summary(userId: string): Promise<NotificationSummary> {
-    const counts = await this.repo.summary(userId);
+    const categories = (await this.settingsForDelivery(userId)).categories;
+    const counts = await this.repo.summary(userId, categories);
     return { ...counts, attention: counts.urgent + counts.high + counts.medium };
   }
 
@@ -124,28 +136,62 @@ export class NotificationsService {
     return { ...persisted, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
-  /** Обновляет личные настройки уведомлений и сбрасывает кэш DND-гейта. */
+  /** Обновляет личные настройки уведомлений, сбрасывает кэш и при изменении категорий
+   *  синхронизирует бейдж колокольчика во всех открытых вкладках пользователя (#2021). */
   async updateSettings(
     userId: string,
     patch: Partial<UpdateNotificationSettingsBody>,
   ): Promise<NotificationSettings> {
     const settings = await this.repo.upsertSettings(userId, patch);
     this.settingsCache.delete(userId);
+    if (patch.categories !== undefined) {
+      await this.txRunner.run(async (tx) => {
+        await this.emitRead(tx, userId, null, null);
+      });
+    }
     return { ...settings, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
-  /**
-   * Гейт серверной доставки (#1142): в окне «Не беспокоить» тост не уходит,
-   * но строка журнала остаётся; срочное (`urgent`) пробивает DND (F6).
-   */
-  async shouldDeliver(userId: string, priority: string, at: Date = new Date()): Promise<boolean> {
+  /** Проверяет пропуск всплывающего/push-уведомления с учётом DND, паузы фокуса и матрицы категорий (#1142, #2021). */
+  private isPushAllowed(
+    settings: NotificationSettings,
+    priority: string,
+    at: Date,
+    meta?: { kind?: string; sourceType?: string | null },
+  ): boolean {
     if (priority === 'urgent') return true;
-    return !isDndActive(await this.settingsForDelivery(userId), at);
+    if (isDndActive(settings, at)) return false;
+    if (isNotificationPaused(settings.pauseUntil, at)) return false;
+    if (meta?.kind) {
+      const category = notificationCategoryOf(meta.kind, meta.sourceType);
+      if (!isNotificationCategoryPushEnabled(settings.categories, category)) return false;
+    }
+    return true;
   }
 
-  /** Пакетный гейт DND (#1278): кэш-хиты и промахи фиксируются в локальной Map до `await`. */
+  /**
+   * Гейт серверной доставки (#1142, #2021): в окне «Не беспокоить», во время «Паузы»
+   * или при выключенном пуше категории тост/попап/Web Push не уходит, но строка
+   * журнала остаётся; срочное (`urgent`) пробивает всё (F6).
+   */
+  async shouldDeliver(
+    userId: string,
+    priority: string,
+    at: Date = new Date(),
+    meta?: { kind?: string; sourceType?: string | null },
+  ): Promise<boolean> {
+    if (priority === 'urgent') return true;
+    return this.isPushAllowed(await this.settingsForDelivery(userId), priority, at, meta);
+  }
+
+  /** Пакетный гейт DND, фокуса и категорий (#1278, #2021): кэш-хиты и промахи фиксируются до `await`. */
   async shouldDeliverBatch(
-    items: ReadonlyArray<{ userId: string; priority: string }>,
+    items: ReadonlyArray<{
+      userId: string;
+      priority: string;
+      kind?: string;
+      sourceType?: string | null;
+    }>,
     at: Date = new Date(),
   ): Promise<boolean[]> {
     const now = Date.now();
@@ -172,9 +218,12 @@ export class NotificationsService {
       }
     }
     return items.map((item) =>
-      item.priority === 'urgent'
-        ? true
-        : !isDndActive(resolved.get(item.userId) ?? DEFAULT_NOTIFICATION_SETTINGS, at),
+      this.isPushAllowed(
+        resolved.get(item.userId) ?? DEFAULT_NOTIFICATION_SETTINGS,
+        item.priority,
+        at,
+        item,
+      ),
     );
   }
 
@@ -213,6 +262,23 @@ export class NotificationsService {
       const read = await this.repo.readByEntity(userId, sourceType, sourceId, tx);
       if (read > 0) await this.emitRead(tx, userId, sourceId, null, sourceType);
       return read;
+    });
+  }
+
+  /** Автогашение устаревших уведомлений заданных `kinds` по сущности у всех затронутых (#2021):
+   *  например, при закрытии задачи или переносе её срока в будущее. */
+  async markReadBySourceKinds(
+    sourceType: string,
+    sourceId: string,
+    kinds: readonly NotificationKind[],
+  ): Promise<number> {
+    if (kinds.length === 0) return 0;
+    return this.txRunner.run(async (tx) => {
+      const affected = await this.repo.markReadBySourceKinds(sourceType, sourceId, kinds, tx);
+      for (const userId of affected) {
+        await this.emitRead(tx, userId, sourceId, null, sourceType);
+      }
+      return affected.length;
     });
   }
 

@@ -267,7 +267,10 @@ describe('LetterNotificationWriter (#464)', () => {
       expect.anything(),
     );
     // При активном DND (`shouldDeliver` = false) событие доставки уходит с `silent: true` (BIZ-07).
-    expect(notifications.shouldDeliver).toHaveBeenCalledWith('u-2', 'normal');
+    expect(notifications.shouldDeliver).toHaveBeenCalledWith('u-2', 'normal', undefined, {
+      kind: 'step_notice',
+      sourceType: 'letter',
+    });
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       'notification.dispatch_requested',

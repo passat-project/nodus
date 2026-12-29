@@ -88,8 +88,14 @@ export class LetterNotificationWriter {
         tx,
       );
       for (const row of created) {
-        // Режим «Не беспокоить» (#1142, аудит BIZ-07): журнал пишется, но живой тост гасится.
-        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
+        // Режим «Не беспокоить», пауза фокуса и матрица категорий (#1142, #2021):
+        // журнал пишется, но живой тост/попап гасится.
+        const silent = !(await this.notifications.shouldDeliver(
+          row.user_id,
+          row.priority,
+          undefined,
+          { kind: row.kind, sourceType: 'letter' },
+        ));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,

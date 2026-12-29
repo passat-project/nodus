@@ -2,6 +2,13 @@ import { z } from 'zod';
 
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
+import {
+  DEFAULT_NOTIFICATION_CATEGORIES,
+  notificationCategoriesPatchSchema,
+  notificationCategoriesSettingsSchema,
+} from './notification-categories.js';
+
+export * from './notification-categories.js';
 
 /**
  * Контракты модуля notifications (#100, ADR-0016; приоритеты — #189/ADR-0017):
@@ -26,6 +33,10 @@ export const notificationKindSchema = z.enum([
   'urgent.message',
   'chat.direct_message',
   'chat.group_message',
+  /** Сообщение в чате задачи (`conversation.type === 'task'`, #2021). */
+  'chat.task_message',
+  /** Сообщение в чате письма (`conversation.type === 'letter'`, #2021). */
+  'chat.letter_message',
   'chat.mention',
   'chat.thread_reply',
   'chat.channel_post',
@@ -161,15 +172,19 @@ export const notificationSourceSchema = z.enum([
 ]);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
-/** Прочитать все уведомления сущности (открыта карточка задачи/письма/проекта/заявки, #252, #856, #1710). */
+/** Прочитать все уведомления сущности (открыта карточка или быстрая галочка на группе Центра, #252, #856, #1710, #2021). */
 export const readNotificationsBySourceBodySchema = z.object({
   sourceType: z.enum([
+    'conversation',
     'task',
     'letter',
     'project',
     'resource_booking',
     'calendar_event',
     'absence',
+    'workflow',
+    'mail',
+    'storage',
   ]),
   sourceId: z.uuid(),
 });
@@ -218,6 +233,10 @@ export const notificationSummarySchema = z.object({
   low: z.number().int().min(0),
   /** Непрочитанные упоминания (`kind = 'chat.mention'`, #1967). */
   mentions: z.number().int().min(0).optional(),
+  /** Непрочитанные уведомления категории «Задачи» с учётом фильтра колокольчика (#2021). */
+  tasks: z.number().int().min(0).optional(),
+  /** Непрочитанные сообщения чатов задач (`kind = 'chat.task_message'`, #2021). */
+  taskChats: z.number().int().min(0).optional(),
 });
 export type NotificationSummary = z.infer<typeof notificationSummarySchema>;
 
@@ -275,13 +294,17 @@ export type NotificationCustomSound = z.infer<typeof notificationCustomSoundSche
 
 const timeHhMmSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time hh:mm');
 
-/** Настройки уведомлений пользователя (DND-расписание и звук всплывающих уведомлений, #2017). */
+/** Настройки уведомлений пользователя (DND-расписание, режим фокуса, категории и звук, #2017, #2021). */
 export const notificationSettingsSchema = z.object({
   dndEnabled: z.boolean(),
   /** Начало/конец окна «не беспокоить», локальное «ЧЧ:ММ» по 24-часовой
    *  сетке (99:99 — не время). */
   dndStart: timeHhMmSchema,
   dndEnd: timeHhMmSchema,
+  /** Временный режим концентрации («Пауза» до указанного момента UTC ISO; null — не активна, #2021). */
+  pauseUntil: z.iso.datetime().nullable().default(null),
+  /** Персональные настройки 6 категорий (колокольчик × пуши; `urgent` всегда вкл., #2021). */
+  categories: notificationCategoriesSettingsSchema.default(DEFAULT_NOTIFICATION_CATEGORIES),
   /** Включён ли звук всплывающих уведомлений (по умолчанию true). */
   soundEnabled: z.boolean().default(true),
   /** Выбранная встроенная мелодия обычных уведомлений (по умолчанию 'nodus'). */
@@ -297,6 +320,8 @@ export const updateNotificationSettingsBodySchema = z
     dndEnabled: z.boolean().optional(),
     dndStart: timeHhMmSchema.optional(),
     dndEnd: timeHhMmSchema.optional(),
+    pauseUntil: z.iso.datetime().nullable().optional(),
+    categories: notificationCategoriesPatchSchema.optional(),
     soundEnabled: z.boolean().optional(),
     soundPreset: notificationSoundPresetSchema.optional(),
   })

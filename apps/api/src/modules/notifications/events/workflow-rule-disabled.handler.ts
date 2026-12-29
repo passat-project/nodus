@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   NOTIFICATION_EVENTS,
   RULE_LIMITS,
@@ -15,6 +15,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 
 /**
  * Автоотключение правила процесса (#448): `workflow.rule_disabled` пишет
@@ -34,6 +35,7 @@ export class WorkflowRuleDisabledHandler {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     private readonly logger: PinoLogger,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {
     this.logger.setContext(WorkflowRuleDisabledHandler.name);
   }
@@ -79,6 +81,12 @@ export class WorkflowRuleDisabledHandler {
         tx,
       );
       for (const row of created) {
+        const deliver = this.notifications
+          ? await this.notifications.shouldDeliver(row.user_id, row.priority, undefined, {
+              kind: row.kind,
+              sourceType: 'workflow',
+            })
+          : true;
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -97,6 +105,7 @@ export class WorkflowRuleDisabledHandler {
               preview: row.preview,
               subjectTitle,
               actorName: null,
+              silent: !deliver,
             },
             attempt: 0,
             seq: Number(row.seq),

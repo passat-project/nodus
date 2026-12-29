@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
-import { TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+import {
+  isFinalState,
+  TASK_EVENTS,
+  type DomainEvent,
+  type NotificationKind,
+} from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -11,6 +16,46 @@ import { NotificationsService } from '../notifications.service.js';
 import { taskNotices } from '../task-notifications.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
 import { dispatchCreatedNotifications, resolveBatchMasked } from './dispatch-batch.helper.js';
+
+/** Устаревающие рабочие уведомления задачи, которые гасятся автоматически при её закрытии/отмене (#2021). */
+const TASK_CLOSE_OBSOLETE_KINDS: readonly NotificationKind[] = [
+  'action.deadline',
+  'task.deadline_soon',
+  'action.assignment',
+  'action.decision',
+  'action.press',
+  'task.awaiting_approval',
+  'task.stage_action',
+];
+
+/** Напоминания о сроке задачи, которые гасятся при переносе срока в будущее или снятии срока (#2021). */
+const TASK_DEADLINE_OBSOLETE_KINDS: readonly NotificationKind[] = [
+  'action.deadline',
+  'task.deadline_soon',
+];
+
+/** Определяет, какие старые уведомления задачи нужно автоматически погасить по доменному событию (#2021). */
+function obsoleteTaskKindsFor(
+  eventType: string,
+  payload: Record<string, unknown>,
+): readonly NotificationKind[] {
+  if (eventType === TASK_EVENTS.STAGE_CHANGED && payload.cause !== 'workflow_migration') {
+    const from = typeof payload.fromState === 'string' ? payload.fromState : '';
+    const to = typeof payload.toState === 'string' ? payload.toState : '';
+    if (isFinalState(to) && !isFinalState(from)) {
+      return TASK_CLOSE_OBSOLETE_KINDS;
+    }
+  }
+  if (eventType === TASK_EVENTS.UPDATED && payload.deadlineChanged === true) {
+    const deadline = typeof payload.deadline === 'string' ? payload.deadline : null;
+    if (deadline === null) return TASK_DEADLINE_OBSOLETE_KINDS;
+    const deadlineMs = Date.parse(deadline);
+    if (Number.isFinite(deadlineMs) && deadlineMs > Date.now()) {
+      return TASK_DEADLINE_OBSOLETE_KINDS;
+    }
+  }
+  return [];
+}
 
 /**
  * Уведомления о задачах (#37): назначение, выполнение, возврат, просрочка.
@@ -33,6 +78,14 @@ class TaskNotificationWriter {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const taskId = event.payload.taskId;
     if (typeof taskId !== 'string') return;
+    // Автогашение устаревших напоминаний ДО создания нового уведомления об итоге (#2021).
+    const obsoleteKinds = obsoleteTaskKindsFor(event.type, event.payload);
+    if (
+      obsoleteKinds.length > 0 &&
+      typeof this.notifications.markReadBySourceKinds === 'function'
+    ) {
+      await this.notifications.markReadBySourceKinds('task', taskId, obsoleteKinds);
+    }
     let notices = taskNotices(event.type, event.payload, event.actorId);
     // Отфильтрованная `payload.audience` не включает выбывших участников закрытого
     // проекта — пересекаем уведомления с `audience` для всех событий задач (W3-04).

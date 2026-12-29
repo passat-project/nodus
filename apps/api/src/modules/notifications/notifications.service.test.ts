@@ -145,16 +145,66 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     vi.clearAllMocks();
   });
 
-  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00 и звук (#1578, #2017)', async () => {
+  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00, категории и звук (#1578, #2017, #2021)', async () => {
     repo.readSettings.mockResolvedValueOnce(null);
     await expect(service.settings(USER)).resolves.toEqual({
       dndEnabled: true,
       dndStart: '22:00',
       dndEnd: '08:00',
+      pauseUntil: null,
+      categories: {
+        direct: { bell: false, push: true },
+        mentions: { bell: true, push: true },
+        groups: { bell: false, push: true },
+        entity_chats: { bell: true, push: true },
+        tasks: { bell: true, push: true },
+        work_other: { bell: true, push: true },
+      },
       soundEnabled: true,
       soundPreset: 'nodus',
       customSound: null,
     });
+  });
+
+  it('активная пауза фокуса и выключенный push категории гасят доставку, но urgent пробивает всё (#2021)', async () => {
+    const FOCUS_USER = '88888888-8888-8888-8888-888888888899';
+    const now = new Date('2026-12-29T10:00:00.000Z');
+    repo.readSettings.mockResolvedValueOnce({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: '2026-12-29T11:00:00.000Z',
+      categories: {
+        direct: { bell: false, push: true },
+        mentions: { bell: true, push: true },
+        groups: { bell: false, push: false },
+        entity_chats: { bell: true, push: true },
+        tasks: { bell: true, push: false },
+        work_other: { bell: true, push: true },
+      },
+      soundEnabled: true,
+      soundPreset: 'nodus',
+    });
+
+    // Во время паузы — не-срочные подавляются, urgent пробивает
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'high', now, { kind: 'chat.direct_message' }),
+    ).resolves.toBe(false);
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'urgent', now, { kind: 'urgent.message' }),
+    ).resolves.toBe(true);
+
+    // После окончания паузы — tasks (push: false) подавляется, direct (push: true) проходит
+    const afterPause = new Date('2026-12-29T12:00:00.000Z');
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'medium', afterPause, {
+        kind: 'action.deadline',
+        sourceType: 'task',
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'high', afterPause, { kind: 'chat.direct_message' }),
+    ).resolves.toBe(true);
   });
 
   it('срочное пробивает DND без чтения настроек', async () => {

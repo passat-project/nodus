@@ -31,6 +31,8 @@ describe('MembershipReaderProvider (#1624)', () => {
         {
           userId: 'u-1',
           muted: false,
+          mutedUntil: null,
+          muteMode: 'all',
           snoozed: true,
           following: true,
           lastReadSeq: 12,

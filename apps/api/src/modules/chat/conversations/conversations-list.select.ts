@@ -27,6 +27,8 @@ export interface ConversationListRow {
   role: string;
   pinned: boolean;
   muted: boolean;
+  muted_until?: Date | null;
+  mute_mode?: string | null;
   snoozed: boolean;
   hidden: boolean;
   following: boolean;
@@ -111,18 +113,28 @@ export const ACTIVITY_EXPR = (userId: string): Prisma.Sql => Prisma.sql`
     ELSE c.last_message_at
   END`;
 
-/** Условие «важное сообщение (`high`)» внутри `UNREAD_BUCKETS_LATERAL` (#456, Р4, #1677):
- *  личка, `@упоминания` / `@all` и прямые ответы (`reply`) на сообщения пользователя.
- *  Обычные ответы в наблюдаемых тредах канала без упоминания/реплая считаются `normal`. */
-const IMPORTANT_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
-  c.type = 'direct'
-  OR (um.mentioned_user_ids IS NOT NULL AND (
+/** Эффективный признак выключенных уведомлений беседы: постоянный `muted` или активный `muted_until` (#2021). */
+const EFFECTIVE_MUTED_SQL = Prisma.sql`(cm.muted = true OR (cm.muted_until IS NOT NULL AND cm.muted_until > now()))`;
+
+/** Условие прямого обращения (`@упоминание`, `@all` или прямой `reply` на моё сообщение):
+ *  пробивает беззвучный режим чата (`muted` / `muted_until`), #2021. */
+const MENTION_OR_REPLY_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
+  (um.mentioned_user_ids IS NOT NULL AND (
     um.mentioned_user_ids @> to_jsonb(${userId}::text)
     OR um.mentioned_user_ids @> to_jsonb('all'::text)
   ))
   OR (um.reply_to_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM messages rm WHERE rm.id = um.reply_to_id AND rm.author_id = ${userId}::uuid
   ))
+)`;
+
+/** Условие «важное сообщение (`high`)» внутри `UNREAD_BUCKETS_LATERAL` (#456, Р4, #1677, #2021):
+ *  - `@упоминания` / `@all` и прямые `reply` на сообщения пользователя — пробивают `muted`;
+ *  - обычные сообщения в личном чате (`direct`) — важны, если беседа не заглушена.
+ *  Обычные ответы в наблюдаемых тредах без упоминания/реплая считаются `normal`. */
+const IMPORTANT_FOR_USER_SQL = (userId: string): Prisma.Sql => Prisma.sql`(
+  ${MENTION_OR_REPLY_PREDICATE(userId)}
+  OR (c.type = 'direct' AND NOT ${EFFECTIVE_MUTED_SQL})
 )`;
 
 /**
@@ -134,24 +146,28 @@ const IMPORTANT_PREDICATE = (userId: string): Prisma.Sql => Prisma.sql`(
 export const NOT_CLOSED_ENTITY_QUIET_SQL = Prisma.sql`NOT (c.type IN ('task', 'letter') AND c.entity_closed = true)`;
 
 /**
- * Единый `LATERAL` для 4 бакетов непрочитанных (#456, Р4) одним range-сканом
+ * Единый `LATERAL` для 4 бакетов непрочитанных (#456, Р4, #2021) одним range-сканом
  * `(conversation_id, seq)`:
  * - `unread_urgent`: срочные с молнией (`um.urgent = true`, пробивают Mute и `following=false`);
- * - `unread_important`: личка, `@упоминания` и прямые ответы на мои сообщения (если `!muted`);
- * - `unread_normal`: обычные `text`/`poll` (и ответы в наблюдаемых тредах Канала без упоминания/реплая) в незамьюченных беседах с `following = true`;
- * - `unread_quiet`: замьюченные (кроме `urgent`) и системные блоки переходов (`following = true`).
+ * - `unread_important`: `@упоминания` и прямые ответы на мои сообщения (пробивают Mute!), плюс незаглушённая личка;
+ * - `unread_normal`: обычные `text`/`poll` (и ответы в наблюдаемых тредах без упоминания/реплая) в незаглушённых беседах с `following = true`;
+ * - `unread_quiet`: заглушённые (кроме `urgent` и `@упоминаний`/reply) и системные блоки переходов (`following = true`).
  * При `cm.snoozed = true` все 4 бакета равны `0`.
+ *
+ * Изоляция ленты и тредов (#2021): корневые сообщения (`thread_root_id IS NULL`) всегда
+ * проверяются по `cm.last_feed_read_seq/at`, а ответы в тредах (`thread_root_id IS NOT NULL`) —
+ * по `thread_participants.last_read_seq` (в т.ч. в `group`-чатах, чтобы чтение треда не обнуляло
+ * ленту и не оставляло «залипших» уведомлений в колокольчике).
  */
 export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
-  const imp = IMPORTANT_PREDICATE(userId);
+  const imp = IMPORTANT_FOR_USER_SQL(userId);
   // Предикат «строка попала в непрочитанные только из-за осознанной правки» (#1624):
   // такие строки всегда идут в серый счётчик `unread_normal` (или `unread_quiet` при mute),
   // не зажигая красный `unread_urgent` или синий `unread_important` (даже в личке).
   const isEditOnly = Prisma.sql`
     (CASE
-      WHEN c.type = 'project_channel' AND um.thread_root_id IS NULL THEN um.seq <= cm.last_feed_read_seq
-      WHEN c.type = 'project_channel' AND um.thread_root_id IS NOT NULL THEN false
-      ELSE um.seq <= cm.last_read_seq
+      WHEN um.thread_root_id IS NULL THEN um.seq <= cm.last_feed_read_seq
+      ELSE false
     END)
   `;
   return Prisma.sql`
@@ -161,10 +177,10 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
           WHERE um.urgent = true AND NOT ${isEditOnly}
         )::int END AS unread_urgent,
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
-          WHERE NOT um.urgent AND NOT ${isEditOnly} AND um.kind <> 'system' AND NOT cm.muted AND ${imp}
+          WHERE NOT um.urgent AND NOT ${isEditOnly} AND um.kind <> 'system' AND ${imp}
         )::int END AS unread_important,
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
-          WHERE NOT cm.muted AND cm.following = true
+          WHERE NOT ${EFFECTIVE_MUTED_SQL} AND cm.following = true
             AND (
               (${isEditOnly} AND um.kind <> 'system')
               OR (NOT ${isEditOnly} AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})
@@ -173,24 +189,20 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         CASE WHEN cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
           WHERE cm.following = true
             AND (
-              (${isEditOnly} AND um.kind <> 'system' AND cm.muted = true)
+              (${isEditOnly} AND um.kind <> 'system' AND ${EFFECTIVE_MUTED_SQL})
               OR (
                 NOT ${isEditOnly} AND NOT um.urgent
                 AND (
                   (um.kind = 'system' AND um.payload->>'event' = 'company_member_joined')
                   OR (um.kind <> 'system'
-                      AND (cm.muted = true OR um.kind NOT IN ('text', 'poll'))
-                      AND NOT (NOT cm.muted AND ${imp}))
+                      AND (${EFFECTIVE_MUTED_SQL} OR um.kind NOT IN ('text', 'poll'))
+                      AND NOT ${imp})
                 )
               )
             )
         )::int END AS unread_quiet
       FROM messages um
       WHERE NOT cm.snoozed
-        AND (c.type = 'project_channel'
-             OR c.last_seq > cm.last_read_seq
-             OR (c.last_edit_notified_at IS NOT NULL
-                 AND (cm.last_read_at IS NULL OR c.last_edit_notified_at > cm.last_read_at)))
         AND um.conversation_id = c.id
         AND um.author_id <> ${userId}::uuid
         AND (um.kind <> 'system' OR um.payload->>'event' = 'company_member_joined')
@@ -198,20 +210,16 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         AND NOT um.obliterated
         AND (
           CASE
-            WHEN c.type = 'project_channel' AND um.thread_root_id IS NULL THEN
+            WHEN um.thread_root_id IS NULL THEN
               um.seq > cm.last_feed_read_seq
               OR (um.edit_notified_at IS NOT NULL
                   AND (cm.last_feed_read_at IS NULL OR um.edit_notified_at > cm.last_feed_read_at))
-            WHEN c.type = 'project_channel' AND um.thread_root_id IS NOT NULL THEN
+            ELSE
               EXISTS (
                 SELECT 1 FROM thread_participants tp
                 WHERE tp.thread_root_id = um.thread_root_id
                   AND tp.user_id = ${userId}::uuid
                   AND um.seq > tp.last_read_seq)
-            ELSE
-              um.seq > cm.last_read_seq
-              OR (um.edit_notified_at IS NOT NULL
-                  AND (cm.last_read_at IS NULL OR um.edit_notified_at > cm.last_read_at))
           END
         )
     ) ub ON true
@@ -224,8 +232,8 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     c.task_id, c.letter_id, c.project_id, c.node_id, c.entity_closed,
     c.last_message_at,
     ${ACTIVITY_EXPR(userId)} AS last_activity_at,
-    cm.role, cm.pinned, cm.muted, cm.snoozed, cm.hidden, cm.following,
-    CASE WHEN c.type = 'project_channel' THEN cm.last_feed_read_seq ELSE cm.last_read_seq END AS my_last_read_seq,
+    cm.role, cm.pinned, cm.muted, cm.muted_until, cm.mute_mode, cm.snoozed, cm.hidden, cm.following,
+    cm.last_feed_read_seq AS my_last_read_seq,
     d.text AS draft_text, d.revision AS draft_revision, d.updated_at AS draft_updated_at,
     (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet)::int AS unread_count,
     ub.unread_urgent, ub.unread_important, ub.unread_normal, ub.unread_quiet,
@@ -314,7 +322,8 @@ export const LIST_SELECT_AS_READER = (userId: string, conversationId: string): P
   ${LIST_COLUMNS(userId)}
   FROM (
     SELECT ${userId}::uuid AS user_id, 'member'::text AS role, false AS pinned,
-           false AS muted, false AS snoozed, false AS hidden, false AS following,
+           false AS muted, NULL::timestamptz AS muted_until, 'all'::text AS mute_mode,
+           false AS snoozed, false AS hidden, false AS following,
            COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_read_seq,
            COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_feed_read_seq,
            'infinity'::timestamptz AS last_read_at

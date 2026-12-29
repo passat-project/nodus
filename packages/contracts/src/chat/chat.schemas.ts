@@ -349,8 +349,13 @@ export const conversationListItemSchema = z.object({
   myLastReadSeq: z.number().int().nonnegative(),
   /** Закреплена (контекстное меню беседы, реф Битрикс24): закреплённые — сверху. */
   pinned: z.boolean(),
-  /** Звук выключен (уведомления копятся без звука; глиф на строке). */
+  /** Уведомления беседы выключены (постоянно или до `mutedUntil`; глиф на строке). */
   muted: z.boolean(),
+  /** Момент авто-возврата уведомлений при временном выключении (ISO UTC; null — постоянно или вкл., #2021). */
+  mutedUntil: z.iso.datetime().nullable().optional(),
+  /** Режим тишины: `all` — стандартный (или полное выключение при `muted=true`),
+   *  `sound_only` — всплывающие попапы приходят без звука (#2021). */
+  muteMode: z.enum(['all', 'sound_only']).optional(),
   /** «Посмотреть позже»: счётчик непрочитанных скрыт до НОВОГО сообщения. */
   snoozed: z.boolean(),
   /** Скрыта из списка (#1092): такие строки приходят только в поиске —
@@ -365,12 +370,20 @@ export const conversationListItemSchema = z.object({
 
 export type ConversationListItem = z.infer<typeof conversationListItemSchema>;
 
-/** Правка состояния беседы из контекстного меню (ПКМ, реф Битрикс24):
- *  закрепить/звук/«посмотреть позже»/скрыть из списка. */
+/** Режим тишины беседы: полное выключение (`all`) или тихие попапы без звука (`sound_only`, #2021). */
+export const conversationMuteModeSchema = z.enum(['all', 'sound_only']);
+export type ConversationMuteMode = z.infer<typeof conversationMuteModeSchema>;
+
+/** Правка состояния беседы из контекстного меню (ПКМ, реф Telegram/Битрикс24):
+ *  закрепить/уведомления (навсегда, на время или только без звука)/«посмотреть позже»/скрыть из списка. */
 export const conversationUpdateBodySchema = z
   .object({
     pinned: z.boolean().optional(),
     muted: z.boolean().optional(),
+    /** Временное выключение уведомлений до указанного момента UTC ISO (`null` — сбросить таймер, #2021). */
+    mutedUntil: z.iso.datetime().nullable().optional(),
+    /** Режим тишины (`sound_only` — попапы приходят молча; `all` — обычный режим, #2021). */
+    muteMode: conversationMuteModeSchema.optional(),
     snoozed: z.boolean().optional(),
     /** Скрыть из списка (архив беседы: история сохраняется, I15). Активность
      *  (отправка/пересылка) и открытие из поиска людей раскрывают беседу

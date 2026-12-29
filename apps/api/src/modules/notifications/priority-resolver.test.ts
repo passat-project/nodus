@@ -200,8 +200,8 @@ describe('resolveMessageNotifications', () => {
     });
   });
 
-  it('muted-упоминание — low: журнал честен, приоритет понижен', () => {
-    const list = resolveMessageNotifications(
+  it('muted-упоминание и прямой reply пробивают тишину (high, #2021)', () => {
+    const mentionList = resolveMessageNotifications(
       input({
         mentionedUserIds: [ALICE],
         members: [
@@ -210,8 +210,59 @@ describe('resolveMessageNotifications', () => {
         ],
       }),
     );
-    expect(one(list, ALICE).priority).toBe('low');
-    expect(one(list, ALICE).kind).toBe('chat.mention');
+    expect(one(mentionList, ALICE).priority).toBe('high');
+    expect(one(mentionList, ALICE).kind).toBe('chat.mention');
+
+    const replyList = resolveMessageNotifications(
+      input({
+        conversationType: 'group',
+        replyToAuthorId: ALICE,
+        members: [
+          { userId: AUTHOR, muted: false },
+          { userId: ALICE, muted: true },
+        ],
+      }),
+    );
+    expect(one(replyList, ALICE).priority).toBe('high');
+    expect(one(replyList, ALICE).kind).toBe('chat.group_message');
+  });
+
+  it('чаты задач и писем получают отдельные kind chat.task_message / chat.letter_message, а snoozed и активный mutedUntil уважаются (#2021)', () => {
+    const now = new Date('2026-12-29T12:00:00.000Z');
+    const taskList = resolveMessageNotifications(
+      input({
+        conversationType: 'task',
+        now,
+        members: [
+          { userId: AUTHOR, muted: false },
+          { userId: ALICE, muted: false, mutedUntil: '2026-12-29T13:00:00.000Z' },
+          { userId: BOB, muted: false, snoozed: true },
+        ],
+      }),
+    );
+    expect(one(taskList, ALICE)).toEqual({
+      userId: ALICE,
+      priority: 'low',
+      kind: 'chat.task_message',
+    });
+    expect(taskList.find((r) => r.userId === BOB)).toBeUndefined();
+
+    const letterList = resolveMessageNotifications(
+      input({
+        conversationType: 'letter',
+        now,
+        members: [
+          { userId: AUTHOR, muted: false },
+          // истёкший mutedUntil автоматически размьючивается
+          { userId: ALICE, muted: false, mutedUntil: '2026-12-29T11:00:00.000Z' },
+        ],
+      }),
+    );
+    expect(one(letterList, ALICE)).toEqual({
+      userId: ALICE,
+      priority: 'medium',
+      kind: 'chat.letter_message',
+    });
   });
 
   it('КРИТЕРИЙ #189: приоритет адресата следует таблице — правка строки меняет результат', () => {

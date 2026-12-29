@@ -220,7 +220,12 @@ export class ConversationItemMapper {
         // открытии беседы (раунд 3) — seq > myLastReadSeq.
         myLastReadSeq: Number(row.my_last_read_seq),
         pinned: row.pinned,
-        muted: row.muted,
+        muted: row.muted || (row.muted_until != null && row.muted_until.getTime() > Date.now()),
+        mutedUntil:
+          row.muted_until != null && row.muted_until.getTime() > Date.now()
+            ? row.muted_until.toISOString()
+            : null,
+        muteMode: row.mute_mode === 'sound_only' ? 'sound_only' : 'all',
         snoozed: row.snoozed,
         hidden: row.hidden,
         ...(row.search_match ? { searchMatch: row.search_match } : {}),

@@ -150,11 +150,18 @@ export class ConversationsService {
     return { item: await this.getItemOrThrow(result.id, userId), created: result.created };
   }
 
-  /** Персональные настройки (pinned/muted/snoozed/hidden) — только член; эмитит WS для других вкладок (#1511). */
+  /** Персональные настройки (pinned/muted/mutedUntil/muteMode/snoozed/hidden) — только член; эмитит WS для других вкладок (#1511, #2021). */
   async patch(
     actorOrUserId: string | { id: string; permissions: readonly string[] },
     conversationId: string,
-    patch: { pinned?: boolean; muted?: boolean; snoozed?: boolean; hidden?: boolean },
+    patch: {
+      pinned?: boolean;
+      muted?: boolean;
+      mutedUntil?: string | null;
+      muteMode?: 'all' | 'sound_only';
+      snoozed?: boolean;
+      hidden?: boolean;
+    },
   ): Promise<ConversationListItem> {
     const userId = typeof actorOrUserId === 'string' ? actorOrUserId : actorOrUserId.id;
     if (!(await this.repo.findMembership(conversationId, userId))) {

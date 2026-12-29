@@ -27,8 +27,29 @@ export interface MessageEventInput {
   mentionedUserIds: string[];
   /** Наблюдатели треда (author/replier/watcher/mentioned корня). */
   threadWatcherIds: string[];
-  /** Состав беседы с флагами mute и following (read-порт чата). */
-  members: { userId: string; muted: boolean; following?: boolean }[];
+  /** Автор сообщения, на которое сделан прямой ответ (`reply`); пробивает mute (#2021). */
+  replyToAuthorId?: string | null;
+  /** Состав беседы с флагами mute, временного mute, snooze и following (read-порт чата). */
+  members: {
+    userId: string;
+    muted: boolean;
+    mutedUntil?: string | null;
+    snoozed?: boolean;
+    following?: boolean;
+  }[];
+  /** Текущий момент времени для оценки `mutedUntil` (переопределяется в тестах). */
+  now?: Date;
+}
+
+/** Проверяет, активно ли выключение уведомлений для участника беседы (постоянное или временное, #2021). */
+export function isMemberEffectivelyMuted(
+  member: { muted: boolean; mutedUntil?: string | null },
+  now: Date = new Date(),
+): boolean {
+  if (member.muted) return true;
+  if (!member.mutedUntil) return false;
+  const untilMs = Date.parse(member.mutedUntil);
+  return Number.isFinite(untilMs) && untilMs > now.getTime();
 }
 
 /**
@@ -40,6 +61,8 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'urgent.message': 'urgent',
   'chat.direct_message': 'high',
   'chat.group_message': 'medium',
+  'chat.task_message': 'medium',
+  'chat.letter_message': 'medium',
   'chat.mention': 'high',
   // Обычный ответ в наблюдаемом треде — рабочий (medium), а не красный (#1677);
   // личное `@упоминание` внутри треда по-прежнему даёт `chat.mention` (high).
@@ -139,27 +162,34 @@ function kindFor(
   if (input.conversationType === 'direct') return 'chat.direct_message';
   if (threadWatchers.has(userId)) return 'chat.thread_reply';
   if (input.conversationType === 'project_channel') return 'chat.channel_post';
+  if (input.conversationType === 'task') return 'chat.task_message';
+  if (input.conversationType === 'letter') return 'chat.letter_message';
   return 'chat.group_message';
 }
 
 /**
  * Механики поверх таблицы:
  * 1. Автор события → skip (себя не уведомляем, B9).
- * 2. Ответ в трэде (канон раунда 3, #300) → получатели ТОЛЬКО наблюдатели
+ * 2. Отложенная беседа (`snoozed = true`) → пропуск не-срочных уведомлений (#2021).
+ * 3. Ответ в трэде (канон раунда 3, #300) → получатели ТОЛЬКО наблюдатели
  *    трэда и @упомянутые; остальной состав беседы — мимо (счётчик трэда у
  *    не-наблюдателя и так 0). «Важное» меняет приоритет, не круг лиц.
- * 3. Папка проекта (`project_node`, #456 В3): участники с `following=false`
+ * 4. Папка проекта (`project_node`, #456 В3): участники с `following=false`
  *    не получают уведомлений, кроме `urgent` и личного `@упоминания`.
- * 4. urgent → получателям urgent (пробивает mute, B5).
- * 5. Mute понижает приоритет до low (точка без числа); urgent не понижает.
+ * 5. urgent → получателям urgent (пробивает mute, B5).
+ * 6. `@упоминания` и прямые ответы (`replyToAuthorId`) в групповых/рабочих беседах
+ *    пробивают mute и получают приоритет `high` (#2021); обычные сообщения в
+ *    замьюченной беседе понижаются до `low` (точка без числа).
  */
 export function resolveMessageNotifications(input: MessageEventInput): ResolvedNotification[] {
   const mentioned = new Set(input.mentionedUserIds.filter((id) => id !== input.authorId));
   const threadWatchers = new Set(input.threadWatcherIds.filter((id) => id !== input.authorId));
+  const now = input.now ?? new Date();
 
   const resolved = new Map<string, ResolvedNotification>();
   for (const member of input.members) {
     if (member.userId === input.authorId) continue;
+    if (member.snoozed === true && !input.urgent) continue;
     if (
       input.threadRootId !== null &&
       !threadWatchers.has(member.userId) &&
@@ -177,8 +207,15 @@ export function resolveMessageNotifications(input: MessageEventInput): ResolvedN
     }
     const kind = kindFor(input, member.userId, mentioned, threadWatchers);
     const tablePriority = KIND_PRIORITY[kind];
-    const priority: NotificationPriority =
-      member.muted && tablePriority !== 'urgent' ? 'low' : tablePriority;
+    const isDirectReplyToMe =
+      input.replyToAuthorId != null &&
+      input.replyToAuthorId === member.userId &&
+      input.conversationType !== 'direct';
+    const basePriority: NotificationPriority =
+      isDirectReplyToMe && tablePriority === 'medium' ? 'high' : tablePriority;
+    const breaksMute = basePriority === 'urgent' || kind === 'chat.mention' || isDirectReplyToMe;
+    const muted = isMemberEffectivelyMuted(member, now);
+    const priority: NotificationPriority = muted && !breaksMute ? 'low' : basePriority;
     resolved.set(member.userId, { userId: member.userId, priority, kind });
   }
   return [...resolved.values()];
