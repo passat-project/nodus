@@ -64,7 +64,11 @@ describe('ConversationMenu (мобильная шторка)', () => {
     expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { pinned: true } });
 
     openByLongPress();
-    fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuMute }));
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuMuteSoundOnly }));
+    expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { muteMode: 'sound_only' } });
+
+    openByLongPress();
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuMuteForever }));
     expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { muted: true } });
 
     openByLongPress();
