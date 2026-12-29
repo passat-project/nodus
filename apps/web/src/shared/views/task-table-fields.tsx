@@ -6,7 +6,8 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { formatDateTime } from '../lib/format.js';
-import { TaskLiveSpentCell, TaskQuickTimerChip } from '../tasks/task-quick-timer-chip.js';
+import { TaskSpentTimerCell } from '../tasks/task-quick-timer-chip.js';
+import { TaskUnreadBadge } from '../tasks/task-unread-badge.js';
 import { TaskAwaitingTableCell } from '../ui/board/task-awaiting-hover.js';
 import { DeadlineChip } from '../ui/deadline-chip.js';
 import { identityTone } from '../ui/identity-tone.js';
@@ -72,11 +73,20 @@ export function makeTaskTableFields({
       render: (task) => (
         <>
           <TaskTypeIcon type={task.type} />
-          <span className="truncate text-sm font-medium">{task.title}</span>
-          <TaskQuickTimerChip task={task} variant="row" />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{task.title}</span>
+          <TaskUnreadBadge task={task} variant="row" />
         </>
       ),
       sortValue: (task) => task.title,
+    },
+    {
+      id: 'spent',
+      label: ui.tasks.colSpent,
+      defaultVisible: true,
+      defaultWidth: 100,
+      minWidth: 84,
+      render: (task) => <TaskSpentTimerCell task={task} className={monoCell} />,
+      sortValue: (task) => task.spentMinutes,
     },
     {
       id: 'stage',
@@ -198,20 +208,11 @@ export function makeTaskTableFields({
     {
       id: 'comments',
       label: ui.tasks.colComments,
-      defaultVisible: true,
+      defaultVisible: false,
       defaultWidth: 60,
       minWidth: 48,
       render: (task) => <CommentsCount task={task} className={monoCell} />,
       sortValue: (task) => task.commentsCount,
-    },
-    {
-      id: 'spent',
-      label: ui.tasks.colSpent,
-      defaultVisible: true,
-      defaultWidth: 72,
-      minWidth: 56,
-      render: (task) => <TaskLiveSpentCell task={task} className={monoCell} />,
-      sortValue: (task) => task.spentMinutes,
     },
     {
       id: 'updated',

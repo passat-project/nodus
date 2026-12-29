@@ -172,8 +172,11 @@ export class MessagesDeleteService {
       // админ/владелец беседы или chat.moderate). Проверка в транзакции —
       // свежая роль, не из кэша запроса.
       let moderated = false;
+      const conversation =
+        typeof this.conversations.findTypeAndPermissions === 'function'
+          ? await this.conversations.findTypeAndPermissions(conversationId, tx)
+          : null;
       if (message.authorId !== userId) {
-        const conversation = await this.conversations.findTypeAndPermissions(conversationId, tx);
         const allowed =
           conversation !== null &&
           canDeleteForeignMessage({
@@ -184,6 +187,8 @@ export class MessagesDeleteService {
         if (!allowed) throw DomainException.forbidden('Only author can modify this message');
         moderated = true;
       }
+      const deletedTaskId =
+        conversation?.type === 'task' ? (conversation.taskId ?? undefined) : undefined;
       // Правило следа #163: надгробие — только при живых ответах (якорь
       // цепочки), иначе бесследно. Решает сервер, прочтения не участвуют.
       // «Избранное» (#215): беседа с собой (direct, user_min=user_max=автор —
@@ -229,7 +234,12 @@ export class MessagesDeleteService {
       await this.eventBus.emit(
         tx,
         CHAT_EVENTS.MESSAGE_DELETED,
-        { conversationId, messageId, obliterated },
+        {
+          conversationId,
+          ...(deletedTaskId ? { taskId: deletedTaskId } : {}),
+          messageId,
+          obliterated,
+        },
         { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
       );
       await collapseAnchors(userId, conversationId, tombstone, this.lifecycle, this.eventBus, tx);

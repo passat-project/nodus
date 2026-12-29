@@ -81,6 +81,10 @@ export function filterDemoTasksByScope(
     filtered = filtered.filter(
       (t) => t.stage.systemState !== 'closed' && t.assignee?.id === params.actorId,
     );
+  } else if (params.mode === 'my_unread') {
+    filtered = filtered.filter(
+      (t) => t.stage.systemState !== 'closed' && (t.unreadCommentsCount ?? 0) > 0,
+    );
   } else if (params.mode === 'my_overdue') {
     const now = Date.now();
     filtered = filtered.filter(

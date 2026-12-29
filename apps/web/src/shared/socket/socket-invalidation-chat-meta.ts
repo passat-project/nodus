@@ -22,6 +22,7 @@ import {
   scheduleVoiceTranscriptLookup,
 } from '../chat/voice/ws-apply-voice.js';
 import { notificationsKeys } from '../notifications-keys.js';
+import { pushTaskUnreadInvalidations } from '../tasks/task-unread-cache.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
 import { handleConversationDeleted } from './socket-domain-invalidation.js';
 
@@ -176,6 +177,12 @@ export function dispatchChatMetaInvalidation(
           batcher.push(key, 'list');
         }
         const cached = cachedConversation(queryClient, conversationId);
+        // Переключение `snoozed` на чате задачи меняет счётчик «Требует внимания» и бейдж задачи (#2028).
+        if (!cached || cached.type === 'task') {
+          pushTaskUnreadInvalidations(queryClient, batcher, {
+            refetchTaskId: cached?.task?.id,
+          });
+        }
         for (const spaceId of affectedProjectSpaceIds(queryClient, conversationId, cached)) {
           batcher.push(chatKeys.projectFeed(spaceId), 'list');
           batcher.push(chatKeys.projectSpaceSummary(spaceId), 'list');

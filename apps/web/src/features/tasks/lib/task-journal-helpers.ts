@@ -228,6 +228,7 @@ export function resolveJournalEffectiveMode(
 ): TaskListMode {
   if (scope === 'all') return 'all';
   if (scope === 'my_actions') return 'my_actions';
+  if (scope === 'my_unread') return 'my_unread';
   if (scope === 'my_overdue') return 'my_overdue';
   if (opts?.manualModeOverride) return opts.manualModeOverride;
   if (opts?.role) return 'all_mine';
@@ -252,14 +253,14 @@ export function resolveJournalRole(
     : undefined;
 }
 
-/** Собирает следующее состояние фильтров для быстрых кнопок «Требует действия» / «Просрочено» (#1689). */
+/** Собирает следующее состояние фильтров для быстрых кнопок «Требует внимания» / «Просрочено» (#1689, #2028). */
 export function buildQueueToggleFilters(
   current: FilterState,
-  target: 'my_actions' | 'my_overdue',
+  target: 'my_actions' | 'my_unread' | 'my_overdue',
 ): FilterState {
   const next: FilterState = { ...current, scope: target };
   delete next.overdue;
   delete next.type;
-  if (target === 'my_overdue') delete next.role;
+  if (target === 'my_overdue' || target === 'my_unread') delete next.role;
   return next;
 }

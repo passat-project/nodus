@@ -116,7 +116,7 @@ export function TaskKanban({
     if (!stagesReady || !rawStages) return [];
     return isAllTypes
       ? buildSystemStateColumns(rawStages, {
-          hideEmptyClosed: mode === 'my_actions' || mode === 'my_overdue',
+          hideEmptyClosed: mode === 'my_actions' || mode === 'my_unread' || mode === 'my_overdue',
         })
       : mergeKanbanColumns(rawStages, { hideEmpty: false });
   }, [stagesReady, rawStages, isAllTypes, mode]);

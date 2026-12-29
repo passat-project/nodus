@@ -190,6 +190,8 @@ export async function finalizeForwardedBatch(
   ctx: {
     targetConversationId: string;
     conversationType: string;
+    /** ID задачи, если пересылка идёт в беседу `type === 'task'` (#2028). */
+    taskId?: string | null;
     userId: string;
     baseKey: string;
     threadRootId: string | null;
@@ -204,6 +206,7 @@ export async function finalizeForwardedBatch(
   const {
     targetConversationId,
     conversationType,
+    taskId,
     userId,
     baseKey,
     threadRootId,
@@ -273,6 +276,7 @@ export async function finalizeForwardedBatch(
       {
         conversationId: targetConversationId,
         conversationType,
+        ...(taskId ? { taskId } : {}),
         messageId: row.id,
         seq: Number(row.seq),
         authorId: userId,

@@ -72,6 +72,7 @@ export function BoardCardPeopleCluster({
   showCoexecutors,
   showObservers,
   viewerId,
+  splitObservers = false,
 }: {
   creator: UserRef | null | undefined;
   assignee: UserRef | null | undefined;
@@ -83,6 +84,8 @@ export function BoardCardPeopleCluster({
   showCoexecutors: boolean;
   showObservers: boolean;
   viewerId: string | null | undefined;
+  /** Разводить наблюдателей к правому краю строки (сбалансированная ширина карточки). */
+  splitObservers?: boolean;
 }) {
   const hasCreator = showCreator && Boolean(creator);
   const awaitingOverride =
@@ -146,15 +149,15 @@ export function BoardCardPeopleCluster({
         >
           <span
             data-card-awaiting="true"
-            className="inline-flex h-[22px] shrink-0 cursor-pointer items-center gap-0.5 rounded-full border border-warning/40 bg-warning-soft pr-1.5 pl-[2px] transition-colors hover:border-warning/70"
+            className="inline-flex h-[24px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-warning/40 bg-warning-soft pr-1.5 pl-[2px] transition-colors hover:border-warning/70"
           >
             <PersonAvatar
               name={primary.user.displayName}
               avatarUrl={primary.user.avatarUrl}
               decorative
               title=""
-              className="size-[18px] shrink-0 ring-1 ring-warning/50"
-              fallbackClass="text-[8px] leading-none tracking-tight"
+              className="size-[20px] shrink-0 ring-1 ring-warning/50"
+              fallbackClass="text-[9px] leading-none tracking-tight"
             />
             <CenteredPlusCount count={hiddenCount} tone="warning" />
           </span>
@@ -184,29 +187,35 @@ export function BoardCardPeopleCluster({
             data-card-assignees-group="true"
             data-card-coexecutors=""
             className={cn(
-              'inline-flex h-[22px] shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-muted pl-[2px] dark:bg-foreground/10',
+              'inline-flex h-[24px] shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-muted pl-[2px] dark:bg-foreground/10',
               plusCount > 0 ? 'pr-1.5' : 'pr-[2px]',
             )}
           >
             {hasAssignee && assignee ? (
               <span className="inline-flex items-center">
-                <PersonAvatar
-                  name={assignee.displayName}
-                  avatarUrl={assignee.avatarUrl}
-                  decorative
-                  title=""
-                  className="size-[18px] shrink-0 ring-1 ring-border"
-                  fallbackClass="text-[8px] leading-none tracking-tight"
-                />
+                <span className="relative z-0 inline-flex shrink-0">
+                  <PersonAvatar
+                    name={assignee.displayName}
+                    avatarUrl={assignee.avatarUrl}
+                    decorative
+                    title=""
+                    className="size-[20px] shrink-0 ring-1 ring-border"
+                    fallbackClass="text-[9px] leading-none tracking-tight"
+                  />
+                </span>
                 {viewerCoexec ? (
-                  <span data-viewer-overlap="true" className="-ml-1.5 inline-flex shrink-0">
+                  /* Своя аватарка «Вы» всегда на верхнем слое (`z-10`), чтобы сразу видеть своё участие */
+                  <span
+                    data-viewer-overlap="true"
+                    className="relative z-10 -ml-1.5 inline-flex shrink-0"
+                  >
                     <PersonAvatar
                       name={viewerCoexec.displayName}
                       avatarUrl={viewerCoexec.avatarUrl}
                       decorative
                       title=""
-                      className="size-[18px] shrink-0 ring-[1.5px] ring-surface-raised"
-                      fallbackClass="text-[8px] leading-none tracking-tight"
+                      className="size-[20px] shrink-0 ring-[1.5px] ring-surface-raised"
+                      fallbackClass="text-[9px] leading-none tracking-tight"
                     />
                   </span>
                 ) : null}
@@ -217,8 +226,8 @@ export function BoardCardPeopleCluster({
                 avatarUrl={sortedCoexec[0]!.avatarUrl}
                 decorative
                 title=""
-                className="size-[18px] shrink-0 ring-1 ring-border"
-                fallbackClass="text-[8px] leading-none tracking-tight"
+                className="size-[20px] shrink-0 ring-1 ring-border"
+                fallbackClass="text-[9px] leading-none tracking-tight"
               />
             )}
             {plusCount > 0 ? <CenteredPlusCount count={plusCount} /> : null}
@@ -241,7 +250,12 @@ export function BoardCardPeopleCluster({
   };
 
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span
+      className={cn(
+        'flex min-w-0 items-center gap-1.5',
+        splitObservers && 'w-full justify-between',
+      )}
+    >
       {hasCreator || hasRightSlot ? (
         isSelf && assignee ? (
           <BoardNonStickyTooltip label={`${ui.tasks.selfAssignedTooltip}: ${assignee.displayName}`}>
@@ -291,7 +305,7 @@ export function BoardCardPeopleCluster({
         >
           <span
             data-card-observers=""
-            className="inline-flex h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border bg-muted/45 pr-1.5 pl-1.5 transition-colors hover:border-input"
+            className="inline-flex h-[24px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border bg-muted/45 pr-1.5 pl-1.5 transition-colors hover:border-input"
           >
             <Eye className="size-3 shrink-0 text-muted-foreground" strokeWidth={2} />
             <PersonAvatar
@@ -299,8 +313,8 @@ export function BoardCardPeopleCluster({
               avatarUrl={sortedObs[0]!.avatarUrl}
               decorative
               title=""
-              className="size-[18px] shrink-0 ring-[1.5px] ring-surface-raised"
-              fallbackClass="text-[8px] leading-none tracking-tight"
+              className="size-[20px] shrink-0 ring-1 ring-border"
+              fallbackClass="text-[9px] leading-none tracking-tight"
             />
             {obsHidden > 0 ? <CenteredPlusCount count={obsHidden} /> : null}
           </span>

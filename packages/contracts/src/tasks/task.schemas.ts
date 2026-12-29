@@ -117,6 +117,8 @@ export const taskListItemSchema = z.object({
    *  не агрегат поддерева (агрегаты узлов — `ProjectNodeRollup`). */
   plannedMinutes: z.number().int().min(0).nullable(),
   commentsCount: z.number().int().min(0),
+  /** Количество непрочитанных текущим пользователем сообщений в чате задачи (#2028). */
+  unreadCommentsCount: z.number().int().min(0).optional(),
   /** Количество живых файлов карточки (`scope = 'card'`, `detachedAt = null`) для счётчика на канбане. */
   attachmentsCount: z.number().int().min(0).optional(),
   checklistDone: z.number().int().min(0),
@@ -446,7 +448,8 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** mine — задачи, где я постановщик/ответственный/соисполнитель/наблюдатель;
    *  all — всё, что мне видно (подчинённые по оргструктуре, task.view_all). */
   scope: z.enum(['mine', 'all']).default('mine'),
-  /** Режим экрана «Задачи» (#438, #1511): `my_actions` (требует моего действия),
+  /** Режим экрана «Задачи» (#438, #1511, #2028): `my_actions` (требует моего действия),
+   *  `my_unread` (требует внимания — незакрытые с непрочитанными сообщениями, 1:1 с `counters.unreadMessages`),
    *  `all_mine` (все мои), `all` (все доступные), `my_overdue` (мои просроченные, 1:1 с `counters.overdue`).
    *  При передаче важнее `scope`. */
   mode: taskListModeSchema.optional(),

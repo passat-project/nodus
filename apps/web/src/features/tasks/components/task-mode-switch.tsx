@@ -35,15 +35,25 @@ export function TaskModeSwitch({
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const isAllAvailable = mode === 'all';
+  const isMyActions = mode === 'my_actions';
   const triggerLabel = isAllAvailable
     ? ui.tasks.scopeAll
-    : role
-      ? ui.tasks.myRoles[role]
-      : ui.tasks.modeAllMine;
+    : isMyActions
+      ? ui.tasks.presetMyActions
+      : role
+        ? ui.tasks.myRoles[role]
+        : ui.tasks.modeAllMine;
 
   const selectRole = (nextRole: MyTaskRole | undefined) => {
     onChangeMode('all_mine');
     onChangeRole(nextRole);
+    setOpen(false);
+  };
+
+  /** Переключает охват на «Требует действия» (задачи, где сейчас ход пользователя, без счётчика в шапке, #2028). */
+  const selectMyActions = () => {
+    onChangeMode('my_actions');
+    onChangeRole(undefined);
     setOpen(false);
   };
 
@@ -54,7 +64,7 @@ export function TaskModeSwitch({
     setOpen(false);
   };
 
-  const hasSpecificRole = !isAllAvailable && Boolean(role);
+  const hasSpecificRole = !isAllAvailable && !isMyActions && Boolean(role);
 
   if (isMobile) {
     return (
@@ -88,20 +98,35 @@ export function TaskModeSwitch({
             <button
               type="button"
               role="option"
-              aria-selected={!isAllAvailable && !role}
+              aria-selected={!isAllAvailable && !isMyActions && !role}
               onClick={() => selectRole(undefined)}
               className={cn(
                 'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
-                !isAllAvailable && !role
+                !isAllAvailable && !isMyActions && !role
                   ? 'bg-accent/55 font-medium text-foreground'
                   : 'text-foreground',
               )}
             >
               <span className="flex-1">{ui.tasks.modeAllMine}</span>
-              {!isAllAvailable && !role ? <Check className="size-4 shrink-0 text-primary" /> : null}
+              {!isAllAvailable && !isMyActions && !role ? (
+                <Check className="size-4 shrink-0 text-primary" />
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="option"
+              aria-selected={isMyActions}
+              onClick={selectMyActions}
+              className={cn(
+                'flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors active:bg-accent',
+                isMyActions ? 'bg-accent/55 font-medium text-foreground' : 'text-foreground',
+              )}
+            >
+              <span className="flex-1">{ui.tasks.presetMyActions}</span>
+              {isMyActions ? <Check className="size-4 shrink-0 text-primary" /> : null}
             </button>
             {MY_ROLES.map((item) => {
-              const active = !isAllAvailable && role === item;
+              const active = !isAllAvailable && !isMyActions && role === item;
               return (
                 <button
                   key={item}
@@ -183,19 +208,31 @@ export function TaskModeSwitch({
         <button
           type="button"
           role="option"
-          aria-selected={!isAllAvailable && !role}
+          aria-selected={!isAllAvailable && !isMyActions && !role}
           onClick={() => selectRole(undefined)}
           className={cn(
             'flex h-[1.6rem] w-full items-center gap-1.5 rounded-md px-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
-            !isAllAvailable && !role
+            !isAllAvailable && !isMyActions && !role
               ? 'bg-accent/50 font-medium text-foreground'
               : 'text-foreground/90',
           )}
         >
           <span className="flex-1 optical-center">{ui.tasks.modeAllMine}</span>
         </button>
+        <button
+          type="button"
+          role="option"
+          aria-selected={isMyActions}
+          onClick={selectMyActions}
+          className={cn(
+            'flex h-[1.6rem] w-full items-center gap-1.5 rounded-md px-2 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent/60',
+            isMyActions ? 'bg-accent/50 font-medium text-foreground' : 'text-foreground/90',
+          )}
+        >
+          <span className="flex-1 optical-center">{ui.tasks.presetMyActions}</span>
+        </button>
         {MY_ROLES.map((item) => {
-          const active = !isAllAvailable && role === item;
+          const active = !isAllAvailable && !isMyActions && role === item;
           return (
             <button
               key={item}

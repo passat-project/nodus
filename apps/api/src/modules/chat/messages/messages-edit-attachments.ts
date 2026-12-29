@@ -202,6 +202,8 @@ export async function emitMessageSentEvent(
     conversationId: string;
     /** Тип беседы (#1624): нужен клиенту при холодном кэше для приоритета попапа. */
     conversationType?: string;
+    /** ID задачи для бесед `type === 'task'` (#2028): живое обновление счётчика непрочитанных на `/tasks`. */
+    taskId?: string | null;
     inserted: MessageRow;
     userId: string;
     threadRootId: string | null;
@@ -215,6 +217,7 @@ export async function emitMessageSentEvent(
   const {
     conversationId,
     conversationType,
+    taskId,
     inserted,
     userId,
     threadRootId,
@@ -229,6 +232,7 @@ export async function emitMessageSentEvent(
     {
       conversationId,
       ...(conversationType ? { conversationType } : {}),
+      ...(taskId ? { taskId } : {}),
       messageId: inserted.id,
       seq: Number(inserted.seq),
       authorId: userId,

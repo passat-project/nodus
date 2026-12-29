@@ -120,8 +120,17 @@ describe('CardSavedViewTab и useCardSourceTabs (#637)', () => {
       expect(decoded).not.toContain('"field":"role"');
     });
 
-    // Кликаем «Требует действия» → mode=my_actions и никаких `scope` в filterTree.
+    // Кликаем «Требует внимания» → mode=my_unread и никаких `scope` в filterTree (#2028).
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.presetAttention }));
+    await waitFor(() => {
+      const urls = apiMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/tasks'));
+      const hit = urls.find((u) => u.includes('mode=my_unread'));
+      expect(hit).toBeTruthy();
+      expect(decodeURIComponent(hit!)).not.toContain('"field":"scope"');
+    });
+
+    // Кликаем «Требует действия» → mode=my_actions и никаких `scope` в filterTree (#2028).
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.presetMyActions }));
     await waitFor(() => {
       const urls = apiMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/tasks'));
       const hit = urls.find((u) => u.includes('mode=my_actions'));

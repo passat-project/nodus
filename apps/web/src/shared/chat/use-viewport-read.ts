@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- хук квитанций прочтения ленты/тредов с защитой фокуса и сбросом счётчика задач (#770, #2028) */
 import { useEffect, useRef, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage, ReadConversationResult } from '@nodus/contracts';
@@ -14,6 +15,10 @@ import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { invalidateNow } from '../api/task-invalidate.js';
 import { syncOwnRead } from '../socket/read-sync.js';
+import {
+  invalidateTaskUnreadViewsNow,
+  patchTaskUnreadInCache,
+} from '../tasks/task-unread-cache.js';
 import { resetLocalTypingThrottle, subscribeLocalTyping } from '../socket/typing-emitter.js';
 import { wsDebugLog } from '../socket/ws-debug.js';
 import { cachedConversation } from './chat-queries.js';
@@ -109,7 +114,8 @@ function useReadReceiptScheduler(
           // планировщик запоминает остаток для догона правок. Также гасим
           // висящие попапы/тосты до прочитанного seq (#1460).
           .then((receipt) => {
-            const convType = cachedConversation(queryClient, conversationId)?.type;
+            const cachedConv = cachedConversation(queryClient, conversationId);
+            const convType = cachedConv?.type;
             const isChannelThread =
               Boolean(threadRootId) && (!convType || convType === 'project_channel');
             // Не двигаем общий watermark всей беседы по квитанции треда канала или при холодном кэше (#1677).
@@ -120,6 +126,14 @@ function useReadReceiptScheduler(
                 receipt.upToSeq,
                 readAtMs !== undefined && !Number.isNaN(readAtMs) ? readAtMs : undefined,
               );
+            }
+            if (cachedConv?.task?.id) {
+              const b = receipt.unread;
+              const remaining = b ? b.urgent + b.important + b.normal : 0;
+              patchTaskUnreadInCache(queryClient, cachedConv.task.id, () => remaining);
+              if (remaining === 0) {
+                invalidateTaskUnreadViewsNow(queryClient);
+              }
             }
             return applyReadReceipt(queryClient, conversationId, receipt, { threadRootId });
           })

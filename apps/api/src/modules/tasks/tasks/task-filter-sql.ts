@@ -185,12 +185,14 @@ export function taskStagesBaseWhereSql(
   viewer: Viewer,
   q: TaskStagesQuery,
   now: Date,
+  unreadTaskIds?: readonly string[],
 ): Prisma.Sql[] {
   const isMyActions = q.mode === 'my_actions';
+  const isMyUnread = q.mode === 'my_unread';
   const isMyOverdue = q.mode === 'my_overdue';
   const includeHolders = q.mode === 'all_mine' && !q.role;
   const scope: 'mine' | 'all' =
-    isMyActions || isMyOverdue || q.mode === 'all' || q.role === 'decider'
+    isMyActions || isMyUnread || isMyOverdue || q.mode === 'all' || q.role === 'decider'
       ? 'all'
       : q.mode === 'all_mine'
         ? 'mine'
@@ -205,6 +207,14 @@ export function taskStagesBaseWhereSql(
   if (isMyActions) {
     parts.push(
       Prisma.sql`EXISTS (SELECT 1 FROM task_action_holders h WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid)`,
+    );
+  }
+  if (isMyUnread) {
+    const ids = unreadTaskIds ?? [];
+    parts.push(
+      ids.length === 0
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`(t.system_state <> 'closed' AND t.id = ANY(${[...ids]}::uuid[]))`,
     );
   }
   if (isMyOverdue) {

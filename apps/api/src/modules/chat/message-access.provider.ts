@@ -141,6 +141,135 @@ export class MessageAccessProvider implements ChatMessageAccess {
     return rows[0]?.count ?? 0;
   }
 
+  /**
+   * Батчевый подсчёт непрочитанных сообщений чатов задач (`O(N + M)` без коррелированного
+   * `SubPlan` по `thread_participants`): треды пользователя группируются один раз в CTE
+   * и присоединяются через `LEFT JOIN`, а лента считается только при `c.last_seq > cm.last_feed_read_seq` (#2028).
+   */
+  async taskUnreadCounts(
+    taskIds: readonly string[],
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<Map<string, number>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const rows = await this.client(tx).$queryRaw<{ task_id: string; unread_count: number }[]>(
+      Prisma.sql`
+        WITH target_convs AS (
+          SELECT c.id, c.task_id, c.last_seq, cm.last_feed_read_seq
+          FROM conversations c
+          JOIN conversation_members cm
+            ON cm.conversation_id = c.id
+            AND cm.user_id = ${userId}::uuid
+          WHERE c.type = 'task'
+            AND c.task_id = ANY(${unique}::uuid[])
+            AND NOT cm.snoozed
+        ),
+        thread_unread AS (
+          SELECT c.id AS conversation_id, count(*)::int AS cnt
+          FROM thread_participants tp
+          JOIN messages root ON root.id = tp.thread_root_id
+          JOIN target_convs c
+            ON c.id = root.conversation_id
+            AND c.last_seq > tp.last_read_seq
+          JOIN messages m
+            ON m.conversation_id = c.id
+            AND m.thread_root_id = tp.thread_root_id
+            AND m.seq > tp.last_read_seq
+          WHERE tp.user_id = ${userId}::uuid
+            AND m.author_id <> ${userId}::uuid
+            AND m.kind IN ('text', 'poll')
+            AND m.deleted_at IS NULL
+            AND NOT m.obliterated
+          GROUP BY c.id
+        )
+        SELECT
+          c.task_id,
+          (
+            CASE
+              WHEN c.last_seq > c.last_feed_read_seq THEN (
+                SELECT count(*)::int
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.thread_root_id IS NULL
+                  AND m.seq > c.last_feed_read_seq
+                  AND m.author_id <> ${userId}::uuid
+                  AND m.kind IN ('text', 'poll')
+                  AND m.deleted_at IS NULL
+                  AND NOT m.obliterated
+              )
+              ELSE 0
+            END
+            + COALESCE(tu.cnt, 0)
+          )::int AS unread_count
+        FROM target_convs c
+        LEFT JOIN thread_unread tu ON tu.conversation_id = c.id
+      `,
+    );
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      if (row.unread_count > 0) map.set(row.task_id, row.unread_count);
+    }
+    return map;
+  }
+
+  /**
+   * Список `taskId` незакрытых задач с хотя бы одним непрочитанным сообщением текущего пользователя (#2028).
+   * Вместо `OR EXISTS` (квадратичный `SubPlan` на каждую задачу) разделён на `UNION`:
+   * ветка 1 проверяет ленту, ветка 2 стартует один раз от `thread_participants` пользователя (`O(N + M)`).
+   */
+  async unreadTaskIds(userId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await this.client(tx).$queryRaw<{ task_id: string }[]>(Prisma.sql`
+      SELECT c.task_id
+      FROM conversation_members cm
+      JOIN conversations c ON c.id = cm.conversation_id
+      WHERE cm.user_id = ${userId}::uuid
+        AND NOT cm.snoozed
+        AND c.type = 'task'
+        AND c.task_id IS NOT NULL
+        AND c.entity_closed = false
+        AND c.last_seq > cm.last_feed_read_seq
+        AND EXISTS (
+          SELECT 1
+          FROM messages m
+          WHERE m.conversation_id = c.id
+            AND m.thread_root_id IS NULL
+            AND m.seq > cm.last_feed_read_seq
+            AND m.author_id <> ${userId}::uuid
+            AND m.kind IN ('text', 'poll')
+            AND m.deleted_at IS NULL
+            AND NOT m.obliterated
+        )
+      UNION
+      SELECT c.task_id
+      FROM thread_participants tp
+      JOIN messages root ON root.id = tp.thread_root_id
+      JOIN conversations c
+        ON c.id = root.conversation_id
+        AND c.type = 'task'
+        AND c.task_id IS NOT NULL
+        AND c.entity_closed = false
+        AND c.last_seq > tp.last_read_seq
+      JOIN conversation_members cm
+        ON cm.conversation_id = c.id
+        AND cm.user_id = ${userId}::uuid
+        AND NOT cm.snoozed
+      WHERE tp.user_id = ${userId}::uuid
+        AND EXISTS (
+          SELECT 1
+          FROM messages m
+          WHERE m.conversation_id = c.id
+            AND m.thread_root_id = tp.thread_root_id
+            AND m.seq > tp.last_read_seq
+            AND m.author_id <> ${userId}::uuid
+            AND m.kind IN ('text', 'poll')
+            AND m.deleted_at IS NULL
+            AND NOT m.obliterated
+        )
+    `);
+    return rows.map((row) => row.task_id);
+  }
+
   private toSnapshot(row: {
     id: string;
     conversation_id: string;

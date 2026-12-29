@@ -84,7 +84,7 @@ export function useTaskJournalScope(params: {
     setFilters,
   } = params;
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const pendingScopeRef = useRef<'my_actions' | 'my_overdue' | null>(null);
+  const pendingScopeRef = useRef<'my_unread' | 'my_overdue' | null>(null);
   const syncedViewScopeKeyRef = useRef<string | null>(null);
   // Признак того, что `baseMode === 'all'` был включён от `SavedView.taskScope`, а не вручную.
   const modeFromViewRef = useRef(false);
@@ -162,7 +162,7 @@ export function useTaskJournalScope(params: {
     }
   }, [filterScopeSig, manualScope, setManualScope]);
   const manualModeOverride = manualScope?.sig === filterScopeSig ? manualScope.mode : null;
-  const attentionActive = filters.scope === 'my_actions';
+  const attentionActive = filters.scope === 'my_unread';
   const overdueActive = filters.scope === 'my_overdue';
 
   const effectiveMode = resolveJournalEffectiveMode(filters.scope, baseMode, {
@@ -175,7 +175,20 @@ export function useTaskJournalScope(params: {
 
   /** Переключение охвата в шапке сбрасывает взаимоисключающие чипы без сброса сохранённого фильтра. */
   const handleChangeMode = (next: TaskListMode) => {
-    if (attentionActive || overdueActive || (next === 'all_mine' && filters.scope === 'all')) {
+    if (next === 'my_actions') {
+      modeFromViewRef.current = false;
+      setManualScope(null);
+      onChangeRole(undefined);
+      setFilter('scope', 'my_actions');
+      onChangeMode('all_mine');
+      return;
+    }
+    if (
+      attentionActive ||
+      overdueActive ||
+      filters.scope === 'my_actions' ||
+      (next === 'all_mine' && filters.scope === 'all')
+    ) {
       setFilter('scope', undefined);
     }
     modeFromViewRef.current = false;
@@ -208,15 +221,16 @@ export function useTaskJournalScope(params: {
     onChangeRole(undefined);
   };
 
-  /** Переключатель очереди «Требует действия» со сбросом типа при необходимости. */
+  /** Переключатель очереди «Требует внимания» (непрочитанные сообщения) со сбросом типа при необходимости (#2028). */
   const toggleAttention = () => {
     if (attentionActive) return setFilter('scope', undefined);
+    onChangeRole(undefined);
     if (selectedTypeId) {
-      pendingScopeRef.current = 'my_actions';
+      pendingScopeRef.current = 'my_unread';
       onChangeTypeId(undefined);
       return;
     }
-    setFilters(buildQueueToggleFilters(filters, 'my_actions'));
+    setFilters(buildQueueToggleFilters(filters, 'my_unread'));
   };
 
   /** Переключатель очереди «Просрочено» со сбросом роли и типа при необходимости. */

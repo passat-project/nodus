@@ -49,4 +49,16 @@ export interface ChatMessageAccess {
     attachmentIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<number>;
+  /** Батч-подсчёт непрочитанных пользователем сообщений в чатах задач (#2028):
+   *  учитываются живые `text`/`poll` сообщения ленты (`seq > last_feed_read_seq`) и
+   *  наблюдаемых тредов (`seq > thread_participants.last_read_seq`), кроме собственных
+   *  и системных строк; отложенные (`snoozed`) беседы возвращают `0`. */
+  taskUnreadCounts?(
+    taskIds: readonly string[],
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<Map<string, number>>;
+  /** Идентификаторы незакрытых задач, в чатах которых у пользователя есть
+   *  хотя бы одно непрочитанное обычное сообщение (`text`/`poll`, не своё, #2028). */
+  unreadTaskIds?(userId: string, tx?: TransactionClient): Promise<string[]>;
 }

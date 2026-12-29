@@ -75,4 +75,19 @@ describe('taskModeWhere (#438)', () => {
     );
     expect(whereOpen.AND).toContainEqual({ projectId: 'p-open' });
   });
+
+  it('mode=my_unread отбирает незакрытые задачи строго по unreadTaskIds (пусто → { in: [] }, #2028)', () => {
+    const now = new Date('2026-12-23T12:00:00Z');
+    const empty = taskStagesWhere(viewer, 'u-1', { scope: 'mine', mode: 'my_unread' }, now, []);
+    expect(empty.AND).toContainEqual({ systemState: { not: 'closed' }, id: { in: [] } });
+
+    const filled = taskStagesWhere(viewer, 'u-1', { scope: 'mine', mode: 'my_unread' }, now, [
+      't-1',
+      't-2',
+    ]);
+    expect(filled.AND).toContainEqual({
+      systemState: { not: 'closed' },
+      id: { in: ['t-1', 't-2'] },
+    });
+  });
 });

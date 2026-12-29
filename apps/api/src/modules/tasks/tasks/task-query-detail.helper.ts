@@ -327,12 +327,13 @@ export async function buildTaskStagesSqlWhere(
   q: TaskStagesQuery,
   now: Date,
   deps: TaskStagesSqlDeps,
+  unreadTaskIds?: readonly string[],
 ): Promise<Prisma.Sql> {
   const [defs, stageFlags] = await Promise.all([
     deps.customFields.definitions(),
     deps.catalog.liveStageFlags('task'),
   ]);
-  const parts = taskStagesBaseWhereSql(user, viewer, q, now);
+  const parts = taskStagesBaseWhereSql(user, viewer, q, now, unreadTaskIds);
   const viewTree: FilterGroup | null =
     q.viewId && deps.savedViews
       ? await deps.savedViews.resolveFilterTree(q.viewId, 'task', user, {

@@ -8,9 +8,10 @@ import { TaskCountersService } from './task-counters.service.js';
 const USER = { id: 'u1', permissions: [] } as unknown as AuthUser;
 
 describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
-  it('TaskCountersService.counters передаёт visibleSql и текущее время в репозиторий (без soonEnd, #1676)', async () => {
+  it('TaskCountersService.counters передаёт visibleSql, текущее время и unreadTaskIds в репозиторий (#1676, #2028)', async () => {
     const expected = {
       actionRequired: 2,
+      unreadMessages: 1,
       overdue: 1,
       buckets: { urgent: 0, important: 1, normal: 1, quiet: 0 },
       byRole: {
@@ -33,15 +34,19 @@ describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
         hiddenProjectIds: [],
       }),
     };
-    const service = new TaskCountersService(repo as never, viewers as never);
+    const chatAccess = {
+      unreadTaskIds: vi.fn().mockResolvedValue(['t-unread-1']),
+    };
+    const service = new TaskCountersService(repo as never, viewers as never, chatAccess as never);
     const res = await service.counters(USER);
 
     expect(res).toEqual(expected);
     expect(repo.countSummary).toHaveBeenCalledTimes(1);
-    const [, userId, now] = repo.countSummary.mock.calls[0]!;
+    const [, userId, now, unreadIds] = repo.countSummary.mock.calls[0]!;
     expect(userId).toBe('u1');
     expect(now).toBeInstanceOf(Date);
-    expect(repo.countSummary.mock.calls[0]).toHaveLength(3);
+    expect(unreadIds).toEqual(['t-unread-1']);
+    expect(repo.countSummary.mock.calls[0]).toHaveLength(4);
   });
 
   it('TaskCountersService.markViewed кидает 404, если задача невидима', async () => {
@@ -72,6 +77,7 @@ describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
         .mockResolvedValueOnce([
           {
             action_required: 3,
+            unread_messages: 2,
             overdue: 1,
             total_important: 1,
             total_normal: 2,
@@ -94,10 +100,12 @@ describe('TaskCountersService и TaskCountersRepository (#1416)', () => {
 
     const empty = await repo.countSummary(visible, 'u1', new Date());
     expect(empty.actionRequired).toBe(0);
+    expect(empty.unreadMessages).toBe(0);
     expect(empty.buckets).toEqual(EMPTY_UNREAD_BUCKETS);
 
-    const full = await repo.countSummary(visible, 'u1', new Date());
+    const full = await repo.countSummary(visible, 'u1', new Date(), ['t1', 't2']);
     expect(full.actionRequired).toBe(3);
+    expect(full.unreadMessages).toBe(2);
     expect(full.overdue).toBe(1);
     expect(full.buckets).toEqual({ urgent: 0, important: 1, normal: 2, quiet: 1 });
     expect(full.byRole.observer).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 1 });

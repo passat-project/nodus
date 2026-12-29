@@ -61,10 +61,12 @@ export const taskRoleBucketsSchema = z.object({
 });
 export type TaskRoleBuckets = z.infer<typeof taskRoleBucketsSchema>;
 
-/** Счётчики раздела «Задачи» для бейджа в левой рейке и ролей (#438, #1416). */
+/** Счётчики раздела «Задачи» для бейджа в левой рейке и ролей (#438, #1416, #2028). */
 export const taskCountersSchema = z.object({
   /** Количество видимых пользователю задач, требующих его действия сейчас. */
   actionRequired: z.number().int().min(0),
+  /** Количество видимых незакрытых задач с непрочитанными сообщениями в чате (#2028). */
+  unreadMessages: z.number().int().min(0),
   /** Количество просроченных задач в личном срезе пользователя. */
   overdue: z.number().int().min(0),
   /** Единый четырёхуровневый счётчик раздела для левой рейки и мобильной навигации. */
@@ -74,8 +76,14 @@ export const taskCountersSchema = z.object({
 });
 export type TaskCounters = z.infer<typeof taskCountersSchema>;
 
-/** Режим экрана «Задачи» (#438): единый переключатель для канбана и списка. */
-export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all', 'my_overdue']);
+/** Режим экрана «Задачи» (#438, #2028): единый переключатель для канбана и списка. */
+export const taskListModeSchema = z.enum([
+  'my_actions',
+  'my_unread',
+  'all_mine',
+  'all',
+  'my_overdue',
+]);
 export type TaskListMode = z.infer<typeof taskListModeSchema>;
 
 /** Состояние активного раунда коллективного нажатия на карточке канбана (#1360). */

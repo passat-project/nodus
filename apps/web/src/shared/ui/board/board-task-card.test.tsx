@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- полный набор юнит-кейсов карточки канбана: атрибуты, шапка, аватар и В1-раскладка (#632, #726, #1426, #2028) */
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -113,14 +114,22 @@ function renderCard({
   task = taskOf(),
   fields = [],
   isVisible = () => true,
+  showStageBadge = false,
 }: {
   task?: TaskListItem;
   fields?: FieldDef[];
   isVisible?: (fieldId: string) => boolean;
+  showStageBadge?: boolean;
 } = {}) {
   return render(
     <TooltipProvider>
-      <BoardTaskCard task={task} isVisible={isVisible} fields={fields} onOpen={vi.fn()} />
+      <BoardTaskCard
+        task={task}
+        isVisible={isVisible}
+        fields={fields}
+        showStageBadge={showStageBadge}
+        onOpen={vi.fn()}
+      />
     </TooltipProvider>,
   );
 }
@@ -235,6 +244,35 @@ describe('BoardTaskCard: аватар исполнителя (#726)', () => {
     const { container } = renderCard();
     expect(container.querySelector('[data-slot="avatar"] img')).toBeNull();
     expect(container.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('КА');
+  });
+});
+
+describe('BoardTaskCard: В1 непрочитанные и адаптивная строка активности (#2028)', () => {
+  it('переносит счётчик непрочитанных в строку проекта при скрытом статусе и скрывает строку активности без чек-листа и файлов', () => {
+    const { container } = renderCard({
+      task: taskOf({
+        unreadCommentsCount: 12,
+        checklistTotal: 0,
+        attachmentsCount: 0,
+        spentMinutes: 45,
+        project: { id: 'p-1', name: 'П-01', code: 'П-01', color: 'blue' },
+      }),
+      showStageBadge: false,
+    });
+    expect(container.querySelector('[data-task-unread-badge]')?.textContent).toContain('+12');
+    expect(container.querySelector('[data-card-activity-row]')).toBeNull();
+    expect(container.querySelector('[data-card-meta]')?.textContent).toContain('0:45');
+  });
+
+  it('рендерит строку активности с чек-листом при checklistTotal > 0', () => {
+    const { container } = renderCard({
+      task: taskOf({ checklistDone: 2, checklistTotal: 5, spentMinutes: 90 }),
+      showStageBadge: true,
+    });
+    const activity = container.querySelector('[data-card-activity-row]');
+    expect(activity).not.toBeNull();
+    expect(activity?.textContent).toContain('2/5');
+    expect(activity?.textContent).toContain('1:30');
   });
 });
 

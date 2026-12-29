@@ -40,7 +40,7 @@ function ActiveTimerCapsule({
 }: {
   taskId: string;
   timer: RunningTimer;
-  variant: 'row' | 'card';
+  variant: 'row' | 'card' | 'cell';
 }) {
   const { dataUpdatedAt } = useTaskActiveTimer(taskId);
   const { pause, resume, stop } = useActiveTimerControls();
@@ -48,6 +48,7 @@ function ActiveTimerCapsule({
   const paused = timer.state === 'paused';
   const busy = pause.isPending || resume.isPending || stop.isPending;
   const isCard = variant === 'card';
+  const isCompact = isCard || variant === 'cell';
 
   const hmsText = formatClockHms(elapsedSec);
   const displayText = paused ? formatClockHm(Math.floor(elapsedSec / 60)) : hmsText;
@@ -64,8 +65,8 @@ function ActiveTimerCapsule({
       onPointerDown={stopBubble}
       onKeyDown={stopActivationKey}
       className={cn(
-        'pointer-events-auto inline-flex shrink-0 items-center rounded-full border transition-colors duration-200',
-        isCard ? 'h-[22px] shadow-xs' : 'h-6',
+        'inline-flex shrink-0 items-center rounded-full border transition-colors duration-200',
+        isCard ? 'h-[20px] shadow-xs' : 'h-6',
         paused
           ? 'border-warning/35 bg-warning-soft text-warning'
           : 'border-success/35 bg-success-soft text-success',
@@ -83,11 +84,15 @@ function ActiveTimerCapsule({
         aria-label={mainLabel}
         title={mainTitle}
         className={cn(
-          'inline-flex h-full cursor-pointer items-center gap-1 rounded-l-full font-mono whitespace-nowrap tabular-nums transition-[filter] hover:brightness-110 disabled:opacity-50',
-          isCard ? 'pr-1 pl-1.5 text-[11px]' : 'pr-1.5 pl-2 text-label-xs',
+          'inline-flex h-full cursor-pointer items-center rounded-l-full font-mono whitespace-nowrap tabular-nums transition-[filter] hover:brightness-110 disabled:opacity-50',
+          isCard
+            ? 'gap-0.5 pr-1 pl-1.5 text-[10.5px] tracking-tight'
+            : variant === 'cell'
+              ? 'gap-1 pr-1 pl-1.5 text-label-xs tracking-tight'
+              : 'gap-1 pr-1.5 pl-2 text-label-xs',
         )}
       >
-        {!isCard ? (
+        {!isCompact ? (
           <span
             aria-hidden
             className={cn(
@@ -114,7 +119,7 @@ function ActiveTimerCapsule({
         title={ui.tasks.timer.stop}
         className={cn(
           'inline-flex h-full cursor-pointer items-center rounded-r-full transition-[filter] hover:brightness-110 disabled:opacity-50',
-          isCard ? 'pr-1.5 pl-0.5' : 'pr-2 pl-1',
+          isCompact ? 'pr-1.5 pl-0.5' : 'pr-2 pl-1',
         )}
       >
         <Square className="size-2.5 shrink-0" strokeWidth={1.75} fill="currentColor" />
@@ -124,11 +129,19 @@ function ActiveTimerCapsule({
 }
 
 /** Кнопка быстрого старта в покое: держит ровно 1 лёгкую fallback-мутацию и монтируется только при праве `canLogTime`. */
-function IdleTimerButton({ task, variant }: { task: TaskListItem; variant: 'row' | 'card' }) {
+function IdleTimerButton({
+  task,
+  variant,
+}: {
+  task: TaskListItem;
+  variant: 'row' | 'card' | 'cell';
+}) {
   const start = useQuickStartTimer();
   const isCard = variant === 'card';
+  const isCell = variant === 'cell';
   const hasSpent = task.spentMinutes > 0;
-  const idleTime = isCard ? formatMinutes(task.spentMinutes) : formatClockHm(task.spentMinutes);
+  const idleTime =
+    isCard || isCell ? formatMinutes(task.spentMinutes) : formatClockHm(task.spentMinutes);
   const label = hasSpent || !isCard ? `${ui.tasks.timer.start}: ${idleTime}` : ui.tasks.timer.start;
 
   return (
@@ -154,25 +167,57 @@ function IdleTimerButton({ task, variant }: { task: TaskListItem; variant: 'row'
       aria-label={label}
       title={label}
       className={cn(
-        'pointer-events-auto inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-surface-raised/95 font-mono whitespace-nowrap text-muted-foreground tabular-nums shadow-xs transition-[opacity,background-color,color,border-color] duration-150 hover:border-primary/40 hover:bg-primary/10 hover:text-primary focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
-        isCard
-          ? hasSpent
-            ? 'h-[22px] gap-1 px-1.5 text-[11px] opacity-0 group-hover/bcard:opacity-100 group-focus-within/bcard:opacity-100'
-            : 'size-[22px] opacity-0 group-hover/bcard:opacity-100 group-focus-within/bcard:opacity-100'
-          : 'h-6 gap-1 px-2 text-label-xs opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100',
+        'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border font-mono whitespace-nowrap tabular-nums transition-[opacity,background-color,color,border-color] duration-150 hover:border-primary/45 hover:bg-primary/12 hover:text-primary focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50',
+        isCell
+          ? /* В покое — спокойное время без рамки на фиксированной X-оси; при ховере вокруг ТЕХ ЖЕ цифр без сдвига (Δx = 0) проявляется окантовка и ▶ справа (#2028) */
+            'h-6 gap-1 border-transparent bg-transparent px-1.5 text-label-sm text-muted-foreground group-focus-within/row:border-border/80 group-focus-within/row:bg-surface-raised group-focus-within/row:text-foreground group-focus-within/row:shadow-xs group-hover/row:border-border/80 group-hover/row:bg-surface-raised group-hover/row:text-foreground group-hover/row:shadow-xs'
+          : isCard
+            ? hasSpent
+              ? 'h-[20px] gap-0.5 border-transparent bg-transparent px-1.5 text-[10.5px] tracking-tight text-muted-foreground group-focus-within/bcard:border-border/80 group-focus-within/bcard:bg-surface-raised group-hover/bcard:border-border/80 group-hover/bcard:bg-surface-raised group-hover/bcard:text-foreground'
+              : 'size-[20px] border-border/80 bg-surface-raised/95 text-muted-foreground opacity-0 shadow-xs group-focus-within/bcard:opacity-100 group-hover/bcard:opacity-100'
+            : 'h-6 gap-1 border-border/80 bg-surface-raised/95 px-2 text-label-xs text-muted-foreground opacity-0 shadow-xs group-focus-within/row:opacity-100 group-hover/row:opacity-100',
       )}
     >
-      <Play
-        className={cn('shrink-0 fill-current', isCard ? 'size-2.5' : 'size-2.5')}
-        strokeWidth={1.75}
-      />
-      {!isCard || hasSpent ? <span className="optical-center">{idleTime}</span> : null}
+      {isCell ? (
+        <>
+          {hasSpent ? (
+            <span className="optical-center">{idleTime}</span>
+          ) : (
+            <span className="relative inline-flex items-center">
+              <span aria-hidden className="invisible">
+                {idleTime}
+              </span>
+              <span className="optical-center absolute left-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0">
+                —
+              </span>
+              <span className="optical-center absolute left-0 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+                {idleTime}
+              </span>
+            </span>
+          )}
+          <Play
+            className="size-2.5 shrink-0 fill-current opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+            strokeWidth={1.75}
+          />
+        </>
+      ) : (
+        <>
+          <Play
+            className={cn(
+              'size-2.5 shrink-0 fill-current',
+              isCard && hasSpent && 'opacity-55 transition-opacity group-hover/bcard:opacity-100',
+            )}
+            strokeWidth={1.75}
+          />
+          {!isCard || hasSpent ? <span className="optical-center">{idleTime}</span> : null}
+        </>
+      )}
     </button>
   );
 }
 
 /**
- * Быстрый чип-таймер для строки списка задач (`variant="row"`) и карточки канбана
+ * Быстрый чип-таймер для строки списка подзадач (`variant="row"`) и карточки канбана
  * (`variant="card"`, #1974). Читает только `{ data }` из `useTaskActiveTimer`, не
  * подписываясь на `dataUpdatedAt` на неактивных задачах (0 лишних ре-рендеров).
  */
@@ -196,60 +241,47 @@ export function TaskQuickTimerChip({
   return <IdleTimerButton task={task} variant={variant} />;
 }
 
-/** Листовой компонент живой ячейки «Затрачено»: монтируется только на 1 активной задаче. */
-function TaskLiveSpentActive({
-  taskId,
-  spentMinutes,
-  timer,
+/**
+ * Интерактивная ячейка колонки «Время» в таблицах задач (#1974, #2028):
+ * - при активном таймере (идёт / на паузе) показывает живую капсулу управления;
+ * - в покое показывает спокойное затраченное время (`16:00` или `—`), а при наведении
+ *   или фокусе строки плавно сменяется на кнопку быстрого старта `[▶ 16:00]` в той же
+ *   колонке (таймеры выровнены строго в линию, названия и `💬 +N` не затрагиваются).
+ */
+export function TaskSpentTimerCell({
+  task,
   className,
 }: {
-  taskId: string;
-  spentMinutes: number;
-  timer: RunningTimer;
+  task: TaskListItem;
   className?: string;
 }) {
-  const { dataUpdatedAt } = useTaskActiveTimer(taskId);
-  const elapsedSec = useLiveElapsedSeconds(timer, dataUpdatedAt);
-  const liveMinutes = spentMinutes + Math.round(elapsedSec / 60);
-  const paused = timer.state === 'paused';
-
-  return (
-    <span
-      className={cn(
-        'font-mono font-medium whitespace-nowrap tabular-nums',
-        className ?? 'text-label-sm',
-        paused ? 'text-warning' : 'text-success',
-      )}
-    >
-      {formatMinutes(liveMinutes)}
-    </span>
-  );
-}
-
-/**
- * Живая ячейка колонки «Затрачено» в таблицах задач и карточке канбана (#1974):
- * на неактивной задаче читает только `{ data }` без `dataUpdatedAt` и без интервалов.
- */
-export function TaskLiveSpentCell({ task, className }: { task: TaskListItem; className?: string }) {
+  const user = useAuthStore((s) => s.user);
   const { data: activeTimer } = useTaskActiveTimer(task.id);
 
   if (activeTimer) {
+    return <ActiveTimerCapsule taskId={task.id} timer={activeTimer} variant="cell" />;
+  }
+
+  const canStart = canUserLogTime(task, user) && !isTimerStartBlockedState(task.stage?.systemState);
+  if (canStart) {
     return (
-      <TaskLiveSpentActive
-        taskId={task.id}
-        spentMinutes={task.spentMinutes}
-        timer={activeTimer}
-        className={className}
-      />
+      <span data-spent-timer-cell="" className="inline-flex items-center">
+        <IdleTimerButton task={task} variant="cell" />
+      </span>
     );
   }
 
-  if (task.spentMinutes <= 0) {
-    return <span className={cn('text-muted-foreground', className)}>—</span>;
+  if (task.spentMinutes > 0) {
+    return (
+      <span
+        className={cn(
+          'px-[7px] font-mono whitespace-nowrap tabular-nums',
+          className ?? 'text-label-sm',
+        )}
+      >
+        {formatMinutes(task.spentMinutes)}
+      </span>
+    );
   }
-  return (
-    <span className={cn('font-mono whitespace-nowrap tabular-nums', className ?? 'text-label-sm')}>
-      {formatMinutes(task.spentMinutes)}
-    </span>
-  );
+  return <span className={cn('px-[7px] text-muted-foreground', className)}>—</span>;
 }

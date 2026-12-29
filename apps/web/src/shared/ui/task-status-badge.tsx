@@ -11,11 +11,14 @@ const stageTone: Record<TaskSystemState, 'muted' | 'info' | 'success' | 'warning
   closed: 'muted',
 };
 
-/** Стадия задачи — моно-чип «инструмента» (тон по системному состоянию, I15). */
+/** Стадия задачи — моно-чип «инструмента» (тон по системному состоянию, I15).
+ *  Длинные названия статусов аккуратно обрезаются с троеточием внутри бордера. */
 export function TaskStatusBadge({ stage, className }: { stage: TaskStage; className?: string }) {
   return (
-    <NodeChip tone={stageTone[stage.systemState]} className={cn('shrink-0', className)}>
-      {stage.name}
+    <NodeChip tone={stageTone[stage.systemState]} className={cn('max-w-full min-w-0', className)}>
+      <span className="min-w-0 truncate" title={stage.name}>
+        {stage.name}
+      </span>
     </NodeChip>
   );
 }

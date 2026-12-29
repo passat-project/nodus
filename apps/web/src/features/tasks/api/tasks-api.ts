@@ -56,11 +56,15 @@ export function useTasksPages(
   const extActive = ext !== undefined && hasListExtParams(ext);
   const extKey = extActive ? JSON.stringify(ext) : undefined;
   const isMode =
-    scopeOrMode === 'my_actions' || scopeOrMode === 'all_mine' || scopeOrMode === 'my_overdue';
+    scopeOrMode === 'my_actions' ||
+    scopeOrMode === 'my_unread' ||
+    scopeOrMode === 'all_mine' ||
+    scopeOrMode === 'my_overdue';
   const mode: TaskListMode | undefined = isMode ? scopeOrMode : undefined;
   const scope: 'mine' | 'all' =
     scopeOrMode === 'all' ||
     scopeOrMode === 'my_actions' ||
+    scopeOrMode === 'my_unread' ||
     scopeOrMode === 'my_overdue' ||
     role === 'decider'
       ? 'all'
