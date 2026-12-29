@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 const mocks = vi.hoisted(() => ({
   archiveMutate: vi.fn(),
@@ -172,6 +173,7 @@ describe('ProjectHeaderActions (#856)', () => {
         `${window.location.origin}/projects?cards=project:${project.id}`,
       ),
     );
+    expect(toast.success).toHaveBeenCalledWith(ui.common.linkCopied);
   });
 
   it('меню «⋯» открывает передачу руководства, вступление и выход из проекта (#2001)', async () => {
