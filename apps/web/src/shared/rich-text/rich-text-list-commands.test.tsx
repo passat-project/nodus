@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createRichTextExtensions,
@@ -184,14 +184,71 @@ describe('toggleSmartList — разбиение hardBreak-строк в пун�
     expect(toggleSmartList(null, 'orderedList')).toBe(false);
     expect(toggleSmartList(undefined, 'bulletList')).toBe(false);
   });
+
+  it('Ctrl+A (AllSelection) с несколькими абзацами и blockquote не теряет строки и не шлёт warning ProseMirror', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { editor, cleanup } = mountEditor({
+        type: 'doc',
+        content: [
+          {
+            type: 'blockquote',
+            content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Цитата' }] }],
+          },
+          hardBreakParagraph(['С1', 'С2']),
+        ],
+      });
+      try {
+        editor.commands.selectAll();
+        expect(toggleSmartList(editor, 'orderedList')).toBe(true);
+        const items = Array.from(editor.view.dom.querySelectorAll('ol > li')).map((el) =>
+          el.textContent?.trim(),
+        );
+        expect(items).toContain('С1');
+        expect(items).toContain('С2');
+        expect(items.every((txt) => Boolean(txt))).toBe(true);
+      } finally {
+        cleanup();
+      }
+
+      const multi = mountEditor({
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'До' }] },
+          hardBreakParagraph(['С1', 'С2']),
+          { type: 'paragraph', content: [{ type: 'text', text: 'После' }] },
+        ],
+      });
+      try {
+        multi.editor.commands.selectAll();
+        expect(toggleSmartList(multi.editor, 'orderedList')).toBe(true);
+        const items = Array.from(multi.editor.view.dom.querySelectorAll('ol > li')).map((el) =>
+          el.textContent?.trim(),
+        );
+        expect(items).toEqual(['До', 'С1', 'С2', 'После']);
+      } finally {
+        multi.cleanup();
+      }
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });
 
 describe('isExternalHtmlListPaste и plainTextToParagraphNodes (#2005)', () => {
-  it('распознаёт внешние HTML-списки и не трогает внутренний копипаст ProseMirror', () => {
+  it('распознаёт внешние HTML-списки и не трогает внутренний копипаст ProseMirror и HTML-таблицы', () => {
     expect(isExternalHtmlListPaste('<ol><li>10. Смета</li></ol>', '10. Смета')).toBe(true);
     expect(isExternalHtmlListPaste('<ul><li>Пункт</li></ul>', '- Пункт')).toBe(true);
     expect(
       isExternalHtmlListPaste('<ol data-pm-slice="1 1 []"><li>Пункт</li></ol>', '1. Пункт'),
+    ).toBe(false);
+    expect(
+      isExternalHtmlListPaste(
+        '<table><tr><td><ul><li>Пункт в ячейке</li></ul></td></tr></table>',
+        'Пункт в ячейке',
+      ),
     ).toBe(false);
     expect(isExternalHtmlListPaste('<p><b>Жирный</b></p>', 'Жирный')).toBe(false);
     expect(isExternalHtmlListPaste('<ol><li>1</li></ol>', '   ')).toBe(false);

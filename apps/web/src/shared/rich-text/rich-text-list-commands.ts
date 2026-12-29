@@ -15,17 +15,18 @@ interface LineSegment {
   nodes: PMNode[];
 }
 
-/** Признак внешнего HTML-списка (`<ol>` / `<ul>`) без служебного маркера ProseMirror. */
+/** Признак внешнего HTML-списка (`<ol>` / `<ul>`) без служебного маркера ProseMirror и без `<table>`. */
 const HTML_LIST_TAG_RE = /<(?:ol|ul)[\s>]/iu;
+const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
 const PROSEMIRROR_SLICE_RE = /data-pm-slice/iu;
 
 /**
  * Определяет, что в буфере обмена пришёл внешний HTML-список (Word, Excel, браузер),
- * а не копирование из собственного редактора ProseMirror (#2005).
+ * а не копирование из собственного редактора ProseMirror и не HTML-таблица (#2005).
  */
 export function isExternalHtmlListPaste(html: string, plain: string): boolean {
   if (!html || !plain || !plain.trim()) return false;
-  if (PROSEMIRROR_SLICE_RE.test(html)) return false;
+  if (PROSEMIRROR_SLICE_RE.test(html) || HTML_TABLE_TAG_RE.test(html)) return false;
   return HTML_LIST_TAG_RE.test(html);
 }
 
@@ -265,9 +266,11 @@ export function toggleSmartList(editor: Editor | null | undefined, kind: SmartLi
           nextTo = customTo;
         }
 
-        const safeFrom = Math.max(1, Math.min(nextFrom, tr.doc.content.size));
+        const safeFrom = Math.max(0, Math.min(nextFrom, tr.doc.content.size));
         const safeTo = Math.max(safeFrom, Math.min(nextTo, tr.doc.content.size));
-        tr.setSelection(TextSelection.create(tr.doc, safeFrom, safeTo));
+        // `TextSelection.between` выравнивает границы (в т.ч. после `AllSelection` / `Ctrl+A`
+        // рядом с `blockquote` или другим списком) на ближайшие текстовые узлы без warning.
+        tr.setSelection(TextSelection.between(tr.doc.resolve(safeFrom), tr.doc.resolve(safeTo)));
         return true;
       }),
   ).run();
