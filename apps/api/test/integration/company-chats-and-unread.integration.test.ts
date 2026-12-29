@@ -31,7 +31,8 @@ import {
  * - блокировка ручного добавления/удаления участников;
  * - молчаливое исключение при деактивации без мусорных логов;
  * - `GET /chat/conversations?scope=chats&unreadOnly=true` и `GET /chat/projects?unreadOnly=true`
- *   для `urgent`, `important`, `normal`, `quiet` (исключая прочитанные и `snoozed`).
+ *   для `urgent`, `important`, `normal`, `quiet` (исключая прочитанные; `snoozed` с новым
+ *   непрочитанным остаётся в списке, #1960).
  */
 describe.skipIf(!process.env.DATABASE_URL)(
   'company system chats & unreadOnly filter (integration, #1589, #1590)',

@@ -344,7 +344,7 @@ pub struct PopupDiagnostic {
 }
 
 /// Закрытый список причин: неизвестная строка не попадает в лог (инъекция).
-const POPUP_DIAGNOSTIC_REASONS: [&str; 11] = [
+const POPUP_DIAGNOSTIC_REASONS: [&str; 10] = [
     "not_shell",
     "invalid_payload",
     "own",
@@ -352,7 +352,6 @@ const POPUP_DIAGNOSTIC_REASONS: [&str; 11] = [
     "not_active",
     "looking",
     "muted",
-    "snoozed",
     "thread_wait",
     "sent",
     "rejected",

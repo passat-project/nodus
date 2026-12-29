@@ -250,7 +250,14 @@ describe('ConversationMenu — «Посмотреть позже» (#1960)', () 
     cleanup();
 
     renderMenu(
-      { id: 'c-unread', type: 'group', pinned: false, muted: false, snoozed: false, unreadCount: 1 },
+      {
+        id: 'c-unread',
+        type: 'group',
+        pinned: false,
+        muted: false,
+        snoozed: false,
+        unreadCount: 1,
+      },
       'непрочитанная',
     );
     fireEvent.contextMenu(screen.getByText('непрочитанная'));

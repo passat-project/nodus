@@ -100,10 +100,7 @@ export function addIncomingUnreadToSummaries(
   conversation: ConversationListItem,
   bucket: UnreadBucketKey,
 ): void {
-  if (
-    conversation.hidden ||
-    quietExcludedFromSummary(conversation, bucket)
-  ) {
+  if (conversation.hidden || quietExcludedFromSummary(conversation, bucket)) {
     return;
   }
   const tab = summaryTab(conversation);

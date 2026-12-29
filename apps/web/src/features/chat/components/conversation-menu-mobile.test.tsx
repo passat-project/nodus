@@ -88,14 +88,14 @@ describe('ConversationMenu (мобильная шторка)', () => {
   });
 
   it('прячет «Посмотреть позже» на непрочитанном и показывает «Убрать отметку» у отмеченного (#1960)', () => {
-    const view = render(
+    render(
       <ConversationMenu conversation={{ ...mockConv, unreadCount: 2 }}>
         <div>Строка чата</div>
       </ConversationMenu>,
     );
     openByLongPress();
     expect(screen.queryByRole('button', { name: ui.chat.convMenuViewLater })).toBeNull();
-    view.unmount();
+    cleanup();
 
     render(
       <ConversationMenu conversation={{ ...mockConv, unreadCount: 0, snoozed: true }}>

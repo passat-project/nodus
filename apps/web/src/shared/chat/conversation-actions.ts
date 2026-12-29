@@ -9,14 +9,16 @@ import type {
   ThreadWatchResult,
 } from '@nodus/contracts';
 import {
+  ErrorCode,
   NO_PROJECT_SPACE_ID,
+  errorMessages,
   stripMentionTokens,
   stripRichTextKeepLines,
   ui,
 } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { fetchTaskDetail } from '../api/task-detail.js';
 import { invalidateNow } from '../api/task-invalidate.js';
 import { openTaskCreate } from '../tasks/task-create-store.js';
@@ -59,6 +61,14 @@ export function useUpdateConversation() {
             });
           }
         }
+      }
+      void invalidateConversationLists(queryClient);
+    },
+    onError: (error, vars) => {
+      const code = error instanceof ApiError ? (error.code as ErrorCode) : undefined;
+      toast.error((code && errorMessages[code]) || ui.common.saveError);
+      for (const key of conversationRowKeys(queryClient, vars.id)) {
+        void queryClient.invalidateQueries({ queryKey: key });
       }
       void invalidateConversationLists(queryClient);
     },

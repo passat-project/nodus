@@ -60,7 +60,9 @@ export function ConversationMenuMobileSheet({
             className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
           >
             <Clock className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span>{conversation.snoozed ? ui.chat.convMenuUnsnooze : ui.chat.convMenuViewLater}</span>
+            <span>
+              {conversation.snoozed ? ui.chat.convMenuUnsnooze : ui.chat.convMenuViewLater}
+            </span>
           </button>
         ) : null}
         <button
