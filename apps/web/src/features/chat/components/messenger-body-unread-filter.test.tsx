@@ -221,4 +221,53 @@ describe('MessengerBody — живой фильтр «• Новые» (#2000)',
       else scopedConversationsSpy.mockReset();
     }
   });
+
+  it('снимает заморозку при уходе внешней навигацией и не воскрешает прочитанный чат при возврате «Назад» (#2000)', () => {
+    const prevUnread = ids.unread;
+    const origImpl = scopedConversationsSpy.getMockImplementation();
+    const convA = { ...conversation, id: 'conv-a' };
+    const convB = { ...conversation, id: 'conv-b' };
+    let convARead = false;
+    ids.unread = oneUnread();
+    scopedConversationsSpy.mockImplementation((...args: unknown[]) => {
+      const unreadOnly = args[3] === true;
+      return {
+        data: { pages: [{ items: unreadOnly && convARead ? [convB] : [convA, convB] }] },
+      };
+    });
+    const client = makeClient();
+    const view = (conversationId?: string) => (
+      <QueryClientProvider client={client}>
+        <MessengerBody
+          tab="chats"
+          conversationId={conversationId}
+          onSelectConversation={vi.fn()}
+          threadRootId={null}
+          onOpenThread={vi.fn()}
+          onCloseThread={vi.fn()}
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    try {
+      const rendered = render(view());
+      fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
+      fireEvent.click(screen.getByRole('button', { name: 'conv-a' }));
+      convARead = true;
+      rendered.rerender(view('conv-a'));
+      expect(screen.getByRole('button', { name: 'conv-a' })).toBeTruthy();
+
+      // Внешняя навигация в другой чат (RightRail / ссылка / история) снимает заморозку conv-a.
+      rendered.rerender(view('conv-b'));
+      expect(screen.queryByRole('button', { name: 'conv-a' })).toBeNull();
+
+      // Возврат «Назад» в уже прочитанный conv-a не воскрешает его в «• Новые».
+      rendered.rerender(view('conv-a'));
+      expect(screen.queryByRole('button', { name: 'conv-a' })).toBeNull();
+    } finally {
+      ids.unread = prevUnread;
+      if (origImpl) scopedConversationsSpy.mockImplementation(origImpl);
+      else scopedConversationsSpy.mockReset();
+    }
+  });
 });

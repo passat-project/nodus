@@ -126,7 +126,7 @@ export function MessengerBody({
   const effectiveConversationId = conversationId || undefined;
   const hasUnreadInTab =
     totalUnreadBuckets(tab === 'projects' ? unread?.projects : unread?.chats) > 0;
-  const { activeUnreadOnly, frozenConversationId, frozenFor, toggleUnreadOnly, freezeRowOnSelect } =
+  const { activeUnreadOnly, frozenFor, toggleUnreadOnly, freezeRowOnSelect } =
     useUnreadFilterFreeze({
       hasUnread: hasUnreadInTab,
       loaded: unread !== undefined,
@@ -171,7 +171,7 @@ export function MessengerBody({
     [filterConversations, tabItems],
   );
   const frozenActive = frozenFor(effectiveConversationId);
-  const frozenLatestRow = useConversationById(frozenConversationId ?? undefined);
+  const frozenLatestRow = useConversationById(frozenActive?.conversationId);
   const displayedTabItems = useMemo(
     () =>
       withFrozenUnreadRow(

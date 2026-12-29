@@ -26,10 +26,21 @@ export function useUnreadFilterFreeze({
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [frozenUnread, setFrozenUnread] = useState<FrozenUnreadRow | null>(null);
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  const [prevConversationId, setPrevConversationId] = useState(conversationId);
   if (resetKey !== prevResetKey) {
     setPrevResetKey(resetKey);
     setUnreadOnly(false);
     setFrozenUnread(null);
+  }
+  // Снимаем заморозку при уходе с замороженного чата внешней навигацией (RightRail, ссылка, «Назад»),
+  // не сбрасывая её в промежуточном рендере между кликом по списку и сменой URL.
+  if (conversationId !== prevConversationId) {
+    const leftFrozen =
+      frozenUnread !== null &&
+      prevConversationId === frozenUnread.conversationId &&
+      conversationId !== frozenUnread.conversationId;
+    setPrevConversationId(conversationId);
+    if (leftFrozen) setFrozenUnread(null);
   }
   const heldByFrozen =
     unreadOnly && conversationId != null && frozenUnread?.conversationId === conversationId;
@@ -54,7 +65,6 @@ export function useUnreadFilterFreeze({
 
   return {
     activeUnreadOnly,
-    frozenConversationId: frozenUnread?.conversationId ?? null,
     frozenFor,
     toggleUnreadOnly,
     freezeRowOnSelect,
