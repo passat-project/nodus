@@ -6,6 +6,7 @@ import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import { useUpdateConversation } from '../../../../shared/chat/conversation-actions.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
+import { isConversationEffectivelyMuted } from '../../../../shared/chat/conversations.js';
 import { conversationTitle } from '../../lib/conversations.js';
 
 /**
@@ -27,6 +28,7 @@ export function ProjectEntityDiscussionPane({
   const openCard = useOpenCard();
   const meId = useAuthStore((s) => s.user?.id);
   const updateConversation = useUpdateConversation();
+  const isMuted = isConversationEffectivelyMuted(conversation);
   const title =
     conversation.task?.title ??
     conversation.letter?.subject ??
@@ -65,24 +67,24 @@ export function ProjectEntityDiscussionPane({
           size="icon-sm"
           disabled={updateConversation.isPending}
           aria-label={
-            conversation.muted
+            isMuted
               ? ui.chat.projectSpace.unmuteConversationHint
               : ui.chat.projectSpace.muteConversationHint
           }
           title={
-            conversation.muted
+            isMuted
               ? ui.chat.projectSpace.unmuteConversationHint
               : ui.chat.projectSpace.muteConversationHint
           }
           onClick={() =>
             updateConversation.mutate({
               id: conversation.id,
-              body: { muted: !conversation.muted },
+              body: { muted: !isMuted },
             })
           }
           className="shrink-0 text-muted-foreground"
         >
-          {conversation.muted ? (
+          {isMuted ? (
             <BellOff className="size-4" strokeWidth={1.75} />
           ) : (
             <Bell className="size-4" strokeWidth={1.75} />

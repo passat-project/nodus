@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ConversationListItem } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
+import { api, ApiError } from '../api-client.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { isConversationEffectivelyMuted, isConversationSoundOnly } from '../chat/conversations.js';
 import { shouldSuppressDesktopChatPopup } from '../notifications/notification-delivery-prefs.js';
@@ -65,20 +65,27 @@ export function evaluateDesktopMemberGates(params: {
  * Догружает состояние беседы при холодном кэше десктоп-оболочки (`GET /chat/conversations/:id`, #2021),
  * чтобы флаги `muted`/`mutedUntil`/`snoozed`/`following`/`muteMode` соблюдались до захода в Мессенджер.
  */
-export function fetchConversationForPopup(
+export async function fetchConversationForPopup(
   queryClient: QueryClient,
   conversationId: string,
 ): Promise<ConversationListItem | null> {
-  return queryClient.fetchQuery<ConversationListItem | null>({
-    queryKey: chatKeys.conversationLookup(conversationId),
-    queryFn: async () => {
-      try {
-        const direct = await api<ConversationListItem>(`/chat/conversations/${conversationId}`);
-        return direct && typeof direct.id === 'string' ? direct : null;
-      } catch {
-        return null;
-      }
-    },
-    staleTime: 60_000,
-  });
+  try {
+    return await queryClient.fetchQuery<ConversationListItem | null>({
+      queryKey: chatKeys.conversationLookup(conversationId),
+      queryFn: async () => {
+        try {
+          const direct = await api<ConversationListItem>(`/chat/conversations/${conversationId}`);
+          return direct && typeof direct.id === 'string' ? direct : null;
+        } catch (err) {
+          // Кэшируем `null` только на явный 404/400 (согласованно с `useConversationLookup`):
+          // временный 5xx или обрыв сети не должен помечать живую беседу как удалённую.
+          if (err instanceof ApiError && (err.status === 404 || err.status === 400)) return null;
+          throw err;
+        }
+      },
+      staleTime: 60_000,
+    });
+  } catch {
+    return null;
+  }
 }

@@ -64,7 +64,7 @@
 | `memory.list` | Блокнот: записи | чтение | system | — | — | — | да |
 | `memory.save` | Блокнот: запомнить | чтение | system | — | — | — | нет |
 | `notifications.settings` | Уведомления: настройки | чтение | notifications | GET /notifications/settings | — | notifications | нет |
-| `notifications.update_settings` | Уведомления: настроить режим тишины | запись | notifications | PATCH /notifications/settings | — | notifications | нет |
+| `notifications.update_settings` | Уведомления: настроить тишину и категории | запись | notifications | PATCH /notifications/settings | — | notifications | нет |
 | `projects.add_member` | Проекты: добавить участника | запись | projects | POST /projects/:id/members | — | projects | нет |
 | `projects.add_node` | Проекты: создать папку | запись | projects | POST /projects/:id/nodes | — | projects | нет |
 | `projects.create` | Проекты: создать | запись | projects | POST /projects | project.create | projects | нет |
