@@ -76,6 +76,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                     state.inner.lock().unwrap().popup_avoid_rect = None;
                 }
                 crate::layout::reposition_for_avoid_change(app);
+                // Закрываем старое окно плашки таймера (#2014): после перезагрузки
+                // портал заново пришлёт активный таймер и поднимет чистое окно с нуля.
+                crate::timer_widget::close_for_reload(app);
                 if let Some(win) = app.get_webview_window("main") {
                     if let Err(e) = win.eval("location.reload()") {
                         log::warn!("перезагрузка портала не удалась: {e}");

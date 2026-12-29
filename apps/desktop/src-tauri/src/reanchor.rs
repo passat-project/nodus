@@ -32,6 +32,10 @@ use crate::popups::stack;
 /// полусекунды (как тикер #588).
 const REANCHOR_TICK_MS: u64 = 500;
 
+/// Интервал тихой профилактической проверки плашки таймера (60 × 500 мс = 30 с, #2014):
+/// переутверждает композицию DWM/`HWND_TOPMOST`, даже если ОС пропустила событие питания.
+const TIMER_KEEPALIVE_TICKS: u32 = 60;
+
 /// Подпись одного монитора. Сравниваются позиция, размер, масштаб и рабочая
 /// область: выключение монитора, смена разрешения, DPI и переезд панели
 /// задач меняют подпись, движение курсора — нет.
@@ -173,17 +177,21 @@ pub(crate) fn ensure_ticker(app: &AppHandle) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
         let app = app.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(REANCHOR_TICK_MS));
-            tick(&app);
+        std::thread::spawn(move || {
+            let mut keepalive_ticks: u32 = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(REANCHOR_TICK_MS));
+                tick(&app, &mut keepalive_ticks);
+            }
         });
     });
 }
 
-fn tick(app: &AppHandle) {
+fn tick(app: &AppHandle, keepalive_ticks: &mut u32) {
     let stack_empty = stack(app).active.is_empty();
     let timer_live = crate::timer_widget::is_live();
     if stack_empty && !timer_live {
+        *keepalive_ticks = 0;
         let mut st = state();
         st.applied = None;
         st.applied_anchor = None;
@@ -197,9 +205,22 @@ fn tick(app: &AppHandle) {
             st.topology.as_ref() != Some(&current_topology),
         )
     };
-    if topology_changed && timer_live {
-        // Смена дисплеев, DPI или RDP (W15-17): пересчитываем позицию плашки таймера.
-        crate::timer_widget::reposition(app);
+    if timer_live {
+        if topology_changed {
+            // Смена дисплеев, DPI или RDP (W15-17, #2014): восстанавливаем позицию и topmost плашки.
+            *keepalive_ticks = 0;
+            crate::timer_widget::schedule_recovery(app, "topology_changed");
+        } else {
+            *keepalive_ticks = keepalive_ticks.saturating_add(1);
+            if *keepalive_ticks >= TIMER_KEEPALIVE_TICKS {
+                *keepalive_ticks = 0;
+                if !crate::system_presence::is_locked() {
+                    crate::timer_widget::keepalive_check(app);
+                }
+            }
+        }
+    } else {
+        *keepalive_ticks = 0;
     }
     if stack_empty {
         let mut st = state();

@@ -31,19 +31,20 @@ apps/desktop/
         ├── popups.rs       # стек попапов: ≤3 у пола (urgent→high→medium), приоритетное вытеснение, короткая очередь, защита от гонки dismiss_for_target (#1624)
         ├── popup_animator.rs # плавный пакетный сдвиг столбика (DeferWindowPos + DwmFlush, SWP_NOSIZE, #1502)
         ├── popup_stack.rs  # приоритетная политика стека (#1460, #1624): 3 карточки вне чата, 1 в открытом чате наверху, вытеснение по приоритету, pending 3 high / 0 medium
-        ├── timer_widget.rs  # плашка таймера (#1049): always-on-top на периметре монитора, магнит рёбер/углов, док в timer-widget.json
+        ├── timer_widget.rs  # плашка таймера (#1049, #2014): always-on-top на периметре, магнит рёбер/углов, док в timer-widget.json, самовосстановление после сна/блокировки/сбоев WebView2
+        ├── timer_widget_recovery.rs # чистые политики восстановления плашки (#2014): сверка реального Win32-окна, классификация ProcessFailed и WM_POWERBROADCAST, лимитер рестартов
         ├── downloads.rs    # перехват старта/финиша загрузок (#647/#1358) + общий гвард каталога «Загрузки»
         ├── download_progress.rs # прогресс загрузок из WebView2 (ICoreWebView2DownloadOperation → событие download-progress, #1069/#1358)
         ├── download_registry.rs # реестр загрузок с памятью: downloads.json, ≤100 записей, open/reveal/clear (#1038/#1358)
-        ├── reanchor.rs     # переякоривание стека: подпись топологии дисплеев + тикер (#763, #588)
+        ├── reanchor.rs     # переякоривание стека и плашки таймера: подпись топологии дисплеев + тикер + тихий keep-alive плашки раз в 30 с (#763, #588, #2014)
         ├── focus.rs        # клавиатурный фокус попапов: гвард с эпохой отмены + SetFocus в портал (#709, #1698)
         ├── window_activation.rs # нативное скрытие в трей и атомарный подъём main с сохранением maximized, Z-order каскадом и пост-проверкой +80 мс (#1698, #1977)
         ├── window_zorder.rs # инспекция Z-полосы main по канону Chromium IsAtTopOfZOrderBand и DWMWA_CLOAKED (#1977)
         ├── fade.rs         # угасание: пауза 1 с после первого ввода → ~3 с (#998)
         ├── activity.rs     # детектор ввода (клик/клавиша/колёсико мыши, БЕЗ движения курсора, #1460)
-        ├── system_presence.rs # активность всего ПК (5 мин) и блокировка экрана (Win+L / RDP) для статуса присутствия (#1316)
+        ├── system_presence.rs # активность всего ПК (5 мин) и блокировка экрана (Win+L / RDP) для статуса присутствия и восстановления плашки (#1316, #2014)
         ├── badge.rs        # пиксельный рендер бейджа (молния/красный, панель задач + компактный трей, кэш в ShellState, #1425)
-        ├── taskbar_watch.rs # перехват TaskbarCreated (перезапуск explorer.exe) для восстановления оверлея панели задач (#1425)
+        ├── taskbar_watch.rs # Win32-сабкласс main: TaskbarCreated, WM_POWERBROADCAST (сон S3 и Modern Standby GUID_CONSOLE_DISPLAY_STATE) и WM_DISPLAYCHANGE (#1425, #2014)
         ├── tray_menu.rs    # трей: открыть/автозапуск/обновления/смена сервера
         ├── deep_link.rs    # nodus://: chat/<id>, open?url=… (холодный старт, второй инстанс)
         ├── diagnostics.rs  # диагностика крашей: panic hook и маркер аварийного обрыва сессии (#1577)
@@ -625,7 +626,7 @@ conversation=… detail=…` — решение веб-гейта (событи�
   **Включать ничего не нужно: лог пишется всегда.** Панель `?wsdebug=1` —
   только браузерная (оболочка нормализует адрес до origin и query не принимает).
 
-## Плашка таймера (#1049)
+## Плашка таймера (#1049, #2014)
 
 Always-on-top пилюля на периметре монитора — видна поверх CAD и любых
 программ, пока у сотрудника есть открытый таймер учёта времени (в т.ч. на
@@ -633,8 +634,7 @@ Always-on-top пилюля на периметре монитора — видн
 нет (уничтожается, WebView2-процесс не висит без дела). НЕ часть стека
 попапов и не слот скачивания: метка `popup-timer` в пространстве `popup-*`
 только ради capability `shell-ui` (windows: `popup-*`) и цикла темы
-`set_ui_theme`; свои ветки Destroyed/Moved в `lib.rs` — раньше общих
-`popup-*`.
+`set_ui_theme`; своя ветка `Destroyed` в `lib.rs` — раньше общих `popup-*`.
 
 **Поток данных.** Портал пушит состояние командой моста
 `setTimerWidgetState` (`set_timer_widget_state`; null — скрыть): задача,
@@ -673,3 +673,24 @@ node-rail) внутри неподвижного окна — WebView2 нече�
 `WS_EX_NOACTIVATE`): клики по кнопкам работают, клавиатуру плашка не крадёт
 ни при показе (`show_without_activation`), ни при хвате. HWND регистрируется
 в `popups::focus_targets` — гвард focus.rs (#709) возвращает каретку сам.
+
+**Автовосстановление после сна, блокировки и сбоев WebView2 (#2014).**
+Сохранённый док в `timer-widget.json` меняется только по реальному
+перетаскиванию пользователя (`timer_widget_drag_end`) — системные сдвиги
+окон Windows при гашении монитора его не перезаписывают. При пробуждении из
+классического сна/гибернации (`WM_POWERBROADCAST`: `PBT_APMRESUMEAUTOMATIC` /
+`PBT_APMRESUMESUSPEND`), включении экрана в Modern Standby
+(`RegisterPowerSettingNotification` + `GUID_CONSOLE_DISPLAY_STATE`),
+разблокировке (`Win+L`/RDP в `system_presence.rs`), смене мониторов/DPI
+(`WM_DISPLAYCHANGE`, `reanchor.rs`) и перезапуске `explorer.exe`
+(`TaskbarCreated`) запускается дедуплицированное восстановление
+(`schedule_recovery`: сразу + контрольно через 600 мс и 2 с). Оно проверяет
+реальное Win32-окно (`IsWindow`, `IsWindowVisible`, `GetWindowRect`,
+`WS_EX_TOPMOST`), возвращает плашку на живой монитор и принудительно
+переутверждает композицию DWM через `SetWindowPos(HWND_TOPMOST, ...,
+SWP_NOACTIVATE | SWP_SHOWWINDOW)` без перехвата фокуса, а умершее окно
+пересоздаёт. Дополнительно на `popup-timer` висит `ICoreWebView2::ProcessFailed`
+(автопересоздание при падении browser/renderer с лимитом 3 раза за 60 с;
+переутверждение DWM при падении GPU) и тихая фоновая проверка раз в 30 с
+в `reanchor.rs`. Пункт трея «Перезагрузить портал» закрывает текущее окно
+плашки, чтобы портал после загрузки поднял его с нуля.
