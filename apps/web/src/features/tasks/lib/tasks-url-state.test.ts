@@ -16,12 +16,14 @@ describe('tasks-url-state (#1970)', () => {
   it('parseTasksUrlState валидирует type, role, q (≤128), f, preset, viewId и ft', () => {
     const parsed = parseTasksUrlState({
       type: TYPE_ID.toUpperCase(),
+      mode: 'all',
       role: 'assignee',
       q: 'а'.repeat(150),
       f: JSON.stringify({ priority: 'high', scope: 'my_actions' }),
       viewId: VIEW_ID,
     });
     expect(parsed.typeId).toBe(TYPE_ID);
+    expect(parsed.mode).toBe('all');
     expect(parsed.role).toBe('assignee');
     expect(parsed.query).toHaveLength(128);
     expect(parsed.hasFilterOverride).toBe(true);
@@ -33,11 +35,13 @@ describe('tasks-url-state (#1970)', () => {
   it('parseTasksUrlState отбрасывает битые UUID, неизвестные роли и повреждённый JSON', () => {
     const parsed = parseTasksUrlState({
       type: 'not-a-uuid',
+      mode: 'unknown',
       role: 'superadmin',
       f: '{bad json',
       ft: '{"kind":"not-group"}',
     });
     expect(parsed.typeId).toBeUndefined();
+    expect(parsed.mode).toBeUndefined();
     expect(parsed.role).toBeUndefined();
     expect(parsed.hasFilterOverride).toBe(false);
     expect(parsed.filters).toEqual({});

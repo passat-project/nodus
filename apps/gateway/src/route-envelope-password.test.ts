@@ -20,27 +20,45 @@ describe('routeEnvelope: парольные события (#101)', () => {
     return { type, payload, seq: 1, ts: '2026-11-24T00:00:00.000Z' };
   }
 
-  it('password_reset_issued и password_changed отключают сокеты с закрытием транспорта', async () => {
+  it('password_reset_issued и password_changed отключают сокеты с закрытием транспорта и шлют auth:revoked', async () => {
     const disconnectSockets = vi.fn();
     const inRoom = vi.fn(() => ({ disconnectSockets }));
-    const io = { in: inRoom } as unknown as Server;
+    const emitted: Array<{ room: string; type: string; payload: unknown }> = [];
+    const to = vi.fn((room: string) => ({
+      emit: (type: string, payload: unknown) => emitted.push({ room, type, payload }),
+    }));
+    const io = { in: inRoom, to } as unknown as Server;
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
 
     await routeEnvelope(io, store, envelope(USER_PASSWORD_RESET_ISSUED_EVENT, { userId: USER }));
 
     expect(inRoom).toHaveBeenCalledWith(`user:${USER}`);
     expect(disconnectSockets).toHaveBeenCalledWith(true);
+    expect(emitted).toContainEqual({
+      room: `user:${USER}`,
+      type: 'auth:revoked',
+      payload: { reason: 'password_reset' },
+    });
 
     await routeEnvelope(io, store, envelope(USER_PASSWORD_CHANGED_EVENT, { userId: USER }));
 
     expect(inRoom).toHaveBeenCalledTimes(2);
     expect(disconnectSockets).toHaveBeenCalledTimes(2);
+    expect(emitted).toContainEqual({
+      room: `user:${USER}`,
+      type: 'auth:revoked',
+      payload: { reason: 'password_changed' },
+    });
   });
 
-  it('W1-04/W1-07: session_revoked рвёт только комнату session:<sid> и ставит watermark', async () => {
+  it('W1-04/W1-07: session_revoked рвёт только комнату session:<sid>, шлёт auth:revoked и ставит watermark', async () => {
     const disconnectSockets = vi.fn();
     const inRoom = vi.fn(() => ({ disconnectSockets }));
-    const io = { in: inRoom } as unknown as Server;
+    const emitted: Array<{ room: string; type: string; payload: unknown }> = [];
+    const to = vi.fn((room: string) => ({
+      emit: (type: string, payload: unknown) => emitted.push({ room, type, payload }),
+    }));
+    const io = { in: inRoom, to } as unknown as Server;
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
     const localRevocations = new LocalRevocationCache();
     const sid = '00000000-0000-4000-8000-0000000000S1';
@@ -54,6 +72,11 @@ describe('routeEnvelope: парольные события (#101)', () => {
 
     expect(inRoom).toHaveBeenCalledWith(`session:${sid.toLowerCase()}`);
     expect(disconnectSockets).toHaveBeenCalledWith(true);
+    expect(emitted).toContainEqual({
+      room: `session:${sid.toLowerCase()}`,
+      type: 'auth:revoked',
+      payload: { reason: 'session_revoked' },
+    });
     expect(localRevocations.isRevoked(USER, 9999, sid)).toBe(true);
   });
 });

@@ -189,7 +189,7 @@ export function BoardColumn({
         <div
           ref={scrollRef}
           data-board-col-scroll=""
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-[8.5px] pt-1.5 pb-2"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-x-hidden overflow-y-auto px-[8.5px] pt-1.5 pb-2"
         >
           {addingCard && quickAdd ? (
             <input

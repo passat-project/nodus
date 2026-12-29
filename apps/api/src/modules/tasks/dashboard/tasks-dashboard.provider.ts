@@ -44,6 +44,7 @@ import {
   TIME_ENTRY_METRICS,
   applyTaskCrossFilters,
   buildClosedTimeWhere,
+  buildOpenTimeWhere,
   needsSupervisedProjectsForBuilder,
   needsSupervisedProjectsForDrilldown,
   type TimeEntriesAccessScope,
@@ -54,8 +55,9 @@ import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
  * BI-провайдер модуля `tasks` (#1201, ADR-0058): задачи, динамика закрытия,
  * трудозатраты, переработки (`8 ч × workRate`), топ проектов по задачам/часам.
  * Видимость: `visibleTasksWhere(viewer, 'all')` + отсечение скрытых типов задач
- * через `ProcessCatalogReader` (C1/В2). Закрытые трудозатраты включают ручные
- * (`method = 'manual'`) и завершённые таймеры (`endedAt != null`), исключая живые таймеры.
+ * через `ProcessCatalogReader` (C1/В2). Трудозатраты включают ручные записи
+ * (`method = 'manual'`), завершённые таймеры (`endedAt != null`) и открытые
+ * работающие/приостановленные таймеры на чтении (#1974).
  */
 @Injectable()
 export class TasksDashboardProvider implements DashboardSourceProvider {
@@ -183,16 +185,10 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       ),
       projectIdFilter: filters?.projectId,
     };
-    const closedTimeFor = (from: Date | null, to: Date) =>
-      buildClosedTimeWhere(
-        laborTaskWhere,
-        from,
-        to,
-        filters?.userId,
-        deptUserIds,
-        timeAccess,
-        timeFilterOpts,
-      );
+    const makeTimeWhere = (fn: typeof buildClosedTimeWhere) => (from: Date | null, to: Date) =>
+      fn(laborTaskWhere, from, to, filters?.userId, deptUserIds, timeAccess, timeFilterOpts);
+    const closedTimeFor = makeTimeWhere(buildClosedTimeWhere);
+    const openTimeFor = makeTimeWhere(buildOpenTimeWhere);
     const bounds = filters?.weekStart
       ? resolveWeekBounds(filters.weekStart)
       : resolvePeriodBounds(query.period, new Date(), query.customRange);
@@ -203,6 +199,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       metric: query.metric,
       taskWhere: where,
       timeWhere: closedTimeFor(bounds.from, bounds.to),
+      openTimeWhere: openTimeFor(bounds.from, bounds.to),
       timeAccess,
       bounds,
       generatedAt,
@@ -238,6 +235,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         closedTimeFor,
         bounds,
         generatedAt,
+        openTimeFor,
       );
     }
 
@@ -255,6 +253,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         closedTimeFor(bounds.from, bounds.to),
         actor,
         generatedAt,
+        openTimeFor(bounds.from, bounds.to),
       );
     }
 

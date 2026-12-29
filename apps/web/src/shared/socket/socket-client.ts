@@ -200,6 +200,14 @@ export function connectChatSocket(queryClient: QueryClient): void {
   client.on('auth:reauth', (payload?: { reason?: unknown }) => {
     pendingReauthReason = typeof payload?.reason === 'string' ? payload.reason : 'unknown';
   });
+  // Жёсткий отзыв доступа (деактивация, отзыв сессий, сброс пароля): сервер уже
+  // закрыл сессию — локально выходим и сбрасываем карточки/таймеры без попытки refresh.
+  client.on('auth:revoked', () => {
+    pendingReauthReason = null;
+    clearReauthTimer();
+    if (socket !== client) return;
+    useAuthStore.getState().forceLogout();
+  });
   /** Повтор хендшейка с экспонентой, джиттером ±25% и half-open cooldown после потолка (W1-03, #1431). */
   const scheduleRetry = (allowHalfOpen = true) => {
     if (authRetryTimer !== null) return;

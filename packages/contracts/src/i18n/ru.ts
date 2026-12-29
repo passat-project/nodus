@@ -24,6 +24,7 @@ import { richTextStrings } from './ru-rich-text.js';
 import { notificationsStrings } from './ru-notifications.js';
 import { taskCreateStrings } from './ru-task-create.js';
 import { tasksStrings } from './ru-tasks.js';
+import { topbarStrings } from './ru-topbar.js';
 import { nodeKindsStrings } from './ru-node-kinds.js';
 import { structureStrings } from './ru-structure.js';
 import { projectsStrings } from './ru-projects.js';
@@ -241,26 +242,7 @@ export const ui = {
     hiddenSection: 'Скрытое',
     dragToReorder: 'Перетащить для изменения порядка',
   },
-  topbar: {
-    searchHint: 'Ctrl+K',
-    smartSearch: 'Умный поиск',
-    smartSearchHint: 'Ищет по смыслу: задачи, письма, проекты, чаты, люди',
-    notifications: 'Уведомления',
-    notificationsEmpty: 'Новых уведомлений нет',
-    profile: 'Профиль',
-    logout: 'Выйти',
-    themeToLight: 'Светлая тема',
-    themeToDark: 'Тёмная тема',
-    appearance: 'Оформление и тема',
-    downloadApp: 'Скачать приложение',
-    downloadAppHint: 'Приложение Nodus для Windows',
-    downloadAppForWindows: 'Скачать для Windows',
-    updateApp: 'Обновить приложение',
-    updateAppRestart: 'Обновить и перезапустить',
-    updateAvailable: 'Доступна новая версия',
-    updateDownloading: 'Загружается обновление',
-    updateNone: 'Новых версий нет',
-  },
+  topbar: topbarStrings,
   appearance: appearanceStrings,
   assistant: assistantStrings,
   auth: authStrings,

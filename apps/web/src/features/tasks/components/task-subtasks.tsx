@@ -24,6 +24,7 @@ import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { isDeactivatedUser } from '../../../shared/ui/user-deactivated-badge.js';
 import { TaskStatusBadge } from '../../../shared/ui/task-status-badge.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
+import { TaskQuickTimerChip } from '../../../shared/tasks/task-quick-timer-chip.js';
 import {
   collectTaskTreeIds,
   useAttachSubtasks,
@@ -119,7 +120,15 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
           const row = (
             <div
               key={s.id}
-              className="-mx-2 flex min-h-8 items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-accent/40"
+              data-subtask-row=""
+              onClick={(e) => {
+                if (!pending && !(e.target as HTMLElement).closest('button,a,input,[role=button]'))
+                  onOpen(s.id);
+              }}
+              className={cn(
+                'group/row -mx-2 flex min-h-8 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-accent/40',
+                !pending && 'cursor-pointer',
+              )}
             >
               <button
                 type="button"
@@ -139,32 +148,33 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
                 >
                   {s.title}
                 </span>
-                {s.deadline ? (
-                  <span
-                    title={late ? ui.tasks.subtaskLaterThanParent : undefined}
-                    className={cn(
-                      'flex shrink-0 items-center gap-1 font-mono text-label-sm tabular-nums',
-                      late ? 'text-warning' : 'text-muted-foreground',
-                    )}
-                  >
-                    {late ? <AlertTriangle className="size-[0.8rem]" strokeWidth={1.75} /> : null}
-                    {formatDate(s.deadline)}
-                  </span>
-                ) : null}
-                {s.assignee ? (
-                  <span
-                    title={`${withoutPatronymic(s.assignee.displayName)}${isDeactivatedUser(s.assignee) ? ` (${ui.employees.statusDeactivated})` : ''}`}
-                    className="shrink-0"
-                  >
-                    <PersonAvatar
-                      name={s.assignee.displayName}
-                      avatarUrl={s.assignee.avatarUrl}
-                      className={cn('size-5', isDeactivatedUser(s.assignee) && 'opacity-60')}
-                    />
-                  </span>
-                ) : null}
-                <TaskStatusBadge stage={s.stage} />
               </button>
+              {!pending ? <TaskQuickTimerChip task={s} variant="row" /> : null}
+              {s.deadline ? (
+                <span
+                  title={late ? ui.tasks.subtaskLaterThanParent : undefined}
+                  className={cn(
+                    'flex shrink-0 items-center gap-1 font-mono text-label-sm tabular-nums',
+                    late ? 'text-warning' : 'text-muted-foreground',
+                  )}
+                >
+                  {late ? <AlertTriangle className="size-[0.8rem]" strokeWidth={1.75} /> : null}
+                  {formatDate(s.deadline)}
+                </span>
+              ) : null}
+              {s.assignee ? (
+                <span
+                  title={`${withoutPatronymic(s.assignee.displayName)}${isDeactivatedUser(s.assignee) ? ` (${ui.employees.statusDeactivated})` : ''}`}
+                  className="shrink-0"
+                >
+                  <PersonAvatar
+                    name={s.assignee.displayName}
+                    avatarUrl={s.assignee.avatarUrl}
+                    className={cn('size-5', isDeactivatedUser(s.assignee) && 'opacity-60')}
+                  />
+                </span>
+              ) : null}
+              <TaskStatusBadge stage={s.stage} />
               {canDetach ? (
                 <button
                   type="button"

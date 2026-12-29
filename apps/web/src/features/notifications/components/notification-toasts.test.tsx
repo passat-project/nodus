@@ -17,10 +17,28 @@ vi.mock('../../../app/router.js', () => ({
 }));
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>();
-  return { ...actual, useNavigate: () => vi.fn() };
+  return {
+    ...actual,
+    useNavigate: () => vi.fn(),
+    useRouterState: (opts?: { select?: (s: unknown) => unknown }) => {
+      const state = { location: { pathname: viewState.pathname, searchStr: '' } };
+      return opts?.select ? opts.select(state) : state;
+    },
+  };
 });
 const openCard = vi.hoisted(() => vi.fn());
-vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => openCard }));
+const viewState = vi.hoisted(() => ({
+  pathname: '/home',
+  cardStack: [] as unknown[],
+  modalCovered: false,
+}));
+vi.mock('../../../app/shell/use-card-stack.js', () => ({
+  useOpenCard: () => openCard,
+  useCardStack: () => viewState.cardStack,
+}));
+vi.mock('../../../shared/attention/modal-layers.js', () => ({
+  useModalLayerCovered: () => viewState.modalCovered,
+}));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useConversations: () => ({ data: { items: [] } }),
 }));
@@ -51,6 +69,9 @@ afterEach(() => {
   settingsData.current = undefined;
   delete window.nodusDesktop;
   window.history.replaceState(null, '', '/');
+  viewState.pathname = '/home';
+  viewState.cardStack = [];
+  viewState.modalCovered = false;
 });
 
 /** #616: сводная «Требуют внимания» следует журналу — внимание угасло,
@@ -337,5 +358,41 @@ describe('NotificationToasts: колонка под топбаром справ�
     } finally {
       restore();
     }
+  });
+});
+
+describe('NotificationToasts: сводная «Требуют внимания» не перекрывает управление (#1811)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useNotificationsToastStore.setState({
+      personal: [],
+      actions: { count: 1, latest: null },
+      mutedConversations: new Set<string>(),
+      snoozedConversations: new Set<string>(),
+      dnd: { enabled: false, start: '22:00', end: '08:00' },
+    });
+  });
+
+  it('на /tasks сводная скрыта — фильтры «Требует действия»/«Просрочено» свободны', () => {
+    viewState.pathname = '/tasks';
+    mountToasts();
+    expect(screen.queryByText(ui.notifications.toastActionsSummary)).toBeNull();
+  });
+
+  it('при открытой карточке (card stack) сводная скрыта', () => {
+    viewState.cardStack = [{ kind: 'task', id: 't-1' }];
+    mountToasts();
+    expect(screen.queryByText(ui.notifications.toastActionsSummary)).toBeNull();
+  });
+
+  it('при открытом модальном слое сводная скрыта', () => {
+    viewState.modalCovered = true;
+    mountToasts();
+    expect(screen.queryByText(ui.notifications.toastActionsSummary)).toBeNull();
+  });
+
+  it('на обычной странице без карточки/модалки сводная показывается', () => {
+    mountToasts();
+    expect(screen.getByText(ui.notifications.toastActionsSummary)).toBeTruthy();
   });
 });

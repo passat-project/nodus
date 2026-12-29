@@ -82,7 +82,9 @@ export function buildTimeEntriesRbacSql(
   supervisedProjectIds: readonly string[] = [],
   personalOnly = false,
 ): Prisma.Sql[] {
-  const parts: Prisma.Sql[] = [Prisma.sql`(te."method" = 'manual' OR te."ended_at" IS NOT NULL)`];
+  // Включаем ручные записи, закрытые и открытые (идущие/на паузе) таймеры —
+  // эффективные минуты открытого таймера считаются на лету в SQL (#1974).
+  const parts: Prisma.Sql[] = [];
   if (scopeProjectIds !== null) {
     parts.push(
       scopeProjectIds.length === 0

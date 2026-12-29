@@ -65,14 +65,18 @@ export function applyExceptionsToBookingOccurrences(
     const visibility = (ex?.overrideVisibility ?? defaults?.visibility) as
       'default' | 'private' | undefined;
     const title = ex?.overrideTitle ?? defaults?.title;
+    const skipped = new Set(ex?.skippedResourceIds ?? []);
     let resources: readonly MeetingResourceInput[] | undefined;
-    if (ex && (ex.overrideResourcesJson !== null || ex.detachedResourceIds.length > 0)) {
+    if (
+      ex &&
+      (ex.overrideResourcesJson !== null || ex.detachedResourceIds.length > 0 || skipped.size > 0)
+    ) {
       const baseRes =
         ex.overrideResourcesJson !== null
           ? parseMeetingResources(ex.overrideResourcesJson)
           : (defaults?.resources ?? []);
-      const detached = new Set(ex.detachedResourceIds);
-      resources = detached.size > 0 ? baseRes.filter((r) => !detached.has(r.resourceId)) : baseRes;
+      const excluded = new Set([...ex.detachedResourceIds, ...skipped]);
+      resources = excluded.size > 0 ? baseRes.filter((r) => !excluded.has(r.resourceId)) : baseRes;
     }
     result.push({
       occurrenceStart: occ.occurrenceStart,

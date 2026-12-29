@@ -4,6 +4,7 @@ import { useAssistantStore } from '../../features/assistant/model/assistant-stor
 import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useNotificationDetailStore } from '../../features/notifications/model/detail-store.js';
 import { useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
+import { TimerStartTransitionHost } from '../../features/tasks/components/timer-start-transition-host.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { useAppBadge } from '../../shared/lib/use-app-badge.js';
 
@@ -78,5 +79,17 @@ export function NotificationsCenterHost() {
     <Suspense fallback={null}>
       <LazyNotificationsCenterDialog />
     </Suspense>
+  );
+}
+
+/** Группа глобальных вспомогательных хостов шелла (уведомления, «Что нового», умный старт таймера, бейдж). */
+export function ShellAuxHosts() {
+  return (
+    <>
+      <NotificationsCenterHost />
+      <WhatsNewPanelHost />
+      <TimerStartTransitionHost />
+      <AppBadgeSync />
+    </>
   );
 }

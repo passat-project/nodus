@@ -14,6 +14,10 @@ import { computeTailRecurrenceRule, parseMeetingResources } from './meeting-occu
 import { applyExceptionsToBookingOccurrences } from './meeting-resources-linked.helper.js';
 import type { MeetingResourcesSyncService } from './meeting-resources-sync.service.js';
 import {
+  carriedSkippedExceptionForTail,
+  mergeCarriedSkippedResources,
+} from './meeting-update-split.helper.js';
+import {
   buildUpdatedAttendeeRows,
   persistSkippedResourcesTx,
   sameMeetingResources,
@@ -105,8 +109,13 @@ export async function applyFollowingSplitTx(
     tx,
   );
 
-  // Точка разбиения (`stampDate`) перезаписывается полями хвоста — её старое исключение удаляем всегда.
+  // Точка разбиения (`stampDate`) перезаписывается полями хвоста — её старое исключение удаляем,
+  // но ранее пропущенные на этом вхождении ресурсы переносим в хвост (иначе повторный резерв даст 409).
   const shiftedStart = Date.parse(nextBody.startsAt) !== stampDate.getTime();
+  const carriedStampSkipped =
+    !timeOrRuleChanged && !shiftedStart
+      ? carriedSkippedExceptionForTail(event, stampDate, tailEventId)
+      : null;
   let keptExceptions: CalendarEventWithRelations['exceptions'] = [];
   if (timeOrRuleChanged || shiftedStart) {
     await deps.repo.deleteExceptions(event.id, tx, stampDate);
@@ -116,6 +125,7 @@ export async function applyFollowingSplitTx(
     keptExceptions = event.exceptions.filter(
       (ex) => ex.occurrenceStart.getTime() > stampDate.getTime(),
     );
+    if (carriedStampSkipped) keptExceptions = [...keptExceptions, carriedStampSkipped];
   }
 
   const rawTailOccs = expandBookingHorizon(
@@ -146,7 +156,8 @@ export async function applyFollowingSplitTx(
     conflictPolicy: input.conflictPolicy,
     lockedMap: input.lockedMap,
   });
-  await persistSkippedResourcesTx(deps.repo, tx, tailEventId, skippedByOccurrence);
+  mergeCarriedSkippedResources(skippedByOccurrence, stampDate.toISOString(), carriedStampSkipped);
+  await persistSkippedResourcesTx(deps.repo, tx, tailEventId, skippedByOccurrence, keptExceptions);
   await deps.reminders.syncForEventTx(tx, event.id);
   await deps.reminders.syncForEventTx(tx, tailEventId);
 
@@ -278,7 +289,13 @@ export async function applyMasterOrSingleUpdateTx(
       conflictPolicy: input.conflictPolicy,
       lockedMap: input.lockedMap,
     });
-    await persistSkippedResourcesTx(deps.repo, tx, event.id, skippedByOccurrence);
+    await persistSkippedResourcesTx(
+      deps.repo,
+      tx,
+      event.id,
+      skippedByOccurrence,
+      timeOrRuleChanged ? [] : event.exceptions,
+    );
   }
   await deps.reminders.syncForEventTx(tx, event.id);
   return focusOcc;

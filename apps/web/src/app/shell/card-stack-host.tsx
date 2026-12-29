@@ -101,7 +101,11 @@ function LetterEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <LetterCard key={id} letterId={id} />
+      {/* Без `key={id}` на `LetterCard` (#1887): при переходах по связанным
+          письмам в «ёлочке» через `replaceTopCard` сохраняются `useLetterBranch`
+          и левая панель `CardBranchSlot`; сброс состояния тела письма (W16-06)
+          выполняется внутри `LetterCard` по `key={letter.id}` на правой зоне. */}
+      <LetterCard letterId={id} />
     </SliderPanel>
   );
 }

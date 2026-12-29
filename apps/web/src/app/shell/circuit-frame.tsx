@@ -309,7 +309,11 @@ export function CircuitFrame() {
       loopRef.current = 0;
       if (!active || coveredRef.current || cardModeLiveRef.current) return;
       const tick = () => {
-        setGeo(measureCircuit(pathnameRef.current, false));
+        const next = measureCircuit(pathnameRef.current, false);
+        // Геометрия контура не всегда меняется в width-транзиции (например,
+        // раскрытие правой полосы на «Задачах»: ось заканчивается на вкладках) —
+        // не рендерим SVG вхолостую (#1957).
+        setGeo((prev) => (sameGeometry(prev, next) ? prev : next));
         loopRef.current = requestAnimationFrame(tick);
       };
       loopRef.current = requestAnimationFrame(tick);

@@ -5,6 +5,7 @@ import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { toBiCfDef } from '../../../core/lists/bi-query-multi-split.js';
 import type { BiCfDef, BiEntitySqlSpec } from '../../../core/lists/bi-query-sql.js';
 import type { Viewer } from '../access/task-visibility.js';
+import { effectiveTimeEntryMinutesSql } from './tasks-dashboard-live-time.provider.js';
 
 /** Контекст 4-уровневой RLS для маскировки `tasks.spent_minutes` в BI-конструкторе (#1843). */
 export interface TaskSpentRlsContext {
@@ -13,21 +14,23 @@ export interface TaskSpentRlsContext {
   readonly personalOnly: boolean;
 }
 
-/** Строит SQL-выражение `spent_minutes` задачи с 4-уровневой RLS (исключает обход RLS `time_entries` через `tasks.spentHours`, I8). */
+/** Строит SQL-выражение `spent_minutes` задачи с 4-уровневой RLS и живым вкладом открытых таймеров (#1843, #1974, I8). */
 function buildSafeSpentMinutesExpr(timeRls?: TaskSpentRlsContext): Prisma.Sql {
+  const openSumExpr = Prisma.sql`COALESCE((SELECT SUM(${effectiveTimeEntryMinutesSql('te_open')}) FROM "time_entries" te_open WHERE te_open."task_id" = t."id" AND te_open."method" = 'timer' AND te_open."ended_at" IS NULL), 0)`;
+  const fullSpentExpr = Prisma.sql`(COALESCE(t."spent_minutes", 0) + ${openSumExpr})`;
   if (
     !timeRls ||
     (!timeRls.personalOnly && timeRls.viewer.permissions.includes(Permission.TASK_VIEW_ALL))
   ) {
-    return Prisma.sql`COALESCE(t."spent_minutes", 0)`;
+    return fullSpentExpr;
   }
   const { viewer, supervisedProjectIds, personalOnly } = timeRls;
   const userPredicate = personalOnly
     ? Prisma.sql`te_rls."user_id" = ${viewer.id}::uuid`
     : Prisma.sql`te_rls."user_id" = ANY(${[viewer.id, ...viewer.subordinateIds]}::uuid[])`;
-  const subQuery = Prisma.sql`COALESCE((SELECT SUM(te_rls."minutes") FROM "time_entries" te_rls WHERE te_rls."task_id" = t."id" AND (te_rls."method" = 'manual' OR te_rls."ended_at" IS NOT NULL) AND ${userPredicate}), 0)`;
+  const subQuery = Prisma.sql`COALESCE((SELECT SUM(${effectiveTimeEntryMinutesSql('te_rls')}) FROM "time_entries" te_rls WHERE te_rls."task_id" = t."id" AND ${userPredicate}), 0)`;
   if (!personalOnly && supervisedProjectIds.length > 0) {
-    return Prisma.sql`CASE WHEN t."project_id" = ANY(${[...supervisedProjectIds]}::uuid[]) THEN COALESCE(t."spent_minutes", 0) ELSE ${subQuery} END`;
+    return Prisma.sql`CASE WHEN t."project_id" = ANY(${[...supervisedProjectIds]}::uuid[]) THEN ${fullSpentExpr} ELSE ${subQuery} END`;
   }
   return subQuery;
 }
@@ -290,8 +293,8 @@ export function buildTimeEntriesSqlSpec(hiddenProjectIds: readonly string[] = []
         key: 'minutes',
         label: 'Часы',
         type: 'number',
-        expr: Prisma.sql`te."minutes"`,
-        labelExpr: Prisma.sql`ROUND((te."minutes"::numeric / 60.0), 2) || ' ч'`,
+        expr: effectiveTimeEntryMinutesSql('te'),
+        labelExpr: Prisma.sql`ROUND(((${effectiveTimeEntryMinutesSql('te')})::numeric / 60.0), 2) || ' ч'`,
         groupable: false,
         aggregatable: true,
         scaleDivisor: 60,

@@ -13,14 +13,9 @@ import {
   type CardTabsWidths,
   type UseCardTabsOptions,
 } from './card-tabs-actions.js';
+import { adoptStoredPref } from './card-tabs-adopt.js';
 import { createCardTabsState, type CardTabsState } from './card-tabs-model.js';
-import {
-  groupsFromPref,
-  hiddenFromPref,
-  isFileTabId,
-  prefFromState,
-  toggleHiddenTab,
-} from './card-tabs-prefs.js';
+import { hiddenFromPref, isFileTabId, prefFromState, toggleHiddenTab } from './card-tabs-prefs.js';
 
 export type { CardTabsWidths, UseCardTabsOptions };
 
@@ -42,25 +37,43 @@ export function usePersonalCustomTabs(kind: CardKind): readonly PinnedCardTab[] 
 export function useCardTabs(options: UseCardTabsOptions) {
   const storedPref = useUiPrefsStore((state) => state.personal.cardTabs?.[options.kind]);
   const setCardTabs = useUiPrefsStore((state) => state.setCardTabs);
-  const initialPref = storedPref;
+  const stableKey = options.stableTabs.join('|');
+  const fileKey = (options.fileTabs ?? []).join('|');
 
   const [hidden, setHidden] = useState<string[]>(() =>
-    hiddenFromPref(initialPref, options.stableTabs),
+    hiddenFromPref(storedPref, options.stableTabs),
   );
-  const [widths, setWidths] = useState<CardTabsWidths>(() => initialPref?.widths ?? {});
-  const [panelOpen, setPanelOpen] = useState<boolean>(() => initialPref?.panelOpen ?? false);
-  const [customTabs, setCustomTabs] = useState<PinnedCardTab[]>(
-    () => initialPref?.customTabs ?? [],
-  );
+  const [widths, setWidths] = useState<CardTabsWidths>(() => storedPref?.widths ?? {});
+  const [panelOpen, setPanelOpen] = useState<boolean>(() => storedPref?.panelOpen ?? false);
+  const [customTabs, setCustomTabs] = useState<PinnedCardTab[]>(() => storedPref?.customTabs ?? []);
   const [state, setState] = useState<CardTabsState>(() =>
-    rebuildCardTabsState(initialPref, options, hiddenFromPref(initialPref, options.stableTabs)),
+    rebuildCardTabsState(storedPref, options, hiddenFromPref(storedPref, options.stableTabs)),
   );
+  const [resetFor, setResetFor] = useState(options.resetKey);
   // Флаг ручной правки в текущей сессии: пока его нет, при асинхронном приходе
   // `defaultTabs` пересобираем от `storedPref` или `defaultGroups`, сохраняя область и порядок.
   const userEditedRef = useRef(false);
-
-  const stableKey = options.stableTabs.join('|');
   const stableKeyRef = useRef(stableKey);
+  const fileKeyRef = useRef(fileKey);
+  const appliedStoredPrefRef = useRef<string>(storedPref ? JSON.stringify(storedPref) : '');
+
+  // Смена сущности в той же карточке (#1887): сбрасываем состояние движка
+  // синхронно в рендере, как при перемонтировании карточки (без кадра со
+  // старой активной вкладкой/ширинами прошлого письма).
+  if (resetFor !== options.resetKey) {
+    setResetFor(options.resetKey);
+    const nextHidden = hiddenFromPref(storedPref, options.stableTabs);
+    setHidden(nextHidden);
+    setWidths(storedPref?.widths ?? {});
+    setPanelOpen(storedPref?.panelOpen ?? false);
+    setCustomTabs(storedPref?.customTabs ?? []);
+    setState(rebuildCardTabsState(storedPref, options, nextHidden));
+    userEditedRef.current = false;
+    stableKeyRef.current = stableKey;
+    fileKeyRef.current = fileKey;
+    appliedStoredPrefRef.current = storedPref ? JSON.stringify(storedPref) : '';
+  }
+
   useEffect(() => {
     if (stableKeyRef.current === stableKey) return;
     stableKeyRef.current = stableKey;
@@ -72,8 +85,6 @@ export function useCardTabs(options: UseCardTabsOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- стабильный состав
   }, [stableKey]);
 
-  const fileKey = (options.fileTabs ?? []).join('|');
-  const fileKeyRef = useRef(fileKey);
   useEffect(() => {
     if (fileKeyRef.current === fileKey) return;
     fileKeyRef.current = fileKey;
@@ -100,7 +111,6 @@ export function useCardTabs(options: UseCardTabsOptions) {
 
   // Внешнее обновление `storedPref` (гидратация с сервера, другой таб): реагируем
   // только на реально изменившийся JSON через ref, чтобы закрытие файла не зацикливало рендер.
-  const appliedStoredPrefRef = useRef<string>(initialPref ? JSON.stringify(initialPref) : '');
   const currentPrefKey = useMemo(() => {
     const pref = prefFromState(state, { hidden, widths, panelOpen, customTabs });
     return pref ? JSON.stringify(pref) : '';
@@ -119,25 +129,21 @@ export function useCardTabs(options: UseCardTabsOptions) {
     setWidths(storedPref.widths ?? {});
     setPanelOpen(Boolean(storedPref.panelOpen));
     setCustomTabs(storedPref.customTabs ?? []);
-    setState((previous) => {
-      const groups = groupsFromPref(storedPref, {
-        stableTabs: options.stableTabs,
-        fileTabs: options.fileTabs ?? [],
-        hidden: nextHidden,
-        defaultGroups: options.defaultGroups,
-      });
-      return createCardTabsState(groups, {
-        activeTab:
-          options.requestedActive && isFileTabId(options.requestedActive)
-            ? options.requestedActive
-            : undefined,
-        visited: Object.keys(previous.visited),
-        focusGroupId: previous.focusGroupId,
-      });
-    });
+    setState((previous) =>
+      adoptStoredPref(
+        storedPref,
+        {
+          stableTabs: options.stableTabs,
+          fileTabs: options.fileTabs,
+          requestedActive: options.requestedActive,
+          defaultGroups: options.defaultGroups,
+        },
+        nextHidden,
+        previous,
+      ),
+    );
   }, [
     currentPrefKey,
-    options.defaultActive,
     options.defaultGroups,
     options.fileTabs,
     options.requestedActive,

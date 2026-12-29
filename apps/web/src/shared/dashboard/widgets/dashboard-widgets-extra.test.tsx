@@ -80,6 +80,33 @@ describe('dashboard-widgets-extra & cross-filter', () => {
     expect(screen.queryByText(ui.reports.labels.tableShownPrefix, { exact: false })).toBeNull();
   });
 
+  it('TableWidget показывает SQL-даты и ISO-время в человекочитаемом виде (BUG-T2-4)', () => {
+    const data: Extract<WidgetQueryPayload, { kind: 'table' }> = {
+      kind: 'table',
+      columns: [
+        { key: 'updated', label: 'Обновлено' },
+        { key: 'deadline', label: 'Срок' },
+      ],
+      rows: [
+        {
+          id: 'page-1',
+          entityKind: 'kb_page',
+          cells: { updated: '2026-12-28 12:30:20.714+00', deadline: '2026-12-30' },
+        },
+      ],
+      total: 1,
+    };
+    render(
+      <DashboardRuntimeProvider value={{ queryPrefix: 't', queryWidget: vi.fn() }}>
+        <TableWidget data={data} isEditing={false} />
+      </DashboardRuntimeProvider>,
+    );
+    expect(screen.queryByText(/12:30:20\.714/)).toBeNull();
+    expect(screen.queryByText(/\+00/)).toBeNull();
+    expect(screen.getByText(/\d{2}\.\d{2}\.2026, \d{2}:\d{2}/)).toBeTruthy();
+    expect(screen.getByText('30.12.2026')).toBeTruthy();
+  });
+
   it('PivotWidget отображает матрицу с итогами и heatmap, поддерживает клик и пустое состояние', () => {
     const onCellClick = vi.fn();
     const widget: Extract<DashboardWidget, { kind: 'pivot' }> = {

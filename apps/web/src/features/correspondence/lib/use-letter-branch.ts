@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
 
@@ -7,7 +7,9 @@ import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
  * монтируется раз и живёт при переходах (состояние раскрытий и история не
  * теряются); корень — СТАРТОВОЕ письмо карточки (карта дерева стабильна),
  * переходы — заменой верхней карточки стека (ADR-0009: стек не растёт,
- * один Escape закрывает всё).
+ * один Escape закрывает всё). Синхронные `historyRef`/`currentIdRef` защищают
+ * историю от дублей и гонок при быстрых двойных кликах до коммита роутера
+ * (#1879, #1887).
  */
 export function useLetterBranch(letterId: string) {
   const replaceTopCard = useReplaceTopCard();
@@ -15,26 +17,40 @@ export function useLetterBranch(letterId: string) {
   const [mounted, setMounted] = useState(false);
   const [rootId] = useState(letterId);
   const [history, setHistory] = useState<string[]>([]);
+  const historyRef = useRef<string[]>([]);
+  const currentIdRef = useRef<string>(letterId);
+
+  useEffect(() => {
+    currentIdRef.current = letterId;
+  }, [letterId]);
 
   const navigate = useCallback(
     (id: string) => {
-      if (id === letterId) return;
-      setHistory((prev) => [...prev, letterId]);
+      const current = currentIdRef.current;
+      if (id === current) return;
+      const next = [...historyRef.current, current];
+      historyRef.current = next;
+      currentIdRef.current = id;
+      setHistory(next);
       setMounted(true);
       setOpen(true);
       replaceTopCard({ kind: 'letter', id });
     },
-    [letterId, replaceTopCard],
+    [replaceTopCard],
   );
 
   // Переход — вне updater'а состояния: updater обязан быть чистым (StrictMode
   // зовёт его дважды — двойная замена карточки).
   const back = useCallback(() => {
-    const previous = history[history.length - 1];
+    const current = historyRef.current;
+    const previous = current[current.length - 1];
     if (!previous) return;
-    setHistory(history.slice(0, -1));
+    const next = current.slice(0, -1);
+    historyRef.current = next;
+    currentIdRef.current = previous;
+    setHistory(next);
     replaceTopCard({ kind: 'letter', id: previous });
-  }, [history, replaceTopCard]);
+  }, [replaceTopCard]);
 
   const toggle = useCallback(() => {
     setMounted(true);

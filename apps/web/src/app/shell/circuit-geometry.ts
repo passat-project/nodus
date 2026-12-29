@@ -73,11 +73,14 @@ function centerOf(el: Element): NodeEdgePoint {
 
 /** Подпись вкладки — только метка (`data-tab-label`), БЕЗ счётчика
  *  непрочитанных (#409): число живёт в отдельном бейдже и не должно менять
- *  сигнатуру фокуса — иначе каждый новый unread давал бы ложную вспышку. */
+ *  сигнатуру фокуса — иначе каждый новый unread давал бы ложную вспышку.
+ *  У кнопки «Ещё» с скрытой активной вкладкой подпись лежит в `data-tab-label`
+ *  самого порта (её текст — «Ещё»), поэтому атрибут приоритетнее текста (#1881). */
 function tabLabelOf(el: HTMLElement): string {
   return (
-    el.querySelector<HTMLElement>('[data-tab-label]')?.textContent?.trim() ??
-    el.textContent?.trim() ??
+    el.dataset.tabLabel?.trim() ||
+    el.querySelector<HTMLElement>('[data-tab-label]')?.textContent?.trim() ||
+    el.textContent?.trim() ||
     ''
   );
 }

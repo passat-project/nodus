@@ -1,0 +1,22 @@
+/** Строки верхней полосы (TopBar): поиск, уведомления, тема, оболочка, меню «Ещё» (#1881). */
+export const topbarStrings = {
+  searchHint: 'Ctrl+K',
+  smartSearch: 'Умный поиск',
+  smartSearchHint: 'Ищет по смыслу: задачи, письма, проекты, чаты, люди',
+  notifications: 'Уведомления',
+  notificationsEmpty: 'Новых уведомлений нет',
+  profile: 'Профиль',
+  logout: 'Выйти',
+  themeToLight: 'Светлая тема',
+  themeToDark: 'Тёмная тема',
+  appearance: 'Оформление и тема',
+  downloadApp: 'Скачать приложение',
+  downloadAppHint: 'Приложение Nodus для Windows',
+  moreTabs: 'Ещё',
+  downloadAppForWindows: 'Скачать для Windows',
+  updateApp: 'Обновить приложение',
+  updateAppRestart: 'Обновить и перезапустить',
+  updateAvailable: 'Доступна новая версия',
+  updateDownloading: 'Загружается обновление',
+  updateNone: 'Новых версий нет',
+};

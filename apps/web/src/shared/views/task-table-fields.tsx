@@ -5,7 +5,8 @@ import { listSystemFieldLabel, ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
-import { formatDateTime, formatMinutes } from '../lib/format.js';
+import { formatDateTime } from '../lib/format.js';
+import { TaskLiveSpentCell, TaskQuickTimerChip } from '../tasks/task-quick-timer-chip.js';
 import { DeadlineChip } from '../ui/deadline-chip.js';
 import { identityTone } from '../ui/identity-tone.js';
 import { monoCell, PersonCell } from '../ui/person-cell.js';
@@ -65,11 +66,13 @@ export function makeTaskTableFields({
       defaultWidth: 340,
       minWidth: 160,
       maxWidth: 640,
+      flex: true,
       locked: true,
       render: (task) => (
         <>
           <TaskTypeIcon type={task.type} />
           <span className="truncate text-sm font-medium">{task.title}</span>
+          <TaskQuickTimerChip task={task} variant="row" />
         </>
       ),
       sortValue: (task) => task.title,
@@ -192,11 +195,7 @@ export function makeTaskTableFields({
       defaultVisible: true,
       defaultWidth: 72,
       minWidth: 56,
-      render: (task) => (
-        <span className={monoCell}>
-          {task.spentMinutes > 0 ? formatMinutes(task.spentMinutes) : null}
-        </span>
-      ),
+      render: (task) => <TaskLiveSpentCell task={task} className={monoCell} />,
       sortValue: (task) => task.spentMinutes,
     },
     {

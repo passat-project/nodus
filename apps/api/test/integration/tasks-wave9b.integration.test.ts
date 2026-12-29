@@ -252,6 +252,21 @@ describe.skipIf(!process.env.DATABASE_URL)('Волна 9B — задачи и ч
       { title: `Таймер ${fx.runId}`, assigneeId: member.id },
       'timer-aba',
     );
+    // Переводим задачу в «В работе» — живой таймер доступен только в active (#1974).
+    const trList = (await (
+      await fx.api(member, 'GET', `/tasks/${task.id}/transitions`)
+    ).json()) as {
+      id: string;
+      toStageState: string;
+    }[];
+    const toActive = trList.find((t) => t.toStageState === 'active');
+    expect(toActive).toBeTruthy();
+    const moveRes = await fx.api(member, 'POST', `/tasks/${task.id}/transitions/${toActive!.id}`, {
+      body: {},
+      key: `w9b-tactive-${fx.runId}`,
+    });
+    expect(moveRes.status).toBe(200);
+
     const startRes = await fx.api(member, 'POST', `/tasks/${task.id}/timer/start`, {
       key: `w9b-tstart-${fx.runId}`,
     });
