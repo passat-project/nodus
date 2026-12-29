@@ -67,14 +67,14 @@ function hasCachedProjectSpace(queryClient: QueryClient, spaceId: string): boole
 function resolveProjectSpaceId(
   queryClient: QueryClient,
   conversation: ConversationListItem,
-): string {
+): string | null {
   const cached = findProjectSpaceIdsByConversation(queryClient, conversation.id);
   if (cached.includes(NO_PROJECT_SPACE_ID)) return NO_PROJECT_SPACE_ID;
   if (cached[0]) return cached[0];
   const projectId = conversation.project?.id;
-  if (projectId && hasCachedProjectSpace(queryClient, projectId)) return projectId;
-  if (hasCachedProjectSpace(queryClient, NO_PROJECT_SPACE_ID)) return NO_PROJECT_SPACE_ID;
-  return projectId ?? NO_PROJECT_SPACE_ID;
+  if (!projectId) return NO_PROJECT_SPACE_ID;
+  if (!conversation.readOnly) return projectId;
+  return hasCachedProjectSpace(queryClient, NO_PROJECT_SPACE_ID) ? NO_PROJECT_SPACE_ID : null;
 }
 
 /** Тихий непрочитанный в закрытой задаче/письме не входит в сводку (как в SQL). */
@@ -119,6 +119,7 @@ export function addIncomingUnreadToSummaries(
   if (tab !== 'projects') return;
   if (conversation.type !== 'task' && conversation.type !== 'letter') return;
   const spaceId = resolveProjectSpaceId(queryClient, conversation);
+  if (!spaceId) return;
   queryClient.setQueryData<ProjectSpaceSummary>(chatKeys.projectSpaceSummary(spaceId), (old) => {
     if (!old) return old;
     return conversation.type === 'task'
@@ -136,6 +137,7 @@ function adjustProjectSpaceSummaryOnRead(
   if (before.snoozed) return;
   if (before.type !== 'task' && before.type !== 'letter') return;
   const spaceId = resolveProjectSpaceId(queryClient, before);
+  if (!spaceId) return;
   queryClient.setQueryData<ProjectSpaceSummary>(chatKeys.projectSpaceSummary(spaceId), (old) => {
     if (!old) return old;
     const prev = before.unread;

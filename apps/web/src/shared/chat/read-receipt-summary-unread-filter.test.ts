@@ -90,6 +90,24 @@ describe('addIncomingUnreadToSummaries (#2000)', () => {
     });
   });
 
+  it('участник проекта: даже при открытом «Без проекта» дельта не уходит в чужую сводку', () => {
+    const client = new QueryClient();
+    const row = conv('t-member', {
+      type: 'task',
+      project: { id: 'proj-member', name: 'Свой', code: null, color: 'blue' },
+      unreadCount: 1,
+      unread: b(1),
+    });
+    client.setQueryData(chatKeys.unreadSummary(), summary(0, 0));
+    client.setQueryData(chatKeys.projectSpaceSummary(NO_PROJECT_SPACE_ID), spaceSummary(3, 0));
+
+    addIncomingUnreadToSummaries(client, row, 'normal');
+
+    expect(client.getQueryData(chatKeys.projectSpaceSummary(NO_PROJECT_SPACE_ID))).toMatchObject({
+      tasksUnread: b(3),
+    });
+  });
+
   it('наблюдатель открытого проекта: дельта уходит в «Без проекта», а не в проект', () => {
     const client = new QueryClient();
     const row = conv('t-2', {

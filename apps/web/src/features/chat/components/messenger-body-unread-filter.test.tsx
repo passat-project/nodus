@@ -152,6 +152,16 @@ describe('MessengerBody — живой фильтр «• Новые» (#2000)',
       ids.unread = zeroUnread();
       live.rerender(view());
       expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, false);
+
+      // Фильтр авто-выключен и не включается сам, когда непрочитанные снова появились.
+      ids.unread = oneUnread();
+      live.rerender(view());
+      expect(
+        screen
+          .getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle })
+          .getAttribute('aria-pressed'),
+      ).toBe('false');
+      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, false);
     } finally {
       ids.unread = oneUnread();
     }

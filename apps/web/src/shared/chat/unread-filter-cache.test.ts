@@ -177,14 +177,14 @@ describe('syncUnreadOnlyConversationCaches (#2000)', () => {
     expect(invalidate).not.toHaveBeenCalled();
     await flushInvalidations();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: projectsKey, exact: true });
-    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: noProjectKey, exact: true });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: noProjectKey, exact: true });
 
     const read = { ...projectTask, unreadCount: 0, unread: b(0) };
     syncUnreadOnlyConversationCaches(client, read, { insert: false });
     expect(itemsOf(client, projectKey)).toEqual([]);
   });
 
-  it('прямая беседа не дёргает список проектов; задача «Без проекта» — дёргает', async () => {
+  it('прямая беседа не дёргает список проектов; задача «Без проекта» патчит его список', async () => {
     vi.useFakeTimers();
     const client = new QueryClient();
     const projectsKey = chatKeys.projects(undefined, false, true);
@@ -215,7 +215,75 @@ describe('syncUnreadOnlyConversationCaches (#2000)', () => {
     syncUnreadOnlyConversationCaches(client, noProjectTask);
     await flushInvalidations();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: projectsKey, exact: true });
+    expect(itemsOf(client, noProjectKey)).toEqual([noProjectTask]);
+  });
+
+  it('наблюдательская задача открытого проекта в «Без проекта» убирается из «Новые» при прочтении', () => {
+    const client = new QueryClient();
+    const noProjectKey = chatKeys.projectConversations(
+      NO_PROJECT_SPACE_ID,
+      'task',
+      undefined,
+      false,
+      true,
+    );
+    const observerTask = conv('task-observer', {
+      type: 'task',
+      project: { id: 'open-proj', name: 'Открытый', code: null, color: 'sky' },
+      unreadCount: 1,
+      unread: b(1),
+    });
+    client.setQueryData(noProjectKey, infinite(observerTask));
+
+    syncUnreadOnlyConversationCaches(
+      client,
+      { ...observerTask, unreadCount: 0, unread: b(0) },
+      { insert: false },
+    );
+
+    expect(itemsOf(client, noProjectKey)).toEqual([]);
+  });
+
+  it('задача проекта без строки в «Без проекта» не патчит этот список, а переспрашивает', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const noProjectKey = chatKeys.projectConversations(
+      NO_PROJECT_SPACE_ID,
+      'task',
+      undefined,
+      false,
+      true,
+    );
+    client.setQueryData(noProjectKey, infinite());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    syncUnreadOnlyConversationCaches(
+      client,
+      conv('task-project', {
+        type: 'task',
+        project: { id: 'proj-1', name: 'Проект', code: null, color: 'blue' },
+        unreadCount: 1,
+        unread: b(1),
+      }),
+    );
+    await flushInvalidations();
+
     expect(invalidate).toHaveBeenCalledWith({ queryKey: noProjectKey, exact: true });
+  });
+
+  it('отложенный переспрос пропускается, если данные ключа уже обновились другим путём', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const searchKey = chatKeys.scoped('chats', 'кровля', false, true);
+    client.setQueryData(searchKey, infinite());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    syncUnreadOnlyConversationCaches(client, conv('c-1', { unreadCount: 1, unread: b(1) }));
+    vi.advanceTimersByTime(50);
+    client.setQueryData(searchKey, infinite(conv('fresh', { unreadCount: 1, unread: b(1) })));
+    await flushInvalidations();
+
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('invalidateActiveUnreadOnlyQueries переспрашивает только отфильтрованные ключи', async () => {

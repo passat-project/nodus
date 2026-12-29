@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import type { ConversationScope } from './chat-keys.js';
+import { findProjectSpaceIdsByConversation } from './conversation-rows.js';
 
 /** Опции ключа отфильтрованного списка (последний элемент ключа — объект). */
 type FilterOptions = { search?: string; includeClosed?: boolean; unreadOnly?: boolean };
@@ -96,14 +97,12 @@ function affectsProjectsList(conversation: ConversationListItem): boolean {
   );
 }
 
-/** Беседа относится к конкретному проектному пространству (включая «Без проекта»). */
-function matchesProjectSpace(
-  parsed: Extract<ParsedUnreadOnlyKey, { family: 'project-conversations' }>,
-  conversation: ConversationListItem,
-): boolean {
-  if (conversation.type !== parsed.kind) return false;
-  if (parsed.projectId === NO_PROJECT_SPACE_ID) return conversation.project == null;
-  return conversation.project?.id === parsed.projectId;
+/** Наблюдательская задача/письмо открытого проекта лежит в «Без проекта» с заполненным project.id. */
+function inNoProjectSpace(queryClient: QueryClient, conversation: ConversationListItem): boolean {
+  if (conversation.project == null) return true;
+  return findProjectSpaceIdsByConversation(queryClient, conversation.id).includes(
+    NO_PROJECT_SPACE_ID,
+  );
 }
 
 /** Закрытая задача/письмо с одними тихими непрочитанными скрыта серверным фильтром. */
@@ -167,9 +166,15 @@ function scheduleUnreadOnlyInvalidation(queryClient: QueryClient, key: readonly 
   }
   const stamp = JSON.stringify(key);
   if (timers.has(stamp)) return;
+  const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+  if (!query) return;
+  const scheduledAt = query.state.dataUpdatedAt;
   const delay = INVALIDATE_DELAY_MS + Math.floor(Math.random() * INVALIDATE_JITTER_MS);
   const timer = setTimeout(() => {
     timers.delete(stamp);
+    const current = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+    // Пока таймер ждал, данные уже обновил батчер/патч/сводка — лишний рефетч не нужен.
+    if (!current || current.state.dataUpdatedAt !== scheduledAt) return;
     void queryClient.invalidateQueries({ queryKey: key, exact: true });
   }, delay);
   timers.set(stamp, timer);
@@ -231,15 +236,19 @@ export function syncUnreadOnlyConversationCaches(
       }
       continue;
     }
-    const relevant =
-      parsed.family === 'scoped'
-        ? matchesScope(parsed.scope, conversation)
-        : matchesProjectSpace(parsed, conversation);
-    if (!relevant) continue;
-    if (
-      hasSearch(parsed.options) ||
-      (parsed.family === 'project-conversations' && parsed.projectId === NO_PROJECT_SPACE_ID)
-    ) {
+    if (parsed.family === 'scoped') {
+      if (!matchesScope(parsed.scope, conversation)) continue;
+    } else if (parsed.projectId === NO_PROJECT_SPACE_ID) {
+      if (conversation.type !== parsed.kind || !inNoProjectSpace(queryClient, conversation)) {
+        if (conversation.type === parsed.kind) {
+          scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
+        }
+        continue;
+      }
+    } else if (conversation.type !== parsed.kind || conversation.project?.id !== parsed.projectId) {
+      continue;
+    }
+    if (hasSearch(parsed.options)) {
       scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
       continue;
     }

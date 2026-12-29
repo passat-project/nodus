@@ -213,6 +213,26 @@ describe('ProjectEntityConversationsTab + Row + DiscussionPane (#1510)', () => {
       'task',
       expect.objectContaining({ unreadOnly: false }),
     );
+
+    h.spaceSummary = {
+      ...h.spaceSummary,
+      tasksUnread: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    };
+    live.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProjectEntityConversationsTab projectId="proj-1" kind="task" />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen
+        .getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(h.conversationsSpy).toHaveBeenLastCalledWith(
+      'proj-1',
+      'task',
+      expect.objectContaining({ unreadOnly: false }),
+    );
     view.unmount();
   });
 

@@ -248,5 +248,25 @@ describe('MobileMessengerLists', () => {
       screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
     ).toBeNull();
     expect(scopedMock).toHaveBeenLastCalledWith('chats', '', false, false);
+
+    rerender(
+      <MobileMessengerLists
+        tab="chats"
+        unread={{
+          chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+          projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+          total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+        }}
+        onTabChange={vi.fn()}
+        onSelect={vi.fn()}
+        onSelectProject={vi.fn()}
+      />,
+    );
+    expect(
+      screen
+        .getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(scopedMock).toHaveBeenLastCalledWith('chats', '', false, false);
   });
 });
