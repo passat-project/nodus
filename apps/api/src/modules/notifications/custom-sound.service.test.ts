@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { StreamableFile } from '@nestjs/common';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CustomSoundService } from './custom-sound.service.js';
+import { NotificationsController } from './notifications.controller.js';
 
 const ALLOWED_USER = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER = '22222222-2222-4222-8222-222222222222';
@@ -103,5 +105,29 @@ describe('CustomSoundService (#2017)', () => {
     huge.set([0x49, 0x44, 0x33], 0);
     process.env.NOTIFY_CUSTOM_SOUND_BASE64 = huge.toString('base64');
     expect(service.getConfigForUser(ALLOWED_USER)).toBeNull();
+  });
+
+  it('NotificationsController.customSound отдаёт StreamableFile с заголовками для allowlist и 404 остальным', () => {
+    process.env.NOTIFY_CUSTOM_SOUND_USER_IDS = ALLOWED_USER;
+    process.env.NOTIFY_CUSTOM_SOUND_BASE64 = VALID_MP3_BASE64;
+    const customSound = new CustomSoundService();
+    const controller = new NotificationsController({} as never, customSound);
+    const headers: Record<string, string> = {};
+    const reply = {
+      header: vi.fn((k: string, v: string) => {
+        headers[k] = v;
+        return reply;
+      }),
+    };
+
+    const file = controller.customSound({ id: ALLOWED_USER } as never, reply as never);
+    expect(file).toBeInstanceOf(StreamableFile);
+    expect(headers['Content-Type']).toBe('audio/mpeg');
+    expect(headers['Cache-Control']).toBe('private, no-store');
+    expect(headers['X-Content-Type-Options']).toBe('nosniff');
+
+    expect(() => controller.customSound({ id: OTHER_USER } as never, reply as never)).toThrow(
+      'Custom notification sound not found',
+    );
   });
 });

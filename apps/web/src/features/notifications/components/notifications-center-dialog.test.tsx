@@ -232,8 +232,19 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
       });
     });
 
-    // Отдельная кнопка настроек звука в шапке Центра (#2017).
+    // Отдельная кнопка настроек звука в шапке Центра (#2017): выбор мелодии, тест срочного и тумблер.
     fireEvent.click(screen.getByRole('button', { name: ui.notifications.soundTitle }));
+    const knockRadio = await screen.findByRole('radio', { name: /Стук/i });
+    fireEvent.click(knockRadio);
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith('/notifications/settings', {
+        method: 'PATCH',
+        body: { soundPreset: 'knock' },
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: ui.notifications.soundPreviewUrgent }));
+
     const soundSwitch = await screen.findByRole('switch', { name: ui.notifications.soundTitle });
     expect(soundSwitch.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(soundSwitch);

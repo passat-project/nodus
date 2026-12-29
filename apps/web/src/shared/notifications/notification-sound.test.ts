@@ -21,6 +21,7 @@ vi.mock('../auth-store.js', () => ({
 import {
   NORMAL_SOUND_THROTTLE_MS,
   URGENT_SOUND_THROTTLE_MS,
+  installNotificationSoundUnlock,
   playNotificationSound,
   previewNotificationSound,
   resetNotificationSoundSession,
@@ -32,7 +33,7 @@ interface FakeAudioRig {
   bufferSourceStarts: Array<{ gain: number }>;
   decodeCalls: number;
   state: AudioContextState;
-  resume: ReturnType<typeof vi.fn>;
+  resume: ReturnType<typeof vi.fn<() => Promise<void>>>;
 }
 
 /** Создаёт детерминированный мок `AudioContext` для проверки синтеза и буферного аудио. */
@@ -49,11 +50,52 @@ function installAudioContextMock(initialState: AudioContextState = 'running'): F
 
   class FakeAudioContext {
     currentTime = 0;
+    sampleRate = 44_100;
     destination = {};
-    get state() {
-      return rig.state;
+    state: AudioContextState = initialState;
+    resume = vi.fn(async () => {
+      await rig.resume();
+      this.state = rig.state;
+    });
+    close = vi.fn(async () => {
+      this.state = 'closed';
+    });
+    createDynamicsCompressor() {
+      return {
+        threshold: { value: 0 },
+        knee: { value: 0 },
+        ratio: { value: 0 },
+        attack: { value: 0 },
+        release: { value: 0 },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
     }
-    resume = rig.resume;
+    createConvolver() {
+      return {
+        buffer: null as AudioBuffer | null,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+    }
+    createBuffer(channels: number, length: number) {
+      const arrays = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        getChannelData: (ch: number) => arrays[ch]!,
+      } as unknown as AudioBuffer;
+    }
+    createBiquadFilter() {
+      return {
+        type: 'bandpass' as BiquadFilterType,
+        frequency: {
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        Q: { setValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+    }
     createOscillator() {
       return {
         type: 'sine' as OscillatorType,
@@ -85,18 +127,22 @@ function installAudioContextMock(initialState: AudioContextState = 'running'): F
     }
     createBufferSource() {
       let connectedGain = 1;
-      return {
+      const node = {
         buffer: null as AudioBuffer | null,
         connect(target: { gain?: { value: number } }) {
           if (target?.gain) connectedGain = target.gain.value;
         },
         disconnect: vi.fn(),
         start: () => {
-          rig.bufferSourceStarts.push({ gain: connectedGain });
+          // Учитываем только кастомный аудиофайл (с полем duration), а не короткий шумовой транзиент.
+          if (node.buffer && 'duration' in node.buffer) {
+            rig.bufferSourceStarts.push({ gain: connectedGain });
+          }
         },
         stop: vi.fn(),
         onended: null as (() => void) | null,
       };
+      return node;
     }
     async decodeAudioData() {
       rig.decodeCalls += 1;
@@ -215,5 +261,26 @@ describe('notification-sound (#2017)', () => {
     window.localStorage.clear();
     await expect(playNotificationSound({ dedupKey: 'toast:1:0' })).resolves.toBe(true);
     expect(rig.oscillatorStarts).toBeGreaterThan(beforeReset);
+  });
+
+  it('синтезирует все 4 встроенные мелодии, будит suspended AudioContext и обрабатывает блокировку автоплея', async () => {
+    const rig = installAudioContextMock('suspended');
+    installNotificationSoundUnlock();
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(rig.resume).toHaveBeenCalled();
+
+    for (const preset of ['nodus', 'knock', 'bamboo', 'glass'] as const) {
+      await expect(previewNotificationSound(preset)).resolves.toBe(true);
+    }
+    await expect(previewNotificationSound('nodus', { urgent: true })).resolves.toBe(true);
+    expect(rig.oscillatorStarts).toBeGreaterThan(10);
+
+    // Если браузер заблокировал resume() (AudioContext остался suspended), пауза не сжигается.
+    resetNotificationSoundSession();
+    const blockedRig = installAudioContextMock('suspended');
+    blockedRig.resume.mockImplementation(() => new Promise<void>(() => undefined));
+    const pending = playNotificationSound({ dedupKey: 'blocked-1' });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(pending).resolves.toBe(false);
   });
 });
