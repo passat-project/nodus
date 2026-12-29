@@ -37,7 +37,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
       await fx?.cleanup();
     });
 
-    /** Строка журнала «как из конвейера»: источник задан, получатель — явно. */
+    /** Строка журнала «как из конвейера»: источник задан, получатель — явно.
+     *  Используем виды, включённые в колокольчике по умолчанию (#2021): `letter.arrived`
+     *  для писем и `chat.mention` для бесед. */
     async function insertNotification(
       userId: string,
       sourceType: 'conversation' | 'letter',
@@ -47,7 +49,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         data: {
           userId,
           priority: 'high',
-          kind: 'chat.direct_message',
+          kind: sourceType === 'letter' ? 'letter.arrived' : 'chat.mention',
           sourceType,
           sourceId,
           sourceSeq: 0n,
