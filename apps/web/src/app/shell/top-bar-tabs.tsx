@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ChevronDown, Plus } from 'lucide-react';
 import { ui, type UnreadBuckets } from '@nodus/contracts';
@@ -104,6 +104,21 @@ export function TopBarTabs({
   // нет — лишние aria-hidden дубли бейджей ломали бы запросы по тексту).
   const hasWidthRef = useRef(false);
   const [hasWidth, setHasWidth] = useState(false);
+  // Догрузка Onest Variable меняет метрики вкладок: перечитываем ширины один
+  // раз после fonts.ready, как в use-fitted-columns (иначе остаёмся на fallback).
+  const [fontsSettled, setFontsSettled] = useState(false);
+  useEffect(() => {
+    if (fontsSettled) return;
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+    if (!fonts) return;
+    let alive = true;
+    void fonts.ready.then(() => {
+      if (alive) setFontsSettled(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [fontsSettled]);
 
   const recomputeLayout = useCallback(() => {
     const currentItems = itemsRef.current;
@@ -166,7 +181,7 @@ export function TopBarTabs({
     if (moreChanged) moreWidthRef.current = nextMore;
     if (widthsChanged || moreChanged) recomputeLayout();
     // measureKey кодирует все поля скрытого ряда, влияющие на ширину.
-  }, [hasWidth, measureKey, recomputeLayout]);
+  }, [fontsSettled, hasWidth, measureKey, recomputeLayout]);
 
   const visibleCount = Math.min(layout.visibleCount, items.length);
   const hidden = items.slice(visibleCount);
