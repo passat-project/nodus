@@ -109,8 +109,10 @@ describe('syncUnreadOnlyConversationCaches — переспросы (#2000)', ()
       unreadCount: 1,
       unread: b(1),
     });
-    syncUnreadOnlyConversationCaches(client, projectTask);
-    expect(itemsOf(client, projectKey)).toEqual([projectTask]);
+    client.setQueryData(projectKey, infinite(projectTask));
+    const updated = { ...projectTask, unreadCount: 2, unread: b(2) };
+    syncUnreadOnlyConversationCaches(client, updated);
+    expect(itemsOf(client, projectKey)).toEqual([updated]);
     expect(invalidate).not.toHaveBeenCalled();
     await flushInvalidations();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: projectsKey, exact: true });
@@ -119,6 +121,26 @@ describe('syncUnreadOnlyConversationCaches — переспросы (#2000)', ()
     const read = { ...projectTask, unreadCount: 0, unread: b(0) };
     syncUnreadOnlyConversationCaches(client, read, { insert: false });
     expect(itemsOf(client, projectKey)).toEqual([]);
+  });
+
+  it('новая задача в проектном фильтре не вставляется локально, а переспрашивается', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const projectKey = chatKeys.projectConversations('proj-1', 'task', undefined, false, true);
+    client.setQueryData(projectKey, infinite());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    const newTask = conv('task-new', {
+      type: 'task',
+      project: { id: 'proj-1', name: 'Проект', code: null, color: 'blue' },
+      unreadCount: 1,
+      unread: b(1),
+    });
+    syncUnreadOnlyConversationCaches(client, newTask);
+    expect(itemsOf(client, projectKey)).toEqual([]);
+    await flushInvalidations();
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: projectKey, exact: true });
   });
 
   it('прямая беседа не дёргает список проектов; задача «Без проекта» патчит его список', async () => {
@@ -149,13 +171,15 @@ describe('syncUnreadOnlyConversationCaches — переспросы (#2000)', ()
       unreadCount: 1,
       unread: b(1),
     });
-    syncUnreadOnlyConversationCaches(client, noProjectTask);
+    client.setQueryData(noProjectKey, infinite(noProjectTask));
+    const updated = { ...noProjectTask, unreadCount: 2, unread: b(2) };
+    syncUnreadOnlyConversationCaches(client, updated);
     await flushInvalidations();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: projectsKey, exact: true });
-    expect(itemsOf(client, noProjectKey)).toEqual([noProjectTask]);
+    expect(itemsOf(client, noProjectKey)).toEqual([updated]);
   });
 
-  it('отложенный переспрос пропускается, если данные ключа уже обновились другим путём', async () => {
+  it('локальный патч не отменяет отложенный переспрос «Новые»', async () => {
     vi.useFakeTimers();
     const client = new QueryClient();
     const searchKey = chatKeys.scoped('chats', 'кровля', false, true);
@@ -165,6 +189,24 @@ describe('syncUnreadOnlyConversationCaches — переспросы (#2000)', ()
     syncUnreadOnlyConversationCaches(client, conv('c-1', { unreadCount: 1, unread: b(1) }));
     vi.advanceTimersByTime(50);
     client.setQueryData(searchKey, infinite(conv('fresh', { unreadCount: 1, unread: b(1) })));
+    await flushInvalidations();
+
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('отложенный переспрос пропускается, если по ключу завершился реальный fetch', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const searchKey = chatKeys.scoped('chats', 'кровля', false, true);
+    client.setQueryData(searchKey, infinite());
+    const query = client.getQueryCache().find({ queryKey: searchKey, exact: true });
+    expect(query).toBeDefined();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    syncUnreadOnlyConversationCaches(client, conv('c-1', { unreadCount: 1, unread: b(1) }));
+    await query!.fetch({
+      queryFn: async () => infinite(conv('fresh', { unreadCount: 1, unread: b(1) })),
+    });
     await flushInvalidations();
 
     expect(invalidate).not.toHaveBeenCalled();

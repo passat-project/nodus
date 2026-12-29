@@ -1,4 +1,4 @@
-import type { InfiniteData, QueryClient } from '@tanstack/react-query';
+import type { InfiniteData, Query, QueryClient } from '@tanstack/react-query';
 import {
   NO_PROJECT_SPACE_ID,
   totalUnreadBuckets,
@@ -30,6 +30,33 @@ const INVALIDATE_JITTER_MS = 400;
 
 const invalidateTimers = new WeakMap<QueryClient, Map<string, ReturnType<typeof setTimeout>>>();
 const flightWatchers = new WeakMap<QueryClient, Set<string>>();
+
+interface FetchTracker {
+  completed: WeakMap<Query, number>;
+  statuses: WeakMap<Query, string>;
+}
+
+const fetchTrackers = new WeakMap<QueryClient, FetchTracker>();
+
+/** Считает завершения реальных fetch (в отличие от локального setQueryData). */
+function getFetchTracker(queryClient: QueryClient): FetchTracker {
+  let tracker = fetchTrackers.get(queryClient);
+  if (tracker) return tracker;
+  const completed = new WeakMap<Query, number>();
+  const statuses = new WeakMap<Query, string>();
+  queryClient.getQueryCache().subscribe((event) => {
+    const query = event.query;
+    const prev = statuses.get(query);
+    const next = query.state.fetchStatus;
+    statuses.set(query, next);
+    if (prev === 'fetching' && next === 'idle') {
+      completed.set(query, (completed.get(query) ?? 0) + 1);
+    }
+  });
+  tracker = { completed, statuses };
+  fetchTrackers.set(queryClient, tracker);
+  return tracker;
+}
 
 function isFilterOptions(value: unknown): value is FilterOptions {
   return typeof value === 'object' && value !== null;
@@ -168,13 +195,15 @@ function scheduleUnreadOnlyInvalidation(queryClient: QueryClient, key: readonly 
   if (timers.has(stamp)) return;
   const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
   if (!query) return;
-  const scheduledAt = query.state.dataUpdatedAt;
+  const tracker = getFetchTracker(queryClient);
+  const scheduledFetch = tracker.completed.get(query) ?? 0;
   const delay = INVALIDATE_DELAY_MS + Math.floor(Math.random() * INVALIDATE_JITTER_MS);
   const timer = setTimeout(() => {
     timers.delete(stamp);
     const current = queryClient.getQueryCache().find({ queryKey: key, exact: true });
-    // Пока таймер ждал, данные уже обновил батчер/патч/сводка — лишний рефетч не нужен.
-    if (!current || current.state.dataUpdatedAt !== scheduledAt) return;
+    // Пока таймер ждал, по ключу завершился реальный fetch (батчер/другой переспрос) —
+    // данные уже свежие. Локальный setQueryData счётчик не двигает и переспрос не отменяет.
+    if (!current || (tracker.completed.get(current) ?? 0) !== scheduledFetch) return;
     void queryClient.invalidateQueries({ queryKey: key, exact: true });
   }, delay);
   timers.set(stamp, timer);
@@ -260,6 +289,18 @@ export function syncUnreadOnlyConversationCaches(
     }
     if (fetching) refetchUnreadOnlyAfterFlight(queryClient, query.queryKey);
     const include = isUnreadOnlyMember(conversation, parsed.options);
+    if (parsed.family === 'project-conversations') {
+      const existing = queryClient.getQueryData<ConversationPages>(query.queryKey);
+      const present =
+        existing?.pages.some((page) => page.items.some((item) => item.id === conversation.id)) ??
+        false;
+      // Вкладки «Задачи»/«Письма» сортируются сервером (pinned → priority → activity)
+      // и пагинируются по offset: отсутствующую строку локально не вставляем.
+      if (include && !present) {
+        scheduleUnreadOnlyInvalidation(queryClient, query.queryKey);
+        continue;
+      }
+    }
     queryClient.setQueryData<ConversationPages>(query.queryKey, (old) => {
       if (!old || !Array.isArray(old.pages)) return old;
       return include
