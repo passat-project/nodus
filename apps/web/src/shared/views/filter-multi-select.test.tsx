@@ -80,4 +80,53 @@ describe('FilterMultiSelect (#1749)', () => {
     expect(onChange).toHaveBeenLastCalledWith([]);
     fireEvent.click(screen.getByRole('button', { name: ui.customFields.multiPicker.done }));
   });
+
+  it('включает каскадное меню «Тип → Статусы» для сгруппированных опций (в т.ч. с внегрупповыми) и переключается на поиск (#1661)', () => {
+    const onChange = vi.fn();
+    const stageOptions = [
+      { value: 's1', label: 'Стандартный · Ожидает', group: 'Стандартный', shortLabel: 'Ожидает' },
+      {
+        value: 's2',
+        label: 'Стандартный · На утверждении',
+        group: 'Стандартный',
+        shortLabel: 'На утверждении',
+      },
+      { value: 's3', label: 'Быстрый · В работе', group: 'Быстрый', shortLabel: 'В работе' },
+      { value: 's-arch', label: 'Архивная стадия' },
+    ];
+    render(
+      <FilterMultiSelect
+        options={stageOptions}
+        values={[]}
+        onChange={onChange}
+        ariaLabel="Статус"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
+
+    // Контейнер поповера не обрезает правый каскадный подпопап.
+    const popover = document.querySelector('[data-slot="popover-content"]');
+    expect(popover?.className).toContain('overflow-visible');
+
+    // Слева только типы и архивная стадия; плоских «Тип · Статус» нет.
+    expect(screen.getByRole('button', { name: /Стандартный/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Быстрый/ })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Архивная стадия' })).toBeTruthy();
+    expect(screen.queryByText('Стандартный · Ожидает')).toBeNull();
+    expect(screen.queryByRole('option', { name: 'На утверждении' })).toBeNull();
+
+    // Наведение на тип открывает правый подпопап со статусами и чекбоксами.
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /Стандартный/ }));
+    expect(screen.getAllByRole('listbox')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('option', { name: 'На утверждении' }));
+    expect(onChange).toHaveBeenLastCalledWith(['s2']);
+
+    // Ввод текста в поиск переключает меню на плоский умный поиск по всем статусам.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Статус' }), {
+      target: { value: 'Быстрый' },
+    });
+    expect(screen.getByRole('option', { name: 'Быстрый · В работе' })).toBeTruthy();
+    expect(screen.queryByText('Стандартный · Ожидает')).toBeNull();
+  });
 });

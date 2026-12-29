@@ -25,7 +25,10 @@
 - `filter-field-control.tsx` + `filter-select-enhanced-control.tsx` + `filter-multi-select.tsx` +
   `filter-field-operators.tsx` + `filter-cascade-menu.tsx` + `filter-combobox.tsx` — контролы
   строк с единым кеглем `text-sm`, словами-операторами, множественным выбором для списковых
-  полей (`in`/`not_in` через `FilterMultiSelect`, #1962), `SubjectPicker` и `EntityRefFilterPicker`.
+  полей (`in`/`not_in` через `FilterMultiSelect`, #1962), каскадным меню «Тип → Статусы»
+  (`FilterCascadeMenu` с `hasCascadeGroups`, работает одинаково в `FilterCombobox` и
+  `FilterMultiSelect` — быстрая панель и «Расширенный фильтр», #1661), `SubjectPicker` и
+  `EntityRefFilterPicker`.
 - `advanced-filter-dialog.tsx` + `advanced-filter-sidebar.tsx` + `advanced-filter-rules-builder.tsx`
   - `advanced-filter-rule-row.tsx` — большое окно «Расширенный фильтр» (конструктор `И / ИЛИ`
     до 2 уровней и ≤ 20 правил, сохраняемый охват `taskScope` «Включая задачи без моего участия»

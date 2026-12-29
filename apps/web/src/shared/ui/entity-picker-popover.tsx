@@ -74,6 +74,7 @@ export function EntityPickerPopover({
   children,
   className,
   listClassName,
+  listRole = 'listbox',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -106,6 +107,8 @@ export function EntityPickerPopover({
   className?: string;
   /** Переопределение классов контейнера списка (например, автовысота для коротких списков без поиска). */
   listClassName?: string;
+  /** ARIA-роль контейнера списка: `'none'` отключает внешний `listbox`, когда внутри каскадное меню со своими `listbox` (#1661). */
+  listRole?: 'listbox' | 'none';
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -176,7 +179,7 @@ export function EntityPickerPopover({
         ) : null}
         <div
           ref={listRef}
-          role="listbox"
+          role={listRole === 'none' ? undefined : listRole}
           aria-busy={isLoading || undefined}
           tabIndex={0}
           // Фиксированная высота — фильтрация и пустой результат не меняют
