@@ -45,6 +45,39 @@ function pathnameOf(url: string): string {
   return url.split(/[?#]/, 1)[0] ?? url;
 }
 
+/** Находит первую вкладку, у которой совпадает pathname с `url` (#2012). */
+export function findTabByPathname(tabs: readonly PortalTab[], url: string): PortalTab | undefined {
+  const targetPath = pathnameOf(url);
+  return tabs.find((t) => pathnameOf(t.url) === targetPath);
+}
+
+/** Вычисляет патч стора для открытия новой вкладки с опциональным заголовком и фокусом (#2012). */
+export function computeOpenTabPatch(
+  state: TabsState,
+  url: string,
+  options?: { focus?: boolean; title?: string },
+): { id: string; patch: Partial<TabsState> } {
+  const id = makeTabId();
+  const focus = options?.focus ?? true;
+  const nextTab: PortalTab = {
+    id,
+    url,
+    pinned: false,
+    ...(options?.title ? { title: options.title } : {}),
+  };
+  const tabs = [...state.tabs, nextTab];
+  const histories = { ...state.histories, [id]: { entries: [url], index: 0 } };
+  if (!focus) return { id, patch: { tabs, histories } };
+  const now = Date.now();
+  const lastActiveAt: Record<string, number> = {
+    ...state.lastActiveAt,
+    ...(state.activeId ? { [state.activeId]: now } : {}),
+    [id]: now,
+  };
+  const { mountedIds } = mountAndEvictWarmTabs(state.mountedIds, id, id, lastActiveAt);
+  return { id, patch: { tabs, histories, activeId: id, mountedIds, lastActiveAt } };
+}
+
 /**
  * Обновляет текущий URL вкладки в массиве вкладок.
  * При смене `pathname` (уход с маршрута чата на другой раздел или другую беседу)

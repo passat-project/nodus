@@ -21,7 +21,9 @@ import {
 import {
   activeTabOf,
   computeCloseTabPatch,
+  computeOpenTabPatch,
   computeSanitizePatch,
+  findTabByPathname,
   HISTORY_LIMIT,
   historyOf,
   makeTabId,
@@ -83,7 +85,9 @@ export interface TabsState {
     index: number,
     url: string,
   ): void;
-  openTab(url: string, options?: { focus?: boolean }): string;
+  openTab(url: string, options?: { focus?: boolean; title?: string }): string;
+  /** Открыть вкладку по `url` или сфокусировать уже существующую с тем же pathname (#2012). */
+  openOrFocusTab(url: string, options?: { focus?: boolean; title?: string }): string;
   closeTab(id: string): void;
   sleepTab(id: string): boolean;
   sleepIdleTabs(now?: number, idleMs?: number): string[];
@@ -169,24 +173,18 @@ export const usePortalTabsStore = create<TabsState>()(
       },
 
       openTab(url, options) {
-        const state = get();
-        const id = makeTabId();
-        const focus = options?.focus ?? true;
-        const tabs = [...state.tabs, { id, url, pinned: false }];
-        const histories = { ...state.histories, [id]: { entries: [url], index: 0 } };
-        if (!focus) {
-          set({ tabs, histories });
-          return id;
-        }
-        const now = Date.now();
-        const nextLastActiveAt: Record<string, number> = {
-          ...state.lastActiveAt,
-          ...(state.activeId ? { [state.activeId]: now } : {}),
-          [id]: now,
-        };
-        const { mountedIds } = mountAndEvictWarmTabs(state.mountedIds, id, id, nextLastActiveAt);
-        set({ tabs, histories, activeId: id, mountedIds, lastActiveAt: nextLastActiveAt });
+        const { id, patch } = computeOpenTabPatch(get(), url, options);
+        set(patch);
         return id;
+      },
+
+      openOrFocusTab(url, options) {
+        const state = get();
+        const existing = findTabByPathname(state.tabs, url);
+        if (!existing) return state.openTab(url, options);
+        if (options?.title && !existing.title) state.setTabTitle(existing.id, options.title);
+        if (options?.focus !== false) get().switchTab(existing.id);
+        return existing.id;
       },
 
       closeTab(id) {

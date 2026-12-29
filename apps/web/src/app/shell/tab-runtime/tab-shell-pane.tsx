@@ -6,7 +6,10 @@ import { OverlayScope } from '@nodus/ui/lib/overlay-scope';
 import { PortalContainerProvider } from '@nodus/ui/lib/portal-container';
 
 import { ProjectCreateHost } from '../../../features/projects/components/project-create-host.js';
-import type { PortalTab } from '../../../features/portal-tabs/model/tabs-store.js';
+import {
+  usePortalTabsStore,
+  type PortalTab,
+} from '../../../features/portal-tabs/model/tabs-store.js';
 import { ChatDialogHosts } from '../../../shared/chat/dialog-hosts.js';
 import { NumberConfirmHost } from '../../../shared/custom-fields/number-confirm.js';
 import { SurfaceVisibilityProvider } from '../../../shared/lib/surface-visibility.js';
@@ -38,14 +41,21 @@ export function TabShellFrame() {
   const tabId = useTabId();
   const isActive = useIsTabActive();
   const cardStack = useCardStack();
+  const isFilePage = usePortalTabsStore(
+    (s) => s.tabs.find((t) => t.id === tabId)?.url.startsWith('/files/') ?? false,
+  );
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
-        data-soft-frame
-        className="frame-shadow relative mt-2 mb-2 ml-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card"
+        data-soft-frame={isFilePage ? undefined : ''}
+        className={
+          isFilePage
+            ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-card'
+            : 'frame-shadow relative mt-2 mb-2 ml-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card'
+        }
       >
-        <TopBar />
+        {isFilePage ? null : <TopBar />}
         <div
           id={isActive ? 'content' : undefined}
           data-tab-content-root={tabId}

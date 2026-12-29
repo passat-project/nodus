@@ -12,7 +12,8 @@ import {
 } from '@nodus/ui/components/attachment';
 
 import { FileTypeIcon } from '../files/file-type-icon.js';
-import { useViewerHost } from '../files/viewer-host.js';
+import { newTabClickOptions } from '../files/open-file-tab.js';
+import { useViewerHost, type ViewerOpenOptions } from '../files/viewer-host.js';
 import { formatBytes } from '../lib/format.js';
 import { messageSurface } from './message-surface.js';
 import { VideoPlayGlyph } from './video-play-glyph.js';
@@ -77,7 +78,7 @@ export function AttachmentCard({
   const isVideo =
     attachment.kind === 'video' ||
     (attachment.kind === 'file' && attachment.mime.startsWith('video/'));
-  const open = () => {
+  const open = (options?: ViewerOpenOptions) => {
     if (isImage) {
       onOpenImage?.();
       return;
@@ -86,15 +87,18 @@ export function AttachmentCard({
       onOpenVideo();
       return;
     }
-    viewer.open({
-      fileId: attachment.fileId,
-      name: attachment.name,
-      mime: attachment.mime,
-      size: attachment.size,
-      url: attachment.url,
-      previewKind: attachment.previewKind,
-      pdfUrl: attachment.pdfUrl,
-    });
+    viewer.open(
+      {
+        fileId: attachment.fileId,
+        name: attachment.name,
+        mime: attachment.mime,
+        size: attachment.size,
+        url: attachment.url,
+        previewKind: attachment.previewKind,
+        pdfUrl: attachment.pdfUrl,
+      },
+      options,
+    );
   };
   return (
     <Attachment
@@ -105,11 +109,34 @@ export function AttachmentCard({
       role="button"
       tabIndex={0}
       aria-label={attachment.name}
-      onClick={open}
+      onClick={(event: React.MouseEvent) => open(newTabClickOptions(event))}
+      onMouseDown={(event: React.MouseEvent) => {
+        // Гасим автоскролл браузера по среднему клику для файлов-документов (#2012).
+        if (
+          event.button === 1 &&
+          !isImage &&
+          !isVideo &&
+          !(event.target instanceof Element && event.target.closest('a'))
+        ) {
+          event.preventDefault();
+        }
+      }}
+      onAuxClick={(event: React.MouseEvent) => {
+        // Средний клик (колёсико) открывает документ в фоновой вкладке (#2012).
+        if (
+          event.button === 1 &&
+          !isImage &&
+          !isVideo &&
+          !(event.target instanceof Element && event.target.closest('a'))
+        ) {
+          event.preventDefault();
+          open({ newTab: true, background: true });
+        }
+      }}
       onKeyDown={(event: React.KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          open();
+          open(newTabClickOptions(event));
         }
       }}
     >

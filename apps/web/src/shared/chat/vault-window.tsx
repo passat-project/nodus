@@ -164,8 +164,8 @@ export function VaultWindow({
               }
               scrollRef={scrollRef}
               sentinelRef={sentinelRef}
-              onOpenFile={(target) => {
-                viewer.open(target);
+              onOpenFile={(target, options) => {
+                viewer.open(target, options);
                 if (viewer.embedded) onClose();
               }}
               onJumpConversation={onJumpConversation}

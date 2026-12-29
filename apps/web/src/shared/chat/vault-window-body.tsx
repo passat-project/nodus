@@ -2,6 +2,7 @@ import { useMemo, type RefObject } from 'react';
 import type { GalleryMediaItem, VaultItemType } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 
+import type { ViewerOpenOptions } from '../files/viewer-host.js';
 import type { ViewerTarget } from '../files/viewer-store.js';
 import { localIsoDay } from '../lib/local-day.js';
 import { useChatHostNavigation } from './chat-host.js';
@@ -51,7 +52,7 @@ export function VaultWindowBody({
   isLoading: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   sentinelRef: RefObject<HTMLDivElement | null>;
-  onOpenFile: (target: ViewerTarget) => void;
+  onOpenFile: (target: ViewerTarget, options?: ViewerOpenOptions) => void;
   onJumpConversation?: (
     conversationId: string,
     messageId: string,
@@ -195,7 +196,7 @@ export function VaultWindowBody({
                           conversationId={item.conversationId}
                           messageId={item.messageId}
                           threadRootId={item.threadRootId}
-                          onOpen={() => onOpenFile(toViewerTarget(item.attachment))}
+                          onOpen={(options) => onOpenFile(toViewerTarget(item.attachment), options)}
                           onJump={
                             onJumpConversation && item.conversationId && item.messageId
                               ? () => jump(item.conversationId!, item.messageId!, item.threadRootId)

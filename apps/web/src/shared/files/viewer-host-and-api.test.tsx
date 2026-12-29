@@ -11,7 +11,7 @@ vi.mock('../api-client.js', () => ({
   api: (...args: unknown[]) => mockApi(...args),
 }));
 
-import { officeKeys, useOfficeSession, useOfficeVersions } from './api.js';
+import { officeKeys, useFileView, useOfficeSession, useOfficeVersions } from './api.js';
 import { ViewerHostProvider, useViewerHost } from './viewer-host.js';
 import { useViewerStore, type ViewerTarget } from './viewer-store.js';
 
@@ -77,6 +77,38 @@ describe('ViewerHostProvider и shared/files/api', () => {
     screen.getByRole('button', { name: 'open-pdf' }).click();
     expect(localOpen).toHaveBeenCalledTimes(1);
     expect(localOpen).toHaveBeenCalledWith(pdfTarget);
+  });
+
+  it('ViewerHostProvider с embedded={false} передаёт options.background и не закрывает витрину (#2012)', () => {
+    const localOpen = vi.fn();
+    const pdfTarget: ViewerTarget = {
+      fileId: 'pdf-bg',
+      name: 'plan.pdf',
+      mime: 'application/pdf',
+      size: 2048,
+      url: '/files/pdf-bg',
+    };
+    function BgConsumer() {
+      const host = useViewerHost();
+      return (
+        <button
+          type="button"
+          data-embedded={String(host.embedded)}
+          onClick={() => host.open(pdfTarget, { background: true })}
+        >
+          open-bg
+        </button>
+      );
+    }
+    render(
+      <ViewerHostProvider open={localOpen} embedded={false}>
+        <BgConsumer />
+      </ViewerHostProvider>,
+    );
+    const btn = screen.getByRole('button', { name: 'open-bg' });
+    expect(btn.getAttribute('data-embedded')).toBe('false');
+    btn.click();
+    expect(localOpen).toHaveBeenCalledWith(pdfTarget, { background: true });
   });
 
   it('useViewerHost вне провайдера возвращает embedded: false и глобальный open', () => {
@@ -154,5 +186,31 @@ describe('ViewerHostProvider и shared/files/api', () => {
     expect(mockApi).toHaveBeenCalledWith('/files/f-1/versions');
     expect(sessionHook.current.data).toEqual(sessionData);
     expect(versionsHook.current.data).toEqual(versionsData);
+  });
+
+  it('useFileView кодирует fileId и запрашивает /files/:id/view (#2012)', async () => {
+    const viewData = {
+      id: 'f/1',
+      name: 'doc.pdf',
+      mime: 'application/pdf',
+      size: 100,
+      url: '/api/v1/files/f/1/content',
+      previewKind: 'pdf',
+      pdfUrl: null,
+    };
+    mockApi.mockResolvedValueOnce(viewData);
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { result } = renderHook(() => useFileView('f/1'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(mockApi).toHaveBeenCalledWith('/files/f%2F1/view', {
+      signal: expect.any(AbortSignal),
+    });
+    expect(result.current.data).toEqual(viewData);
   });
 });

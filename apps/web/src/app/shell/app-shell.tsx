@@ -45,6 +45,7 @@ import { CardStackHost } from './card-stack-host.js';
 import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
 import { EdgeScrollbar } from './edge-scrollbar.js';
+import { FileViewerShell } from './file-viewer-shell.js';
 import { LiveGraph } from './live-graph.js';
 import { NodeRail } from './node-rail.js';
 import { MobileBottomNav } from './mobile-bottom-nav.js';
@@ -78,11 +79,24 @@ function ShellFallback() {
   );
 }
 
+/**
+ * Корневой каркас браузерного режима: для отдельной вкладки документа (`/files/$fileId`, #2012)
+ * монтирует облегчённый `FileViewerShell` ДО любых глобальных хуков портала (WS, счётчики,
+ * прогрев чанков, хоткеи поиска/ассистента), а для всех рабочих разделов — `WorkspaceAppShell`.
+ */
+export function AppShell() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  if (pathname.startsWith('/files/')) {
+    return <FileViewerShell />;
+  }
+  return <WorkspaceAppShell />;
+}
+
 /** Каркас приложения (§10.2) в теме «Инструмент»: рейка-магистраль 240px ·
  * топбар · правая полоса 56px · слайдеры. Фон — плоский (реф node-based UI);
  * легаси-граф монтируется только в нагрузочном режиме `?stress=N` (harness
  * для будущей итерации живого фона, тест graph-stress). */
-export function AppShell() {
+function WorkspaceAppShell() {
   const theme = useShellStore((s) => s.theme);
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });

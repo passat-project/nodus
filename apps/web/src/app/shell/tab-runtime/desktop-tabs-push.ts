@@ -6,9 +6,13 @@ import {
   openActiveTabCards,
   openActiveTabMessengerCard,
 } from '../../../shared/lib/active-tab-router.js';
-import type { PushConversationPayload } from '../../../shared/lib/tab-bridge.js';
+import type { PushConversationPayload, TabBridgePort } from '../../../shared/lib/tab-bridge.js';
 import { parseCardStack } from '../card-stack.js';
-import { getExistingTabRouter } from './desktop-tabs-runtime.js';
+import {
+  getExistingTabRouter,
+  requestCloseTab,
+  requestReloadActiveTab,
+} from './desktop-tabs-runtime.js';
 
 /** Извлекает pathname без query и hash. */
 function pathnameOf(url: string): string {
@@ -98,4 +102,23 @@ export function openExternalPortalUrl(url: string): void {
     }
   }
   navigateActiveTab({ href: url });
+}
+
+/** Собирает полный порт моста вкладок десктоп-оболочки для `registerTabBridge` (#1992, #2012). */
+export function createDesktopTabBridgePort(): TabBridgePort {
+  return {
+    openInNewTab: (url, opts) =>
+      usePortalTabsStore
+        .getState()
+        .openTab(url, { focus: opts?.focus ?? true, title: opts?.title }),
+    openOrFocusFileTab: (url, opts) =>
+      usePortalTabsStore
+        .getState()
+        .openOrFocusTab(url, { focus: opts?.focus ?? true, title: opts?.title }),
+    openConversationFromPush,
+    openExternalPortalUrl,
+    setTabTitle: (tabId, title) => usePortalTabsStore.getState().setTabTitle(tabId, title),
+    requestCloseTab,
+    requestReloadActiveTab,
+  };
 }
