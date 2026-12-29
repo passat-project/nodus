@@ -173,6 +173,7 @@ export function useScopedConversations(
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
+    ...(unreadOnly ? { staleTime: 0 } : {}),
   });
 }
 

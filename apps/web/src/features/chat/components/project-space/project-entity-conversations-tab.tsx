@@ -8,7 +8,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { NO_PROJECT_SPACE_ID, ui, type ConversationListItem } from '@nodus/contracts';
+import {
+  NO_PROJECT_SPACE_ID,
+  totalUnreadBuckets,
+  ui,
+  type ConversationListItem,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Input } from '@nodus/ui/components/input';
@@ -25,6 +30,7 @@ import {
 import {
   useConversationById,
   useProjectSpaceConversations,
+  useProjectSpaceSummary,
 } from '../../../../shared/chat/project-space-queries.js';
 import { useDiscussionPaneEscape } from '../../../../shared/chat/use-discussion-pane-escape.js';
 import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
@@ -73,6 +79,14 @@ export function ProjectEntityConversationsTab({
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(targetConversationId ?? null);
+  const { data: spaceSummary } = useProjectSpaceSummary(projectId, true);
+  const hasUnread =
+    totalUnreadBuckets(kind === 'task' ? spaceSummary?.tasksUnread : spaceSummary?.lettersUnread) >
+    0;
+  const activeUnreadOnly = unreadOnly && hasUnread;
+  useEffect(() => {
+    if (unreadOnly && spaceSummary !== undefined && !hasUnread) setUnreadOnly(false);
+  }, [hasUnread, spaceSummary, unreadOnly]);
 
   const appliedTargetRef = useRef<string | null>(
     targetConversationId ? `${targetConversationId}:${targetNonce}` : null,
@@ -104,7 +118,7 @@ export function ProjectEntityConversationsTab({
   const listQuery = useProjectSpaceConversations(projectId, kind, {
     search,
     includeClosed,
-    unreadOnly,
+    unreadOnly: activeUnreadOnly,
   });
   const items = useMemo(
     () => listQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -149,7 +163,7 @@ export function ProjectEntityConversationsTab({
 
   const ps = ui.chat.projectSpace;
   const isTask = kind === 'task';
-  const emptyTitle = unreadOnly
+  const emptyTitle = activeUnreadOnly
     ? ps.unreadOnlyEmpty
     : search.length > 0
       ? isTask
@@ -182,7 +196,10 @@ export function ProjectEntityConversationsTab({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={ui.common.search}
-              className={cn('h-8 pl-8 text-sm', query ? 'pr-24' : 'pr-[4.75rem]')}
+              className={cn(
+                'h-8 pl-8 text-sm',
+                hasUnread ? (query ? 'pr-24' : 'pr-[4.75rem]') : query ? 'pr-9' : 'pr-3',
+              )}
             />
             <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
               {query ? (
@@ -195,7 +212,12 @@ export function ProjectEntityConversationsTab({
                   <X className="size-3.5" strokeWidth={1.75} />
                 </button>
               ) : null}
-              <UnreadFilterToggle active={unreadOnly} onToggle={() => setUnreadOnly((v) => !v)} />
+              {hasUnread ? (
+                <UnreadFilterToggle
+                  active={activeUnreadOnly}
+                  onToggle={() => setUnreadOnly((v) => !v)}
+                />
+              ) : null}
             </div>
           </div>
           {kind === 'task' ? (

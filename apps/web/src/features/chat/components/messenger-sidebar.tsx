@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef } from 'react';
 import {
+  totalUnreadBuckets,
   ui,
   type ChatUnreadSummary,
   type ConversationListItem,
@@ -116,6 +117,7 @@ export function MessengerSidebar({
   onCreateKindChange: (kind: CreateConversationKind | null) => void;
 }) {
   const isProjectsTab = tab === 'projects';
+  const hasUnreadForTab = totalUnreadBuckets(isProjectsTab ? unread?.projects : unread?.chats) > 0;
   const desktopRef = useRef<HTMLElement>(null);
   const showPeopleDirectory =
     !isMobile && tab === 'chats' && searchFocused && search === '' && !unreadOnly;
@@ -151,6 +153,7 @@ export function MessengerSidebar({
             value={query}
             placeholder={searchPlaceholderFor(tab)}
             unreadOnly={unreadOnly}
+            showUnreadToggle={hasUnreadForTab}
             searchFocused={tab === 'chats' && !unreadOnly && searchFocused}
             onChange={onQueryChange}
             onFocus={onSearchFocus}

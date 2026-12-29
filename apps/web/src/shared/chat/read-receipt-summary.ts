@@ -1,8 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
 import {
+  NO_PROJECT_SPACE_ID,
   totalUnreadBuckets,
   type ChatUnreadSummary,
   type ConversationListItem,
+  type ProjectSpaceSummary,
   type UnreadBuckets,
 } from '@nodus/contracts';
 
@@ -13,18 +15,107 @@ import {
   isProjectConversationsKey,
 } from './conversation-rows.js';
 
+type UnreadBucketKey = keyof UnreadBuckets;
+
 /** Вычитает покомпонентную дельту бакетов непрочитанного, не опуская ниже нуля. */
 function subtractBuckets(
   base: UnreadBuckets,
   before: UnreadBuckets,
   after: UnreadBuckets,
+  opts: { ignoreQuiet?: boolean } = {},
 ): UnreadBuckets {
+  const delta = (key: UnreadBucketKey) =>
+    opts.ignoreQuiet && key === 'quiet' ? 0 : before[key] - after[key];
   return {
-    urgent: Math.max(0, base.urgent - (before.urgent - after.urgent)),
-    important: Math.max(0, base.important - (before.important - after.important)),
-    normal: Math.max(0, base.normal - (before.normal - after.normal)),
-    quiet: Math.max(0, base.quiet - (before.quiet - after.quiet)),
+    urgent: Math.max(0, base.urgent - delta('urgent')),
+    important: Math.max(0, base.important - delta('important')),
+    normal: Math.max(0, base.normal - delta('normal')),
+    quiet: Math.max(0, base.quiet - delta('quiet')),
   };
+}
+
+function addBucket(base: UnreadBuckets, bucket: UnreadBucketKey): UnreadBuckets {
+  return { ...base, [bucket]: base[bucket] + 1 };
+}
+
+/** Вкладка сводки мессенджера, к которой относится беседа (chat vs projects). */
+function summaryTab(conversation: ConversationListItem): 'chats' | 'projects' {
+  const isProjectManaged =
+    conversation.type === 'project_chat' ||
+    conversation.type === 'project_node' ||
+    (conversation.type === 'project_channel' && conversation.project != null);
+  const inChats =
+    conversation.type !== 'task' && conversation.type !== 'letter' && !isProjectManaged;
+  return inChats ? 'chats' : 'projects';
+}
+
+/** Тихий непрочитанный в закрытой задаче/письме не входит в сводку (как в SQL). */
+function quietExcludedFromSummary(
+  conversation: ConversationListItem,
+  bucket: UnreadBucketKey,
+): boolean {
+  return (
+    bucket === 'quiet' &&
+    (conversation.type === 'task' || conversation.type === 'letter') &&
+    conversation.entityClosed === true
+  );
+}
+
+/**
+ * Локальный +1 к сводке мессенджера при входящем сообщении (#2000) — тот же
+ * классификатор бакета, что у серверного `UNREAD_BUCKETS_LATERAL`, без ожидания
+ * 800-мс яруса инвалидации. Для задач/писем проекта обновляется и
+ * `projectSpaceSummary`, чтобы кнопка «Новые» и бейджи вкладок появлялись сразу.
+ */
+export function addIncomingUnreadToSummaries(
+  queryClient: QueryClient,
+  conversation: ConversationListItem,
+  bucket: UnreadBucketKey,
+): void {
+  if (conversation.snoozed || quietExcludedFromSummary(conversation, bucket)) return;
+  const tab = summaryTab(conversation);
+  queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
+    if (!old) return old;
+    return {
+      chats: tab === 'chats' ? addBucket(old.chats, bucket) : old.chats,
+      projects: tab === 'projects' ? addBucket(old.projects, bucket) : old.projects,
+      total: addBucket(old.total, bucket),
+    };
+  });
+  if (tab !== 'projects') return;
+  if (conversation.type !== 'task' && conversation.type !== 'letter') return;
+  const spaceId = conversation.project?.id ?? NO_PROJECT_SPACE_ID;
+  queryClient.setQueryData<ProjectSpaceSummary>(chatKeys.projectSpaceSummary(spaceId), (old) => {
+    if (!old) return old;
+    return conversation.type === 'task'
+      ? { ...old, tasksUnread: addBucket(old.tasksUnread, bucket) }
+      : { ...old, lettersUnread: addBucket(old.lettersUnread, bucket) };
+  });
+}
+
+/** Локальная дельта сводки пространства проекта при прочтении задачи/письма. */
+function adjustProjectSpaceSummaryOnRead(
+  queryClient: QueryClient,
+  before: ConversationListItem,
+  after: UnreadBuckets,
+): void {
+  if (before.snoozed) return;
+  if (before.type !== 'task' && before.type !== 'letter') return;
+  const spaceId = before.project?.id ?? NO_PROJECT_SPACE_ID;
+  queryClient.setQueryData<ProjectSpaceSummary>(chatKeys.projectSpaceSummary(spaceId), (old) => {
+    if (!old) return old;
+    const prev = before.unread;
+    const ignoreQuiet = before.entityClosed === true;
+    return before.type === 'task'
+      ? {
+          ...old,
+          tasksUnread: subtractBuckets(old.tasksUnread, prev, after, { ignoreQuiet }),
+        }
+      : {
+          ...old,
+          lettersUnread: subtractBuckets(old.lettersUnread, prev, after, { ignoreQuiet }),
+        };
+  });
 }
 
 /**
@@ -46,22 +137,23 @@ export function adjustSummary(
     prev.important !== after.important ||
     prev.normal !== after.normal ||
     prev.quiet !== after.quiet;
-  const isProjectManaged =
-    before.type === 'project_chat' ||
-    before.type === 'project_node' ||
-    (before.type === 'project_channel' && before.project != null);
-  const inChats = before.type !== 'task' && before.type !== 'letter' && !isProjectManaged;
+  const inChats = summaryTab(before) === 'chats';
   const inProjects = !inChats;
 
   if (changed && !before.snoozed) {
+    const ignoreQuiet =
+      (before.type === 'task' || before.type === 'letter') && before.entityClosed === true;
     queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
       if (!old) return old;
       return {
-        chats: inChats ? subtractBuckets(old.chats, prev, after) : old.chats,
-        projects: inProjects ? subtractBuckets(old.projects, prev, after) : old.projects,
-        total: subtractBuckets(old.total, prev, after),
+        chats: inChats ? subtractBuckets(old.chats, prev, after, { ignoreQuiet }) : old.chats,
+        projects: inProjects
+          ? subtractBuckets(old.projects, prev, after, { ignoreQuiet })
+          : old.projects,
+        total: subtractBuckets(old.total, prev, after, { ignoreQuiet }),
       };
     });
+    adjustProjectSpaceSummaryOnRead(queryClient, before, after);
   }
 
   const isChannelThread = before.type === 'project_channel' && Boolean(threadRootId);

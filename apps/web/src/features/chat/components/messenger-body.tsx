@@ -1,7 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- тело мессенджера (списки, проекты, рабочая область, deep-link #1961) */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type ConversationListItem } from '@nodus/contracts';
+import { totalUnreadBuckets, ui, type ConversationListItem } from '@nodus/contracts';
 
 import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
 import { useMessengerRecentSearch } from '../lib/use-messenger-recent-search.js';
@@ -122,16 +122,23 @@ export function MessengerBody({
     setSearchFocused(false);
   }
 
+  const hasUnreadInTab =
+    totalUnreadBuckets(tab === 'projects' ? unread?.projects : unread?.chats) > 0;
+  const activeUnreadOnly = unreadOnly && hasUnreadInTab;
+  useEffect(() => {
+    if (unreadOnly && unread !== undefined && !hasUnreadInTab) setUnreadOnly(false);
+  }, [hasUnreadInTab, unread, unreadOnly]);
+
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
   const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
     query,
     searchFocused,
-    unreadOnly,
+    unreadOnly: activeUnreadOnly,
     peopleEnabled: !isMobile && tab === 'chats',
     debounceDisabled: isMobile,
   });
   const { data, isError } = useConversations();
-  const tabQuery = useScopedConversations('chats', search, false, unreadOnly);
+  const tabQuery = useScopedConversations('chats', search, false, activeUnreadOnly);
   const tabItems = useMemo(
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
@@ -140,7 +147,7 @@ export function MessengerBody({
     tab === 'projects' ? search : '',
     includeClosed,
     tab === 'projects',
-    unreadOnly,
+    activeUnreadOnly,
   );
   const projectItems = useMemo(
     () => projectsQuery.data?.pages.flatMap((p) => p.items) ?? [],
@@ -215,7 +222,7 @@ export function MessengerBody({
       active,
       projectItems,
       projectsLoading: projectsQuery.isLoading,
-      isFiltered: Boolean(search) || unreadOnly,
+      isFiltered: Boolean(search) || activeUnreadOnly,
       isMobile,
       controlledProjectId: isMobile ? selectedProjectId : undefined,
       onControlledProjectChange: isMobile ? onSelectProjectId : undefined,
@@ -289,7 +296,7 @@ export function MessengerBody({
               query={query}
               search={search}
               searchFocused={searchFocused}
-              unreadOnly={unreadOnly}
+              unreadOnly={activeUnreadOnly}
               includeClosed={includeClosed}
               conversationId={conversationId}
               activeProjectId={activeProject?.id}

@@ -3,12 +3,23 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { ui, type ChatUnreadSummary } from '@nodus/contracts';
+
+const zeroUnread = () => ({
+  chats: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+  projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+  total: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+});
 
 const ids = vi.hoisted(() => ({
   conv: '00000000-0000-4000-8000-0000000000a1',
   isMobile: false,
   projects: [] as Array<{ id: string; name: string }>,
+  unread: {
+    chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+  } as ChatUnreadSummary,
 }));
 
 const conversation = vi.hoisted(() => ({
@@ -34,7 +45,7 @@ vi.mock('../api/chat-api.js', () => ({
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useScopedConversations: (...args: unknown[]) => scopedConversationsSpy(...args),
   useActiveConversation: () => conversation,
-  useChatUnreadSummary: () => ({ data: undefined }),
+  useChatUnreadSummary: () => ({ data: ids.unread }),
 }));
 vi.mock('../../../shared/chat/use-removed-conversation-redirect.js', () => ({
   useRemovedConversationRedirect: () => undefined,
@@ -180,6 +191,72 @@ describe('MessengerBody (#719, #1510)', () => {
       expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', 'инженер', false, true);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('скрывает «• Новые» без непрочитанных в текущей вкладке и авто-выключает фильтр (#2000)', () => {
+    ids.unread = zeroUnread();
+    try {
+      const { unmount } = render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MessengerBody
+            tab="chats"
+            conversationId={ids.conv}
+            onSelectConversation={vi.fn()}
+            threadRootId={null}
+            onOpenThread={vi.fn()}
+            onCloseThread={vi.fn()}
+            onTabChange={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      expect(
+        screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+      ).toBeNull();
+      unmount();
+
+      ids.unread = {
+        chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+        projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+        total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      };
+      const live = render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MessengerBody
+            tab="chats"
+            conversationId={ids.conv}
+            onSelectConversation={vi.fn()}
+            threadRootId={null}
+            onOpenThread={vi.fn()}
+            onCloseThread={vi.fn()}
+            onTabChange={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
+      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, true);
+
+      ids.unread = zeroUnread();
+      live.rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <MessengerBody
+            tab="chats"
+            conversationId={ids.conv}
+            onSelectConversation={vi.fn()}
+            threadRootId={null}
+            onOpenThread={vi.fn()}
+            onCloseThread={vi.fn()}
+            onTabChange={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, false);
+    } finally {
+      ids.unread = {
+        chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+        projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+        total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      };
     }
   });
 

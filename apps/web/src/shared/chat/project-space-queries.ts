@@ -107,6 +107,7 @@ export function useMessengerProjects(
     refetchInterval: spacePoll(socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
+    ...(unreadOnly ? { staleTime: 0 } : {}),
   });
 }
 
@@ -162,6 +163,7 @@ export function useProjectSpaceConversations(
     refetchInterval: spacePoll(socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
+    ...(unreadOnly ? { staleTime: 0 } : {}),
   });
 }
 

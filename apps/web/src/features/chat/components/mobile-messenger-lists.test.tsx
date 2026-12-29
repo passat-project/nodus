@@ -171,9 +171,15 @@ describe('MobileMessengerLists', () => {
 
   it('на мобильной вкладке «Чаты» фокус в поиске показывает сотрудников, а «• Новые» включает фильтр', () => {
     const onOpenDirectChat = vi.fn();
+    const unread: ChatUnreadSummary = {
+      chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    };
     render(
       <MobileMessengerLists
         tab="chats"
+        unread={unread}
         onTabChange={vi.fn()}
         onSelect={vi.fn()}
         onOpenDirectChat={onOpenDirectChat}
@@ -192,5 +198,55 @@ describe('MobileMessengerLists', () => {
 
     fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
     expect(scopedMock).toHaveBeenLastCalledWith('chats', '', false, true);
+  });
+
+  it('скрывает «• Новые» при нуле непрочитанных и авто-выключает фильтр (#2000)', () => {
+    const empty: ChatUnreadSummary = {
+      chats: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+      total: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    };
+    const { rerender } = render(
+      <MobileMessengerLists
+        tab="chats"
+        unread={empty}
+        onTabChange={vi.fn()}
+        onSelect={vi.fn()}
+        onSelectProject={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+    ).toBeNull();
+
+    rerender(
+      <MobileMessengerLists
+        tab="chats"
+        unread={{
+          chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+          projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+          total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+        }}
+        onTabChange={vi.fn()}
+        onSelect={vi.fn()}
+        onSelectProject={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
+    expect(scopedMock).toHaveBeenLastCalledWith('chats', '', false, true);
+
+    rerender(
+      <MobileMessengerLists
+        tab="chats"
+        unread={empty}
+        onTabChange={vi.fn()}
+        onSelect={vi.fn()}
+        onSelectProject={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+    ).toBeNull();
+    expect(scopedMock).toHaveBeenLastCalledWith('chats', '', false, false);
   });
 });

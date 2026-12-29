@@ -14,7 +14,12 @@ import {
   isProjectConversationsKey,
 } from './conversation-rows.js';
 import { clearThreadUnwatched, isMessageDeleted } from './deleted-messages-state.js';
+import { addIncomingUnreadToSummaries } from './read-receipt-summary.js';
 import { isSystemLogKind } from './system-log-collapse.js';
+import {
+  invalidateActiveUnreadOnlyQueries,
+  syncUnreadOnlyConversationCaches,
+} from './unread-filter-cache.js';
 
 /** Патчи списка бесед по read/sent-событиям и защита от гонки рефетча:
  *  чужие галки, синхронное обновление lastMessage и откат устаревших
@@ -199,6 +204,10 @@ export function patchConversationLastMessage(
     clearThreadUnwatched(conversationId, message.threadRootId);
   }
   let exactBucket = true;
+  const increments: Array<{
+    conversation: ConversationListItem;
+    bucket: 'urgent' | 'important' | 'normal' | 'quiet';
+  }> = [];
   const found = updateConversationCaches(queryClient, conversationId, (conversation) => {
     if (isThreadReply && conversation.type !== 'project_channel') return conversation;
     const last = conversation.lastMessage;
@@ -251,6 +260,7 @@ export function patchConversationLastMessage(
     }
     const baseUnread = conversation.unread ?? { urgent: 0, important: 0, normal: 0, quiet: 0 };
     const nextUnread = { ...baseUnread, [bucket]: baseUnread[bucket] + 1 };
+    if (increments.length === 0) increments.push({ conversation, bucket });
     return {
       ...conversation,
       lastMessage: message,
@@ -259,6 +269,17 @@ export function patchConversationLastMessage(
       unread: nextUnread,
     };
   });
+  const increment = increments[0];
+  if (found && increment) {
+    addIncomingUnreadToSummaries(queryClient, increment.conversation, increment.bucket);
+  }
+  if (found) {
+    const updated = cachedConversation(queryClient, conversationId);
+    if (updated) syncUnreadOnlyConversationCaches(queryClient, updated);
+    else invalidateActiveUnreadOnlyQueries(queryClient);
+  } else {
+    invalidateActiveUnreadOnlyQueries(queryClient);
+  }
   return found && exactBucket;
 }
 
