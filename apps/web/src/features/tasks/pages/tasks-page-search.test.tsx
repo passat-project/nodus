@@ -133,8 +133,8 @@ vi.mock('../../../shared/views/list-ext/use-list-ext.js', () => ({
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
 }));
-vi.mock('../../../shared/ui/use-element-width.js', () => ({
-  useElementWidth: () => widthState.width,
+vi.mock('../../../shared/ui/use-element-fits.js', () => ({
+  useElementFits: (_ref: unknown, fits: (width: number) => boolean) => fits(widthState.width),
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({
   useTaskStages: (args: Record<string, unknown>) => {
