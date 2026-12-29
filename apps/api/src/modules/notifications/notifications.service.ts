@@ -33,6 +33,10 @@ import {
   type MessageSentInsertEvent,
 } from './notification-builders.js';
 import { NotificationDeliveryGate } from './notification-delivery-gate.js';
+import {
+  executePurgeBySourcesForUsers,
+  executePurgeByUserSources,
+} from './notification-purge.helper.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import {
   NotificationsRepository,
@@ -260,52 +264,38 @@ export class NotificationsService {
     });
   }
 
-  /**
-   * Пакетная чистка множества источников у набора пользователей в одной транзакции:
-   * эмитит не более ОДНОГО `notification.read` (`sourceId: null`) на затронутого пользователя,
-   * предотвращая шторм outbox/WS при смене видимости крупных проектов.
-   */
-  async purgeBySourcesForUsers(
+  /** Пакетная чистка множества источников у набора пользователей в одной tx (не более 1 `notification.read` на пользователя). */
+  purgeBySourcesForUsers(
     sourceType: string,
     sourceIds: readonly string[],
     userIds: readonly string[],
   ): Promise<number> {
-    if (sourceIds.length === 0 || userIds.length === 0) return 0;
-    if (!this.accessRepo) {
-      let total = 0;
-      for (const sourceId of sourceIds) {
-        total += await this.purgeBySourceForUsers(sourceType, sourceId, [...userIds]);
-      }
-      return total;
-    }
-    const accessRepo = this.accessRepo;
-    return this.txRunner.run(async (tx) => {
-      const affected = await accessRepo.deleteBySourcesForUsers(sourceType, sourceIds, userIds, tx);
-      for (const userId of affected) await this.emitRead(tx, userId, null, null, sourceType);
-      return affected.length;
-    });
+    return executePurgeBySourcesForUsers(this.purgeDeps(), sourceType, sourceIds, userIds);
   }
 
   /** Пакетная чистка множества источников у одного пользователя с одним `notification.read`. */
-  async purgeByUserSources(
+  purgeByUserSources(
     sourceType: string,
     userId: string,
     sourceIds: readonly string[],
   ): Promise<boolean> {
-    if (sourceIds.length === 0) return false;
-    if (!this.accessRepo) {
-      let removed = false;
-      for (const sourceId of sourceIds) {
-        if ((await this.purgeBySourceForUsers(sourceType, sourceId, [userId])) > 0) removed = true;
-      }
-      return removed;
-    }
-    const accessRepo = this.accessRepo;
-    return this.txRunner.run(async (tx) => {
-      const removed = await accessRepo.deleteByUserAndSources(sourceType, userId, sourceIds, tx);
-      if (removed) await this.emitRead(tx, userId, null, null, sourceType);
-      return removed;
-    });
+    return executePurgeByUserSources(this.purgeDeps(), sourceType, userId, sourceIds);
+  }
+
+  private purgeDeps() {
+    return {
+      accessRepo: this.accessRepo,
+      txRunner: this.txRunner,
+      purgeBySourceForUsers: (st: string, sid: string, uids: string[]) =>
+        this.purgeBySourceForUsers(st, sid, uids),
+      emitRead: (
+        tx: TransactionClient,
+        uid: string,
+        sid: string | null,
+        nids: string[] | null,
+        st?: string,
+      ) => this.emitRead(tx, uid, sid, nids, st),
+    };
   }
 
   private async emitRead(

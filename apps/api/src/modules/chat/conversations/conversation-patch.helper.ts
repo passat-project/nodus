@@ -5,6 +5,7 @@ import type {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
+import { requireConversationAction } from './conversation-guards.js';
 import type { ConversationMembersRepository } from './conversation-members.repository.js';
 import type { ConversationsRepository } from './conversations.repository.js';
 
@@ -61,5 +62,37 @@ export async function executePatchConversationMember(
   await deps.txRunner.run(async (tx) => {
     await deps.memberships.updateMemberSettings(conversationId, userId, patch, tx);
     await deps.emitUserState(tx, userId, conversationId);
+  });
+}
+
+/**
+ * Обновляет метаданные беседы (название/аватар) с проверкой права `changeInfo` и эмитом `chat.updated` в одной tx (#186).
+ */
+export async function executeMutateConversationInfo(
+  deps: {
+    repo: ConversationsRepository;
+    txRunner: Pick<TransactionRunner, 'run'>;
+    emitUpdated: (
+      tx: TransactionClient,
+      conversationId: string,
+      actorId: string,
+      changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
+    ) => Promise<void>;
+  },
+  userId: string,
+  conversationId: string,
+  apply: (tx: TransactionClient) => Promise<boolean>,
+  changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
+  checked = false,
+): Promise<void> {
+  if (!checked) {
+    await requireConversationAction(deps.repo, conversationId, userId, 'changeInfo', [
+      'group',
+      'project_channel',
+    ]);
+  }
+  await deps.txRunner.run(async (tx) => {
+    if (!(await apply(tx))) throw DomainException.notFound('Conversation not found');
+    await deps.emitUpdated(tx, conversationId, userId, changes);
   });
 }

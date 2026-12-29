@@ -27,7 +27,6 @@ import {
   executeRemoveConversationAvatar,
   executeSetConversationAvatar,
 } from './conversation-avatar.helper.js';
-import { requireConversationAction } from './conversation-guards.js';
 import {
   executeCreateGroupConversation,
   executeListConversations,
@@ -56,6 +55,7 @@ import {
 import { LetterChatService } from '../letter-chat/letter-chat.service.js';
 import { TaskChatService } from '../task-chat/task-chat.service.js';
 import {
+  executeMutateConversationInfo,
   executePatchConversationMember,
   type ConversationMemberPatch,
 } from './conversation-patch.helper.js';
@@ -167,7 +167,7 @@ export class ConversationsService {
         txRunner: this.txRunner,
         taskChat: this.taskChat,
         assertAiVisible: (id) => this.assertAiVisible(id),
-        emitUserState: (tx, uid, cid) => this.emitUserState(tx, uid, cid),
+        emitUserState: (tx, uid, cid) => emitConversationUserState(this.eventBus, tx, uid, cid),
       },
       actorOrUserId,
       conversationId,
@@ -231,16 +231,18 @@ export class ConversationsService {
     changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
     checked = false,
   ): Promise<ConversationListItem> {
-    if (!checked) {
-      await requireConversationAction(this.repo, conversationId, userId, 'changeInfo', [
-        'group',
-        'project_channel',
-      ]);
-    }
-    await this.txRunner.run(async (tx) => {
-      if (!(await apply(tx))) throw DomainException.notFound('Conversation not found');
-      await this.emitUpdated(tx, conversationId, userId, changes);
-    });
+    await executeMutateConversationInfo(
+      {
+        repo: this.repo,
+        txRunner: this.txRunner,
+        emitUpdated: (tx, cid, aid, ch) => emitConversationUpdated(this.eventBus, tx, cid, aid, ch),
+      },
+      userId,
+      conversationId,
+      apply,
+      changes,
+      checked,
+    );
     return this.getItemOrThrow(conversationId, userId);
   }
 
@@ -267,7 +269,7 @@ export class ConversationsService {
         following,
         tx,
       );
-      await this.emitUserState(tx, userId, conversationId);
+      await emitConversationUserState(this.eventBus, tx, userId, conversationId);
       return result;
     });
   }
@@ -328,22 +330,5 @@ export class ConversationsService {
     const viewerPermissions =
       typeof actorOrUserId === 'string' ? undefined : actorOrUserId.permissions;
     return this.items.toItem(row, { viewerId, viewerPermissions, members });
-  }
-
-  private emitUserState(
-    tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
-    userId: string,
-    conversationId: string,
-  ) {
-    return emitConversationUserState(this.eventBus, tx, userId, conversationId);
-  }
-
-  private emitUpdated(
-    tx: Parameters<Parameters<TransactionRunner['run']>[0]>[0],
-    conversationId: string,
-    actorId: string,
-    changes: { title?: string; avatarChanged?: boolean; avatarAction?: 'set' | 'removed' },
-  ) {
-    return emitConversationUpdated(this.eventBus, tx, conversationId, actorId, changes);
   }
 }
