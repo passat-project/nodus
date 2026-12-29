@@ -1,5 +1,5 @@
 import { CircleHelp, LogOut, Shield, ShieldOff, UserRound } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 import {
@@ -16,8 +16,14 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 import { LATEST_RELEASE_VERSION } from '../../features/whats-new/model/latest-release-version.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
-import { AdminModeEnableDialog } from './admin-mode-enable-dialog.js';
 import { useOpenCard } from './use-card-stack.js';
+
+/** Ленивая загрузка диалога активации режима администратора — не раздувает стартовый бандл (#2018). */
+const AdminModeEnableDialog = lazy(() =>
+  import('./admin-mode-enable-dialog.js').then((module) => ({
+    default: module.AdminModeEnableDialog,
+  })),
+);
 
 /**
  * Аватарка профиля с меню — ПРАВЫЙ ВЕРХ мягкой рамы, в топбаре СПРАВА от
@@ -121,7 +127,11 @@ export function ProfileMenu() {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AdminModeEnableDialog open={adminDialogOpen} onOpenChange={setAdminDialogOpen} />
+      {adminDialogOpen ? (
+        <Suspense fallback={null}>
+          <AdminModeEnableDialog open={adminDialogOpen} onOpenChange={setAdminDialogOpen} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

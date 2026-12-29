@@ -1,4 +1,5 @@
 import { Search } from 'lucide-react';
+import { lazy, Suspense } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -9,12 +10,17 @@ import { useSearchStore } from '../../features/search/model/search-store.js';
 import { RunningTimerChip } from '../../features/tasks/components/running-timer-chip.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { hasTimerWidget, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { useAuthStore } from '../../shared/auth-store.js';
 import { BotIcon } from '../../shared/ui/bot-icon.js';
-import { AdminModePill } from './admin-mode-pill.js';
 import { DownloadAppButton } from './download-app-button.js';
 import { PortalUpdatePlate } from './portal-update-plate.js';
 import { ProfileMenu } from './profile-menu.js';
 import { ThemeSwitcher } from './theme-switcher.js';
+
+/** Ленивая загрузка пилюли режима администратора — не раздувает стартовый бандл (#2018). */
+const AdminModePill = lazy(() =>
+  import('./admin-mode-pill.js').then((module) => ({ default: module.AdminModePill })),
+);
 
 /**
  * Единая правая группа глобальных утилит портала (#1199): рендерится
@@ -35,11 +41,16 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
   const assistantEnabled = useAssistantEnabled();
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
   const notificationsEnabled = useModuleEnabled('notifications', 'notifications');
+  const isAdminModeActive = useAuthStore((s) => Boolean(s.user?.adminModeUntil));
 
   return (
     <div className="flex shrink-0 items-center justify-end gap-2">
       {/* Индикатор активного режима администратора в браузере (#2018) — в десктопе живёт в ShellPanel */}
-      {surface === 'topbar' && !inShell ? <AdminModePill surface="topbar" /> : null}
+      {surface === 'topbar' && !inShell && isAdminModeActive ? (
+        <Suspense fallback={null}>
+          <AdminModePill surface="topbar" />
+        </Suspense>
+      ) : null}
 
       {/* Идущий таймер учёта времени (#311) — скрыт при выключенном модуле задач (BIZ-15) */}
       {hasTimerWidget() || !tasksEnabled ? null : <RunningTimerChip />}

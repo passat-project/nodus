@@ -58,6 +58,23 @@ export async function login(page: Page, user: DemoUser): Promise<void> {
   await expect(page).toHaveURL(/\/home$/);
 }
 
+/**
+ * Включает временный «Режим администратора» через меню профиля (#2018):
+ * демо-мир формул создан от `admin@nodus.by`, поэтому `NIGHT_A` нужны
+ * административные права для переноса чужих комплектов и переходов маршрута.
+ */
+export async function enableAdminModeUi(page: Page, user: DemoUser): Promise<void> {
+  const pill = page.getByTestId('admin-mode-pill');
+  if (await pill.isVisible()) return;
+  await page.getByRole('button', { name: 'Профиль' }).click();
+  await page.getByRole('menuitem', { name: 'Режим администратора' }).click();
+  const passwordInput = page.getByLabel('Текущий пароль');
+  await expect(passwordInput).toBeVisible({ timeout: 10_000 });
+  await passwordInput.fill(user.password);
+  await page.getByRole('button', { name: 'Включить', exact: true }).click();
+  await expect(pill).toBeVisible({ timeout: 15_000 });
+}
+
 /** Карточка проекта, открытая deep-link'ом на первичной вкладке «Структура». */
 export async function openProjectStructure(page: Page, projectId: string): Promise<Locator> {
   await page.goto(`/projects?cards=project:${projectId}`);

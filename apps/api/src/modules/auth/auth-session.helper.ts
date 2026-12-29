@@ -116,6 +116,9 @@ export function matchesSessionRefreshHash(
   );
 }
 
+/** Паттерн UUID v4/v7 для отсечения синтетических/невалидных `sid` до запроса в PostgreSQL. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Собирает ответ `GET /auth/me` с учётом режима администратора, модулей и подписанного аватара (#2018). */
 export async function loadMeAuthUser(params: {
   userId: string;
@@ -138,6 +141,7 @@ export async function loadMeAuthUser(params: {
 
   if (
     params.sessionId &&
+    UUID_RE.test(params.sessionId) &&
     params.adminMode &&
     typeof params.authRepository.findSessionById === 'function'
   ) {

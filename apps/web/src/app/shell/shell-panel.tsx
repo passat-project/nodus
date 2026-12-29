@@ -9,7 +9,15 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from 'react';
 import {
   DESKTOP_BRIDGE_EVENTS,
   SHELL_PANEL_HEIGHT,
@@ -41,11 +49,17 @@ import {
   canForward,
   usePortalTabsStore,
 } from '../../features/portal-tabs/model/tabs-store.js';
-import { AdminModePill } from './admin-mode-pill.js';
-import { AppUpdateWindow } from './app-update-window.js';
 import { DownloadsPopoverButton } from './downloads-popover.js';
 import { LogoIcon } from './logo-icon.js';
 import { UpdateCallout } from './update-callout.js';
+
+/** Ленивая загрузка пилюли режима администратора и окна обновления оболочки (#2018). */
+const AdminModePill = lazy(() =>
+  import('./admin-mode-pill.js').then((module) => ({ default: module.AdminModePill })),
+);
+const AppUpdateWindow = lazy(() =>
+  import('./app-update-window.js').then((module) => ({ default: module.AppUpdateWindow })),
+);
 
 /** Тактильный отклик копирования адреса: галочка на полторы секунды. */
 const COPY_FEEDBACK_MS = 1500;
@@ -81,6 +95,7 @@ const WINDOW_CLOSE_CLASS =
  */
 export function ShellPanel() {
   const isAuthenticated = useAuthStore((s) => s.status === 'authenticated');
+  const isAdminModeActive = useAuthStore((s) => Boolean(s.user?.adminModeUntil));
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   // Коллаут обновления портала: после ручного закрытия не показывается
   // до конца сессии — панель живёт с окном, флаг не переживает перезагрузку.
@@ -117,7 +132,11 @@ export function ShellPanel() {
         </div>
 
         <div className="flex items-center pr-1">
-          {isAuthenticated ? <AdminModePill surface="shell" /> : null}
+          {isAuthenticated && isAdminModeActive ? (
+            <Suspense fallback={null}>
+              <AdminModePill surface="shell" />
+            </Suspense>
+          ) : null}
           <AppMenuButton onOpen={() => setAppMenuOpen(true)} />
           {isAuthenticated ? <DownloadsPopoverButton /> : null}
           <button
@@ -145,7 +164,11 @@ export function ShellPanel() {
       </div>
 
       {!calloutDismissed ? <UpdateCallout onClose={() => setCalloutDismissed(true)} /> : null}
-      <AppUpdateWindow open={appMenuOpen} onOpenChange={setAppMenuOpen} />
+      {appMenuOpen ? (
+        <Suspense fallback={null}>
+          <AppUpdateWindow open={appMenuOpen} onOpenChange={setAppMenuOpen} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

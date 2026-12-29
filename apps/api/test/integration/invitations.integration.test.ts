@@ -1,14 +1,14 @@
 import 'reflect-metadata';
-import fastifyCookie, { type FastifyCookieOptions } from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import type { FastifyPluginCallback } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../../src/app.module.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
+import { registerCoreFastifyPlugins } from '../../src/core/http/register-fastify-plugins.js';
 import { InvitationExpiryJob } from '../../src/modules/directory/invitation-expiry.job.js';
+import { enableAdminModeForTest } from './admin-mode-test-utils.js';
 import { ensureTestDatabase } from './test-db.js';
 
 /**
@@ -84,7 +84,7 @@ describe('приглашения (integration, #101)', () => {
     app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
       logger: false,
     });
-    await app.register(fastifyCookie as FastifyPluginCallback<FastifyCookieOptions>);
+    await registerCoreFastifyPlugins(app);
     app.setGlobalPrefix('api/v1');
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address() as { port: number };
@@ -102,7 +102,8 @@ describe('приглашения (integration, #101)', () => {
       body: JSON.stringify(ADMIN),
     });
     expect(login.ok).toBeTruthy();
-    adminToken = ((await login.json()) as { accessToken: string }).accessToken;
+    const baseAdminToken = ((await login.json()) as { accessToken: string }).accessToken;
+    adminToken = await enableAdminModeForTest(baseUrl, baseAdminToken, ADMIN.password);
 
     const positions = (await (await api('/directory/positions?kind=management')).json()) as Json[];
     const departments = (await (
