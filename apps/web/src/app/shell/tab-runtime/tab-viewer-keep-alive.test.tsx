@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Лёгкий мок FileViewerBody для проверки keep-alive слотов без сети и pdf.js.
 vi.mock('../../../shared/files/file-viewer-body.jsx', () => ({
-  useViewerRoute: (target: { fileId: string } | null) => (target ? { kind: 'pdf' as const } : null),
+  useViewerRoute: (target: { fileId: string; name?: string } | null) =>
+    target
+      ? { kind: target.name?.endsWith('.docx') ? ('office' as const) : ('pdf' as const) }
+      : null,
   FileViewerBody: ({
     target,
     isTabActive,
@@ -21,7 +24,7 @@ vi.mock('../../../shared/files/file-viewer-body.jsx', () => ({
 }));
 
 vi.mock('../../../shared/files/api.js', () => ({
-  useOfficeSession: () => ({ data: null }),
+  useOfficeSession: () => ({ data: { canEdit: true } }),
 }));
 
 import { useRouteDocStore } from '../../../features/automation/model/route-doc-store.js';
@@ -31,9 +34,9 @@ import { useJumpStore } from '../../../shared/chat/jump-store.js';
 import { useMediaLightboxStore } from '../../../shared/chat/media-lightbox-store.js';
 import { useSelectionStore } from '../../../shared/chat/selection-store.js';
 import { useVoicePlayerStore } from '../../../shared/chat/voice/voice-player-store.js';
-import { useViewerStore } from '../../../shared/files/viewer-store.js';
+import { closeAllTabViewers, useViewerStore } from '../../../shared/files/viewer-store.js';
 import { registerActiveTabRouterAdapter } from '../../../shared/lib/active-tab-router.js';
-import { clearAllTabDirtyAndDispose } from '../../../shared/lib/tab-dirty-registry.js';
+import { clearAllTabDirtyAndDispose, isTabDirty } from '../../../shared/lib/tab-dirty-registry.js';
 import { registerActiveTabIdSource } from '../../../shared/lib/tab-scoped-store.js';
 import { resetSessionState } from '../../../shared/session-reset.js';
 import { useCardMotionStore } from '../card-motion-store.js';
@@ -248,5 +251,46 @@ describe('Пакет 2: изоляция per-tab сторов и TabViewerKeepAl
       useVoicePlayerStore.setState({ active: null, playing: false });
       unsub();
     }
+  });
+
+  it('фоновое closeAllTabViewers() размонтирует скрытый AttachmentViewer и безусловно снимает office-edit dirty', () => {
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <TabViewerKeepAliveHost warmTabs={TABS} activeId="t1" reloadNonce={{}} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      useViewerStore.forTab('t1').getState().open({
+        fileId: 'f-oo',
+        name: 'Смета.docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size: 500,
+        url: '/files/f-oo',
+      });
+    });
+    // Переходим в режим редактирования ONLYOFFICE кликом по штатной кнопке.
+    fireEvent.click(screen.getByRole('button', { name: /Редактировать/i }));
+    expect(isTabDirty('t1')).toBe(true);
+
+    // Переключаемся на t2 (t1 теперь скрыта в фоне), затем срабатывает closeAllTabViewers().
+    act(() => {
+      rerender(
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            <TabViewerKeepAliveHost warmTabs={TABS} activeId="t2" reloadNonce={{}} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+    });
+    act(() => {
+      closeAllTabViewers();
+    });
+
+    expect(useViewerStore.forTab('t1').getState().target).toBeNull();
+    expect(isTabDirty('t1')).toBe(false);
   });
 });

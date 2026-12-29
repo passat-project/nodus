@@ -43,12 +43,15 @@ import {
   getActiveTabHref,
   registerActiveTabRouterAdapter,
 } from '../../../shared/lib/active-tab-router.js';
+import { isOfficeSessionQueryKey, officeKeys } from '../../../shared/files/api.js';
+import { queryClient } from '../../../shared/lib/query-client.js';
 import { TabContextProvider } from '../../../shared/lib/tab-context.js';
 import { clearAllTabDirtyAndDispose, setTabDirty } from '../../../shared/lib/tab-dirty-registry.js';
 import {
   clearAllTabRouters,
   createDesktopActiveTabAdapter,
   getOrCreateTabRouter,
+  invalidateActiveTabQueries,
   openConversationFromPush,
   openExternalPortalUrl,
   registerDirtyConfirmHandler,
@@ -293,5 +296,24 @@ describe('DesktopTabsRuntime: изоляция роутеров, история 
       messageId: msgId,
     });
     await waitFor(() => expect(getActiveTabHref()).toBe(`/chat/${c1}?thread=th-2`));
+  });
+
+  it('invalidateActiveTabQueries исключает officeKeys.session (key[2] === "office-session") фоновых вкладок', () => {
+    const sessionKey = officeKeys.session('file-uuid-1', 'edit', 3);
+    const otherKey = ['tasks', 'list'] as const;
+    expect(isOfficeSessionQueryKey(sessionKey)).toBe(true);
+    expect(isOfficeSessionQueryKey(otherKey)).toBe(false);
+
+    const invSpy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+    try {
+      invalidateActiveTabQueries();
+      expect(invSpy).toHaveBeenCalledTimes(1);
+      const opts = invSpy.mock.calls[0]?.[0];
+      expect(opts?.refetchType).toBe('active');
+      expect(opts?.predicate?.({ queryKey: sessionKey } as never)).toBe(false);
+      expect(opts?.predicate?.({ queryKey: otherKey } as never)).toBe(true);
+    } finally {
+      invSpy.mockRestore();
+    }
   });
 });

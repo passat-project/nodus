@@ -7,6 +7,7 @@ import {
   stageMessengerNavigation,
   stageMessengerThread,
 } from '../../../shared/chat/messenger-nav.js';
+import { isOfficeSessionQueryKey } from '../../../shared/files/api.js';
 import {
   syncWindowHref,
   type ActiveTabLocation,
@@ -99,10 +100,7 @@ const EMPTY_SEARCH: Record<string, unknown> = Object.freeze({});
 export function invalidateActiveTabQueries(): void {
   void queryClient.invalidateQueries({
     refetchType: 'active',
-    predicate: (query) => {
-      const key = query.queryKey;
-      return !(Array.isArray(key) && key[0] === 'files' && key[1] === 'office-session');
-    },
+    predicate: (query) => !isOfficeSessionQueryKey(query.queryKey),
   });
 }
 

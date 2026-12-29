@@ -104,6 +104,11 @@ export function useVoiceRecorder(
       if (isTabHiddenInActivity(tabId)) {
         if (modeRef.current === 'recording') {
           void pauseRef.current();
+        } else if (modeRef.current === 'idle') {
+          // Если пользователь переключил вкладку, пока шёл запрос `getUserMedia`,
+          // отменяем незавершённый старт, чтобы микрофон не включился в фоне (#1992).
+          startSeqRef.current += 1;
+          engineRef.current?.discard();
         }
         return;
       }
@@ -166,8 +171,11 @@ export function useVoiceRecorder(
         },
         ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       });
-      // Запись отменили/перезапустили, пока браузер спрашивал микрофон.
-      if (seq !== startSeqRef.current) return false;
+      // Запись отменили/перезапустили или вкладка ушла в фон, пока браузер спрашивал микрофон.
+      if (seq !== startSeqRef.current || isTabHiddenInActivity(tabId)) {
+        engine.discard();
+        return false;
+      }
       setMode('recording');
       return true;
     } catch (error) {
