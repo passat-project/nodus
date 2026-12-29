@@ -7,10 +7,7 @@ import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import {
-  previewNotificationSound,
-  syncNotificationSoundSettings,
-} from '../../../shared/notifications/notification-sound.js';
+import { previewNotificationSound } from '../../../shared/notifications/notification-sound.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import {
   useNotificationSettings,
@@ -40,20 +37,10 @@ export function NotificationSoundPopover() {
   const soundPreset: NotificationSoundPreset = data?.soundPreset ?? 'nodus';
 
   function handleSoundEnabledChange(checked: boolean): void {
-    syncNotificationSoundSettings({
-      soundEnabled: checked,
-      soundPreset,
-      customSound: data?.customSound ?? null,
-    });
     update.mutate({ soundEnabled: checked });
   }
 
   function handlePresetSelect(preset: NotificationSoundPreset): void {
-    syncNotificationSoundSettings({
-      soundEnabled,
-      soundPreset: preset,
-      customSound: data?.customSound ?? null,
-    });
     if (preset !== soundPreset) {
       update.mutate({ soundPreset: preset });
     }

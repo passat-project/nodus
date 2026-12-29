@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const playNotificationSoundMock = vi.fn(async () => true);
+
+vi.mock('../notifications/notification-sound.js', () => ({
+  playNotificationSound: (...args: unknown[]) => playNotificationSoundMock(...(args as [])),
+}));
+
 import {
   bindDesktopShellEvents,
   desktopApplyUpdate,
@@ -103,7 +109,11 @@ describe('обнаружение моста', () => {
 });
 
 describe('команды на границе', () => {
-  it('showPopup пропускает только контрактный payload', async () => {
+  it('showPopup пропускает только контрактный payload и озвучивает только sent (#2017)', async () => {
+    playNotificationSoundMock.mockClear();
+    await expect(desktopShowPopup({})).resolves.toBe('unavailable');
+    expect(playNotificationSoundMock).not.toHaveBeenCalled();
+
     const { bridge } = installBridge();
     await expect(
       desktopShowPopup({
@@ -111,12 +121,18 @@ describe('команды на границе', () => {
         conversationId: CONV,
         title: 'Иван Петров',
         preview: 'Привет',
-        urgent: false,
+        urgent: true,
         canReply: true,
       }),
     ).resolves.toBe('sent');
-    // Мусор — молча отбрасывается, но вызывающий видит причину (#811).
+    expect(playNotificationSoundMock).toHaveBeenCalledWith({
+      urgent: true,
+      dedupKey: 'popup:m1',
+    });
+    playNotificationSoundMock.mockClear();
+    // Мусор — молча отбрасывается, но вызывающий видит причину (#811) и звук молчит.
     await expect(desktopShowPopup({ id: '', title: 42 })).resolves.toBe('invalid');
+    expect(playNotificationSoundMock).not.toHaveBeenCalled();
     expect(bridge.showPopup).toHaveBeenCalledTimes(1);
   });
 

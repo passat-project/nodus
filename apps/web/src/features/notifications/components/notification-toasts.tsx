@@ -52,10 +52,12 @@ import { formatCount } from '../model/group-notifications.js';
  * /tasks (там её роль выполняют переключатели «Требует действия»/«Просрочено»).
  * Подавления (mute/snooze/DND/открытый чат) — в shouldToast (toast-store).
  *
- * В десктоп-оболочке компонент не рендерится ВООБЩЕ: всплывающий канал один
- * — нативные попапы (use-notification-sink направляет туда же).
+ * В десктоп-оболочке веб-тосты не рендерятся (всплывающий канал один — нативные
+ * попапы), но синхронизация настроек (DND + звук + предзагрузка customSound)
+ * обязана работать всегда, ДО раннего `return null` (#2017).
  */
 export function NotificationToasts() {
+  useDndSettingsSync();
   if (isDesktopShell()) return null;
   return <ToastColumn />;
 }
@@ -69,7 +71,6 @@ function ToastColumn() {
   const actions = useNotificationsToastStore((s) => s.actions);
   const mutedSync = useMutedSnoozeSync();
   void mutedSync;
-  useDndSettingsSync();
   // Ф4: эскалация по паузам (idle/смена раздела) — одна мягкая волна ≤1/5мин.
   usePauseEscalation();
   // #616: сводная «Требуют внимания» следует журналу — внимание угасло

@@ -8,10 +8,11 @@
 const RESUME_TIMEOUT_MS = 400;
 
 let sharedAudioCtx: AudioContext | null = null;
+let sharedBusCtx: AudioContext | null = null;
 let sharedReverb: ConvolverNode | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
 let sharedMaster: GainNode | null = null;
-let unlockInstalled = false;
+let unlockHandler: (() => void) | null = null;
 
 export interface RoomAudioBus {
   dry: AudioNode;
@@ -33,6 +34,7 @@ function getOrCreateAudioContext(): AudioContext | null {
   if (!Ctor) return null;
   try {
     sharedAudioCtx = new Ctor();
+    sharedBusCtx = null;
     sharedReverb = null;
     sharedNoiseBuffer = null;
     sharedMaster = null;
@@ -63,40 +65,62 @@ export async function ensureRunningAudioContext(): Promise<AudioContext | null> 
   return (ctx.state as AudioContextState) === 'running' ? ctx : null;
 }
 
+function removeUnlockListeners(): void {
+  if (!unlockHandler || typeof window === 'undefined') return;
+  window.removeEventListener('pointerdown', unlockHandler, true);
+  window.removeEventListener('keydown', unlockHandler, true);
+  unlockHandler = null;
+}
+
 /** Устанавливает одноразовую разблокировку `AudioContext` на первом пользовательском действии. */
 export function installNotificationSoundUnlock(): void {
-  if (unlockInstalled || typeof window === 'undefined') return;
-  unlockInstalled = true;
+  if (unlockHandler || typeof window === 'undefined') return;
 
   const unlock = () => {
     const ctx = getOrCreateAudioContext();
     if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => undefined);
-    }
     if (ctx.state === 'running') {
-      window.removeEventListener('pointerdown', unlock, true);
-      window.removeEventListener('keydown', unlock, true);
+      removeUnlockListeners();
+      return;
+    }
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          if ((ctx.state as AudioContextState) === 'running') {
+            removeUnlockListeners();
+          }
+        })
+        .catch(() => undefined);
     }
   };
 
+  unlockHandler = unlock;
   window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
   window.addEventListener('keydown', unlock, { capture: true, passive: true });
 }
 
-/** Закрывает и сбрасывает общий `AudioContext` (смена сессии AUD-005 и изоляция тестов). */
+/** Закрывает и сбрасывает общий `AudioContext` и слушатели (смена сессии AUD-005 и изоляция тестов). */
 export function resetSharedAudioContext(): void {
+  removeUnlockListeners();
   if (sharedAudioCtx && sharedAudioCtx.state !== 'closed') {
     void sharedAudioCtx.close?.().catch(() => undefined);
   }
   sharedAudioCtx = null;
+  sharedBusCtx = null;
   sharedReverb = null;
   sharedNoiseBuffer = null;
   sharedMaster = null;
 }
 
-/** Мастер-шина с лимитером и коротким стерео-рум ревербом (220 мс) без внешних ассетов. */
+/** Мастер-шина с лимитером и коротким стерео-рум ревербом (220 мс), привязанная к экземпляру `ctx`. */
 export function getRoomBus(ctx: AudioContext): RoomAudioBus {
+  if (sharedBusCtx !== ctx) {
+    sharedBusCtx = ctx;
+    sharedMaster = null;
+    sharedReverb = null;
+    sharedNoiseBuffer = null;
+  }
   if (!sharedMaster) {
     const master = ctx.createGain();
     master.gain.value = 0.92;
@@ -279,11 +303,12 @@ export function triggerFmVoice(
   modGain.connect(carrier.frequency);
   carrier.connect(amp);
   amp.connect(bus.dry);
+  let sendNode: GainNode | null = null;
   if (opts.wetSend && opts.wetSend > 0) {
-    const send = ctx.createGain();
-    send.gain.value = opts.wetSend;
-    amp.connect(send);
-    send.connect(bus.wet);
+    sendNode = ctx.createGain();
+    sendNode.gain.value = opts.wetSend;
+    amp.connect(sendNode);
+    sendNode.connect(bus.wet);
   }
 
   const stopAt = t0 + opts.duration + 0.02;
@@ -296,5 +321,6 @@ export function triggerFmVoice(
     modGain.disconnect();
     carrier.disconnect();
     amp.disconnect();
+    sendNode?.disconnect();
   };
 }

@@ -22,7 +22,7 @@ describe('настройки уведомлений', () => {
         },
         {},
       ).text,
-    ).toBe('Не беспокоить: включено, тишина 22:00–08:00. Звук уведомлений: включён (nodus)');
+    ).toBe('Не беспокоить: включено, тишина 22:00–08:00. Звук уведомлений: включён (Nodus)');
     expect(
       notificationsSettingsTool.project!(
         {
@@ -37,15 +37,23 @@ describe('настройки уведомлений', () => {
     ).toContain('Звук уведомлений: выключен');
   });
 
-  it('правка: частичный патч в теле и карточка словами', () => {
-    const input = { patch: { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' } };
+  it('правка: частичный патч в теле и карточка словами (DND и звук)', () => {
+    const input = {
+      patch: {
+        dndEnabled: true,
+        dndStart: '22:00',
+        dndEnd: '08:00',
+        soundEnabled: true,
+        soundPreset: 'knock' as const,
+      },
+    };
     expect(notificationsUpdateSettingsTool.build!(input)).toEqual({
       method: 'PATCH',
       path: '/notifications/settings',
       body: input.patch,
     });
     expect(notificationsUpdateSettingsTool.card!.summary(input, {} as never)).toBe(
-      'Не беспокоить: включить, с 22:00, до 08:00',
+      'не беспокоить: включить, с 22:00, до 08:00, звук: включить, мелодия: Стук',
     );
     const fields = notificationsUpdateSettingsTool.card!.fields(input, {} as never);
     expect(fields).toEqual(
@@ -53,6 +61,8 @@ describe('настройки уведомлений', () => {
         { label: 'Не беспокоить', value: 'включено' },
         { label: 'Начало тишины', value: '22:00' },
         { label: 'Конец тишины', value: '08:00' },
+        { label: 'Звук уведомлений', value: 'включён' },
+        { label: 'Мелодия уведомлений', value: 'Стук' },
       ]),
     );
   });

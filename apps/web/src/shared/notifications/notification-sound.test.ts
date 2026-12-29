@@ -283,4 +283,41 @@ describe('notification-sound (#2017)', () => {
     await vi.advanceTimersByTimeAsync(500);
     await expect(pending).resolves.toBe(false);
   });
+
+  it('при customSound.scope=all превью встроенных мелодий играет preset, а 404 кешируется без ретраев (#2017)', async () => {
+    const rig = installAudioContextMock('running');
+    const mp3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x03]).buffer;
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, arrayBuffer: async () => mp3Bytes });
+
+    syncNotificationSoundSettings({
+      soundEnabled: true,
+      soundPreset: 'nodus',
+      customSound: { scope: 'all', volume: 1, version: 'all123456789' },
+    });
+
+    // Клик по встроенной мелодии в списке (urgent: false) ВСЕГДА играет встроенный пресет.
+    await expect(previewNotificationSound('knock')).resolves.toBe(true);
+    expect(rig.bufferSourceStarts).toHaveLength(0);
+    expect(rig.oscillatorStarts).toBeGreaterThan(0);
+
+    // Клик по «Прослушать срочное» играет кастомный буфер.
+    await expect(previewNotificationSound('knock', { urgent: true })).resolves.toBe(true);
+    expect(rig.bufferSourceStarts).toHaveLength(1);
+
+    // При 404 на новой версии повторные срочные не шлют лишние запросы и падают на штатный тон.
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 404,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    });
+    syncNotificationSoundSettings({
+      customSound: { scope: 'urgent', volume: 1, version: 'expired99999' },
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(playNotificationSound({ urgent: true, dedupKey: 'u-404-1' })).resolves.toBe(true);
+    vi.advanceTimersByTime(URGENT_SOUND_THROTTLE_MS + 100);
+    await expect(playNotificationSound({ urgent: true, dedupKey: 'u-404-2' })).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

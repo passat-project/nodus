@@ -11,7 +11,7 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   notificationDeliverySchema,
@@ -96,6 +96,7 @@ export class NotificationsController {
   @ApiOperation({
     summary: 'Аудиофайл серверного переопределения звука (только пользователям allowlist)',
   })
+  @ApiProduces('audio/mpeg', 'audio/wav', 'audio/ogg')
   @ApiErrors(401, 404)
   customSound(
     @GetUser() user: AuthUser,

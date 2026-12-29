@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { updateNotificationSettingsBodySchema, type NotificationSettings } from '@nodus/contracts';
+import {
+  ui,
+  updateNotificationSettingsBodySchema,
+  type NotificationSettings,
+  type NotificationSoundPreset,
+} from '@nodus/contracts';
 
 import { defineTool } from '../tool-definition.js';
 import { asTyped } from '../projections.js';
@@ -13,6 +18,11 @@ import { notificationsMeta } from './meta/notifications.meta.js';
  * правка — карточкой подтверждения (ADR-0048).
  */
 
+/** Возвращает русскую подпись встроенной мелодии уведомлений (I15). */
+function soundPresetLabel(preset: NotificationSoundPreset | undefined): string {
+  return ui.notifications.soundPresets[preset ?? 'nodus'] ?? ui.notifications.soundPresets.nodus;
+}
+
 function settingsText(data: unknown): string {
   const settings = asTyped<NotificationSettings>(data);
   if (!settings) return 'Настройки уведомлений недоступны.';
@@ -22,7 +32,7 @@ function settingsText(data: unknown): string {
   const soundText =
     settings.soundEnabled === false
       ? 'Звук уведомлений: выключен'
-      : `Звук уведомлений: включён (${settings.soundPreset ?? 'nodus'})`;
+      : `Звук уведомлений: включён (${soundPresetLabel(settings.soundPreset)})`;
   return `${dndText}. ${soundText}`;
 }
 
@@ -75,15 +85,21 @@ export const notificationsUpdateSettingsTool = defineTool({
   }),
   project: (data) => ({ text: settingsText(data) }),
   card: {
-    title: 'Настроить режим «не беспокоить»',
+    title: 'Обновить настройки уведомлений',
     summary: (input) => {
       const parts: string[] = [];
       if (input.patch.dndEnabled !== undefined) {
-        parts.push(input.patch.dndEnabled ? 'включить' : 'выключить');
+        parts.push(`не беспокоить: ${input.patch.dndEnabled ? 'включить' : 'выключить'}`);
       }
       if (input.patch.dndStart) parts.push(`с ${input.patch.dndStart}`);
       if (input.patch.dndEnd) parts.push(`до ${input.patch.dndEnd}`);
-      return `Не беспокоить: ${parts.join(', ') || 'без изменений'}`;
+      if (input.patch.soundEnabled !== undefined) {
+        parts.push(`звук: ${input.patch.soundEnabled ? 'включить' : 'выключить'}`);
+      }
+      if (input.patch.soundPreset) {
+        parts.push(`мелодия: ${soundPresetLabel(input.patch.soundPreset)}`);
+      }
+      return parts.length > 0 ? parts.join(', ') : 'Настройки уведомлений: без изменений';
     },
     fields: (input) =>
       fieldsOf([
@@ -97,9 +113,21 @@ export const notificationsUpdateSettingsTool = defineTool({
         ),
         field('Начало тишины', input.patch.dndStart),
         field('Конец тишины', input.patch.dndEnd),
+        field(
+          'Звук уведомлений',
+          input.patch.soundEnabled === undefined
+            ? undefined
+            : input.patch.soundEnabled
+              ? 'включён'
+              : 'выключен',
+        ),
+        field(
+          'Мелодия уведомлений',
+          input.patch.soundPreset ? soundPresetLabel(input.patch.soundPreset) : undefined,
+        ),
       ]),
     consequences:
-      'Тосты уведомлений будут гаситься в окне тишины (срочные приходят всегда). Настройка личная и видна только вам; вернуть прежние часы можно повторной правкой.',
+      'Изменятся ваши личные настройки уведомлений (режим «не беспокоить» и/или звук всплывающих уведомлений). Срочные уведомления всегда пробивают режим тишины; настройки видны только вам.',
   },
 });
 

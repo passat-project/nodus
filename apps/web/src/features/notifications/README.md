@@ -58,7 +58,7 @@
   из 4 фирменных мелодий (`Nodus`, `Стук`, `Бамбук`, `Стекло`) с прослушиванием
   по клику и проверка сигнала срочных уведомлений.
 - `shared/notifications/notification-sound.ts` + `notification-sound-presets.ts` +
-  `notification-sound-audio.ts` — единый клиентский аудио-движок всплывающих
+  `notification-sound-audio.ts` + `notification-sound-custom.ts` — единый клиентский аудио-движок всплывающих
   уведомлений (#2017): срабатывает 1-в-1 с показом попапа десктопа
   (`desktopShowPopup`) и браузерного тоста (`toast-store`, кроме беззвучной
   сводной волны `wave`); синтез на Web Audio API (транзиенты + FM + короткий
