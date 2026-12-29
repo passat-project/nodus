@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission } from '@nodus/contracts';
 
+import { DomainException } from '../errors/domain-exception.js';
 import {
   createDocsAuthHook,
   isDocsRequest,
@@ -78,10 +79,23 @@ describe('createDocsAuthHook (W17-14)', () => {
     expect((await run('/api/docs', 'Bearer bad-token', 'fail')).getStatus()).toBe(401);
   });
 
-  it('валидный токен — запрос проходит', async () => {
-    const { verifyAccessToken, reply } = await run('/api/docs', 'Bearer good-token', 'ok');
-    expect(verifyAccessToken).toHaveBeenCalledWith('good-token');
+  it('валидный токен — запрос проходит, в verifyAccessToken передаётся request (#2018)', async () => {
+    const { verifyAccessToken, reply, request } = await run('/api/docs', 'Bearer good-token', 'ok');
+    expect(verifyAccessToken).toHaveBeenCalledWith('good-token', request);
     expect(reply.send).not.toHaveBeenCalled();
+  });
+
+  it('просроченный или отозванный режим администратора → 401 AUTH_ADMIN_MODE_EXPIRED (#2018)', async () => {
+    const verifyAccessToken = vi
+      .fn()
+      .mockRejectedValue(
+        new DomainException(ErrorCode.AUTH_ADMIN_MODE_EXPIRED, 'Admin mode expired'),
+      );
+    const hook = createDocsAuthHook(verifyAccessToken, { requireAdmin: true });
+    const h = harness('/api/docs-json', 'Bearer adm-token');
+    await hook(h.request, h.reply);
+    expect(h.getStatus()).toBe(401);
+    expect(h.getBody()?.code).toBe(ErrorCode.AUTH_ADMIN_MODE_EXPIRED);
   });
 
   it('в режиме requireAdmin (prod) отклоняет не-админа с 403 и пропускает CORE_ADMIN', async () => {

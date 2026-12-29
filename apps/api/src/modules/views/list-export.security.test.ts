@@ -84,4 +84,75 @@ describe('ListExportService security (SEC-13, SEC-14, SEC-15)', () => {
     expect(repo.markFailed).toHaveBeenCalledWith('exp-1', 'export failed');
     expect(repo.markDone).not.toHaveBeenCalled();
   });
+
+  it('фоновый экспорт, заказанный админом вне режима, читает права с excludeAdmin: true (#2018)', async () => {
+    const repo = {
+      findById: vi.fn(async () => ({
+        id: 'exp-2',
+        status: 'queued',
+        entity: 'task',
+        requestedBy: 'u-admin',
+        actorJson: ['directory.read', 'task.create'],
+        scopeJson: { kind: 'all' },
+        filterJson: [],
+        sortJson: [],
+        columnsJson: [{ field: 'title' }],
+      })),
+      markRunning: vi.fn(async () => undefined),
+      markFailed: vi.fn(async () => undefined),
+      markDone: vi.fn(async () => undefined),
+    };
+    const profiles = { filterActiveUserIds: vi.fn(async () => ['u-admin']) };
+    const roles = { effectivePermissions: vi.fn(async () => ['directory.read', 'task.create']) };
+    const source = {
+      supports: () => true,
+      count: vi.fn(async () => 0),
+      rows: vi.fn(async function* () {
+        // пустая выгрузка
+      }),
+    };
+    const storage = { save: vi.fn(async () => ({ fileId: 'file-1' })) };
+    const service = new ListExportService(
+      [source as never],
+      repo as never,
+      {} as never,
+      storage as never,
+      {} as never,
+      { definitions: vi.fn(async () => []) } as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+      profiles as never,
+      roles as never,
+    );
+
+    await service.run('exp-2');
+
+    expect(roles.effectivePermissions).toHaveBeenCalledWith('u-admin', undefined, {
+      fresh: true,
+      excludeAdmin: true,
+    });
+  });
+
+  it('отклоняет сортировку по вычисляемому полю awaiting с 422 LIST_FIELD_INVALID до count (#2018)', async () => {
+    const source = { supports: () => true, count: vi.fn(async () => 1), rows: vi.fn() };
+    const service = new ListExportService(
+      [source as never],
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { definitions: vi.fn(async () => []) } as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+    );
+
+    await expect(
+      service.create({ id: 'u1', permissions: [] } as never, {
+        entity: 'task',
+        scope: { kind: 'all' } as never,
+        filter: [],
+        sort: [{ field: 'awaiting', dir: 'asc' }],
+        columns: [{ field: 'title' }],
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.LIST_FIELD_INVALID });
+    expect(source.count).not.toHaveBeenCalled();
+  });
 });

@@ -8,10 +8,11 @@ import {
   notHeld,
   permissionsDiff,
   rolesNotHeld,
+  serverManagedPermissions,
   uniquePermissions,
 } from './role-permission-rules.js';
 
-/** Правила прав ролей (#379, ADR-0034): чистые функции, без I/O. */
+/** Правила прав ролей (#379, ADR-0034, #2018): чистые функции, без I/O. */
 describe('role-permission-rules', () => {
   it('заблокирована только роль «Администратор»', () => {
     expect(isLockedRole({ code: 'admin' })).toBe(true);
@@ -25,18 +26,30 @@ describe('role-permission-rules', () => {
     expect(notHeld([], [])).toEqual([]);
   });
 
-  it('core.admin может делегировать все 5 исключённых из дефолта прав, а не-админ получает отказ (#1485, #1757, #1918)', () => {
+  it('core.admin может делегировать 3 операционных права, а серверные права надзора не делегируются (#1485, #1757, #2018)', () => {
     const adminDelegable = [
       Permission.ABSENCE_APPROVE,
       Permission.CORRESPONDENCE_REGISTER,
-      Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
       Permission.PROJECT_CHANNEL_POST,
-      Permission.PROJECT_VIEW_SECRET,
     ];
     expect(notHeld([Permission.CORE_ADMIN, Permission.ROLE_MANAGE], adminDelegable)).toEqual([]);
     // Обычный держатель role.manage без core.admin по-прежнему не может делегировать права, которых у него нет.
     expect(notHeld([Permission.ROLE_MANAGE], adminDelegable)).toEqual(adminDelegable);
-    // Неделегируемые права без владения всё ещё блокируются даже при core.admin (кроме 5 делегируемых).
+    // Серверные права надзора не делегируются даже при core.admin и отлавливаются serverManagedPermissions.
+    expect(
+      notHeld(
+        [Permission.CORE_ADMIN, Permission.ROLE_MANAGE],
+        [Permission.PROJECT_VIEW_SECRET, Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
+      ),
+    ).toEqual([Permission.PROJECT_VIEW_SECRET, Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL]);
+    expect(
+      serverManagedPermissions([
+        Permission.TASK_CREATE,
+        Permission.PROJECT_VIEW_SECRET,
+        Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+      ]),
+    ).toEqual([Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL, Permission.PROJECT_VIEW_SECRET]);
+    // Неделегируемые права без владения всё ещё блокируются даже при core.admin.
     expect(notHeld([Permission.CORE_ADMIN], [Permission.WORKFLOW_MANAGE])).toEqual([
       Permission.WORKFLOW_MANAGE,
     ]);

@@ -273,6 +273,8 @@ async function up(mode, mock) {
       API_PORT: String(PORTS.api),
       NODE_ENV: 'development',
       COOKIE_SECURE: 'false',
+      // Песочница не блокирует «Режим администратора» по IP (#2018).
+      ADMIN_ALLOWED_CIDRS: '',
       // TLS песочницы: на dev-хосте Kaspersky перехватывает HTTPS (его корень
       // стоит в хранилище Windows), а Node по умолчанию доверяет только
       // ВСТРОЕННОМУ списку Mozilla → внешние вызовы api (провайдер моделей,

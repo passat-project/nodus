@@ -191,7 +191,7 @@ describe('DepartmentsService: удаление подразделения с п�
     users.findActiveIdsByDepartmentIds.mockResolvedValue(['u-1']);
     membership.effectiveRoleIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['role-secret']);
     roles.permissionsByIds.mockResolvedValue(
-      new Map([['role-secret', [Permission.PROJECT_VIEW_SECRET]]]),
+      new Map([['role-secret', [Permission.WORKFLOW_MANAGE]]]),
     );
 
     await expect(service.delete('dep', actor)).rejects.toMatchObject({

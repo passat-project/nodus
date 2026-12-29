@@ -1,7 +1,10 @@
 import { http, HttpResponse } from 'msw';
 import {
+  ADMIN_MODE_TTL_SECONDS,
+  enableAdminModeSchema,
   ErrorCode,
   loginSchema,
+  Permission,
   updateUserPreferencesBodySchema,
   type UiPreferences,
 } from '@nodus/contracts';
@@ -28,6 +31,13 @@ export function setMockPasswordResetByEmail(enabled: boolean): void {
  *  сбрасывает, чтобы демо-вход начинался с чистого листа. */
 let mockPreferences: UiPreferences = {};
 let mockPreferencesUpdatedAt = new Date(0).toISOString();
+/** Срок активного демо-режима администратора (#2018); сбрасывается при logout. */
+let mockAdminModeUntil: string | null = null;
+
+/** Сброс демо-состояния режима администратора для изоляции unit-тестов (#2018). */
+export function resetMockAdminMode(): void {
+  mockAdminModeUntil = null;
+}
 
 function isDead(request: Request): boolean {
   return request.headers.get('cookie')?.includes(`${COOKIE}=dead`) ?? false;
@@ -84,14 +94,81 @@ export const authHandlers = [
         ),
   ),
 
-  http.get('/api/v1/auth/me', ({ request }) =>
-    isDead(request)
-      ? HttpResponse.json({ code: 'UNAUTHENTICATED', message: 'Unauthenticated' }, { status: 401 })
-      : HttpResponse.json(demoActorFor(mockSessionEmail())),
-  ),
+  http.get('/api/v1/auth/me', ({ request }) => {
+    if (isDead(request)) {
+      return HttpResponse.json(
+        { code: 'UNAUTHENTICATED', message: 'Unauthenticated' },
+        { status: 401 },
+      );
+    }
+    const actor = demoActorFor(mockSessionEmail());
+    const hasAdmin = actor.permissions.includes(Permission.CORE_ADMIN);
+    return HttpResponse.json({
+      ...actor,
+      canElevateAdmin: hasAdmin,
+      adminModeUntil: hasAdmin ? mockAdminModeUntil : null,
+      adminSupervision: false,
+    });
+  }),
+
+  http.post('/api/v1/auth/admin-mode/enable', async ({ request }) => {
+    if (isDead(request)) {
+      return HttpResponse.json(
+        { code: ErrorCode.AUTH_SESSION_INVALID, message: 'Session invalid' },
+        { status: 401 },
+      );
+    }
+    const parsed = enableAdminModeSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return HttpResponse.json(
+        { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid password payload' },
+        { status: 400 },
+      );
+    }
+    const actor = demoActorFor(mockSessionEmail());
+    if (!actor.permissions.includes(Permission.CORE_ADMIN)) {
+      return HttpResponse.json(
+        { code: ErrorCode.AUTH_ADMIN_MODE_FORBIDDEN, message: 'Not an administrator' },
+        { status: 403 },
+      );
+    }
+    if (parsed.data.password === 'wrong') {
+      return HttpResponse.json(
+        { code: ErrorCode.AUTH_INVALID_CREDENTIALS, message: 'Invalid password' },
+        { status: 401 },
+      );
+    }
+    mockAdminModeUntil = new Date(Date.now() + ADMIN_MODE_TTL_SECONDS * 1000).toISOString();
+    return HttpResponse.json({
+      accessToken: 'mock-admin-access-token',
+      expiresIn: tokens.expiresIn,
+      userId: actor.id,
+      adminModeUntil: mockAdminModeUntil,
+      adminSupervision: false,
+    });
+  }),
+
+  http.post('/api/v1/auth/admin-mode/disable', ({ request }) => {
+    if (isDead(request)) {
+      return HttpResponse.json(
+        { code: ErrorCode.AUTH_SESSION_INVALID, message: 'Session invalid' },
+        { status: 401 },
+      );
+    }
+    const actor = demoActorFor(mockSessionEmail());
+    mockAdminModeUntil = null;
+    return HttpResponse.json({
+      accessToken: tokens.accessToken,
+      expiresIn: tokens.expiresIn,
+      userId: actor.id,
+      adminModeUntil: null,
+      adminSupervision: false,
+    });
+  }),
 
   http.post('/api/v1/auth/logout', () => {
     resetMockLogin();
+    mockAdminModeUntil = null;
     mockPreferences = {};
     mockPreferencesUpdatedAt = new Date(0).toISOString();
     return new HttpResponse(null, {

@@ -28,6 +28,7 @@ import {
   isLockedRole,
   notHeld,
   permissionsDiff,
+  serverManagedPermissions,
   uniquePermissions,
 } from './role-permission-rules.js';
 import { RolesRepository, type RoleRecord } from './roles.repository.js';
@@ -267,14 +268,23 @@ export class RolesService {
   }
 
   /**
-   * Проверка прав актора при выдаче прав роли (#1639):
-   * проверяет удержание каждого права и запрещает назначать системное `core.admin`
-   * пользовательским ролям (в т.ч. при копировании «Администратора»).
+   * Проверка прав актора при выдаче прав роли (#1639, #2018):
+   * 1) запрещает назначать серверные права надзора (`SERVER_MANAGED_PERMISSIONS`, до `notHeld`);
+   * 2) проверяет удержание каждого права;
+   * 3) запрещает назначать системное `core.admin` пользовательским ролям.
    */
   private assertCanGrant(
     actorPermissions: readonly Permission[],
     permissions: readonly Permission[],
   ): void {
+    const serverManaged = serverManagedPermissions(permissions);
+    if (serverManaged.length > 0) {
+      throw new DomainException(
+        ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+        'Permission is managed exclusively via server environment',
+        { permissions: serverManaged },
+      );
+    }
     const missing = notHeld(actorPermissions, permissions);
     if (missing.length > 0) {
       throw new DomainException(

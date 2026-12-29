@@ -21,7 +21,12 @@ import { avatarUrlOf } from './avatar-url.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { toRoleDto } from './role-dto.js';
 import { RoleAudienceRepository } from './role-audience.repository.js';
-import { catalogPermissions, isLockedRole, notHeld } from './role-permission-rules.js';
+import {
+  catalogPermissions,
+  isLockedRole,
+  notHeld,
+  serverManagedPermissions,
+} from './role-permission-rules.js';
 import { RolesRepository, type RoleRecord } from './roles.repository.js';
 import { UsersRepository } from './users.repository.js';
 
@@ -132,8 +137,18 @@ export class RoleMembersService {
             ...(kind === 'user' ? { userId: targetId } : { departmentId: targetId }),
           });
         }
+        // Запрет назначения ролей с серверными правами надзора через UI/API (#2018, до notHeld).
+        const rolePermissions = catalogPermissions(this.permissions(current));
+        const serverManaged = serverManagedPermissions(rolePermissions);
+        if (serverManaged.length > 0) {
+          throw new DomainException(
+            ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+            'Role contains server-managed permissions',
+            { permissions: serverManaged },
+          );
+        }
         // bind: назначить роль можно, только если у актора есть все её права в БД.
-        const missing = notHeld(actorPermissions, catalogPermissions(this.permissions(current)));
+        const missing = notHeld(actorPermissions, rolePermissions);
         if (missing.length > 0) {
           throw new DomainException(
             ErrorCode.ROLE_PERMISSION_NOT_HELD,

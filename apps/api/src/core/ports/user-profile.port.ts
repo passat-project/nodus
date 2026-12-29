@@ -76,6 +76,12 @@ export interface UserProfileReader {
     departmentIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<string[]>;
+
+  /** Email сотрудника по id для проверки `ADMIN_SUPERVISION_EMAILS` в фоновых воркерах (#2018). */
+  findEmailById?(userId: string, tx?: TransactionClient): Promise<string | null>;
+
+  /** Проверяет, есть ли у сотрудника живая сессия с активным «Режимом администратора» (#2018). */
+  hasActiveAdminMode?(userId: string, tx?: TransactionClient): Promise<boolean>;
 }
 
 /** Профиль для Excel-выгрузки опроса (#1121). */

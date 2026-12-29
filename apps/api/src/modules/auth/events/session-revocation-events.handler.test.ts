@@ -52,4 +52,27 @@ describe('SessionRevocationEventsHandler', () => {
       marginSeconds: 5,
     });
   });
+
+  it('#2018: USER_SESSIONS_REVOKED с clearAdminModeSessionId и clearedAdminExpSec вызывает условный сброс Redis', async () => {
+    const revokedUsers = {
+      revoke: vi.fn(),
+      revokeSession: vi.fn(),
+      setAdminModeOffIfBefore: vi.fn(),
+    };
+    const handler = new SessionRevocationEventsHandler(revokedUsers as never);
+    await handler.handle({
+      id: 'e4',
+      type: DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+      actorId: 'u1',
+      payload: {
+        userId: 'u1',
+        allowReauth: true,
+        revokedSessionIds: [],
+        clearAdminModeSessionId: 'sid-cur',
+        clearedAdminExpSec: 1700003600,
+      },
+      createdAt: '2026-12-29T10:00:00.000Z',
+    });
+    expect(revokedUsers.setAdminModeOffIfBefore).toHaveBeenCalledWith('sid-cur', 1700003600);
+  });
 });

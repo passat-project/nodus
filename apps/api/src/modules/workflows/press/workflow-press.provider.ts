@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  AuthUser,
-  PressEntryResult,
-  PressExcludeBody,
-  PressReturnBody,
-  PressRoundView,
-  TransitionFormInput,
+import {
+  pressConfigSchema,
+  type AuthUser,
+  type PressEntryResult,
+  type PressExcludeBody,
+  type PressReturnBody,
+  type PressRoundView,
+  type TransitionFormInput,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -21,7 +22,12 @@ import {
   submittableIdsOfRound,
 } from './press-submittable.js';
 import { PressService } from './press.service.js';
-import type { OpenRoundBatchState, PressStageState, WorkflowPress } from './workflow-press.port.js';
+import type {
+  OpenRoundAwaitingBatchItem,
+  OpenRoundBatchState,
+  PressStageState,
+  WorkflowPress,
+} from './workflow-press.port.js';
 
 /**
  * Реализация порта `WORKFLOW_PRESS` (#463): модули-владельцы записей получают
@@ -159,6 +165,33 @@ export class WorkflowPressProvider implements WorkflowPress {
           completedStageActorParticipant,
         });
       }
+    }
+    return result;
+  }
+
+  /** Батч открытых раундов для сводки ожидающих решения `TaskAwaitingSummary` (#2018). */
+  async openRoundsAwaitingBatch(
+    tx: TransactionClient | undefined,
+    category: PressCategory,
+    recordIds: readonly string[],
+  ): Promise<Map<string, OpenRoundAwaitingBatchItem>> {
+    const result = new Map<string, OpenRoundAwaitingBatchItem>();
+    if (recordIds.length === 0) return result;
+    const rounds = await this.repo.findOpenRoundsBatch(tx, category, recordIds);
+    for (const round of rounds) {
+      const parsed = pressConfigSchema.safeParse(round.config);
+      if (!parsed.success) continue;
+      result.set(round.entityId, {
+        stageId: round.stageId,
+        transitionName: round.transitionName,
+        order: parsed.data.order,
+        quorum: parsed.data.quorum,
+        entries: round.entries.map((entry) => ({
+          userId: entry.userId,
+          order: entry.order,
+          state: entry.state,
+        })),
+      });
     }
     return result;
   }

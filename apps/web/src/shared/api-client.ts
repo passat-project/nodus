@@ -1,3 +1,4 @@
+import { sessionActorId, shouldRetryAfter401, shouldRetryAfter401Code } from './api-auth-retry.js';
 import { useAuthStore } from './auth-store.js';
 import { getApiMockConfig, isDomainMocked, type ApiMockDomain } from './api/api-mock-config.js';
 import { CLIENT_TAB_ID_HEADER, getClientTabId } from './api/client-tab-id.js';
@@ -47,32 +48,6 @@ interface RequestOptions {
 
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-/** Актёр на старте логического запроса. Прозрачный повтор после refresh
- *  допустим только в той же сессии: иначе тело мутации аккаунта A уйдёт с
- *  токеном аккаунта B, если между 401 и refresh на этом же браузере успели
- *  выйти из A и войти в B (refresh-cookie уже B) — security-аудит #747. */
-function sessionActorId(): string | null {
-  return useAuthStore.getState().user?.id ?? null;
-}
-
-/**
- * После 401 проверяет, не обновился ли уже accessToken параллельным запросом или
- * соседней вкладкой. Если токен уже свежий в той же сессии — повторяем запрос
- * напрямую без лишнего `POST /auth/refresh` (W1-06).
- */
-async function ensureFreshTokenAfter401(
-  sentToken: string | null,
-  actorId: string | null,
-): Promise<boolean> {
-  if (sessionActorId() !== actorId) return false;
-  const currentToken = useAuthStore.getState().accessToken;
-  if (sentToken !== null && currentToken !== null && currentToken !== sentToken) {
-    return true;
-  }
-  const refreshed = await useAuthStore.getState().tryRefresh();
-  return refreshed && sessionActorId() === actorId;
-}
-
 async function rawRequest(
   path: string,
   options: RequestOptions,
@@ -104,17 +79,18 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   // Ключ идемпотентности резолвится ОДИН раз на логический вызов (#48):
   // прозрачный refresh внутри api() повторяет запрос с тем же ключом
   // (как и обещает шапка файла), иначе бэкенд не сведёт retry в одну мутацию.
+  const method = options.method ?? 'GET';
   const resolved =
-    MUTATION_METHODS.has(options.method ?? 'GET') && !options.idempotencyKey
+    MUTATION_METHODS.has(method) && !options.idempotencyKey
       ? { ...options, idempotencyKey: crypto.randomUUID() }
       : options;
   const actorId = sessionActorId();
   const initial = await rawRequest(path, resolved);
   let { response } = initial;
 
-  // Access протух → используем уже обновлённый токен или один прозрачный refresh (W1-06).
+  // Access протух или режим админа завершился → обрабатываем по коду ошибки (#2018, W1-06).
   if (response.status === 401 && resolved.auth !== false && resolved.bearer === undefined) {
-    if (await ensureFreshTokenAfter401(initial.sentToken, actorId)) {
+    if (await shouldRetryAfter401(response, method, initial.sentToken, actorId)) {
       ({ response } = await rawRequest(path, resolved));
     }
   }
@@ -158,7 +134,7 @@ export async function apiBlob(
   const initial = await rawRequest(path, options);
   let { response } = initial;
   if (response.status === 401) {
-    if (await ensureFreshTokenAfter401(initial.sentToken, actorId)) {
+    if (await shouldRetryAfter401(response, options.method ?? 'GET', initial.sentToken, actorId)) {
       ({ response } = await rawRequest(path, options));
     }
   }
@@ -296,7 +272,7 @@ async function bypassUpload<T>(path: string, form: FormData, options: UploadOpti
   const first = build();
   let response = await fetch(bypass(first.request), { signal: options.signal });
   if (response.status === 401) {
-    if (await ensureFreshTokenAfter401(first.sentToken, actorId)) {
+    if (await shouldRetryAfter401(response, 'POST', first.sentToken, actorId)) {
       response = await fetch(bypass(build().request), { signal: options.signal });
     }
   }
@@ -351,7 +327,7 @@ export async function apiUpload<T>(
     return await xhrUpload<T>(path, form, resolved);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      if (await ensureFreshTokenAfter401(sentToken, actorId)) {
+      if (await shouldRetryAfter401Code(error.code, 'POST', sentToken, actorId)) {
         return xhrUpload<T>(path, form, resolved);
       }
     }

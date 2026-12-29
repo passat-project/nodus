@@ -10,6 +10,7 @@ import {
 import type { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
+import { assertSupervisionEmailManageable } from '../../core/http/admin-supervision-emails.js';
 import type { DepartmentsRepository } from './departments.repository.js';
 import type { InvitationsRepository } from './invitations.repository.js';
 import type { ManagerDerivationService } from './manager-derivation.service.js';
@@ -176,6 +177,8 @@ export async function activateUserOf(
       // Идемпотентность под замком: параллельный вызов не пишет дубль события в outbox.
       return toUserCard(current, deps.avatarUrlOf);
     }
+    // Защита от активации уволенной учётной записи из ADMIN_SUPERVISION_EMAILS без надзора (#2018).
+    assertSupervisionEmailManageable(current.email);
     if (lockedId !== null && adminRoleOf(current) !== null) {
       const livePermissions = await deps.guard.liveActorPermissions(actor, tx);
       if (!livePermissions.includes(Permission.CORE_ADMIN)) {

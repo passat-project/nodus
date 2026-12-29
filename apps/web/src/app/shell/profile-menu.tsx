@@ -1,5 +1,7 @@
-import { CircleHelp, LogOut, UserRound } from 'lucide-react';
+import { CircleHelp, LogOut, Shield, ShieldOff, UserRound } from 'lucide-react';
+import { useState } from 'react';
 import { ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +16,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 import { LATEST_RELEASE_VERSION } from '../../features/whats-new/model/latest-release-version.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
+import { AdminModeEnableDialog } from './admin-mode-enable-dialog.js';
 import { useOpenCard } from './use-card-stack.js';
 
 /**
@@ -39,59 +42,86 @@ import { useOpenCard } from './use-card-stack.js';
 export function ProfileMenu() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const disableAdminMode = useAuthStore((s) => s.disableAdminMode);
   const openCard = useOpenCard();
+  const [adminDialogOpen, setAdminDialogOpen] = useState(false);
   // Локальная константа: narrowing импорта не живёт в замыкании onClick.
   const latestWhatsNewVersion = LATEST_RELEASE_VERSION;
   const unseenWhatsNew = useWhatsNewStore((s) => isUnseen(s.seen, user?.id, latestWhatsNewVersion));
   const showWhatsNew = useWhatsNewStore((s) => s.show);
+  const isAdminModeActive = Boolean(user?.adminModeUntil);
+  const canElevateAdmin = user?.canElevateAdmin === true;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={ui.topbar.profile}
-          className="shrink-0 rounded-md p-0.5 hover:bg-accent"
-        >
-          <PersonAvatarById
-            userId={user?.id}
-            name={user?.displayName ?? ''}
-            decorative
-            className="size-[1.8rem] shrink-0 ring-1 ring-primary/60"
-          />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuLabel>{user?.displayName}</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          {user ? (
-            <DropdownMenuItem onClick={() => openCard({ kind: 'employee', id: user.id })}>
-              <UserRound data-icon="inline-start" />
-              {ui.topbar.profile}
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={ui.topbar.profile}
+            className="shrink-0 rounded-md p-0.5 hover:bg-accent"
+          >
+            <PersonAvatarById
+              userId={user?.id}
+              name={user?.displayName ?? ''}
+              decorative
+              className="size-[1.8rem] shrink-0 ring-1 ring-primary/60"
+            />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-52">
+          <DropdownMenuLabel>{user?.displayName}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            {user ? (
+              <DropdownMenuItem onClick={() => openCard({ kind: 'employee', id: user.id })}>
+                <UserRound data-icon="inline-start" />
+                {ui.topbar.profile}
+              </DropdownMenuItem>
+            ) : null}
+            {latestWhatsNewVersion ? (
+              <DropdownMenuItem
+                onClick={() => showWhatsNew(user?.id, latestWhatsNewVersion, 'manual')}
+              >
+                <CircleHelp data-icon="inline-start" />
+                {ui.whatsNew.title}
+                {unseenWhatsNew && (
+                  <span
+                    data-testid="whats-new-unseen"
+                    aria-hidden="true"
+                    className="ml-auto size-2 shrink-0 rounded-full bg-info"
+                  />
+                )}
+              </DropdownMenuItem>
+            ) : null}
+            {canElevateAdmin || isAdminModeActive ? (
+              <DropdownMenuItem
+                onClick={() => {
+                  if (isAdminModeActive) {
+                    void disableAdminMode().catch(() => {
+                      toast.error(ui.auth.fallbackError);
+                    });
+                  } else {
+                    setAdminDialogOpen(true);
+                  }
+                }}
+              >
+                {isAdminModeActive ? (
+                  <ShieldOff data-icon="inline-start" className="text-warning" />
+                ) : (
+                  <Shield data-icon="inline-start" />
+                )}
+                {isAdminModeActive ? ui.auth.adminModeMenuDisable : ui.auth.adminModeMenuEnable}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem onClick={() => void logout()}>
+              <LogOut data-icon="inline-start" />
+              {ui.topbar.logout}
             </DropdownMenuItem>
-          ) : null}
-          {latestWhatsNewVersion ? (
-            <DropdownMenuItem
-              onClick={() => showWhatsNew(user?.id, latestWhatsNewVersion, 'manual')}
-            >
-              <CircleHelp data-icon="inline-start" />
-              {ui.whatsNew.title}
-              {unseenWhatsNew && (
-                <span
-                  data-testid="whats-new-unseen"
-                  aria-hidden="true"
-                  className="ml-auto size-2 shrink-0 rounded-full bg-info"
-                />
-              )}
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuItem onClick={() => void logout()}>
-            <LogOut data-icon="inline-start" />
-            {ui.topbar.logout}
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AdminModeEnableDialog open={adminDialogOpen} onOpenChange={setAdminDialogOpen} />
+    </>
   );
 }

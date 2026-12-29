@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { parseCidrList } from '../http/cidr-matcher.js';
 import { DATABASE_POOL_DEFAULTS } from './database-pool.config.js';
 import {
   DEFAULT_TRUST_PROXY,
@@ -55,6 +56,31 @@ const envSchema = z
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).default(30),
     /** Secure-флаг refresh-cookie; по умолчанию — NODE_ENV=production. */
     COOKIE_SECURE: z.preprocess(emptyToUndefined, z.stringbool().optional()),
+    /**
+     * Доверенные подсети/IP для включения и работы «Режима администратора» (#2018):
+     * CSV из IPv4/IPv6 CIDR или одиночных IP (например `172.16.0.0/12,10.0.0.0/8`).
+     * Пустая строка разрешает включение с любого IP (dev/песочница; в production — warning).
+     */
+    ADMIN_ALLOWED_CIDRS: z
+      .string()
+      .optional()
+      .default('')
+      .superRefine((raw, ctx) => {
+        const parsed = parseCidrList(raw);
+        if (!parsed.ok) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Некорректный IP/CIDR в ADMIN_ALLOWED_CIDRS: "${parsed.invalid}"`,
+          });
+        }
+      }),
+    /**
+     * Email-адреса администраторов с серверным надзором (#2018): CSV-список.
+     * Только эти сотрудники при активном «Режиме администратора» получают доступ
+     * к чужим закрытым проектам (`project.view_secret`) и конфиденциальным письмам
+     * (`correspondence.view_confidential`). Пусто — надзор никому не выдан.
+     */
+    ADMIN_SUPERVISION_EMAILS: z.string().optional().default(''),
     /** Явное включение публикации OpenAPI (`/api/docs*`); в production выключено по умолчанию (W17-14). */
     OPENAPI_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()),
     /** Общий IP/user rate-limit (запросов/мин). Дефолт 3000 (офис за NAT). */

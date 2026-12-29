@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   CustomFieldValues,
   ProcessTypeRef,
@@ -29,6 +29,12 @@ import {
   type ProjectActor,
   type ProjectReader,
 } from '../../projects/ports/project-reader.port.js';
+import {
+  WORKFLOW_PRESS,
+  type OpenRoundAwaitingBatchItem,
+  type WorkflowPress,
+} from '../../workflows/press/workflow-press.port.js';
+import { buildTaskAwaiting } from './task-awaiting.helper.js';
 import type { TaskListRow } from './task-row.js';
 
 export type RefMap = Map<string, UserRef>;
@@ -118,6 +124,7 @@ export class TaskDtoMapper {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
   ) {}
 
   async refs(userIds: Iterable<string>, tx?: TransactionClient): Promise<RefMap> {
@@ -130,7 +137,15 @@ export class TaskDtoMapper {
   }
 
   userIdsOf(rows: TaskListRow[]): string[] {
-    return rows.flatMap((r) => [r.creatorId, r.assigneeId, ...r.participants.map((p) => p.userId)]);
+    return rows.flatMap((r) => {
+      const holders = (r as { actionHolders?: readonly { userId: string }[] }).actionHolders ?? [];
+      return [
+        r.creatorId,
+        r.assigneeId,
+        ...r.participants.map((p) => p.userId),
+        ...holders.map((h) => h.userId),
+      ];
+    });
   }
 
   /** Каталоги типов и стадий для набора строк (один запрос на каждый, включая видимую стадию родителя). */
@@ -167,8 +182,24 @@ export class TaskDtoMapper {
     const projectIds = [
       ...new Set(rows.map((r) => r.projectId).filter((id): id is string => Boolean(id))),
     ];
-    const [map, catalog, projectMap] = await Promise.all([
-      this.refs(this.userIdsOf(rows), tx),
+    const openTaskIds = rows.filter((r) => r.systemState !== 'closed').map((r) => r.id);
+    const openRoundsPromise =
+      openTaskIds.length > 0 && this.press?.openRoundsAwaitingBatch
+        ? this.press.openRoundsAwaitingBatch(tx, 'task', openTaskIds)
+        : Promise.resolve(new Map<string, OpenRoundAwaitingBatchItem>());
+    // Параллелим `catalogOf` и `projects` с цепочкой `openRounds → refs`, чтобы не
+    // добавлять последовательный RTT на горячем пути канбана и таблиц задач (#2018).
+    const [roundsAndRefs, catalog, projectMap] = await Promise.all([
+      openRoundsPromise.then(async (openRounds) => {
+        const pressUserIds: string[] = [];
+        for (const round of openRounds.values()) {
+          for (const entry of round.entries) {
+            if (entry.state !== 'excluded') pressUserIds.push(entry.userId);
+          }
+        }
+        const map = await this.refs([...this.userIdsOf(rows), ...pressUserIds], tx);
+        return { openRounds, map };
+      }),
       this.catalogOf(rows, visibleParentIds),
       actor && projectIds.length > 0
         ? (this.projects.taskProjectRefsFor
@@ -177,7 +208,10 @@ export class TaskDtoMapper {
           ).then((refs) => new Map(refs.map((ref) => [ref.id, ref])))
         : Promise.resolve(new Map<string, ProjectRef>()),
     ]);
-    return rows.map((r) => this.toListItem(r, map, catalog, projectMap, visibleParentIds));
+    const { openRounds, map } = roundsAndRefs;
+    return rows.map((r) =>
+      this.toListItem(r, map, catalog, projectMap, visibleParentIds, openRounds.get(r.id) ?? null),
+    );
   }
 
   toListItem(
@@ -186,6 +220,7 @@ export class TaskDtoMapper {
     catalog: CatalogMaps,
     projects: ReadonlyMap<string, ProjectRef> = new Map(),
     visibleParentIds?: ReadonlySet<string>,
+    pressRound?: OpenRoundAwaitingBatchItem | null,
   ): TaskListItem {
     const project = r.projectId ? (projects.get(r.projectId) ?? null) : null;
     // Внешний участник задачи закрытого проекта (`accessible === false`) не видит
@@ -211,6 +246,15 @@ export class TaskDtoMapper {
       ? (catalog.stages.get(liveParent.stageId)?.name ?? null)
       : null;
     const countRow = (r as { _count?: { attachments?: number } })._count;
+    const actionHolders =
+      (r as { actionHolders?: readonly { userId: string }[] }).actionHolders ?? [];
+    const awaiting = buildTaskAwaiting({
+      systemState: r.systemState,
+      stageId: r.stageId,
+      actionHolderUserIds: actionHolders.map((h) => h.userId),
+      pressRound: pressRound ?? null,
+      refs: map,
+    });
     return {
       id: r.id,
       number: r.number,
@@ -229,6 +273,7 @@ export class TaskDtoMapper {
       observers: r.participants
         .filter((p) => p.role === 'observer')
         .map((p) => this.ref(map, p.userId)),
+      awaiting,
       // Видимый проект — полная ссылка; закрытый проект внешнего участника — некликабельный реф (`accessible: false`).
       project,
       parentId,

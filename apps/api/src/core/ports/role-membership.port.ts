@@ -11,31 +11,39 @@ import type { TransactionClient } from '../database/transaction-runner.js';
  * Юридическая структура не участвует, привязка архивного подразделения прав
  * не даёт. Потребители: auth (`identity.loader.ts`), далее #432 и #382.
  */
+/** Параметры расчёта ролей и прав с учётом «Режима администратора» (#2018). */
+export interface RoleMembershipOptions {
+  /** Обойти 30-секундный in-process кэш (обязательно при выпуске JWT и привилегированных мутациях). */
+  fresh?: boolean;
+  /** Включить неактивных/приглашённых сотрудников (bind-проверка при приглашении, #1639). */
+  includeInactive?: boolean;
+  /** Игнорировать `RequestSecurityContext` текущего HTTP-запроса (для `IdentityLoader` и bind-проверки целевых ролей). */
+  bypassSecurityContext?: boolean;
+  /** Явно исключить роль `admin` (с фолбэком на `employee`, если других ролей нет). */
+  excludeAdmin?: boolean;
+}
+
 export interface RoleMembershipReader {
-  /** Прямые роли ∪ роли подразделения и его предков.
-   *  `opts.includeInactive = true` включает неактивных/приглашённых для bind-проверки
-   *  при приглашении или переводе до активации (#1639). */
+  /** Прямые роли ∪ роли подразделения и его предков. */
   effectiveRoleIds(
     userId: string,
     tx?: TransactionClient,
-    opts?: { includeInactive?: boolean },
+    opts?: RoleMembershipOptions,
   ): Promise<string[]>;
 
   /** Те же роли с кодом справочника (`admin`, `employee`, …) — доступ к типу
-   *  процесса сравнивается по id, а «администратор» узнаётся по коду (#432).
-   *  `opts.fresh = true` обходит 30-секундный кэш (обязательно на привилегированных мутациях, W17-28). */
+   *  процесса сравнивается по id, а «администратор» узнаётся по коду (#432). */
   effectiveRoles(
     userId: string,
     tx?: TransactionClient,
-    opts?: { fresh?: boolean },
+    opts?: RoleMembershipOptions,
   ): Promise<{ id: string; code: string }[]>;
 
-  /** Объединение прав этих ролей — только значения каталога `Permission`, по алфавиту.
-   *  `opts.fresh = true` обходит 30-секундный кэш (обязательно при выпуске JWT, AUD-002). */
+  /** Объединение прав этих ролей — только значения каталога `Permission`, по алфавиту. */
   effectivePermissions(
     userId: string,
     tx?: TransactionClient,
-    opts?: { fresh?: boolean },
+    opts?: RoleMembershipOptions,
   ): Promise<Permission[]>;
 
   /** Активные сотрудники — держатели права (#55): адресаты «сверху» в

@@ -10,6 +10,7 @@ import { RunningTimerChip } from '../../features/tasks/components/running-timer-
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { hasTimerWidget, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { BotIcon } from '../../shared/ui/bot-icon.js';
+import { AdminModePill } from './admin-mode-pill.js';
 import { DownloadAppButton } from './download-app-button.js';
 import { PortalUpdatePlate } from './portal-update-plate.js';
 import { ProfileMenu } from './profile-menu.js';
@@ -37,6 +38,9 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
 
   return (
     <div className="flex shrink-0 items-center justify-end gap-2">
+      {/* Индикатор активного режима администратора в браузере (#2018) — в десктопе живёт в ShellPanel */}
+      {surface === 'topbar' && !inShell ? <AdminModePill surface="topbar" /> : null}
+
       {/* Идущий таймер учёта времени (#311) — скрыт при выключенном модуле задач (BIZ-15) */}
       {hasTimerWidget() || !tasksEnabled ? null : <RunningTimerChip />}
 

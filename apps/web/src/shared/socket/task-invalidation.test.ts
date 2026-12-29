@@ -123,19 +123,18 @@ describe('pushTaskKeys (#311, #317)', () => {
     expect(has(keys, tasksKeys.branchAll())).toBe(true);
   });
 
-  it('task.holders_changed (#438): обновляет бейдж рейки, стадии, доску и список без деталей', () => {
+  it('task.holders_changed (#438, #2018): обновляет бейдж, стадии, доску, список, вкладку и деталь', () => {
     const { batcher, keys } = recordingBatcher();
-    pushTaskKeys(
-      batcher,
-      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-      TASK_EVENTS.HOLDERS_CHANGED,
-      { taskId: 't1' },
-    );
+    pushTaskKeys(batcher, new QueryClient(), TASK_EVENTS.HOLDERS_CHANGED, { taskId: 't1' });
     expect(keys).toEqual([
       [[...tasksKeys.counters()], 'list', { force: true }],
       [[...tasksKeys.stages()], 'list', undefined],
       [[...tasksKeys.kanbanAll()], 'list', undefined],
       [[...tasksKeys.listPages()], 'list', undefined],
+      [['tasks', 'assignee'], 'list', undefined],
+      [[...tasksKeys.detail('t1')], 'feed', undefined],
+      [[...tasksKeys.actions('t1')], 'feed', undefined],
+      [[...tasksKeys.transitions('t1')], 'feed', undefined],
     ]);
   });
 

@@ -41,6 +41,7 @@ import {
   canForward,
   usePortalTabsStore,
 } from '../../features/portal-tabs/model/tabs-store.js';
+import { AdminModePill } from './admin-mode-pill.js';
 import { AppUpdateWindow } from './app-update-window.js';
 import { DownloadsPopoverButton } from './downloads-popover.js';
 import { LogoIcon } from './logo-icon.js';
@@ -116,6 +117,7 @@ export function ShellPanel() {
         </div>
 
         <div className="flex items-center pr-1">
+          {isAuthenticated ? <AdminModePill surface="shell" /> : null}
           <AppMenuButton onOpen={() => setAppMenuOpen(true)} />
           {isAuthenticated ? <DownloadsPopoverButton /> : null}
           <button

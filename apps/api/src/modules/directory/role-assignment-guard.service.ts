@@ -7,7 +7,7 @@ import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../core/ports/role-membership.port.js';
-import { addedRoleIds, rolesNotHeld } from './role-permission-rules.js';
+import { addedRoleIds, rolesNotHeld, serverManagedPermissions } from './role-permission-rules.js';
 import { RolesRepository } from './roles.repository.js';
 
 /**
@@ -26,15 +26,17 @@ export class RoleAssignmentGuard {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
   ) {}
 
-  /** Эффективные роли сотрудника сейчас (снимок «до» для последующей проверки). */
+  /** Эффективные роли целевого сотрудника сейчас (снимок «до» для bind-проверки;
+   *  `bypassSecurityContext: true`, чтобы читать реальный БД-состав цели, #2018). */
   effectiveRoleIds(
     userId: string,
     tx: TransactionClient,
     opts?: { includeInactive?: boolean },
   ): Promise<string[]> {
-    return opts
-      ? this.membership.effectiveRoleIds(userId, tx, opts)
-      : this.membership.effectiveRoleIds(userId, tx);
+    return this.membership.effectiveRoleIds(userId, tx, {
+      ...(opts ?? {}),
+      bypassSecurityContext: true,
+    });
   }
 
   /** Снимок эффективных ролей сотрудников до мутации (перенос подразделения). */
@@ -59,9 +61,7 @@ export class RoleAssignmentGuard {
     tx: TransactionClient,
     opts?: { includeInactive?: boolean },
   ): Promise<void> {
-    const after = opts
-      ? await this.membership.effectiveRoleIds(userId, tx, opts)
-      : await this.membership.effectiveRoleIds(userId, tx);
+    const after = await this.effectiveRoleIds(userId, tx, opts);
     await this.assertRolesHeld(actor, addedRoleIds(beforeRoleIds, after), tx);
   }
 
@@ -119,6 +119,16 @@ export class RoleAssignmentGuard {
     }
     const actorPermissions = await this.liveActorPermissions(actor, tx);
     const permissionsByRole = await this.roles.permissionsByIds([...roleIds], tx);
+    const addedPermissions = roleIds.flatMap((roleId) => permissionsByRole.get(roleId) ?? []);
+    // Права серверного надзора запрещено назначать через роли в БД (#2018, до rolesNotHeld).
+    const serverManaged = serverManagedPermissions(addedPermissions);
+    if (serverManaged.length > 0) {
+      throw new DomainException(
+        ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+        'Role contains server-managed permissions',
+        { permissions: serverManaged },
+      );
+    }
     const missing = rolesNotHeld(
       actorPermissions,
       roleIds.map((roleId) => permissionsByRole.get(roleId) ?? []),

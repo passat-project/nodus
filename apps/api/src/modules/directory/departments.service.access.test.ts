@@ -128,7 +128,7 @@ describe('DepartmentsService: отзыв доступа при изменени�
     membership.effectivePermissions.mockResolvedValue([Permission.DIRECTORY_MANAGE]);
     membership.effectiveRoleIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['role-secret']);
     roles.permissionsByIds.mockResolvedValue(
-      new Map([['role-secret', [Permission.PROJECT_VIEW_SECRET]]]),
+      new Map([['role-secret', [Permission.WORKFLOW_MANAGE]]]),
     );
     departments.update.mockResolvedValue(row('dep-tmp', 'dep-priv'));
 
@@ -137,6 +137,7 @@ describe('DepartmentsService: отзыв доступа при изменени�
     ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_NOT_HELD });
     expect(membership.effectiveRoleIds).toHaveBeenCalledWith('u-invited', 'tx-handle', {
       includeInactive: true,
+      bypassSecurityContext: true,
     });
     expect(eventBus.emit).not.toHaveBeenCalled();
   });

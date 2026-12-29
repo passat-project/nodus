@@ -248,7 +248,7 @@ describe('updateUserOf: защита роли «Администратор» и 
     membership.effectivePermissions.mockResolvedValue([Permission.DIRECTORY_MANAGE]);
     membership.effectiveRoleIds.mockResolvedValueOnce([]).mockResolvedValueOnce(['role-secret']);
     roles.permissionsByIds.mockResolvedValue(
-      new Map([['role-secret', [Permission.PROJECT_VIEW_SECRET]]]),
+      new Map([['role-secret', [Permission.WORKFLOW_MANAGE]]]),
     );
 
     await expect(
@@ -270,6 +270,7 @@ describe('updateUserOf: защита роли «Администратор» и 
     ).rejects.toMatchObject({ code: ErrorCode.ROLE_PERMISSION_NOT_HELD });
     expect(membership.effectiveRoleIds).toHaveBeenCalledWith('user-1', 'tx-handle', {
       includeInactive: true,
+      bypassSecurityContext: true,
     });
   });
 

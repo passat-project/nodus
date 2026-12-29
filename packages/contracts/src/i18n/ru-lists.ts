@@ -19,6 +19,7 @@ const BASE: Record<ListSystemField, string> = {
   folder: 'Папка',
   decidedBy: 'Кто решил',
   decidedAt: 'Когда решили',
+  awaiting: 'Ожидает решения',
   systemState: 'Состояние',
   completedAt: 'Дата завершения',
   creator: 'Постановщик',

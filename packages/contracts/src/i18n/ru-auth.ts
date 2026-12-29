@@ -36,4 +36,23 @@ export const authStrings = {
   forgotPasswordRetry: 'Повторить',
   forgotPasswordRequestError: 'Не удалось отправить запрос, попробуйте ещё раз.',
   forgotPasswordInvalidEmail: 'Укажите корректный адрес рабочей почты.',
+  /** Временный «Режим администратора» (#2018). */
+  adminModeMenuEnable: 'Режим администратора',
+  adminModeMenuDisable: 'Выйти из режима админа',
+  adminModeDialogTitle: 'Включить режим администратора',
+  adminModeDialogLead:
+    'Полные права администратора включатся на 60 минут из сети компании или через VPN.',
+  adminModePasswordLabel: 'Текущий пароль',
+  adminModePasswordPlaceholder: 'Введите пароль',
+  adminModeEnableSubmit: 'Включить',
+  adminModeEnabling: 'Включаем…',
+  adminModePillLabel: 'Админ',
+  adminModePillSupervisionTooltip: 'Режим администратора с доступом к закрытым проектам и письмам',
+  adminModePillTooltip: 'Включён режим администратора',
+  adminModePillMinUnit: 'мин',
+  adminModePillExit: 'Выйти из режима администратора',
+  adminModeEnabledToast: 'Режим администратора включён на 60 минут',
+  adminModeDisabledToast: 'Режим администратора выключен',
+  adminModeExpiredToast: 'Режим администратора завершён',
+  adminModeInvalidPassword: 'Неверный пароль',
 } as const;

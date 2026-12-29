@@ -13,6 +13,15 @@ import { getAuthConfig } from './auth.config.js';
 const REVOKE_MARGIN_SECONDS = 5;
 const ERROR_EVERY_MS = 60_000;
 
+/** Условный сброс `admin-exp:<sid>` в `'0'` для асинхронного outbox (#2018):
+ *  не затирает более новое повторное включение режима админа (`cur > maxAdmExpSec`). */
+const SET_ADMIN_OFF_IF_LE_SCRIPT = `
+local cur = redis.call('GET', KEYS[1])
+if (not cur) or cur == '0' or (tonumber(cur) and tonumber(cur) <= tonumber(ARGV[1])) then
+  redis.call('SET', KEYS[1], '0', 'EX', ARGV[2])
+end
+return 1`;
+
 /** SET только вперёд: повтор старого события (бэкофф диспетчера) не
  *  откатывает момент более позднего увольнения. */
 const SET_MAX_SCRIPT = `
@@ -62,6 +71,11 @@ export class RevokedUsersStore {
     return `nodus:auth:revoked-sid:${sessionId.toLowerCase()}`;
   }
 
+  /** Ключ позитивного кэша активного окна «Режима администратора» `admExp` для `sid` (#2018). */
+  private adminExpKey(sessionId: string): string {
+    return `nodus:auth:admin-exp:${sessionId.toLowerCase()}`;
+  }
+
   /**
    * Отзыв всех токенов пользователя, выданных не позже `at + marginSeconds`.
    * По умолчанию `marginSeconds = 5` (деактивация, reset-ссылка, logoutAll — страхует
@@ -92,6 +106,87 @@ export class RevokedUsersStore {
     await runRedisCommand(this.redis, () =>
       this.redis.set(this.sessionKey(sessionId), '1', 'EX', this.ttlSeconds),
     );
+  }
+
+  /**
+   * Записывает активное окно `admExp` (epoch seconds) режима администратора для `sid` (#2018).
+   * Привязка к конкретному `admExp` исключает «воскрешение» старых `adm`-JWT после повторного enable.
+   */
+  async setAdminModeExp(sessionId: string, admExpSeconds: number): Promise<void> {
+    await runRedisCommand(this.redis, () =>
+      this.redis.set(this.adminExpKey(sessionId), String(admExpSeconds), 'EX', this.ttlSeconds),
+    );
+  }
+
+  /** Помечает «Режим администратора» для `sid` немедленно выключенным (`'0'`, #2018). */
+  async setAdminModeOff(sessionId: string): Promise<void> {
+    await runRedisCommand(this.redis, () =>
+      this.redis.set(this.adminExpKey(sessionId), '0', 'EX', this.ttlSeconds),
+    );
+  }
+
+  /**
+   * Условно гасит `admin-exp:<sid>` в `'0'`, только если записанное окно не новее `maxAdmExpSec` (#2018).
+   * Защищает от рассинхрона PG↔Redis при запоздалой доставке outbox после смены пароля.
+   */
+  async setAdminModeOffIfBefore(sessionId: string, maxAdmExpSec: number): Promise<void> {
+    await runRedisCommand(this.redis, () =>
+      this.redis.eval(
+        SET_ADMIN_OFF_IF_LE_SCRIPT,
+        1,
+        this.adminExpKey(sessionId),
+        String(maxAdmExpSec),
+        String(this.ttlSeconds),
+      ),
+    );
+  }
+
+  /**
+   * Позитивная проверка `adm`-токена: сверяет `expectedAdmExpSeconds` с активным окном сессии `sid`.
+   * - Redis `'0'` → `{ valid: false, alreadyOff: true }` (быстрый отказ без повторных записей);
+   * - Redis === `expectedAdmExpSeconds` → `{ valid: true, alreadyOff: false }`;
+   * - Redis === другое число → `{ valid: false, alreadyOff: false }` (устаревшее окно активации);
+   * - промах Redis (`null`, рестарт/сбой) → **fail-closed** сверка `sessions.admin_elevated_until` в БД
+   *   с прогревом Redis; при ошибке БД возвращает `{ valid: false, alreadyOff: true }` (#2018).
+   */
+  async isAdminSessionValid(
+    sessionId: string,
+    expectedAdmExpSeconds: number,
+  ): Promise<{ valid: boolean; alreadyOff: boolean }> {
+    let raw: string | null = null;
+    try {
+      raw = await runRedisCommand(this.redis, () => this.redis.get(this.adminExpKey(sessionId)));
+    } catch (error) {
+      this.errorThrottled(error);
+    }
+
+    if (raw === '0') return { valid: false, alreadyOff: true };
+    if (raw !== null) {
+      return { valid: raw === String(expectedAdmExpSeconds), alreadyOff: false };
+    }
+
+    try {
+      if (typeof this.authRepository.findSessionById !== 'function') {
+        return { valid: false, alreadyOff: true };
+      }
+      const session = await this.authRepository.findSessionById(sessionId);
+      if (
+        !session ||
+        session.revokedAt !== null ||
+        !session.adminElevatedUntil ||
+        session.adminElevatedUntil <= new Date()
+      ) {
+        return { valid: false, alreadyOff: true };
+      }
+      const dbExpSec = Math.floor(session.adminElevatedUntil.getTime() / 1000);
+      if (dbExpSec !== expectedAdmExpSeconds) {
+        return { valid: false, alreadyOff: false };
+      }
+      await this.setAdminModeExp(sessionId, dbExpSec).catch(() => undefined);
+      return { valid: true, alreadyOff: false };
+    } catch {
+      return { valid: false, alreadyOff: true };
+    }
   }
 
   /** Токен отозван, если выдан до отсечки пользователя ИЛИ принадлежит отозванной сессии `sid`. */

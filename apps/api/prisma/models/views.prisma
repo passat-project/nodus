@@ -110,6 +110,7 @@ model ListExport {
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@index([requestedBy, createdAt(sort: Desc)], map: "list_exports_requester_idx")
+  @@index([fileId], map: "list_exports_file_id_idx")
   @@map("list_exports")
 }
 

@@ -1,4 +1,4 @@
-import { type CanActivate, type ExecutionContext, Injectable } from '@nestjs/common';
+import { type CanActivate, type ExecutionContext, Injectable, Optional } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 import type { AuthUser } from '@nodus/contracts';
@@ -9,10 +9,12 @@ import { REQUEST_USER_KEY } from '../../core/decorators/get-user.decorator.js';
 export { REQUEST_SESSION_ID_KEY };
 import { IS_PUBLIC_KEY } from '../../core/decorators/public.decorator.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { RequestSecurityContext } from '../../core/http/request-security-context.js';
 import {
   REQUEST_VERIFIED_TOKEN_KEY,
   type RequestVerifiedTokenCache,
 } from '../../core/http/verified-token-cache.js';
+import { AdminModeService } from './admin-mode.service.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService, type AccessTokenPayload } from './token.service.js';
 
@@ -32,6 +34,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly tokenService: TokenService,
     private readonly reflector: Reflector,
     private readonly revokedUsers: RevokedUsersStore,
+    @Optional() private readonly adminMode?: AdminModeService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -64,6 +67,28 @@ export class JwtAuthGuard implements CanActivate {
         throw DomainException.unauthenticated('Access token revoked');
       }
     }
+
+    // Проверка 5 условий активного `adm`-токена на КАЖДОМ запросе (#2018),
+    // даже если подпись и базовый стоп-лист были взяты из кэша `REQUEST_VERIFIED_TOKEN_KEY`.
+    if (payload.adm === true && this.adminMode) {
+      await this.adminMode.verifyActiveAdminToken(
+        payload,
+        request.ip,
+        request.headers['user-agent'] ?? null,
+      );
+    }
+
+    // Заполняем слот `RequestSecurityContext`, созданный через `als.run` в `registerCoreFastifyPlugins`.
+    RequestSecurityContext.populate({
+      userId: payload.sub,
+      sessionId: typeof payload.sid === 'string' && payload.sid.length > 0 ? payload.sid : null,
+      adminMode: payload.adm === true,
+      supervision: payload.adm === true && payload.admSup === true,
+      adminModeUntil:
+        payload.adm === true && typeof payload.admExp === 'number'
+          ? new Date(payload.admExp * 1000)
+          : null,
+    });
 
     const user: AuthUser = {
       id: payload.sub,

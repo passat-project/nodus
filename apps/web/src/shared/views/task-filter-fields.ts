@@ -195,6 +195,19 @@ export function useTaskFilterDefs({
         match: () => true,
       },
       {
+        id: 'awaiting',
+        label: ui.tasks.awaitingLabel,
+        type: 'person',
+        options: people,
+        // Серверное условие по `task_action_holders` (только текущие ожидающие `waiting`, #2018).
+        match: (t, v) =>
+          Boolean(
+            t.awaiting?.members.some(
+              (member) => member.state === 'waiting' && member.user.id === v,
+            ),
+          ),
+      },
+      {
         id: 'priority',
         label: ui.tasks.fieldPriority,
         type: 'select',

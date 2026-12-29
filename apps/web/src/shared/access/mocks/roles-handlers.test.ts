@@ -57,10 +57,11 @@ describe('roles-handlers (#379)', () => {
     const roles = await listRoles();
     expect(roles).toHaveLength(demoRoles.length);
     expect(roles[0]?.code).toBe('admin');
-    // Админ — весь каталог минус надзор, объявления канала проекта (#52),
-    // согласование отсутствий (#1485) и регистрация входящей почты (#1757).
-    expect(roles[0]?.permissions).toHaveLength(Object.values(Permission).length - 4);
+    // Админ — весь каталог минус 2 серверных права надзора (#2018), объявления канала
+    // проекта (#52), согласование отсутствий (#1485) и регистрация входящей почты (#1757).
+    expect(roles[0]?.permissions).toHaveLength(Object.values(Permission).length - 5);
     expect(roles[0]?.permissions).not.toContain(Permission.PROJECT_VIEW_SECRET);
+    expect(roles[0]?.permissions).not.toContain(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
     expect(roles[0]?.permissions).not.toContain(Permission.PROJECT_CHANNEL_POST);
     expect(roles[0]?.permissions).not.toContain(Permission.ABSENCE_APPROVE);
     expect(roles[0]?.permissions).not.toContain(Permission.CORRESPONDENCE_REGISTER);
@@ -91,6 +92,17 @@ describe('roles-handlers (#379)', () => {
     });
     expect(revoke.status).toBe(200);
     expect(roleSchema.parse(await revoke.json()).permissions).not.toContain(Permission.TASK_CREATE);
+  });
+
+  it('PUT серверного права надзора → 403 ROLE_PERMISSION_SERVER_MANAGED даже для CORE_ADMIN (#2018)', async () => {
+    actor([Permission.CORE_ADMIN, Permission.ROLE_MANAGE]);
+    const denied = await fetch(permissionUrl(headRole.id, Permission.PROJECT_VIEW_SECRET), {
+      method: 'PUT',
+    });
+    expect(denied.status).toBe(403);
+    expect(((await denied.json()) as { code: string }).code).toBe(
+      ErrorCode.ROLE_PERMISSION_SERVER_MANAGED,
+    );
   });
 
   it('без права управления ролями → 403 FORBIDDEN', async () => {

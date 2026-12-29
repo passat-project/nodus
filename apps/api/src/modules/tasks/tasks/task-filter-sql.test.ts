@@ -138,6 +138,36 @@ describe('taskFilterSqlSpec (#1319)', () => {
     );
   });
 
+  it('строит SQL для поля awaiting (#2018: empty, not_empty, eq/in, ne/not_in, пустые актёры)', () => {
+    const spec = taskFilterSqlSpec(emptyDefs, filledStages);
+    const rulesSql = (items: FilterGroup['items']) =>
+      filterTreeSql({ kind: 'group', logic: 'and', items }, spec, resolved, now).sql;
+
+    expect(rulesSql([{ kind: 'rule', field: 'awaiting', op: 'empty' }])).toContain('NOT EXISTS (');
+    expect(rulesSql([{ kind: 'rule', field: 'awaiting', op: 'not_empty' }])).toContain(
+      'FROM task_action_holders',
+    );
+    const eqSql = rulesSql([{ kind: 'rule', field: 'awaiting', op: 'eq', value: { kind: 'me' } }]);
+    expect(eqSql).toContain('FROM task_action_holders');
+    expect(eqSql).toContain('h.user_id = ANY(');
+
+    const neSql = rulesSql([{ kind: 'rule', field: 'awaiting', op: 'ne', value: U2 }]);
+    expect(neSql).toContain('NOT EXISTS');
+    expect(neSql).toContain('task_action_holders');
+
+    expect(
+      rulesSql([{ kind: 'rule', field: 'awaiting', op: 'in', value: { kind: 'role', id: U1 } }]),
+    ).toBe('(false)');
+    expect(
+      rulesSql([
+        { kind: 'rule', field: 'awaiting', op: 'not_in', value: { kind: 'role', id: U1 } },
+      ]),
+    ).toBe('(true)');
+    expect(rulesSql([{ kind: 'rule', field: 'awaiting', op: 'contains', value: 'x' }])).toBe(
+      '(false)',
+    );
+  });
+
   it('строит SQL для outcome и resultIssued с заполненным и пустым StageFlagIndex', () => {
     const filledSpec = taskFilterSqlSpec(emptyDefs, filledStages);
     const emptySpec = taskFilterSqlSpec(emptyDefs, emptyStages);

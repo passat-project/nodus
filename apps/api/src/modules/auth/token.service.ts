@@ -5,7 +5,7 @@ import type { AuthUser } from '@nodus/contracts';
 
 import { getAuthConfig, type AuthConfig } from './auth.config.js';
 
-/** Payload access-JWT: самодостаточный AuthUser + id сессии. */
+/** Payload access-JWT: самодостаточный AuthUser + id сессии + флаги режима администратора (#2018). */
 export interface AccessTokenPayload {
   sub: string;
   email: string;
@@ -15,6 +15,20 @@ export interface AccessTokenPayload {
   sid: string;
   /** Момент выпуска (секунды epoch) — ставит jsonwebtoken; стоп-лист #333. */
   iat?: number;
+  /** Активен ли «Режим администратора» для данного токена (#2018). */
+  adm?: true;
+  /** Момент истечения режима администратора в секундах Unix epoch (#2018). */
+  admExp?: number;
+  /** Активен ли серверный надзор (`ADMIN_SUPERVISION_EMAILS`) в этом токене (#2018). */
+  admSup?: true;
+}
+
+/** Дополнительные опции подписи access-JWT при активном «Режиме администратора» (#2018). */
+export interface SignAccessTokenOptions {
+  /** Момент окончания режима администратора; ограничивает TTL токена сверху. */
+  adminModeUntil?: Date | null;
+  /** Включён ли серверный надзор (`ADMIN_SUPERVISION_EMAILS`). */
+  adminSupervision?: boolean;
 }
 
 /**
@@ -30,17 +44,36 @@ export class TokenService {
     this.config = getAuthConfig();
   }
 
-  signAccessToken(user: AuthUser, sessionId: string): Promise<string> {
+  /** Вычисляет фактический TTL access-JWT в секундах с учётом остатка «Режима администратора» (#2018). */
+  effectiveAccessTtlSeconds(options?: SignAccessTokenOptions): number {
+    if (!options?.adminModeUntil) return this.config.accessTtlSeconds;
+    const remaining = Math.floor((options.adminModeUntil.getTime() - Date.now()) / 1000);
+    return Math.max(1, Math.min(this.config.accessTtlSeconds, remaining));
+  }
+
+  signAccessToken(
+    user: AuthUser,
+    sessionId: string,
+    options?: SignAccessTokenOptions,
+  ): Promise<string> {
+    const adminModeUntil = options?.adminModeUntil ?? null;
     const payload: AccessTokenPayload = {
       sub: user.id,
       email: user.email,
       displayName: user.displayName,
       permissions: user.permissions,
       sid: sessionId,
+      ...(adminModeUntil
+        ? {
+            adm: true as const,
+            admExp: Math.floor(adminModeUntil.getTime() / 1000),
+            ...(options?.adminSupervision ? { admSup: true as const } : {}),
+          }
+        : {}),
     };
     return this.jwt.signAsync(payload, {
       algorithm: 'HS256',
-      expiresIn: this.config.accessTtlSeconds,
+      expiresIn: this.effectiveAccessTtlSeconds(options),
     });
   }
 

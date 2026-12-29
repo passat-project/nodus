@@ -64,7 +64,11 @@ describe('AuthService session revocation (SEC-06)', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       { tx: true },
       DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-      { userId: 'u1', allowReauth: true, revokedSessionIds: ['sess-other'] },
+      {
+        userId: 'u1',
+        allowReauth: true,
+        revokedSessionIds: ['sess-other'],
+      },
       expect.objectContaining({ aggregateId: 'u1' }),
     );
   });

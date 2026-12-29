@@ -3,6 +3,7 @@ import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyInstance } from 'fastify';
 import { errorMessages } from '@nodus/contracts';
 
+import { RequestSecurityContext } from '../../../core/http/request-security-context.js';
 import { AI_SEARCH_PRIORITY_HEADER } from '../../../core/ports/ai-search-priority-gate.port.js';
 import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
 import { asRecord, finalize, str } from './projections.js';
@@ -276,10 +277,14 @@ export class ToolExecutorService {
     }
     const excludeConfidential =
       options.excludeConfidential ?? AiPrivacyContext.shouldExcludeConfidential();
+    // Пробрасываем реальный IP клиента в fastify.inject, чтобы при продовом ADMIN_ALLOWED_CIDRS
+    // без loopback вызов инструмента ассистента не подменял IP на 127.0.0.1 (#2018).
+    const remoteAddress = RequestSecurityContext.current()?.clientIp ?? undefined;
     const call = AiPrivacyContext.run(excludeConfidential, () =>
       fastify.inject({
         method: (options.method ?? 'GET') as 'GET',
         url,
+        ...(remoteAddress ? { remoteAddress } : {}),
         headers: {
           authorization,
           accept: 'application/json',

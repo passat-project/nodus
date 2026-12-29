@@ -51,6 +51,10 @@ export function taskFilterSqlSpec(
         kind: 'custom_sql',
         build: (op, value, resolved) => participantRoleSql('observer', op, value, resolved),
       },
+      awaiting: {
+        kind: 'custom_sql',
+        build: (op, value, resolved) => awaitingHoldersSql(op, value, resolved),
+      },
       outcome: {
         kind: 'custom_sql',
         build: (op, value) => outcomeSql(op, value, stages),
@@ -96,6 +100,44 @@ function participantRoleSql(
     SELECT 1 FROM task_participants tp
     WHERE tp.task_id = t.id AND tp.role = ${role}::text AND tp.user_id = ANY(${ids}::uuid[])
   )`;
+}
+
+/**
+ * SQL-условие по ожидающим решения (`task_action_holders`) с поддержкой `ActorToken` (#2018).
+ * Закрытые задачи (`t.system_state = 'closed'`) считаются без ожидающих — синхронно с
+ * `buildTaskAwaiting` и CSV-экспортом.
+ */
+function awaitingHoldersSql(
+  op: FilterOp,
+  value: unknown,
+  resolved: Parameters<typeof expandActorIds>[1],
+): Prisma.Sql {
+  if (op === 'empty') {
+    return Prisma.sql`(t.system_state = 'closed' OR NOT EXISTS (
+      SELECT 1 FROM task_action_holders h WHERE h.task_id = t.id
+    ))`;
+  }
+  if (op === 'not_empty') {
+    return Prisma.sql`(t.system_state <> 'closed' AND EXISTS (
+      SELECT 1 FROM task_action_holders h WHERE h.task_id = t.id
+    ))`;
+  }
+  if (op !== 'eq' && op !== 'in' && op !== 'ne' && op !== 'not_in') {
+    return Prisma.sql`false`;
+  }
+  const ids = expandActorIds(value, resolved, false, 'awaiting');
+  if (op === 'eq' || op === 'in') {
+    if (ids.length === 0) return Prisma.sql`false`;
+    return Prisma.sql`(t.system_state <> 'closed' AND EXISTS (
+      SELECT 1 FROM task_action_holders h
+      WHERE h.task_id = t.id AND h.user_id = ANY(${ids}::uuid[])
+    ))`;
+  }
+  if (ids.length === 0) return Prisma.sql`true`;
+  return Prisma.sql`(t.system_state = 'closed' OR NOT EXISTS (
+    SELECT 1 FROM task_action_holders h
+    WHERE h.task_id = t.id AND h.user_id = ANY(${ids}::uuid[])
+  ))`;
 }
 
 /** SQL-условие по итогу закрытой задачи (`outcome` из индекса стадий). */

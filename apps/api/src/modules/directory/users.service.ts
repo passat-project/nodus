@@ -21,6 +21,7 @@ import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { assertSupervisionEmailManageable } from '../../core/http/admin-supervision-emails.js';
 import { AVATAR_PROCESSOR, type AvatarProcessor } from '../../core/ports/avatar-processor.port.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import {
@@ -140,6 +141,8 @@ export class UsersService {
   }
 
   async createUser(dto: CreateUserDto, actor: AuthUser): Promise<UserCard> {
+    // Защита от создания учётки с email из ADMIN_SUPERVISION_EMAILS обычным админом (#2018).
+    assertSupervisionEmailManageable(dto.email);
     const normalizedRoleIds = dto.roleIds.map((roleId) => roleId.toLowerCase());
     if (await this.users.emailExists(dto.email)) {
       throw new DomainException(ErrorCode.DIRECTORY_EMAIL_TAKEN, 'Email already registered');

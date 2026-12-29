@@ -185,13 +185,21 @@ export function pushTaskKeys(
     }
     return;
   }
-  // Изменение набора держателей «Моих действий» (#438): обновляем бейдж рейки,
-  // счётчики колонок, доску и список — без лишнего перечитывания деталей.
+  // Изменение набора держателей «Моих действий» (#438, #2018): обновляем бейдж рейки,
+  // счётчики колонок, доску, список, вкладку задач карточки сотрудника и открытую карточку
+  // (блок «Ожидает решения» и кнопки действий без F5).
   if (type === TASK_EVENTS.HOLDERS_CHANGED) {
     batcher.push(tasksKeys.counters(), 'list', { force: true });
     batcher.push(tasksKeys.stages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');
     batcher.push(tasksKeys.listPages(), 'list');
+    batcher.push(userRelationsKeys.tasksAll(), 'list');
+    if (taskId) {
+      batcher.push(tasksKeys.detail(taskId), 'feed');
+      batcher.push(tasksKeys.actions(taskId), 'feed');
+      batcher.push(tasksKeys.transitions(taskId), 'feed');
+      queryClient.removeQueries?.({ queryKey: ['tasks', 'card-more-actions', taskId] });
+    }
     return;
   }
   // Формульная запись и асинхронные правила автоматизации (#632, #1452):

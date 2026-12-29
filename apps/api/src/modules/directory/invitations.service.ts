@@ -15,6 +15,7 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { assertSupervisionEmailManageable } from '../../core/http/admin-supervision-emails.js';
 import { SYSTEM_MAILER, type SystemMailer } from '../../core/ports/system-mailer.port.js';
 import { sendAdminLinkMail } from './invitation-mail.helper.js';
 import {
@@ -65,6 +66,8 @@ export class InvitationsService {
   /** Новый сотрудник сразу строкой «Приглашён» + одноразовая ссылка и письмо (#991). */
   async createInvitation(dto: CreateInvitationDto, actor: AuthUser): Promise<InvitationCreated> {
     const email = dto.email.trim().toLowerCase();
+    // Защита от захвата незаведённого email из ADMIN_SUPERVISION_EMAILS обычным админом (#2018).
+    assertSupervisionEmailManageable(email);
     if (await this.users.emailExists(email)) {
       throw new DomainException(ErrorCode.DIRECTORY_EMAIL_TAKEN, 'Email already registered');
     }
@@ -270,6 +273,7 @@ export class InvitationsService {
       }
       const user = await this.invitations.findUserById(targetId, tx);
       if (!user) throw DomainException.notFound('User not found');
+      assertSupervisionEmailManageable(user.email);
       await this.assertLivePermissions(
         actor,
         [Permission.DIRECTORY_MANAGE, Permission.USER_MANAGE],
@@ -324,14 +328,11 @@ export class InvitationsService {
     tx: TransactionClient,
   ): Promise<void> {
     const live = await this.guard.liveActorPermissions(actor, tx);
-    for (const permission of required) {
-      if (!live.includes(permission)) {
-        throw DomainException.forbidden(`Permission ${permission} is required`);
-      }
-    }
+    const missing = required.find((permission) => !live.includes(permission));
+    if (missing) throw DomainException.forbidden(`Permission ${missing} is required`);
   }
 
-  /** Строка приглашённого под `FOR UPDATE`: перевыпуск/отмена сериализуются. */
+  /** Строка приглашённого под `FOR UPDATE`: перевыпуск/отмена сериализуются (с защитой надзора #2018). */
   private async lockInvitedUser(userId: string, tx: TransactionClient) {
     const locked = await this.invitations.lockUser(userId, tx);
     if (!locked) throw DomainException.notFound('User not found');
@@ -340,6 +341,7 @@ export class InvitationsService {
     }
     const user = await this.invitations.findUserById(userId, tx);
     if (!user) throw DomainException.notFound('User not found');
+    assertSupervisionEmailManageable(user.email);
     // Момент активации — из строки под замком (снимок до него мог устареть).
     return { ...user, activatedAt: locked.activatedAt };
   }

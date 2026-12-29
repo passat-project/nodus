@@ -107,3 +107,30 @@ export const authCapabilitiesSchema = z.object({
 });
 
 export type AuthCapabilities = z.infer<typeof authCapabilitiesSchema>;
+
+/** Срок действия одного включения «Режима администратора» в секундах (60 минут, #2018). */
+export const ADMIN_MODE_TTL_SECONDS = 3600;
+
+/** Тело запроса `POST /api/v1/auth/admin-mode/enable` (#2018): подтверждение текущим паролем. */
+export const enableAdminModeSchema = z.object({
+  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+});
+
+export type EnableAdminModeDto = z.infer<typeof enableAdminModeSchema>;
+
+/**
+ * Ответ `POST /api/v1/auth/admin-mode/enable` и `POST /api/v1/auth/admin-mode/disable` (#2018):
+ * свежий access-токен текущей сессии и состояние режима администратора.
+ */
+export const adminModeStatusSchema = z.object({
+  accessToken: z.string().min(1),
+  /** Фактический TTL выданного access-токена в секундах (`min(accessTtlSeconds, remaining)`). */
+  expiresIn: z.number().int().positive(),
+  userId: z.uuid(),
+  /** Момент истечения режима администратора (ISO UTC) или `null` после выключения. */
+  adminModeUntil: z.iso.datetime().nullable(),
+  /** Признак активного серверного надзора (`ADMIN_SUPERVISION_EMAILS`). */
+  adminSupervision: z.boolean(),
+});
+
+export type AdminModeStatus = z.infer<typeof adminModeStatusSchema>;

@@ -27,6 +27,15 @@ export const authUserSchema = z.object({
   /** Подписанный URL аватара пользователя (#1299) — только в ответе `/auth/me`
    *  (НЕ в JWT): оптимистичные сообщения и топбар показывают фото сразу после F5. */
   avatarUrl: z.string().nullable().optional(),
+  /** Есть ли у сотрудника назначенная в БД роль `admin`, позволяющая включить
+   *  временный «Режим администратора» (#2018) — только в ответе `/auth/me`. */
+  canElevateAdmin: z.boolean().optional(),
+  /** Момент окончания активного «Режима администратора» текущей сессии в UTC ISO (#2018)
+   *  или `null`, если режим выключен — только в ответе `/auth/me`. */
+  adminModeUntil: z.iso.datetime().nullable().optional(),
+  /** Активен ли серверный надзор (`ADMIN_SUPERVISION_EMAILS`, доступ к секретным
+   *  проектам и конфиденциальным письмам в текущем режиме админа, #2018) — только в `/auth/me`. */
+  adminSupervision: z.boolean().optional(),
 });
 
 export type AuthUser = z.infer<typeof authUserSchema>;
