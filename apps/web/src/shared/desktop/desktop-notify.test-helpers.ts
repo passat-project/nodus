@@ -1,6 +1,11 @@
 import { vi } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
 
+import {
+  resetNotificationDeliveryPrefs,
+  syncNotificationDeliveryPrefs,
+} from '../notifications/notification-delivery-prefs.js';
+
 /**
  * Общие фикстуры тестов гейтов попапов (desktop-notify.test.ts и
  * desktop-notify-gates.test.ts): мок моста оболочки, payload сообщения и
@@ -29,6 +34,9 @@ export function installBridge() {
     onEvent: vi.fn(() => () => undefined),
   };
   window.nodusDesktop = bridge;
+  // Изолируем тесты десктоп-попапов от ночного окна DND по часам машины (22:00–08:00, #1578, #2021).
+  resetNotificationDeliveryPrefs();
+  syncNotificationDeliveryPrefs({ dndEnabled: false, pauseUntil: null });
   return bridge;
 }
 

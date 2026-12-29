@@ -98,23 +98,22 @@ export async function showEditPopup(
   const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
   const isMention = snapshot.kind === 'chat.mention';
 
-  const soundOpt = options?.silentSound ? { silentSound: true } : undefined;
   const emitMasked = () => {
-    void desktopShowPopup(
-      {
-        id,
-        conversationId,
-        threadRootId: snapshot.threadRootId ?? undefined,
-        messageSeq: snapshot.messageSeq,
-        title: redactedPopupTitle(false),
-        preview: redactedPopupPreview('generic'),
-        urgent: false,
-        priority: isMention ? 'high' : 'medium',
-        canReply: false,
-        ...(options?.inActiveChat ? { inActiveChat: true } : {}),
-      },
-      soundOpt,
-    );
+    const payload = {
+      id,
+      conversationId,
+      threadRootId: snapshot.threadRootId ?? undefined,
+      messageSeq: snapshot.messageSeq,
+      title: redactedPopupTitle(false),
+      preview: redactedPopupPreview('generic'),
+      urgent: false,
+      priority: (isMention ? 'high' : 'medium') as 'high' | 'medium',
+      canReply: false,
+      ...(options?.inActiveChat ? { inActiveChat: true } : {}),
+    };
+    void (options?.silentSound
+      ? desktopShowPopup(payload, { silentSound: true })
+      : desktopShowPopup(payload));
     void desktopFlashTaskbar(false);
   };
 
@@ -163,24 +162,24 @@ export async function showEditPopup(
     : heading.byline
       ? ui.desktop.popupEditedBy(heading.byline, text)
       : ui.desktop.popupEdited(text);
-  void desktopShowPopup(
-    {
-      id,
-      conversationId,
-      threadRootId: snapshot.threadRootId ?? undefined,
-      messageSeq: snapshot.messageSeq,
-      title:
-        heading.title ||
-        ui.notifications.kindTitles[isMention ? 'chat.mention' : 'chat.message_edited'],
-      avatarUrl: resolveAvatarUrl(author?.avatarUrl),
-      preview,
-      urgent: false,
-      priority: isMention ? 'high' : 'medium',
-      canReply: true,
-      ...(options?.inActiveChat ? { inActiveChat: true } : {}),
-    },
-    soundOpt,
-  );
+  const popupPayload = {
+    id,
+    conversationId,
+    threadRootId: snapshot.threadRootId ?? undefined,
+    messageSeq: snapshot.messageSeq,
+    title:
+      heading.title ||
+      ui.notifications.kindTitles[isMention ? 'chat.mention' : 'chat.message_edited'],
+    avatarUrl: resolveAvatarUrl(author?.avatarUrl),
+    preview,
+    urgent: false,
+    priority: (isMention ? 'high' : 'medium') as 'high' | 'medium',
+    canReply: true,
+    ...(options?.inActiveChat ? { inActiveChat: true } : {}),
+  };
+  void (options?.silentSound
+    ? desktopShowPopup(popupPayload, { silentSound: true })
+    : desktopShowPopup(popupPayload));
   void desktopFlashTaskbar(false);
 }
 
