@@ -8,6 +8,7 @@ import {
   hasPendingProjectFolderFocus,
   subscribeProjectFolderActivation,
 } from '../../../shared/lib/card-bridge.js';
+import { cardLink } from '../../../shared/lib/card-link.js';
 import type { CardTabDef } from '../../../shared/ui/entity-card/card-tab-strip.js';
 import { MobileCardTabs } from '../../../shared/ui/entity-card/mobile-card-tabs.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
@@ -97,6 +98,7 @@ export function MobileProjectCard({
         <ChatSidePanel
           conversationId={activeConversation.id}
           conversation={activeConversation}
+          copyLinkOverride={cardLink({ kind: 'project', id: project.id })}
           open={chatInfoOpen}
           onClose={panel.close}
           title={ui.chat.aboutProject}

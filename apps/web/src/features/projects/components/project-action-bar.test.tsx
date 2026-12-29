@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 const mocks = vi.hoisted(() => ({
   archiveMutate: vi.fn(),
@@ -10,7 +11,10 @@ const mocks = vi.hoisted(() => ({
   joinMutate: vi.fn(),
   leaveMutate: vi.fn(),
   pinMutate: vi.fn(),
+  copy: vi.fn(async () => undefined),
 }));
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../api/project-mutations.js', () => ({
   useArchiveProject: () => ({ mutate: mocks.archiveMutate, isPending: false }),
@@ -24,7 +28,9 @@ vi.mock('../api/project-member-mutations.js', () => ({
   useLeaveProject: () => ({ mutate: mocks.leaveMutate, isPending: false }),
 }));
 vi.mock('./project-edit-dialog.js', () => ({ ProjectEditDialog: () => null }));
-vi.mock('./project-transfer-dialog.js', () => ({ ProjectTransferDialog: () => null }));
+vi.mock('./project-transfer-dialog.js', () => ({
+  ProjectTransferDialog: () => <div data-testid="transfer-dialog" />,
+}));
 
 import { ProjectHeaderActions } from './project-action-bar.js';
 
@@ -88,7 +94,13 @@ function openActionsMenu() {
   fireEvent.click(trigger);
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: mocks.copy },
+  });
+});
 afterEach(cleanup);
 
 describe('ProjectHeaderActions (#856)', () => {
@@ -135,6 +147,60 @@ describe('ProjectHeaderActions (#856)', () => {
     openActionsMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusUnarchive }));
     expect(mocks.unarchiveMutate).toHaveBeenCalledWith({ id: project.id });
+  });
+
+  it('меню «⋯» всегда доступно и копирует ссылку на проект без прав управления и в архиве (#2001)', async () => {
+    const project = makeProject({
+      archivedAt: '2026-11-10T10:00:00.000Z',
+      access: {
+        canManage: false,
+        canManageMembers: false,
+        canJoin: false,
+        canLeave: false,
+        canPostToChannel: false,
+        canMakeSecret: false,
+        canTransfer: false,
+        canArchive: false,
+        canUnarchive: false,
+      },
+    });
+    render(<ProjectHeaderActions project={project} />);
+
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.common.copyLink }));
+    await waitFor(() =>
+      expect(mocks.copy).toHaveBeenCalledWith(
+        `${window.location.origin}/projects?cards=project:${project.id}`,
+      ),
+    );
+    expect(toast.success).toHaveBeenCalledWith(ui.common.linkCopied);
+  });
+
+  it('меню «⋯» открывает передачу руководства, вступление и выход из проекта (#2001)', async () => {
+    const transferable = makeProject();
+    render(<ProjectHeaderActions project={transferable} />);
+
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.transfer }));
+    expect(screen.getByTestId('transfer-dialog')).toBeTruthy();
+
+    cleanup();
+    const joinable = makeProject({
+      access: { ...transferable.access, canJoin: true, canTransfer: false },
+    });
+    render(<ProjectHeaderActions project={joinable} />);
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.join }));
+    expect(mocks.joinMutate).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    const leavable = makeProject({
+      access: { ...transferable.access, canLeave: true, canTransfer: false },
+    });
+    render(<ProjectHeaderActions project={leavable} />);
+    openActionsMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.leave }));
+    expect(mocks.leaveMutate).toHaveBeenCalledTimes(1);
   });
 
   it('кнопка скрепки в шапке переключает закрепление проекта', () => {

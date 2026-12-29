@@ -19,6 +19,7 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
   ),
   ChatSidePanel: ({
     conversationId,
+    copyLinkOverride,
     open,
     view = 'files',
     onClose,
@@ -26,6 +27,7 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
     onSearchBack,
   }: {
     conversationId: string;
+    copyLinkOverride?: string;
     open: boolean;
     view?: 'files' | 'search';
     onClose: () => void;
@@ -38,6 +40,7 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
         data-open={String(open)}
         data-view={view}
         data-conversation={conversationId}
+        data-copy-link={copyLinkOverride ?? ''}
       >
         {view === 'files' && onOpenSearch ? (
           <button type="button" onClick={onOpenSearch}>
@@ -96,6 +99,9 @@ describe('MobileProjectCard', () => {
 
     fireEvent.click(toggle);
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-open')).toBe('true');
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-copy-link')).toBe(
+      `${window.location.origin}/projects?cards=project:${project.id}`,
+    );
   });
 
   it('общий чат проекта: своя панель и поиск; смена вкладки/беседы сбрасывает поиск', () => {
@@ -130,6 +136,9 @@ describe('MobileProjectCard', () => {
     fireEvent.click(screen.getByTestId('chat-panel-toggle'));
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-conversation')).toBe('c-2');
     expect(screen.getByTestId('chat-side-panel').getAttribute('data-view')).toBe('files');
+    expect(screen.getByTestId('chat-side-panel').getAttribute('data-copy-link')).toBe(
+      `${window.location.origin}/projects?cards=project:${project.id}`,
+    );
 
     // Уход на «Структуру»: тоггла и панели нет, а возврат на «Чат» не открывает её самопроизвольно.
     fireEvent.click(screen.getByRole('tab', { name: /Структура/ }));

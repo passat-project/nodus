@@ -79,6 +79,19 @@ describe('ChatProfilePane — копирование ссылки (#1062)', () =
     );
   });
 
+  it('copyLinkOverride копирует ссылку сущности вместо ссылки беседы (#2001)', async () => {
+    const override = `${window.location.origin}/projects?cards=project:p-1`;
+    render(
+      <ChatProfilePane
+        conversationId={h.conversation.id}
+        conversation={h.conversation}
+        copyLinkOverride={override}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Копировать ссылку/ }));
+    await waitFor(() => expect(h.copy).toHaveBeenCalledWith(override));
+  });
+
   it('показывает «Покинуть чат» и «Удалить чат полностью» только при showChatActions и праве core.admin (#1687, #1688)', async () => {
     const groupConv = {
       ...h.conversation,

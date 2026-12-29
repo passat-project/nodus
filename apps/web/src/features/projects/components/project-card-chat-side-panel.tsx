@@ -47,11 +47,13 @@ export function ProjectCardChatActions({
 /** Правая панель карточки проекта: «О проекте» + поиск по беседе (#1846). */
 export function ProjectCardChatSidePanel({
   conversation,
+  copyLinkOverride,
   panel,
   rendered,
   instantClose,
 }: {
   conversation: ConversationListItem;
+  copyLinkOverride: string;
   panel: {
     open: boolean;
     view: ChatPanelView;
@@ -66,6 +68,7 @@ export function ProjectCardChatSidePanel({
     <ChatSidePanel
       conversationId={conversation.id}
       conversation={conversation}
+      copyLinkOverride={copyLinkOverride}
       open={panel.open && rendered}
       onClose={panel.close}
       title={ui.chat.aboutProject}

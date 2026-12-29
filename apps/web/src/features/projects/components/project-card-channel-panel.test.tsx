@@ -55,11 +55,20 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
   ChatPanelToggle: ({ open, onToggle }: { open: boolean; onToggle: () => void }) => (
     <button type="button" data-testid="panel-toggle" data-open={String(open)} onClick={onToggle} />
   ),
-  ChatSidePanel: ({ open, instantClose }: { open: boolean; instantClose?: boolean }) => (
+  ChatSidePanel: ({
+    open,
+    instantClose,
+    copyLinkOverride,
+  }: {
+    open: boolean;
+    instantClose?: boolean;
+    copyLinkOverride?: string;
+  }) => (
     <div
       data-testid="card-panel"
       data-open={String(open)}
       data-instant={String(Boolean(instantClose))}
+      data-copy-link={copyLinkOverride ?? ''}
     />
   ),
 }));
@@ -150,6 +159,9 @@ describe('ProjectCard — канал и панель «О канале» (#1842)
 
     expect(cardPanelState()).toMatchObject({ open: true });
     expect(channelThread()).toBe('root-1');
+    expect(screen.getByTestId('card-panel').getAttribute('data-copy-link')).toBe(
+      `${window.location.origin}/projects?cards=project:p1`,
+    );
   });
 
   it('узкий хост: открытие панели закрывает тред', () => {
