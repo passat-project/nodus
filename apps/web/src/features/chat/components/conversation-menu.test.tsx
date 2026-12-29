@@ -147,4 +147,54 @@ describe('ConversationMenu — «Скрыть» (#1092)', () => {
       }),
     );
   });
+
+  it('подменю «Уведомления» отправляет временный mute на 1 час и до завтра (#2021)', async () => {
+    const client = new QueryClient();
+    const makeNode = () => (
+      <QueryClientProvider client={client}>
+        <ConversationMenu
+          conversation={
+            {
+              id: 'c-temp',
+              pinned: false,
+              muted: false,
+              mutedUntil: null,
+              muteMode: 'all',
+              snoozed: false,
+            } as ConversationListItem
+          }
+        >
+          <div>чат-время</div>
+        </ConversationMenu>
+      </QueryClientProvider>
+    );
+
+    const { unmount } = render(makeNode());
+    fireEvent.contextMenu(screen.getByText('чат-время'));
+    const t1 = await screen.findByText(ui.chat.convMenuNotifications);
+    fireEvent.pointerMove(t1);
+    fireEvent.click(t1);
+    fireEvent.click(await screen.findByText(ui.chat.convMenuMute1h));
+    await vi.waitFor(() =>
+      expect(h.api).toHaveBeenCalledWith('/chat/conversations/c-temp', {
+        method: 'PATCH',
+        body: { mutedUntil: expect.any(String) },
+      }),
+    );
+    unmount();
+
+    h.api.mockClear();
+    render(makeNode());
+    fireEvent.contextMenu(screen.getByText('чат-время'));
+    const t2 = await screen.findByText(ui.chat.convMenuNotifications);
+    fireEvent.pointerMove(t2);
+    fireEvent.click(t2);
+    fireEvent.click(await screen.findByText(ui.chat.convMenuMuteTomorrow));
+    await vi.waitFor(() =>
+      expect(h.api).toHaveBeenCalledWith('/chat/conversations/c-temp', {
+        method: 'PATCH',
+        body: { mutedUntil: expect.any(String) },
+      }),
+    );
+  });
 });

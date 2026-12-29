@@ -53,22 +53,49 @@ describe('NotificationSettingsPanel (#2021)', () => {
       </QueryClientProvider>,
     );
 
-    // Кнопка паузы «1 час» вызывает PATCH с ISO-датой в будущем.
-    fireEvent.click(screen.getByRole('button', { name: ui.notifications.pause1h }));
-    expect(h.mutate).toHaveBeenCalledWith(
-      expect.objectContaining({ pauseUntil: expect.any(String) }),
-    );
+    // Кнопка паузы «1 час», «30 мин», «2 часа», «До завтра» отправляют PATCH с ISO-датой.
+    for (const label of [
+      ui.notifications.pause30m,
+      ui.notifications.pause1h,
+      ui.notifications.pause2h,
+      ui.notifications.pauseUntilTomorrow,
+    ]) {
+      h.mutate.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      expect(h.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({ pauseUntil: expect.any(String) }),
+      );
+    }
+
+    // DND тумблер и поля времени отправляют PATCH.
+    h.mutate.mockClear();
+    fireEvent.click(screen.getByRole('switch', { name: ui.notifications.dndTitle }));
+    expect(h.mutate).toHaveBeenCalledWith({ dndEnabled: false });
+    fireEvent.change(screen.getByLabelText(ui.notifications.dndFrom), {
+      target: { value: '23:00' },
+    });
+    expect(h.mutate).toHaveBeenCalledWith({ dndStart: '23:00' });
+    fireEvent.change(screen.getByLabelText(ui.notifications.dndTo), {
+      target: { value: '07:30' },
+    });
+    expect(h.mutate).toHaveBeenCalledWith({ dndEnd: '07:30' });
 
     // Категория «Срочные» заблокирована замками (без свитчей).
     expect(screen.getAllByLabelText(ui.notifications.categoryAlwaysOn)).toHaveLength(2);
 
-    // Переключатель колокольчика для личных сообщений вызывает PATCH categories.direct.bell.
+    // Переключатели колокольчика и пушей отправляют PATCH categories.
     h.mutate.mockClear();
     const directBell = screen.getByRole('switch', {
       name: `${ui.notifications.categoryLabels.direct}: ${ui.notifications.categoryColBell}`,
     });
     fireEvent.click(directBell);
     expect(h.mutate).toHaveBeenCalledWith({ categories: { direct: { bell: true } } });
+
+    const directPush = screen.getByRole('switch', {
+      name: `${ui.notifications.categoryLabels.direct}: ${ui.notifications.categoryColPush}`,
+    });
+    fireEvent.click(directPush);
+    expect(h.mutate).toHaveBeenCalledWith({ categories: { direct: { push: false } } });
 
     // Кнопка «К списку» возвращает к ленте.
     fireEvent.click(screen.getByRole('button', { name: ui.notifications.backToList }));
