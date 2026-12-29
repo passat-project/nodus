@@ -13,16 +13,28 @@ describe('настройки уведомлений', () => {
     expect(notificationsSettingsTool.build!({})).toEqual({ path: '/notifications/settings' });
     expect(
       notificationsSettingsTool.project!(
-        { dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' },
+        {
+          dndEnabled: true,
+          dndStart: '22:00',
+          dndEnd: '08:00',
+          soundEnabled: true,
+          soundPreset: 'nodus',
+        },
         {},
       ).text,
-    ).toBe('Не беспокоить: включено, тишина 22:00–08:00');
+    ).toBe('Не беспокоить: включено, тишина 22:00–08:00. Звук уведомлений: включён (nodus)');
     expect(
       notificationsSettingsTool.project!(
-        { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' },
+        {
+          dndEnabled: false,
+          dndStart: '22:00',
+          dndEnd: '08:00',
+          soundEnabled: false,
+          soundPreset: 'knock',
+        },
         {},
       ).text,
-    ).toContain('выключено');
+    ).toContain('Звук уведомлений: выключен');
   });
 
   it('правка: частичный патч в теле и карточка словами', () => {
