@@ -12,7 +12,6 @@ const mockParams = vi.fn<() => { fileId?: string }>(() => ({ fileId: 'file-1' })
 const mockSearch = vi.fn<() => { page?: string | number }>(() => ({}));
 const mockIsDesktopShell = vi.fn(() => false);
 const mockSetPortalTabTitle = vi.fn();
-const mockSetBrowserTitle = vi.fn();
 const mockIsTabHiddenInActivity = vi.fn(() => false);
 const mockViewerBody = vi.fn(
   ({
@@ -50,10 +49,6 @@ vi.mock('../desktop/desktop-bridge.js', () => ({
 
 vi.mock('../lib/tab-bridge.js', () => ({
   setPortalTabTitle: (...args: unknown[]) => mockSetPortalTabTitle(...args),
-}));
-
-vi.mock('../chat/unread-title.js', () => ({
-  setBrowserDocumentTitleOverride: (...args: unknown[]) => mockSetBrowserTitle(...args),
 }));
 
 vi.mock('../lib/tab-scoped-store.js', async (importOriginal) => {
@@ -107,7 +102,7 @@ describe('FileViewerPage (/files/$fileId, #2012)', () => {
     mockSearch.mockReset().mockReturnValue({});
     mockIsDesktopShell.mockReset().mockReturnValue(false);
     mockSetPortalTabTitle.mockReset();
-    mockSetBrowserTitle.mockReset();
+    document.title = 'Nodus';
     mockIsTabHiddenInActivity.mockReset().mockReturnValue(false);
     mockViewerBody.mockClear();
     clearAllTabDirtyAndDispose();
@@ -152,10 +147,10 @@ describe('FileViewerPage (/files/$fileId, #2012)', () => {
     const body = screen.getByTestId('file-viewer-body');
     expect(body.getAttribute('data-file-id')).toBe('file-1');
     expect(body.getAttribute('data-page')).toBe('4');
-    expect(mockSetBrowserTitle).toHaveBeenCalledWith('Проект-2026.pdf');
+    expect(document.title).toBe('Проект-2026.pdf — Nodus');
 
     view.unmount();
-    expect(mockSetBrowserTitle).toHaveBeenLastCalledWith(null);
+    expect(document.title).toBe('Nodus');
   });
 
   it('в десктопе ставит заголовок вкладки, переключает ONLYOFFICE в edit и держит dirty в Activity', async () => {

@@ -69,7 +69,8 @@ function TabViewerSlot({ tab, isActive }: { tab: PortalTab; isActive: boolean })
   }, []);
 
   const pathname = tab.url.split('?')[0] ?? '/';
-  const tabStripW = pathname.startsWith('/chat') ? 0 : EDGE_W_COLLAPSED;
+  const tabStripW =
+    pathname.startsWith('/chat') || pathname.startsWith('/files/') ? 0 : EDGE_W_COLLAPSED;
 
   // Отслеживаем смену раздела ВНУТРИ этой конкретной вкладки (не переключение между вкладками):
   // если открыт обычный просмотр (не редактирование ONLYOFFICE) — закрываем вьюер при уходе.

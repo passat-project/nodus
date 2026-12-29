@@ -8,8 +8,8 @@ import {
 import { BROWSER_TAB_ID, useTabId } from '../../shared/lib/tab-context.js';
 
 /**
- * Служебная полоса СКРЫТА на модуле мессенджер (`/chat*`): она дублировала бы
- * список бесед самого модуля; мягкая рама расширяется до правого края периметра.
+ * Служебная полоса СКРЫТА на мессенджере (`/chat*`) и на полноэкранной вкладке
+ * документа (`/files/*`, #2012): мягкая рама и карточки расширяются до правого края.
  *
  * Внутри `TabShellPane` (`tabId !== BROWSER_TAB_ID`) читает pathname СВОЕЙ вкладки
  * (карточка в фоновой вкладке не меняет геометрию при уходе на `/chat` в другой вкладке);
@@ -23,5 +23,5 @@ export function useRailHidden(): boolean {
     isDesktopShell() && tabId === BROWSER_TAB_ID && hasActiveTabRouterAdapter()
       ? activeTabLoc.pathname
       : routePathname;
-  return pathname.startsWith('/chat');
+  return pathname.startsWith('/chat') || pathname.startsWith('/files/');
 }

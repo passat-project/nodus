@@ -9,7 +9,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/to
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../auth-store.js';
-import { setBrowserDocumentTitleOverride } from '../chat/unread-title.js';
 import { isDesktopShell } from '../desktop/desktop-bridge.js';
 import { setPortalTabTitle } from '../lib/tab-bridge.js';
 import { useIsTabActive, useTabId } from '../lib/tab-context.js';
@@ -159,7 +158,7 @@ function FileViewerPageContent({ fileId, initialPage }: { fileId: string; initia
 
   // Заголовок вкладки: в десктопе — сессионный заголовок вкладки (не сбрасывается
   // в cleanup из-за `<Activity>`, сбрасывается `withCurrentUrl` при уходе с URL);
-  // в обычном браузере — `document.title` через override, защищённый от `useUnreadTitle`.
+  // в обычном браузере — напрямую `document.title` (в `FileViewerShell` счётчик `useUnreadTitle` не монтируется).
   const fileName = file?.name;
   useEffect(() => {
     if (!fileName) return;
@@ -167,9 +166,9 @@ function FileViewerPageContent({ fileId, initialPage }: { fileId: string; initia
       setPortalTabTitle(tabId, fileName);
       return;
     }
-    setBrowserDocumentTitleOverride(fileName);
+    document.title = `${fileName} — Nodus`;
     return () => {
-      setBrowserDocumentTitleOverride(null);
+      document.title = 'Nodus';
     };
   }, [fileName, tabId]);
 

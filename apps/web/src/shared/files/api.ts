@@ -80,6 +80,8 @@ export function useOfficeSession(
     enabled: enabled && fileId !== null,
     staleTime: 0,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 
@@ -99,8 +101,11 @@ export function useOfficeVersions(
 
 /**
  * Авторизованные метаданные и подписанная ссылка файла для отдельной вкладки
- * `/files/$fileId` (`GET /api/v1/files/:id/view`, #2012): `staleTime: 0` и
- * `retry: false` гарантируют свежую подписанную ссылку и мгновенный отказ при 403/404.
+ * `/files/$fileId` (`GET /api/v1/files/:id/view`, #2012):
+ * `staleTime: 60_000` (в пределах 5-минутного бакета подписи, TTL ссылки 30 мин) и
+ * выключенные фоновые рефетчи (`refetchOnWindowFocus`/`refetchOnReconnect: false`)
+ * защищают `PdfViewer`/`TextViewer` от сброса позиции при фокусе или реконнекте,
+ * а смена `accessKey` и выход из `edit` явно инвалидируют `['files', fileId]`.
  */
 export function useFileView(fileId: string | null): UseQueryResult<FileViewResponse> {
   return useQuery({
@@ -108,7 +113,9 @@ export function useFileView(fileId: string | null): UseQueryResult<FileViewRespo
     queryFn: ({ signal }) =>
       api<FileViewResponse>(`/files/${encodeURIComponent(fileId!)}/view`, { signal }),
     enabled: Boolean(fileId),
-    staleTime: 0,
+    staleTime: 60_000,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }

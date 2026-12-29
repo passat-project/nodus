@@ -227,12 +227,8 @@ export function DesktopWorkspaceShell() {
     return tabs.filter((t) => mountedSet.has(t.id) || t.id === activeId);
   }, [tabs, mountedIds, activeId]);
 
-  // На активной вкладке документа (`/files/$fileId`, #2012) скрываем боковые
-  // рейки и контур, чтобы под полосой вкладок был чистый полноэкранный просмотрщик.
-  const isActiveFileTab = useMemo(() => {
-    const active = tabs.find((t) => t.id === activeId);
-    return Boolean(active?.url.startsWith('/files/'));
-  }, [tabs, activeId]);
+  // На активной вкладке документа (`/files/$fileId`, #2012) скрываем боковые рейки и контур.
+  const isActiveFileTab = Boolean(tabs.find((t) => t.id === activeId)?.url.startsWith('/files/'));
 
   const handleConfirmDiscard = () => {
     if (!confirmReq) return;
@@ -262,7 +258,10 @@ export function DesktopWorkspaceShell() {
           <ShellPanel />
           <div className="flex min-h-0 min-w-0 flex-1">
             {stressMode && !isActiveFileTab ? <LiveGraph /> : null}
-            {!isActiveFileTab ? <NodeRail /> : null}
+            {/* Скрываем рейки через CSS без размонтирования: сохраняем скролл RightRail и кэш подписок (#2012). */}
+            <div className={isActiveFileTab ? 'hidden' : 'contents'}>
+              <NodeRail />
+            </div>
             <div className="relative flex min-w-0 flex-1">
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 {warmTabs.map((tab) => (
@@ -287,7 +286,9 @@ export function DesktopWorkspaceShell() {
                 </div>
                 <DownloadsPanelHost />
               </div>
-              {!isActiveFileTab ? <RightRail /> : null}
+              <div className={isActiveFileTab ? 'hidden' : 'contents'}>
+                <RightRail />
+              </div>
             </div>
           </div>
         </div>
