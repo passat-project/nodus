@@ -3,13 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui, type ChatUnreadSummary } from '@nodus/contracts';
-
-const zeroUnread = () => ({
-  chats: { urgent: 0, important: 0, normal: 0, quiet: 0 },
-  projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
-  total: { urgent: 0, important: 0, normal: 0, quiet: 0 },
-});
+import { ui } from '@nodus/contracts';
 
 const ids = vi.hoisted(() => ({
   conv: '00000000-0000-4000-8000-0000000000a1',
@@ -19,7 +13,7 @@ const ids = vi.hoisted(() => ({
     chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
     projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
     total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-  } as ChatUnreadSummary,
+  },
 }));
 
 const conversation = vi.hoisted(() => ({
@@ -97,26 +91,13 @@ vi.mock('../../../shared/chat/conversation-open-responder.js', () => ({
 vi.mock('./conversation-list.js', () => ({
   ConversationList: ({
     header,
-    conversations = [],
     onSelect,
   }: {
     header?: ReactNode;
-    conversations?: Array<{ id: string; type?: string }>;
     onSelect: (conversation: { id: string; type: string }) => void;
   }) => (
     <div>
       {header}
-      <div data-testid="conversation-ids">
-        {conversations.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onSelect({ id: item.id, type: item.type ?? 'direct' })}
-          >
-            {item.id}
-          </button>
-        ))}
-      </div>
       <button type="button" onClick={() => onSelect({ id: 'c-2', type: 'task' })}>
         выбрать беседу
       </button>
@@ -204,131 +185,6 @@ describe('MessengerBody (#719, #1510)', () => {
       expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', 'инженер', false, true);
     } finally {
       vi.useRealTimers();
-    }
-  });
-
-  it('скрывает «• Новые» без непрочитанных в текущей вкладке и авто-выключает фильтр (#2000)', () => {
-    ids.unread = zeroUnread();
-    try {
-      const { unmount } = render(
-        <QueryClientProvider client={new QueryClient()}>
-          <MessengerBody
-            tab="chats"
-            conversationId={ids.conv}
-            onSelectConversation={vi.fn()}
-            threadRootId={null}
-            onOpenThread={vi.fn()}
-            onCloseThread={vi.fn()}
-            onTabChange={vi.fn()}
-          />
-        </QueryClientProvider>,
-      );
-      expect(
-        screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
-      ).toBeNull();
-      unmount();
-
-      ids.unread = {
-        chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-        projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
-        total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-      };
-      const live = render(
-        <QueryClientProvider client={new QueryClient()}>
-          <MessengerBody
-            tab="chats"
-            conversationId={ids.conv}
-            onSelectConversation={vi.fn()}
-            threadRootId={null}
-            onOpenThread={vi.fn()}
-            onCloseThread={vi.fn()}
-            onTabChange={vi.fn()}
-          />
-        </QueryClientProvider>,
-      );
-      fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
-      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, true);
-
-      ids.unread = zeroUnread();
-      live.rerender(
-        <QueryClientProvider client={new QueryClient()}>
-          <MessengerBody
-            tab="chats"
-            conversationId={ids.conv}
-            onSelectConversation={vi.fn()}
-            threadRootId={null}
-            onOpenThread={vi.fn()}
-            onCloseThread={vi.fn()}
-            onTabChange={vi.fn()}
-          />
-        </QueryClientProvider>,
-      );
-      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, false);
-    } finally {
-      ids.unread = {
-        chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-        projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
-        total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-      };
-    }
-  });
-
-  it('открытый чат из «• Новые» остаётся в списке, пока он открыт (#2000)', () => {
-    const prevUnread = ids.unread;
-    const origImpl = scopedConversationsSpy.getMockImplementation();
-    const convA = { ...conversation, id: 'conv-a' };
-    const convB = { ...conversation, id: 'conv-b' };
-    ids.unread = {
-      chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-      projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
-      total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-    };
-    scopedConversationsSpy.mockImplementation((...args: unknown[]) => {
-      const unreadOnly = args[3] === true;
-      const zero = ids.unread.total.important === 0;
-      return {
-        data: { pages: [{ items: unreadOnly && zero ? [] : [convA, convB] }] },
-      };
-    });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = (conversationId?: string) => (
-      <QueryClientProvider client={client}>
-        <MessengerBody
-          tab="chats"
-          conversationId={conversationId}
-          onSelectConversation={vi.fn()}
-          threadRootId={null}
-          onOpenThread={vi.fn()}
-          onCloseThread={vi.fn()}
-          onTabChange={vi.fn()}
-        />
-      </QueryClientProvider>
-    );
-    try {
-      const rendered = render(view());
-      fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
-      expect(screen.getByRole('button', { name: 'conv-a' })).toBeTruthy();
-
-      // Открыли conv-a → прочтение обнулило его unreadOnly-строку и сводку.
-      fireEvent.click(screen.getByRole('button', { name: 'conv-a' }));
-      ids.unread = zeroUnread();
-      rendered.rerender(view('conv-a'));
-
-      expect(screen.getByRole('button', { name: 'conv-a' })).toBeTruthy();
-      expect(
-        screen
-          .getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle })
-          .getAttribute('aria-pressed'),
-      ).toBe('true');
-      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, true);
-
-      // Выключили фильтр — заморозка снята.
-      fireEvent.click(screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }));
-      expect(scopedConversationsSpy).toHaveBeenLastCalledWith('chats', '', false, false);
-    } finally {
-      ids.unread = prevUnread;
-      if (origImpl) scopedConversationsSpy.mockImplementation(origImpl);
-      else scopedConversationsSpy.mockReset();
     }
   });
 

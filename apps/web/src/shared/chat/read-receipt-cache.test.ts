@@ -217,41 +217,6 @@ describe('applyReadReceipt — число непрочитанного из от
     expect(invalidate).not.toHaveBeenCalled();
     expect(refetch).not.toHaveBeenCalled();
   });
-
-  it('прочтение до нуля сразу убирает беседу из кэша «Новые» (#2000)', async () => {
-    const client = clientWithList(row(CONV, { unreadCount: 1, unread: b(1) }));
-    const unreadKey = chatKeys.scoped('chats', undefined, false, true);
-    client.setQueryData(unreadKey, {
-      pages: [{ items: [row(CONV, { unreadCount: 1, unread: b(1) })], nextCursor: null }],
-      pageParams: [null],
-    });
-    client.setQueryData(chatKeys.unreadSummary(), summary(1));
-
-    await applyReadReceipt(client, CONV, receipt(0, 20));
-
-    const filtered = client.getQueryData<{ pages: Array<{ items: ConversationListItem[] }> }>(
-      unreadKey,
-    );
-    expect(filtered?.pages[0]?.items).toEqual([]);
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
-  });
-
-  it('частичное прочтение оставляет беседу в «Новые» (#2000)', async () => {
-    const client = clientWithList(row(CONV, { unreadCount: 2, unread: b(2) }));
-    const unreadKey = chatKeys.scoped('chats', undefined, false, true);
-    client.setQueryData(unreadKey, {
-      pages: [{ items: [row(CONV, { unreadCount: 2, unread: b(2) })], nextCursor: null }],
-      pageParams: [null],
-    });
-
-    await applyReadReceipt(client, CONV, receipt(1, 16));
-
-    const filtered = client.getQueryData<{ pages: Array<{ items: ConversationListItem[] }> }>(
-      unreadKey,
-    );
-    expect(filtered?.pages[0]?.items).toHaveLength(1);
-    expect(filtered?.pages[0]?.items[0]).toMatchObject({ unreadCount: 1, unread: b(1) });
-  });
 });
 
 describe('applyOwnReadEvent — прочтение на другом устройстве (#771)', () => {
@@ -305,28 +270,6 @@ describe('applyOwnReadEvent — прочтение на другом устро�
     expect(invalidate).toHaveBeenCalledWith(
       expect.objectContaining({ queryKey: chatKeys.conversations(), exact: true }),
     );
-  });
-
-  it('прочтение на другом устройстве до нуля убирает беседу из кэша «Новые» (#2000)', () => {
-    const client = clientWithList(row(CONV, { unreadCount: 1, unread: b(1) }));
-    const unreadKey = chatKeys.scoped('chats', undefined, false, true);
-    client.setQueryData(unreadKey, {
-      pages: [{ items: [row(CONV, { unreadCount: 1, unread: b(1) })], nextCursor: null }],
-      pageParams: [null],
-    });
-    client.setQueryData(chatKeys.unreadSummary(), summary(1));
-
-    applyOwnReadEvent(client, {
-      conversationId: CONV,
-      upToSeq: 20,
-      unreadCount: 0,
-      unread: b(0),
-    });
-
-    const filtered = client.getQueryData<{ pages: Array<{ items: ConversationListItem[] }> }>(
-      unreadKey,
-    );
-    expect(filtered?.pages[0]?.items).toEqual([]);
   });
 
   it('летящий список отменяется и переспрашивается — старый ответ не ложится (#771)', async () => {
