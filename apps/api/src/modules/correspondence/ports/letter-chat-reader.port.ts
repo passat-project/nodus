@@ -95,10 +95,11 @@ export interface LetterChatReader {
    */
   deletedLetterIds?(ids: readonly string[]): Promise<Set<string>>;
 
-  /** `projectId` и признак завершения/удаления письма для синхронизации `conversations` (#456). */
+  /** `projectId` и признак завершения/удаления письма для синхронизации `conversations` и проверки пересылки (#456, #2006). */
   projectIdAndClosed?(
     letterId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null>;
+    tx?: TransactionClient,
+  ): Promise<{ projectId: string | null; closed: boolean; deleted?: boolean } | null>;
 
   /** Видимые актору живые письма в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
    *  Опциональный `onlyIds` сужает выборку до конкретных кандидатов. */

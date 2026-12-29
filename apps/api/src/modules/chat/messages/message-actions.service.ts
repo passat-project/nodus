@@ -150,8 +150,8 @@ export class MessageActionsService {
       if (!(await this.conversations.findMembership(body.sourceConversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
       }
-      // ADR-0050 (#1264, #1269): симметричный запрет пересылки из/в конфиденциальные беседы
-      // проверяем внутри транзакции `tx` после проверки членства.
+      // ADR-0050 (#1264, #1269, #2006): запрет выноса сообщений из секретного проекта или
+      // конфиденциальной беседы наружу (внутрь и в пределах того же секретного проекта — разрешено).
       await assertForwardConversationsAllowed({
         conversations: this.conversations,
         letterChat: this.letterChat,

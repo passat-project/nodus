@@ -206,9 +206,11 @@ export class TaskChatReaderProvider implements TaskChatReader {
 
   async projectIdAndClosed(
     taskId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null> {
-    if (!this.prisma) return null;
-    const row = await this.prisma.task.findUnique({
+    tx?: TransactionClient,
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null> {
+    const client = tx ?? this.prisma;
+    if (!client) return null;
+    const row = await client.task.findUnique({
       where: { id: taskId },
       select: { projectId: true, systemState: true, deletedAt: true },
     });
@@ -216,6 +218,7 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return {
       projectId: row.projectId,
       closed: row.deletedAt !== null || row.systemState === 'closed',
+      deleted: row.deletedAt !== null,
     };
   }
 

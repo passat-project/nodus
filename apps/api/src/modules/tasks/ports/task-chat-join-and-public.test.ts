@@ -248,4 +248,33 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
     );
     expect(await provider.joinAsObserver('t-7', ACTOR, 'p-1')).toBe('joined');
   });
+
+  it('projectIdAndClosed поддерживает tx и возвращает признак мягкого удаления (#2006)', async () => {
+    const tx = {
+      task: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValueOnce({ projectId: 'p-secret', systemState: 'active', deletedAt: null })
+          .mockResolvedValueOnce({
+            projectId: 'p-secret',
+            systemState: 'active',
+            deletedAt: new Date('2026-12-29T00:00:00Z'),
+          })
+          .mockResolvedValueOnce(null),
+      },
+    };
+    const provider = new TaskChatReaderProvider({} as never, {} as never, {} as never, {} as never);
+    expect(await provider.projectIdAndClosed('t-1')).toBeNull();
+    expect(await provider.projectIdAndClosed('t-1', tx as never)).toEqual({
+      projectId: 'p-secret',
+      closed: false,
+      deleted: false,
+    });
+    expect(await provider.projectIdAndClosed('t-1', tx as never)).toEqual({
+      projectId: 'p-secret',
+      closed: true,
+      deleted: true,
+    });
+    expect(await provider.projectIdAndClosed('t-1', tx as never)).toBeNull();
+  });
 });

@@ -241,9 +241,11 @@ export class LetterChatReaderProvider implements LetterChatReader {
 
   async projectIdAndClosed(
     letterId: string,
-  ): Promise<{ projectId: string | null; closed: boolean } | null> {
-    if (!this.prisma) return null;
-    const row = await this.prisma.letter.findUnique({
+    tx?: TransactionClient,
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null> {
+    const client = tx ?? this.prisma;
+    if (!client) return null;
+    const row = await client.letter.findUnique({
       where: { id: letterId },
       select: { projectId: true, systemState: true, deletedAt: true },
     });
@@ -251,6 +253,7 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return {
       projectId: row.projectId,
       closed: row.deletedAt !== null || row.systemState === 'closed',
+      deleted: row.deletedAt !== null,
     };
   }
 

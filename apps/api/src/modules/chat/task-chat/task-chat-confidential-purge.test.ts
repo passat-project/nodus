@@ -159,10 +159,10 @@ describe('ADR-0050 в чатах задач, пересылке и очистк�
     ).toBe(true);
   });
 
-  it('MessageActionsService.forward перепроверяет конфиденциальность внутри tx и работает fail-closed (ADR-0050)', async () => {
+  it('MessageActionsService.forward перепроверяет конфиденциальность внутри tx и работает fail-closed (ADR-0050, #2006)', async () => {
     const tx = { tag: 'tx-fwd' };
     const findLetterId = vi.fn(async (convId: string) =>
-      convId === 'conv-target' ? 'letter-secret' : null,
+      convId === 'conv-secret-letter' ? 'letter-secret' : null,
     );
     const findTaskId = vi.fn(async () => null);
     const letterChat = { textDeniedLetterIds: vi.fn(async () => new Set(['letter-secret'])) };
@@ -186,19 +186,19 @@ describe('ADR-0050 в чатах задач, пересылке и очистк�
       undefined,
     );
 
+    // Вынос из конфиденциальной беседы письма наружу отклоняется внутри tx с CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN.
     await expect(
       service.forward(
         { id: 'u1', permissions: [] },
-        'conv-target',
-        { sourceConversationId: 'conv-open', messageIds: ['m1'] },
-        'idem-target-secret',
+        'conv-open',
+        { sourceConversationId: 'conv-secret-letter', messageIds: ['m1'] },
+        'idem-source-secret',
       ),
-    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
-    expect(findLetterId).toHaveBeenCalledWith('conv-open', tx);
-    expect(findLetterId).toHaveBeenCalledWith('conv-target', tx);
+    ).rejects.toMatchObject({ code: ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN });
+    expect(findLetterId).toHaveBeenCalledWith('conv-secret-letter', tx);
     expect(letterChat.textDeniedLetterIds).toHaveBeenCalledWith(['letter-secret'], tx);
 
-    // Fail-closed: без порта letterChat пересылка из беседы письма отклоняется 403 FORBIDDEN.
+    // Fail-closed: без порта letterChat пересылка из беседы письма отклоняется CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN.
     const failClosedService = new MessageActionsService(
       { findExistingByKeys: vi.fn(async () => []) } as never,
       { findExistingByKeys: vi.fn(async () => []) } as never,
@@ -225,6 +225,6 @@ describe('ADR-0050 в чатах задач, пересылке и очистк�
         { sourceConversationId: 'conv-letter', messageIds: ['m1'] },
         'idem-fail-closed',
       ),
-    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    ).rejects.toMatchObject({ code: ErrorCode.CHAT_CONFIDENTIAL_FORWARD_FORBIDDEN });
   });
 });
