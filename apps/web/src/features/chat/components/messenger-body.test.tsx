@@ -9,6 +9,11 @@ const ids = vi.hoisted(() => ({
   conv: '00000000-0000-4000-8000-0000000000a1',
   isMobile: false,
   projects: [] as Array<{ id: string; name: string }>,
+  unread: {
+    chats: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    projects: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    total: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+  },
 }));
 
 const conversation = vi.hoisted(() => ({
@@ -34,7 +39,8 @@ vi.mock('../api/chat-api.js', () => ({
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useScopedConversations: (...args: unknown[]) => scopedConversationsSpy(...args),
   useActiveConversation: () => conversation,
-  useChatUnreadSummary: () => ({ data: undefined }),
+  useChatUnreadSummary: () => ({ data: ids.unread }),
+  useConversationById: (id?: string) => (id ? { ...conversation, id } : undefined),
 }));
 vi.mock('../../../shared/chat/use-removed-conversation-redirect.js', () => ({
   useRemovedConversationRedirect: () => undefined,

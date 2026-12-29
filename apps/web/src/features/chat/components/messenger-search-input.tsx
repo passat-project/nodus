@@ -15,6 +15,7 @@ export function MessengerSearchInput({
   value,
   placeholder,
   unreadOnly,
+  showUnreadToggle = true,
   searchFocused,
   onChange,
   onFocus,
@@ -24,6 +25,8 @@ export function MessengerSearchInput({
   value: string;
   placeholder: string;
   unreadOnly: boolean;
+  /** Кнопка «• Новые» только при наличии непрочитанных в текущей области (#2000). */
+  showUnreadToggle?: boolean;
   searchFocused: boolean;
   onChange: (value: string) => void;
   onFocus?: () => void;
@@ -61,7 +64,10 @@ export function MessengerSearchInput({
         }}
         placeholder={placeholder}
         aria-label={ui.common.search}
-        className={cn('h-8 pl-8 text-sm', showReset ? 'pr-24' : 'pr-[4.75rem]')}
+        className={cn(
+          'h-8 pl-8 text-sm',
+          showUnreadToggle ? (showReset ? 'pr-24' : 'pr-[4.75rem]') : showReset ? 'pr-9' : 'pr-3',
+        )}
       />
       <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
         {showReset ? (
@@ -74,7 +80,9 @@ export function MessengerSearchInput({
             <X className="size-4" strokeWidth={1.75} />
           </button>
         ) : null}
-        <UnreadFilterToggle active={unreadOnly} onToggle={onToggleUnreadOnly} />
+        {showUnreadToggle ? (
+          <UnreadFilterToggle active={unreadOnly} onToggle={onToggleUnreadOnly} />
+        ) : null}
       </div>
     </div>
   );

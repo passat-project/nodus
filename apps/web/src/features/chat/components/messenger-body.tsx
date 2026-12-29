@@ -1,7 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- тело мессенджера (списки, проекты, рабочая область, deep-link #1961) */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ui, type ConversationListItem } from '@nodus/contracts';
+import { totalUnreadBuckets, ui, type ConversationListItem } from '@nodus/contracts';
 
 import { useChatPeopleSearch } from '../lib/use-chat-people-search.js';
 import { useMessengerRecentSearch } from '../lib/use-messenger-recent-search.js';
@@ -15,6 +15,7 @@ import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placehol
 import {
   useActiveConversation,
   useChatUnreadSummary,
+  useConversationById,
   useScopedConversations,
 } from '../../../shared/chat/chat-queries.js';
 import { useRemovedConversationRedirect } from '../../../shared/chat/use-removed-conversation-redirect.js';
@@ -23,6 +24,8 @@ import { ConversationOpenResponder } from '../../../shared/chat/conversation-ope
 import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
 import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
+import { withFrozenUnreadRow } from '../../../shared/chat/unread-filter-freeze.js';
+import { useUnreadFilterFreeze } from '../../../shared/chat/use-unread-filter-freeze.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useConversations } from '../api/chat-api.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
@@ -111,27 +114,37 @@ export function MessengerBody({
   const { data: unread } = useChatUnreadSummary();
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
   const [includeClosed, setIncludeClosed] = useState(false);
   const [prevTab, setPrevTab] = useState<ChatTab>(tab);
   if (prevTab !== tab) {
     setPrevTab(tab);
     setIncludeClosed(false);
-    setUnreadOnly(false);
     setQuery('');
     setSearchFocused(false);
   }
+
+  const effectiveConversationId = conversationId || undefined;
+  const hasUnreadInTab =
+    totalUnreadBuckets(tab === 'projects' ? unread?.projects : unread?.chats) > 0;
+  const { activeUnreadOnly, frozenFor, toggleUnreadOnly, freezeRowOnSelect } =
+    useUnreadFilterFreeze({
+      hasUnread: hasUnreadInTab,
+      loaded: unread !== undefined,
+      conversationId: effectiveConversationId,
+      resetKey: tab,
+      onEnable: () => setSearchFocused(false),
+    });
 
   const [createKind, setCreateKind] = useState<CreateConversationKind | null>(null);
   const { search, peopleMatches, filterConversations } = useChatPeopleSearch({
     query,
     searchFocused,
-    unreadOnly,
+    unreadOnly: activeUnreadOnly,
     peopleEnabled: !isMobile && tab === 'chats',
     debounceDisabled: isMobile,
   });
   const { data, isError } = useConversations();
-  const tabQuery = useScopedConversations('chats', search, false, unreadOnly);
+  const tabQuery = useScopedConversations('chats', search, false, activeUnreadOnly);
   const tabItems = useMemo(
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
@@ -140,7 +153,7 @@ export function MessengerBody({
     tab === 'projects' ? search : '',
     includeClosed,
     tab === 'projects',
-    unreadOnly,
+    activeUnreadOnly,
   );
   const projectItems = useMemo(
     () => projectsQuery.data?.pages.flatMap((p) => p.items) ?? [],
@@ -156,6 +169,17 @@ export function MessengerBody({
   const visibleTabItems = useMemo(
     () => filterConversations(tabItems),
     [filterConversations, tabItems],
+  );
+  const frozenActive = frozenFor(effectiveConversationId);
+  const frozenLatestRow = useConversationById(frozenActive?.conversationId);
+  const displayedTabItems = useMemo(
+    () =>
+      withFrozenUnreadRow(
+        visibleTabItems,
+        search.length === 0 ? frozenActive : null,
+        frozenLatestRow ?? null,
+      ),
+    [frozenActive, frozenLatestRow, search.length, visibleTabItems],
   );
 
   const { openDirectChat, revealAndOpen } = useOpenDirectChat({
@@ -183,9 +207,10 @@ export function MessengerBody({
     void openDirectChat(userId);
   }
   function handleSelectConversation(conversationId: string, type?: string) {
+    freezeRowOnSelect(displayedTabItems, conversationId);
     if (!isMobile && query.trim()) {
       const conversation =
-        visibleTabItems.find((item) => item.id === conversationId) ??
+        displayedTabItems.find((item) => item.id === conversationId) ??
         tabItems.find((item) => item.id === conversationId) ??
         data?.items.find((item) => item.id === conversationId);
       if (conversation) rememberConversation(conversation);
@@ -197,10 +222,9 @@ export function MessengerBody({
     void revealAndOpen(conversation);
   }
 
-  const effectiveConversationId = conversationId || undefined;
   const active = useActiveConversation(
     effectiveConversationId,
-    tabItems,
+    displayedTabItems,
     data?.items,
     data !== undefined || isError,
   );
@@ -215,7 +239,7 @@ export function MessengerBody({
       active,
       projectItems,
       projectsLoading: projectsQuery.isLoading,
-      isFiltered: Boolean(search) || unreadOnly,
+      isFiltered: Boolean(search) || activeUnreadOnly,
       isMobile,
       controlledProjectId: isMobile ? selectedProjectId : undefined,
       onControlledProjectChange: isMobile ? onSelectProjectId : undefined,
@@ -289,13 +313,13 @@ export function MessengerBody({
               query={query}
               search={search}
               searchFocused={searchFocused}
-              unreadOnly={unreadOnly}
+              unreadOnly={activeUnreadOnly}
               includeClosed={includeClosed}
               conversationId={conversationId}
               activeProjectId={activeProject?.id}
               projectItems={projectItems}
               projectsLoading={projectsQuery.isLoading}
-              tabItems={visibleTabItems}
+              tabItems={displayedTabItems}
               tabLoading={tabQuery.isLoading}
               hasNextPage={isProjectsTab ? projectsQuery.hasNextPage : tabQuery.hasNextPage}
               isFetchingNextPage={
@@ -308,12 +332,7 @@ export function MessengerBody({
               onSearchFocus={() => setSearchFocused(true)}
               onDismissSearch={() => setSearchFocused(false)}
               onClearRecentSearch={clearRecentSearch}
-              onToggleUnreadOnly={() =>
-                setUnreadOnly((v) => {
-                  if (!v) setSearchFocused(false);
-                  return !v;
-                })
-              }
+              onToggleUnreadOnly={toggleUnreadOnly}
               onToggleIncludeClosed={() => setIncludeClosed((v) => !v)}
               onTabChange={onTabChange}
               onSelectConversation={handleSelectConversation}

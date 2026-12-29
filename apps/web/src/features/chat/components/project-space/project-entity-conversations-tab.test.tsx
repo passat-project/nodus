@@ -15,6 +15,14 @@ const h = vi.hoisted(() => ({
   openTaskCreate: vi.fn(),
   updateMutate: vi.fn(),
   items: [] as ConversationListItem[],
+  conversationsSpy: vi.fn(),
+  spaceSummary: {
+    tasksUnread: { urgent: 0, important: 2, normal: 0, quiet: 0 },
+    lettersUnread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    hasLetters: true,
+    pinned: false,
+    muted: false,
+  },
 }));
 
 vi.mock('../../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => h.openCard }));
@@ -25,13 +33,17 @@ vi.mock('../../../../shared/chat/conversation-actions.js', () => ({
   useUpdateConversation: () => ({ mutate: h.updateMutate, isPending: false }),
 }));
 vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
-  useProjectSpaceConversations: () => ({
-    data: { pages: [{ items: h.items, nextCursor: null }] },
-    isLoading: false,
-    hasNextPage: false,
-    isFetchingNextPage: false,
-    fetchNextPage: vi.fn(),
-  }),
+  useProjectSpaceConversations: (...args: unknown[]) => {
+    h.conversationsSpy(...args);
+    return {
+      data: { pages: [{ items: h.items, nextCursor: null }] },
+      isLoading: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+    };
+  },
+  useProjectSpaceSummary: () => ({ data: h.spaceSummary }),
   useConversationById: () => ({ data: null }),
 }));
 vi.mock('../../../../shared/chat/conversation-pane.js', () => ({
@@ -54,6 +66,13 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   h.items = [];
+  h.spaceSummary = {
+    tasksUnread: { urgent: 0, important: 2, normal: 0, quiet: 0 },
+    lettersUnread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
+    hasLetters: true,
+    pinned: false,
+    muted: false,
+  };
 });
 
 const wrap = (node: ReactNode) => {
@@ -149,6 +168,72 @@ describe('ProjectEntityConversationsTab + Row + DiscussionPane (#1510)', () => {
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByTestId('entity-conv-pane')).toBeNull();
+  });
+
+  it('скрывает «• Новые» без непрочитанных и авто-выключает фильтр при уходе в ноль (#2000)', () => {
+    h.items = [makeTaskConv()];
+    h.spaceSummary = {
+      ...h.spaceSummary,
+      tasksUnread: { ...EMPTY_UNREAD_BUCKETS },
+    };
+    const view = wrap(<ProjectEntityConversationsTab projectId="proj-1" kind="task" />);
+    expect(
+      screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+    ).toBeNull();
+
+    cleanup();
+    h.spaceSummary = {
+      ...h.spaceSummary,
+      tasksUnread: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    };
+    const live = wrap(<ProjectEntityConversationsTab projectId="proj-1" kind="task" />);
+    const toggle = screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(h.conversationsSpy).toHaveBeenLastCalledWith(
+      'proj-1',
+      'task',
+      expect.objectContaining({ unreadOnly: true }),
+    );
+
+    h.spaceSummary = {
+      ...h.spaceSummary,
+      tasksUnread: { ...EMPTY_UNREAD_BUCKETS },
+    };
+    live.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProjectEntityConversationsTab projectId="proj-1" kind="task" />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+    ).toBeNull();
+    expect(h.conversationsSpy).toHaveBeenLastCalledWith(
+      'proj-1',
+      'task',
+      expect.objectContaining({ unreadOnly: false }),
+    );
+
+    h.spaceSummary = {
+      ...h.spaceSummary,
+      tasksUnread: { urgent: 0, important: 1, normal: 0, quiet: 0 },
+    };
+    live.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProjectEntityConversationsTab projectId="proj-1" kind="task" />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen
+        .getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(h.conversationsSpy).toHaveBeenLastCalledWith(
+      'proj-1',
+      'task',
+      expect.objectContaining({ unreadOnly: false }),
+    );
+    view.unmount();
   });
 
   it('рендерит пустую вкладку писем и строку письма с контрагентом', () => {

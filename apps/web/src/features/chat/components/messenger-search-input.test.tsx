@@ -76,6 +76,40 @@ describe('MessengerSearchInput (#1589)', () => {
     expect(onDismissSearch).toHaveBeenCalledTimes(1);
   });
 
+  it('скрывает «• Новые» и схлопывает правый отступ без непрочитанных (#2000)', () => {
+    const { rerender } = render(
+      <MessengerSearchInput
+        value=""
+        placeholder="Поиск"
+        unreadOnly={false}
+        showUnreadToggle={false}
+        searchFocused={false}
+        onChange={vi.fn()}
+        onToggleUnreadOnly={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+    ).toBeNull();
+    expect(screen.getByRole('textbox').className).toContain('pr-3');
+
+    rerender(
+      <MessengerSearchInput
+        value=""
+        placeholder="Поиск"
+        unreadOnly={false}
+        showUnreadToggle
+        searchFocused={false}
+        onChange={vi.fn()}
+        onToggleUnreadOnly={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole('button', { name: ui.chat.projectSpace.unreadOnlyToggle }),
+    ).toBeTruthy();
+    expect(screen.getByRole('textbox').className).toContain('pr-[4.75rem]');
+  });
+
   it('useOutsideDismiss закрывает поиск только при клике вне контейнера', () => {
     const onDismiss = vi.fn();
     render(<OutsideHarness active onDismiss={onDismiss} />);

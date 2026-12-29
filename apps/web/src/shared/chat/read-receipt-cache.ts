@@ -12,6 +12,7 @@ import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { extractSingleRow, invalidateProjectSpaceReadFallback } from './conversation-rows.js';
 import { adjustSummary, isConversationRowCache } from './read-receipt-summary.js';
+import { syncUnreadOnlyConversationCaches } from './unread-filter-cache.js';
 import { hasCachedMessages, patchMessagesReadBy } from './ws-apply-read-by.js';
 
 /** Окно подавления повторного фолбэк-рефетча от собственного WS-эха `chat.message_read` (изолировано на `QueryClient`). */
@@ -220,6 +221,8 @@ export async function applyReadReceipt(
     void queryClient.invalidateQueries({ queryKey: chatKeys.projectsLists() });
     invalidateProjectSpaceReadFallback(queryClient, conversationId);
   }
+  const updated = cachedConversation(queryClient, conversationId);
+  if (updated) syncUnreadOnlyConversationCaches(queryClient, updated, { insert: false });
 
   if (flying.length > 0) {
     await Promise.all(
@@ -309,5 +312,7 @@ export function applyOwnReadEvent(
     invalidateConversationLists(queryClient);
     invalidateProjectSpaceReadFallback(queryClient, conversationId);
   }
+  const updated = cachedConversation(queryClient, conversationId);
+  if (updated) syncUnreadOnlyConversationCaches(queryClient, updated, { insert: false });
   return true;
 }

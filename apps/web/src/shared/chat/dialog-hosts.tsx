@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
 
 import { focusComposerWhenFree, focusConversationComposerWhenFree } from './composer-focus.js';
-import { ChatMediaLightboxHost } from './chat-media-lightbox-host.js';
 import { DeleteDialogHost } from './delete-dialog.js';
 import {
   useAttachSendDialog,
@@ -11,15 +10,27 @@ import {
   usePollDialog,
   useUnpinDialog,
 } from './dialog-stores.js';
-import { EntityLinkPickerDialogHost } from './entity-link-picker-dialog.js';
-import { ForwardDialogHost } from './forward-dialog.js';
-import { PollCreateDialogHost } from './poll-create-dialog.js';
+import { useMediaLightboxStore } from './media-lightbox-store.js';
 import { SelectionQuoteBubble } from './selection-quote-bubble.js';
 import { UnpinDialogHost } from './unpin-dialog.js';
 
-/** Ленивое окно отправки вложений: не грузится в стартовый чанк до прикрепления файла. */
+/** Ленивые окна чата: не грузятся в стартовый чанк до первого открытия пользователем. */
 const LazyAttachSendDialogHost = lazy(() =>
   import('./attach-send-dialog.js').then((m) => ({ default: m.AttachSendDialogHost })),
+);
+const LazyChatMediaLightboxHost = lazy(() =>
+  import('./chat-media-lightbox-host.js').then((m) => ({ default: m.ChatMediaLightboxHost })),
+);
+const LazyForwardDialogHost = lazy(() =>
+  import('./forward-dialog.js').then((m) => ({ default: m.ForwardDialogHost })),
+);
+const LazyPollCreateDialogHost = lazy(() =>
+  import('./poll-create-dialog.js').then((m) => ({ default: m.PollCreateDialogHost })),
+);
+const LazyEntityLinkPickerDialogHost = lazy(() =>
+  import('./entity-link-picker-dialog.js').then((m) => ({
+    default: m.EntityLinkPickerDialogHost,
+  })),
 );
 
 /**
@@ -32,10 +43,18 @@ const LazyAttachSendDialogHost = lazy(() =>
  */
 export function ChatDialogHosts() {
   useComposerRestoreAfterDialogs();
+  const forwardOpen = useForwardDialog((s) => s.request !== null);
   const attachScope = useAttachSendDialog((s) => s.scope);
+  const pollOpen = usePollDialog((s) => s.request !== null);
+  const entityLinkOpen = useEntityLinkPickerDialog((s) => s.request !== null);
+  const lightboxOpen = useMediaLightboxStore((s) => s.request !== null);
   return (
     <>
-      <ForwardDialogHost />
+      {forwardOpen ? (
+        <Suspense fallback={null}>
+          <LazyForwardDialogHost />
+        </Suspense>
+      ) : null}
       <DeleteDialogHost />
       <UnpinDialogHost />
       {attachScope ? (
@@ -43,9 +62,21 @@ export function ChatDialogHosts() {
           <LazyAttachSendDialogHost />
         </Suspense>
       ) : null}
-      <PollCreateDialogHost />
-      <EntityLinkPickerDialogHost />
-      <ChatMediaLightboxHost />
+      {pollOpen ? (
+        <Suspense fallback={null}>
+          <LazyPollCreateDialogHost />
+        </Suspense>
+      ) : null}
+      {entityLinkOpen ? (
+        <Suspense fallback={null}>
+          <LazyEntityLinkPickerDialogHost />
+        </Suspense>
+      ) : null}
+      {lightboxOpen ? (
+        <Suspense fallback={null}>
+          <LazyChatMediaLightboxHost />
+        </Suspense>
+      ) : null}
       <SelectionQuoteBubble />
     </>
   );
