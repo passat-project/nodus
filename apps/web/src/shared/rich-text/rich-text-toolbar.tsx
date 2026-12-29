@@ -22,6 +22,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { RichTextColorPopover } from './rich-text-color-popover.js';
 import { RichTextLinkPopover } from './rich-text-link-popover.js';
+import { toggleSmartList } from './rich-text-list-commands.js';
 
 const t = ui.richText;
 
@@ -163,7 +164,7 @@ export function RichTextToolbar({
         title={t.bulletList}
         active={Boolean(editor?.isActive('bulletList'))}
         disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleBulletList().run()}
+        onClick={() => toggleSmartList(editor, 'bulletList')}
       >
         <List className="size-3.5" />
       </ToolButton>
@@ -171,7 +172,7 @@ export function RichTextToolbar({
         title={t.orderedList}
         active={Boolean(editor?.isActive('orderedList'))}
         disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+        onClick={() => toggleSmartList(editor, 'orderedList')}
       >
         <ListOrdered className="size-3.5" />
       </ToolButton>
@@ -180,7 +181,7 @@ export function RichTextToolbar({
           title={t.taskList}
           active={Boolean(editor?.isActive('taskList'))}
           disabled={disabled}
-          onClick={() => editor?.chain().focus().toggleTaskList().run()}
+          onClick={() => toggleSmartList(editor, 'taskList')}
         >
           <CheckSquare className="size-3.5" />
         </ToolButton>

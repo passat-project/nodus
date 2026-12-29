@@ -173,8 +173,9 @@ export const RichTextView = memo(function RichTextView({
           {children}
         </ul>
       ),
-      ol: ({ children }: { children?: ReactNode }) => (
+      ol: ({ children, start }: { children?: ReactNode; start?: number }) => (
         <ol
+          start={start}
           className={cn(
             'list-decimal pl-5',
             isChat ? 'my-1 max-w-[38rem] space-y-0.5' : 'my-1.5 space-y-1',

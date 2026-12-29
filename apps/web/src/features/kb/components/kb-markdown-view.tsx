@@ -86,14 +86,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
       if (trimmed.startsWith(KB_FILE_TOKEN_PREFIX)) {
         return attachmentByToken.get(trimmed)?.url ?? '';
       }
-      if (
-        trimmed.startsWith('//') ||
-        trimmed.startsWith('\\') ||
-        trimmed.startsWith('/\\') ||
-        trimmed.startsWith('\\/')
-      ) {
-        return '';
-      }
+      if (/^(?:\/\/|\\\\|\/\\|\\\/)/.test(trimmed)) return '';
       if (trimmed.startsWith('/') || trimmed.startsWith('?cards=') || trimmed.startsWith('#')) {
         return trimmed;
       }
@@ -160,7 +153,11 @@ export const KbMarkdownView = memo(function KbMarkdownView({
               {children}
             </ul>
           ),
-          ol: ({ children }) => <ol className="my-2.5 list-decimal space-y-1 pl-6">{children}</ol>,
+          ol: ({ children, start }) => (
+            <ol start={start} className="my-2.5 list-decimal space-y-1 pl-6">
+              {children}
+            </ol>
+          ),
           li: ({ children, className }) => (
             <li
               className={cn(

@@ -372,9 +372,10 @@ export function extractPlainTextFromMarkdown(markdown: string, maxLength?: numbe
       .replace(/(\\)?([|`*_~])/gu, (_match, slash: string | undefined, ch: string) =>
         slash ? ch : ' ',
       )
-      // Снимаем экранирование ведущих блочных маркеров `\-`, `\*`, `\+`, `\#`
-      // (включая одиночные в конце строки, #1753, #1790).
+      // Снимаем экранирование ведущих блочных маркеров `\-`, `\*`, `\+`, `\#` и `10\.`/`10\)`
+      // (включая одиночные в конце строки, #1753, #1790, #2005).
       .replace(/^\\(#{1,6}|[-*+])(?=[ \t]|$)/u, '$1')
+      .replace(/^(\d{1,9})\\([.)])(?=[ \t]|$)/u, '$1$2')
       // Сохраняем канонический URI папки `portal://project_node/<uuid>` в сниппетах (#1395).
       .replace(/portal:\/\/project node\//gu, 'portal://project_node/');
     if (stripped.trim()) parts.push(stripped);
