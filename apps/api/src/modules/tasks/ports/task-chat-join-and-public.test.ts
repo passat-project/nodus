@@ -277,4 +277,18 @@ describe('TaskChatReaderProvider & joinTaskAsObserverTx (#1711)', () => {
     });
     expect(await provider.projectIdAndClosed('t-1', tx as never)).toBeNull();
   });
+
+  it('forwardPrivacyStates читает задачи в tx под ORDER BY id ASC FOR SHARE (#2006)', async () => {
+    const tx = {
+      $queryRaw: vi.fn(async () => [
+        { id: 't-1', project_id: 'p-1', confidential: false, deleted_at: null },
+        { id: 't-2', project_id: 'p-1', confidential: true, deleted_at: new Date() },
+      ]),
+    };
+    const provider = new TaskChatReaderProvider({} as never, {} as never, {} as never, {} as never);
+    expect(await provider.forwardPrivacyStates([], tx as never)).toEqual(new Map());
+    const map = await provider.forwardPrivacyStates(['t-2', 't-1', 't-1'], tx as never);
+    expect(map.get('t-1')).toEqual({ projectId: 'p-1', confidential: false, deleted: false });
+    expect(map.get('t-2')).toEqual({ projectId: 'p-1', confidential: true, deleted: true });
+  });
 });

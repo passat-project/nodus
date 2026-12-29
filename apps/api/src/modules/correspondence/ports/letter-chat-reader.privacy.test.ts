@@ -115,4 +115,16 @@ describe('запрет хранения текста для бесед писе�
     });
     expect(await provider.projectIdAndClosed('l-1', tx as never)).toBeNull();
   });
+
+  it('forwardPrivacyStates читает письма в tx под ORDER BY id ASC FOR SHARE (#2006)', async () => {
+    const tx = {
+      $queryRaw: vi.fn(async () => [
+        { id: 'l-1', project_id: 'p-1', confidential: true, deleted_at: null },
+      ]),
+    };
+    const provider = new LetterChatReaderProvider({} as never);
+    expect(await provider.forwardPrivacyStates([], tx as never)).toEqual(new Map());
+    const map = await provider.forwardPrivacyStates(['l-1', 'l-1'], tx as never);
+    expect(map.get('l-1')).toEqual({ projectId: 'p-1', confidential: true, deleted: false });
+  });
 });

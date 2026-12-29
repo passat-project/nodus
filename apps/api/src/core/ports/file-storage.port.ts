@@ -84,6 +84,14 @@ export interface FileStorage {
   /** Мягко отправляет в корзину старую аватарку (и её оригинал, если `avatarFileId`
    *  — WebP-дериват с `derivedFrom`), чтобы не оставались сироты (#1238). */
   trashAvatar?(avatarFileId: string, deletedBy: string | null): Promise<void>;
+
+  /**
+   * Создаёт независимые логические копии `FileObject` (+ `FileVersion v1`) с новыми `fileId`
+   * для изоляции доменов приватности (пересылка вложений из открытых бесед в секретные,
+   * ADR-0050, #2006). Для CAS-файлов переиспользует активный `FileBlob` без S3 I/O; для
+   * legacy-файлов копирует содержимое в CAS. Удалённые и заражённые файлы пропускаются.
+   */
+  clone?(fileIds: readonly string[], ownerId: string): Promise<Map<string, string>>;
 }
 
 export const FILE_STORAGE: InjectionToken = 'FILE_STORAGE';

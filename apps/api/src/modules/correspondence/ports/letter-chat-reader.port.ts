@@ -99,7 +99,13 @@ export interface LetterChatReader {
   projectIdAndClosed?(
     letterId: string,
     tx?: TransactionClient,
-  ): Promise<{ projectId: string | null; closed: boolean; deleted?: boolean } | null>;
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null>;
+
+  /** Батч-чтение приватности и проекта писем под `ORDER BY id ASC FOR SHARE` внутри `tx` (защита от TOCTOU при пересылке, #2006). */
+  forwardPrivacyStates?(
+    letterIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Map<string, { projectId: string | null; confidential: boolean; deleted: boolean }>>;
 
   /** Видимые актору живые письма в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
    *  Опциональный `onlyIds` сужает выборку до конкретных кандидатов. */

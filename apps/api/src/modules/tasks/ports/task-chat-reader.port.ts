@@ -82,7 +82,13 @@ export interface TaskChatReader {
   projectIdAndClosed?(
     taskId: string,
     tx?: TransactionClient,
-  ): Promise<{ projectId: string | null; closed: boolean; deleted?: boolean } | null>;
+  ): Promise<{ projectId: string | null; closed: boolean; deleted: boolean } | null>;
+
+  /** Батч-чтение приватности и проекта задач под `ORDER BY id ASC FOR SHARE` внутри `tx` (защита от TOCTOU при пересылке, #2006). */
+  forwardPrivacyStates?(
+    taskIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<Map<string, { projectId: string | null; confidential: boolean; deleted: boolean }>>;
 
   /** Видимые актору живые задачи в проекте (для общей «Ленты» и витрины проекта, I8, #456, #1510).
    *  Опциональный `onlyIds` сужает проверку до конкретных кандидатов (например, бесед с вложениями). */

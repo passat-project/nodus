@@ -20,9 +20,10 @@ import { FilesRepository } from './files.repository.js';
 import { safeContentType } from './safe-content-type.js';
 import { safeFileName } from '../../core/http/safe-file-name.js';
 import { ContentBlobService } from './storage/content-blob.service.js';
-import type { DeletingBlobRef } from './storage/file-blobs.repository.js';
+import { FileBlobsRepository, type DeletingBlobRef } from './storage/file-blobs.repository.js';
 import { FilesTrashRepository } from './storage/files-trash.repository.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
+import { cloneFileObjects } from './file-storage-clone.helper.js';
 
 /** Заменяет расширение имени файла на `.pdf` для отдачи PDF-производной. */
 function pdfDerivativeFileName(originalName: string): string {
@@ -49,6 +50,7 @@ export class FileStorageProvider implements FileStorage {
     private readonly trashRepo: FilesTrashRepository,
     private readonly txRunner: TransactionRunner,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly blobsRepo?: FileBlobsRepository,
   ) {}
 
   async save(input: FileStorageSaveInput, content: Readable): Promise<{ fileId: string }> {
@@ -295,5 +297,24 @@ export class FileStorageProvider implements FileStorage {
     legacyKeys: readonly string[] = [],
   ): Promise<void> {
     await this.contentBlobs.finalizeDeletingBlobs(deletingBlobs, legacyKeys);
+  }
+
+  /** Создаёт независимые копии `FileObject` с новыми `fileId` для изоляции доменов приватности (ADR-0050, #2006). */
+  clone(fileIds: readonly string[], ownerId: string): Promise<Map<string, string>> {
+    return cloneFileObjects(
+      {
+        repository: this.repository,
+        blobsRepo: {
+          lockActiveByIdInTx: (tx, blobId) =>
+            this.blobsRepo ? this.blobsRepo.lockActiveByIdInTx(tx, blobId) : Promise.resolve(null),
+        },
+        txRunner: this.txRunner,
+        get: (id) => this.get(id),
+        save: (input, stream) => this.save(input, stream),
+        remove: (ids) => this.remove(ids),
+      },
+      fileIds,
+      ownerId,
+    );
   }
 }
