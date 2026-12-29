@@ -9,7 +9,7 @@ import type { PopupGateReason } from './popup-diagnostics.js';
 
 /** Результат проверки флагов беседы перед показом десктоп-попапа (#2021). */
 export type DesktopMemberGateResult =
-  | { allowed: true; silentSound: boolean; convType: string | undefined }
+  | { allowed: true; silentSound: boolean; convType: ConversationListItem['type'] | undefined }
   | { allowed: false; reason: PopupGateReason; detail?: string };
 
 /**
@@ -19,7 +19,7 @@ export type DesktopMemberGateResult =
  */
 export function evaluateDesktopMemberGates(params: {
   conv: ConversationListItem | null | undefined;
-  conversationType?: string;
+  conversationType?: ConversationListItem['type'];
   urgent: boolean;
   mentionedMe: boolean;
   isReplyToMe: boolean;

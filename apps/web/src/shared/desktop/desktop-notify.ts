@@ -217,7 +217,10 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
 
   proceedAfterConversation(cached);
 
-  function showPopup(silentSound: boolean, convType: string | undefined): void {
+  function showPopup(
+    silentSound: boolean,
+    convType: ConversationListItem['type'] | undefined,
+  ): void {
     // Приоритет карточки в стеке оболочки (#1624, #1677):
     // urgent > high (direct / @упоминание / прямой reply на моё сообщение) > medium.
     const priority: PopupPriority = urgent
