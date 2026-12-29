@@ -109,24 +109,28 @@ mod win {
 
     /// Безопасно извлекает значение `DWORD` из `POWERBROADCAST_SETTING`,
     /// если сообщение относится к `GUID_CONSOLE_DISPLAY_STATE`.
+    /// Читает поля строго через сырой указатель (без создания `&POWERBROADCAST_SETTING`
+    /// поверх C-структуры с гибким массивом `Data: [u8; 1]`).
     pub(super) unsafe fn extract_console_display_state(
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<u32> {
-        if wparam.0 as u32 != PBT_POWERSETTINGCHANGE_U32 || lparam.0 == 0 {
+        if wparam.0 != PBT_POWERSETTINGCHANGE_U32 as usize || lparam.0 == 0 {
             return None;
         }
-        let setting = &*(lparam.0 as *const POWERBROADCAST_SETTING);
-        if setting.PowerSetting != GUID_CONSOLE_DISPLAY_STATE
-            || (setting.DataLength as usize) < std::mem::size_of::<u32>()
+        let raw = lparam.0 as *const POWERBROADCAST_SETTING;
+        let power_setting = std::ptr::addr_of!((*raw).PowerSetting).read_unaligned();
+        let data_len = std::ptr::addr_of!((*raw).DataLength).read_unaligned();
+        if power_setting != GUID_CONSOLE_DISPLAY_STATE
+            || (data_len as usize) < std::mem::size_of::<u32>()
         {
             return None;
         }
         // Поле `Data` в структуре Win32 — гибкий массив `[u8; 1]`, за которым
         // гарантированно лежат `DataLength` (>= 4) байт полезной нагрузки `DWORD`.
-        let data_ptr = std::ptr::addr_of!(setting.Data) as *const u8;
-        let bytes = std::slice::from_raw_parts(data_ptr, 4);
-        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        let data_ptr = std::ptr::addr_of!((*raw).Data).cast::<[u8; 4]>();
+        let bytes = data_ptr.read_unaligned();
+        Some(u32::from_le_bytes(bytes))
     }
 
     /// Обработчик Win32-сообщений сабкласса: реагирует на `TaskbarCreated`,

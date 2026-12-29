@@ -108,6 +108,11 @@ const CORNER_MAGNET_PX: i32 = 48;
 /// кадра; не прогрелся за таймаут — показываем как есть (таймер важнее кадра).
 const READY_FALLBACK_MS: u64 = 1200;
 
+/// Страховка от залипания флага `destroying` (#2014): если `win.close()` или
+/// `win.destroy()` был отправлен уже мёртвому HWND и `WindowEvent::Destroyed`
+/// не пришёл, через этот таймаут флаг снимается для текущего поколения `generation`.
+const DESTROY_FALLBACK_MS: u64 = 1200;
+
 /// Ребро периметра рабочей области, к которому примагничена пилюля.
 /// Низа нет — там панель задач; нижние углы достижимы как концы боковых рёбер.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -906,18 +911,56 @@ pub(crate) fn on_webview_process_failed(app: &AppHandle, kind: COREWEBVIEW2_PROC
     }
 }
 
+/// Чистое решение fallback-таймера для поколения `gen` (#2014): если флаг
+/// `destroying` всё ещё поднят для того же поколения `gen`, снимает его и
+/// возвращает `Some(should_create)` (`true`, если активен `payload` и окно
+/// нужно пересоздать); для устаревшего поколения возвращает `None`.
+fn release_stale_destroying(st: &mut WidgetState, gen: u64) -> Option<bool> {
+    if !st.destroying || st.generation != gen {
+        return None;
+    }
+    st.destroying = false;
+    Some(st.payload.is_some() && !st.window_live && !st.creating)
+}
+
+/// Страховочный таймер снятия `destroying` для поколения `gen` (#2014):
+/// в `tauri-runtime-wry` `win.close()`/`win.destroy()` лишь ставят сообщение
+/// в event loop и возвращают `Ok(())` даже для мёртвого HWND (`PostMessageW`
+/// тихо игнорируется ОС, `WindowEvent::Destroyed` не приходит). Если событие
+/// не пришло за `DESTROY_FALLBACK_MS`, сбрасываем `destroying` и при наличии
+/// активного `payload` запускаем `create_window`.
+fn spawn_destroy_fallback(app: &AppHandle, gen: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(DESTROY_FALLBACK_MS)).await;
+        let Some(should_create) = release_stale_destroying(&mut state(), gen) else {
+            return;
+        };
+        log::warn!(
+            "timer-widget: WindowEvent::Destroyed не пришёл за {DESTROY_FALLBACK_MS} мс — снимаем флаг destroying"
+        );
+        if should_create {
+            create_window(&app);
+        }
+    });
+}
+
 /// Уничтожает сломанное окно плашки (сохраняя активный `payload` и `dock`) и
 /// пересоздаёт его асинхронно после освобождения метки `popup-timer` (#2014).
 fn recreate_window(app: &AppHandle, reason: &'static str) {
-    if !restart_limiter().allow(Instant::now()) {
-        log::warn!("timer-widget: пересоздание пропущено — исчерпан лимит ({reason})");
-        return;
-    }
     let has_window = app.get_webview_window(LABEL);
-    let proceed = {
+    enum RecreateAction {
+        Skip,
+        RateLimited,
+        DestroyThenRecreate(u64),
+        CreateDirectly,
+    }
+    let action = {
         let mut st = state();
         if st.payload.is_none() || st.creating || st.destroying {
-            false
+            RecreateAction::Skip
+        } else if !restart_limiter().allow(Instant::now()) {
+            RecreateAction::RateLimited
         } else {
             st.window_live = false;
             st.shown = false;
@@ -926,30 +969,51 @@ fn recreate_window(app: &AppHandle, reason: &'static str) {
             st.hit = None;
             st.hwnd = 0;
             st.generation = st.generation.wrapping_add(1);
-            st.destroying = has_window.is_some();
-            true
+            if has_window.is_some() {
+                st.destroying = true;
+                RecreateAction::DestroyThenRecreate(st.generation)
+            } else {
+                RecreateAction::CreateDirectly
+            }
         }
     };
-    if !proceed {
-        return;
-    }
-    if let Some(win) = has_window {
-        log::info!("timer-widget: уничтожаем окно для пересоздания ({reason})");
-        if let Err(e) = win.destroy() {
-            log::warn!("timer-widget: destroy вернул ошибку ({e}), создаём окно напрямую");
-            state().destroying = false;
+    match action {
+        RecreateAction::Skip => {}
+        RecreateAction::RateLimited => {
+            log::warn!("timer-widget: пересоздание пропущено — исчерпан лимит ({reason})");
+        }
+        RecreateAction::DestroyThenRecreate(gen) => {
+            if let Some(win) = has_window {
+                log::info!("timer-widget: уничтожаем окно для пересоздания ({reason})");
+                if let Err(e) = win.destroy() {
+                    log::warn!("timer-widget: destroy вернул ошибку ({e}), создаём окно напрямую");
+                    let should_create = {
+                        let mut st = state();
+                        if st.generation == gen {
+                            st.destroying = false;
+                            st.payload.is_some() && !st.window_live && !st.creating
+                        } else {
+                            false
+                        }
+                    };
+                    if should_create {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            create_window(&app);
+                        });
+                    }
+                } else {
+                    // Страховка на случай мёртвого HWND, для которого `Destroyed` не придёт.
+                    spawn_destroy_fallback(app, gen);
+                }
+            }
+        }
+        RecreateAction::CreateDirectly => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 create_window(&app);
             });
         }
-        // При успешном `destroy()` пришедший `WindowEvent::Destroyed` вызовет
-        // `on_destroyed`, сбросит `destroying` и асинхронно вызовет `create_window`.
-    } else {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            create_window(&app);
-        });
     }
 }
 
@@ -1248,25 +1312,42 @@ pub async fn set_timer_widget_state(
 
 /// Закрыть окно плашки: сброс состояния, close. Destroyed добивает уборку.
 /// Закрываем по факту наличия окна, а не по флагу: застрявший флаг не должен
-/// оставлять «вечную» плашку после стопа (вердикт 30.11).
+/// оставлять «вечную» плашку после стопа (вердикт 30.11). Повторный вызов при
+/// уже запущенном `destroying` не шлёт дубль `close()`, а страхующий таймер
+/// `spawn_destroy_fallback` гарантирует, что `destroying` не залипнет (#2014).
 fn close_window(app: &AppHandle, reason: &'static str) {
     let has_window = app.get_webview_window(LABEL);
-    {
+    let destroy_gen = {
         let mut st = state();
         st.payload = None;
         st.window_live = false;
-        st.destroying = has_window.is_some();
         st.shown = false;
         st.ready = false;
         st.placed = None;
         st.hit = None;
-    }
+        st.hwnd = 0;
+        if st.destroying || has_window.is_none() {
+            None
+        } else {
+            st.generation = st.generation.wrapping_add(1);
+            st.destroying = true;
+            Some(st.generation)
+        }
+    };
+    let Some(gen) = destroy_gen else {
+        return;
+    };
     let Some(win) = has_window else {
         return;
     };
     log::info!("timer-widget: окно закрывается ({reason})");
     if win.close().is_err() {
-        state().destroying = false;
+        let mut st = state();
+        if st.generation == gen {
+            st.destroying = false;
+        }
+    } else {
+        spawn_destroy_fallback(app, gen);
     }
 }
 
@@ -1884,5 +1965,33 @@ mod tests {
             evaluate_window_health(dead, target, false),
             RecoveryDecision::Recreate
         );
+    }
+
+    /** Fallback-таймер `release_stale_destroying` (#2014): снимает залипший
+     *  флаг только для своего поколения и запускает пересоздание при живом payload. */
+    #[test]
+    fn fallback_destroying_уважает_поколение_и_возвращает_плашку_при_живом_payload() {
+        let mut st = fresh_state();
+        st.generation = 7;
+        st.destroying = true;
+        st.payload = Some(serde_json::json!({ "entryId": "test" }));
+
+        // Устаревшее поколение не должно трогать флаг.
+        assert_eq!(release_stale_destroying(&mut st, 6), None);
+        assert!(st.destroying);
+
+        // Актуальное поколение снимает флаг и требует пересоздать окно.
+        assert_eq!(release_stale_destroying(&mut st, 7), Some(true));
+        assert!(!st.destroying);
+
+        // Повторный вызов на уже снятом флаге — no-op.
+        assert_eq!(release_stale_destroying(&mut st, 7), None);
+
+        // Без payload флаг снимается без запуска `create_window`.
+        st.generation = 8;
+        st.destroying = true;
+        st.payload = None;
+        assert_eq!(release_stale_destroying(&mut st, 8), Some(false));
+        assert!(!st.destroying);
     }
 }
