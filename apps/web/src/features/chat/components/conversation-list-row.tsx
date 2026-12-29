@@ -147,9 +147,11 @@ export function ConversationListRow({
               {conversation.snoozed ? (
                 <Clock
                   aria-label={ui.chat.convMenuViewLater}
-                  className="size-3 shrink-0 text-muted-foreground"
-                  strokeWidth={1.75}
-                />
+                  className="size-[0.8rem] shrink-0 text-warning"
+                  strokeWidth={2}
+                >
+                  <title>{ui.chat.convMenuViewLater}</title>
+                </Clock>
               ) : null}
               {conversation.hidden ? (
                 <EyeOff
@@ -172,7 +174,7 @@ export function ConversationListRow({
           </span>
           <span className="mt-0.5 flex items-center justify-between gap-2">
             <ConversationRowPreview conversation={conversation} />
-            {!conversation.snoozed && hasAnyUnread(conversation.unread) ? (
+            {hasAnyUnread(conversation.unread) ? (
               <PriorityCountBadge unread={conversation.unread} size="sm" />
             ) : null}
           </span>

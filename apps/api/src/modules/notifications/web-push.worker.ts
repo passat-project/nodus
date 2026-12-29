@@ -24,7 +24,7 @@ import { WebPushService } from './web-push.service.js';
 /**
  * In-process BullMQ-воркер доставки Web Push (#1283, #1624, ADR-0064):
  * - читает актуальную строку уведомления из БД (пропускает прочитанные/удалённые/`low`/исключённые в `WEB_PUSH_EXCLUDED_KINDS`);
- * - для чатовых уведомлений перепроверяет `memberState` (`snoozed`, `muted`, `lastReadSeq`/`lastReadAt`),
+ * - для чатовых уведомлений перепроверяет `memberState` (`muted`, `lastReadSeq`/`lastReadAt`),
  *   закрывая гонку outbox `chat.message_read` после grace period;
  * - запускается только при активном `WEB_PUSH_ENABLED=true` и включённых воркерах (I11).
  */
@@ -88,11 +88,7 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
         row.thread_root_id,
       );
       if (!member) return 'skipped';
-      // Отложенная беседа (`snoozed`) глушит не-срочный push;
-      // заглушённая (`muted`/`mutedUntil`) пропускает `@упоминание` и прямой `reply` (`high` вне direct, #2021).
-      if (member.snoozed && row.priority !== 'urgent') {
-        return 'skipped';
-      }
+      // Заглушённая (`muted`/`mutedUntil`) пропускает `@упоминание` и прямой `reply` (`high` вне direct, #2021).
       const breaksMute =
         row.priority === 'urgent' ||
         row.kind === 'chat.mention' ||

@@ -23,7 +23,7 @@ import { resetPopupDecisionsForTests } from './popup-diagnostics.js';
 /**
  * Гейты попапов оболочки (#254/#300, ADR-0019): свои молчат; смотрю в
  * открытую беседу — ПОЛНАЯ тишина, включая «Важное» (вердикт 15.10);
- * «Важное» пробивает muted/snoozed, когда беседы не смотрят; ответ в трэде —
+ * «Важное» пробивает muted, когда беседы не смотрят; отметка snoozed не глушит (#1960); ответ в трэде —
  * только наблюдателям/@упомянутым (канон раунда 3). Опти-ин браузерных
  * уведомлений не участвует. Модальный слой и журнал решений — в
  * desktop-notify-gates.test.ts (#809/#811).
@@ -95,10 +95,10 @@ describe('notifyDesktopMessage', () => {
     expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
   });
 
-  it('обычное молчит в «Посмотреть позже»', () => {
+  it('обычное звонит в «Посмотреть позже» — отметка не глушит уведомления (#1960)', () => {
     setShellVisibleFromShell(false);
     notifyDesktopMessage(messagePayload(), queryClientWith({ snoozed: true }));
-    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalled();
   });
 
   it('обычное молчит, когда смотрят В ОТКРЫТУЮ беседу (окно на виду + ввод)', () => {
@@ -143,7 +143,7 @@ describe('notifyDesktopMessage', () => {
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalled();
   });
 
-  it('важное пробивает mute и snooze, когда беседы не смотрят; мигание критичное', () => {
+  it('важное пробивает mute, когда беседы не смотрят; мигание критичное', () => {
     setShellVisibleFromShell(false);
     const urgent = messagePayload({
       urgent: true,

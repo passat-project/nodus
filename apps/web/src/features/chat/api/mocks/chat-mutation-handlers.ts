@@ -364,7 +364,6 @@ export const chatMutationHandlers = [
     }
     const lastCreated = created[created.length - 1];
     if (!threadRootId && lastCreated) target.lastMessage = lastCreated;
-    target.snoozed = false;
     return HttpResponse.json(created, { status: 201 });
   }),
 ];

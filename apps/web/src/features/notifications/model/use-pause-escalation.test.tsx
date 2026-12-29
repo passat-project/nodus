@@ -27,7 +27,6 @@ describe('usePauseEscalation: сводная волна «Требуют вни�
       personal: [],
       actions: { count: 0, latest: null },
       mutedConversations: new Set(),
-      snoozedConversations: new Set(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });

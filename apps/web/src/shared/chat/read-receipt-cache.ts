@@ -136,6 +136,7 @@ function withReceipt(
   const isChannelThread = row.type === 'project_channel' && Boolean(threadRootId);
   return {
     ...row,
+    snoozed: false,
     ...(isChannelThread
       ? {}
       : { myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, receipt.upToSeq) }),
@@ -289,6 +290,7 @@ export function applyOwnReadEvent(
         const fresh = unreadCount !== undefined && seqOk && (row.lastMessage?.seq ?? 0) <= knownSeq;
         return {
           ...row,
+          snoozed: false,
           ...(isChannelThread ? {} : { myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq) }),
           ...(fresh ? { unreadCount, ...(unread ? { unread } : {}) } : {}),
         };

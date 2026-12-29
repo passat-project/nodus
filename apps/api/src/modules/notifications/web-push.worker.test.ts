@@ -44,7 +44,7 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
     await worker.onModuleDestroy();
   });
 
-  it('перепроверяет memberState (snoozed/muted/lastReadSeq) и сохраняет chat.mention из правки (#1624)', async () => {
+  it('перепроверяет memberState (muted/lastReadSeq), не глушит snoozed и сохраняет chat.mention из правки (#1624, #1960)', async () => {
     const repo = { findRaw: vi.fn() };
     const webPush = {
       isConfigured: vi.fn().mockReturnValue(false),
@@ -83,8 +83,8 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
     expect(await worker.process('soon-1', 0)).toBe('skipped');
     expect(chatMembership.memberState).not.toHaveBeenCalled();
 
-    // 2. Беседа snoozed для обычного сообщения → пропуск; для urgent → доставляется.
-    repo.findRaw.mockResolvedValueOnce({
+    // 2. Отметка «Посмотреть позже» (snoozed) push не глушит (#1960).
+    const normalRow = {
       id: 'snooze-1',
       kind: 'chat.direct_message',
       priority: 'high',
@@ -93,11 +93,23 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
       user_id: 'u1',
       source_seq: 10n,
       created_at: new Date('2026-12-16T10:05:00Z'),
-    });
+    };
+    repo.findRaw.mockResolvedValueOnce(normalRow);
     chatMembership.memberState.mockResolvedValueOnce({
       userId: 'u1',
       muted: false,
       snoozed: true,
+      lastReadSeq: 5,
+      lastReadAt: '2026-12-16T10:00:00Z',
+    });
+    expect(await worker.process('snooze-1', 0)).toBe('processed');
+    expect(webPush.sendForNotification).toHaveBeenCalledWith(normalRow, 0);
+
+    // 2b. Замьюченная беседа обычное сообщение не пушит, срочное — пробивает.
+    repo.findRaw.mockResolvedValueOnce(normalRow);
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: true,
       lastReadSeq: 5,
       lastReadAt: '2026-12-16T10:00:00Z',
     });

@@ -51,22 +51,23 @@ function cacheTaskList(client: QueryClient, spaceId: string, row: ConversationLi
 }
 
 describe('addIncomingUnreadToSummaries (#2000)', () => {
-  it('чат: +1 в chats/total; hidden, snoozed и закрытая тихая не считаются', () => {
+  it('чат: +1 в chats/total; snoozed не подавляет (#1960), hidden и закрытая тихая не считаются', () => {
     const client = new QueryClient();
     client.setQueryData(chatKeys.unreadSummary(), summary(0, 0));
     const direct = conv('d-1', { type: 'direct' });
+    const snoozedDirect = conv('d-snoozed', { type: 'direct', snoozed: true });
 
     addIncomingUnreadToSummaries(client, direct, 'normal');
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(1, 0));
+    addIncomingUnreadToSummaries(client, snoozedDirect, 'normal');
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(2, 0));
 
     for (const ignored of [
       conv('d-2', { type: 'direct', hidden: true }),
-      conv('d-3', { type: 'direct', snoozed: true }),
       conv('t-1', { type: 'task', entityClosed: true }),
     ]) {
       addIncomingUnreadToSummaries(client, ignored, ignored.type === 'task' ? 'quiet' : 'normal');
     }
-    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(1, 0));
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(2, 0));
   });
 
   it('задача проекта: обновляет сводку пространства проекта', () => {

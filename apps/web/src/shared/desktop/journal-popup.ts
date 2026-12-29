@@ -35,7 +35,7 @@ import { rememberPopupTarget } from './popup-targets.js';
  *    5 мин до часа, пока не прочитано/не ответили. Дедуп по messageId делает
  *    оболочка (стек): висящий попап не дублируется, закрытый без реакции —
  *    возвращается. Срочный попап статичен до реакции (#867, ADR-0019).
- * Правила тишины чата («смотрю в беседу», mute/snooze) — как у живого пути.
+ * Правила тишины чата («смотрю в беседу», mute) — как у живого пути.
  */
 export function notifyDesktopJournal(
   snapshot: NotificationSnapshot,
@@ -106,7 +106,7 @@ export function notifyDesktopJournal(
 
 /** Гейт попапа о правке и новом `@упоминании` из правки (`edit-popup.ts`, #1079, #1624).
  *  Отсекает `priority === 'low' || silent` сразу (защита при холодном кэше
- *  замьюченной беседы), проверяет `cachedConversation` (`muted`/`snoozed`) и
+ *  замьюченной беседы), проверяет `cachedConversation` (`muted`) и
  *  правило «смотрю в низ беседы/треда» с пробросом `inActiveChat` при прокрутке вверх. */
 function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
   if (snapshot.priority === 'low' || snapshot.silent === true) return;
@@ -129,7 +129,7 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
   const flags = cachedConversation(queryClient, conversationId);
   const effectivelyMuted = isConversationEffectivelyMuted(flags);
   const breaksMute = snapshot.kind === 'chat.mention';
-  if ((effectivelyMuted && !breaksMute) || flags?.snoozed) return;
+  if (effectivelyMuted && !breaksMute) return;
   const silentSound = isConversationSoundOnly(flags);
   void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat, silentSound });
 }
@@ -140,7 +140,7 @@ function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClie
   const conversationId = snapshot.conversationId;
   // Полная тишина при активном просмотре низа беседы (#300/#1460, включая «Важное») —
   // как у живого пути: повтор не всплывает поверх читаемого низа ленты, но при
-  // прокрутке вверх пробивается. Mute/snooze срочное пробивает (канон живого пути).
+  // прокрутке вверх пробивается. Mute срочное пробивает (канон живого пути).
   if (
     conversationId &&
     isUserActive() &&

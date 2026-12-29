@@ -143,7 +143,6 @@ function hiddenByClosedEntity(conversation: ConversationListItem, options: Filte
 function isUnreadOnlyMember(conversation: ConversationListItem, options: FilterOptions): boolean {
   if (totalUnreadBuckets(conversation.unread) <= 0) return false;
   if (conversation.hidden) return false;
-  if (conversation.snoozed) return false;
   if (hiddenByClosedEntity(conversation, options)) return false;
   return true;
 }

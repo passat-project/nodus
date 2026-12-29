@@ -23,8 +23,8 @@ export { shouldToast };
  * ОДНА сводная карточка действий (F3), низкий приоритет — тостов не имеет
  * никогда (F4),
  * DND глушит кроме срочного (F6), открытый активный чат-источник — без
- * тоста, только счётчики (B6). Snoozed-беседа — тихое накопление, одна
- * сводная по экспирации (B4 — флаг знает клиент из данных беседы).
+ * тоста, только счётчики (B6). Отметка «Посмотреть позже» тосты не глушит
+ * (#1960): она лишь напоминание для прочитанной беседы.
  */
 
 /** Стак личных тостов: кап видимых — 3, как предел нативных попапов оболочки
@@ -67,8 +67,6 @@ interface NotificationsToastState {
   mutedUntilByConversation: ReadonlyMap<string, number>;
   /** Беседы в режиме «Без звука» (`muteMode === 'sound_only'`): тост виден, звук подавляется (#2021). */
   soundOnlyConversations: ReadonlySet<string>;
-  /** Snoozed-беседы: тихое накопление (B4). */
-  snoozedConversations: ReadonlySet<string>;
   /** DND-окно (F6): тосты глушатся, срочное пробивается. */
   dnd: { enabled: boolean; start: string; end: string };
 
@@ -89,7 +87,6 @@ interface NotificationsToastState {
   syncWithAttention: (attention: number) => void;
   setConversationFlags: (flags: {
     muted: ReadonlySet<string>;
-    snoozed: ReadonlySet<string>;
     mutedUntil?: ReadonlyMap<string, number>;
     soundOnly?: ReadonlySet<string>;
   }) => void;
@@ -106,7 +103,6 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
   mutedConversations: new Set<string>(),
   mutedUntilByConversation: new Map<string, number>(),
   soundOnlyConversations: new Set<string>(),
-  snoozedConversations: new Set<string>(),
   // Начальное окно тихих часов до ответа `/notifications/settings` (#1578).
   dnd: { ...DEFAULT_DND },
 
@@ -129,7 +125,6 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       openThreadAtBottom,
       muted: state.mutedConversations,
       mutedUntil: state.mutedUntilByConversation,
-      snoozed: state.snoozedConversations,
       dnd: state.dnd,
       pauseUntil: deliveryPrefs.pauseUntil,
       categories: deliveryPrefs.categories,
@@ -269,7 +264,6 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       mutedConversations: flags.muted,
       mutedUntilByConversation: flags.mutedUntil ?? new Map<string, number>(),
       soundOnlyConversations: flags.soundOnly ?? new Set<string>(),
-      snoozedConversations: flags.snoozed,
     }),
   setDnd: (dnd) => set({ dnd }),
   resetSession: () =>
@@ -279,7 +273,6 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       mutedConversations: new Set<string>(),
       mutedUntilByConversation: new Map<string, number>(),
       soundOnlyConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { ...DEFAULT_DND },
     }),
 }));

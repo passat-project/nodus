@@ -119,7 +119,6 @@ export const POPUP_DIAGNOSTIC_REASONS = [
   'not_active',
   'looking',
   'muted',
-  'snoozed',
   'thread_wait',
   'sent',
   'rejected',

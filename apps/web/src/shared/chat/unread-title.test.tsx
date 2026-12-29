@@ -215,18 +215,22 @@ describe('цепочка бейджа непрочитанных', () => {
     expect(qc.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0, 2));
   });
 
-  it('snoozed-беседа не вычитается из сводки (её там не было)', async () => {
+  it('snoozed-беседа при прочтении теряет отметку и вычитается из сводки как обычная (#1960)', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(chatKeys.conversations(), {
       items: [
         { id: CONV, type: 'direct', project: null, unreadCount: 4, unread: b(4), snoozed: true },
       ],
     });
-    qc.setQueryData(chatKeys.unreadSummary(), summary(0));
+    qc.setQueryData(chatKeys.unreadSummary(), summary(4));
 
     await applyReadReceipt(qc, CONV, receipt(0, 20));
 
     expect(qc.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
+    expect(
+      qc.getQueryData<{ items: { snoozed: boolean }[] }>(chatKeys.conversations())?.items[0]
+        ?.snoozed,
+    ).toBe(false);
   });
 
   it('двигает myLastReadSeq на upToSeq и только вперёд (#845)', async () => {

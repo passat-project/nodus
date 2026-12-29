@@ -230,7 +230,7 @@ export function dispatchSentConversationInvalidation(opts: {
   const hasFullDto = Boolean(msgDto) && !(msgDto?.replyToId && !msgDto.reply?.author);
 
   if (threadRootId === null) {
-    if (hasFullDto && listed && !(!own && cached.snoozed)) {
+    if (hasFullDto && listed) {
       if (!own) batcher.push(chatKeys.unreadSummary(), 'list');
     } else {
       batcher.push(chatKeys.conversations(), 'list');
@@ -239,7 +239,7 @@ export function dispatchSentConversationInvalidation(opts: {
     return;
   }
 
-  if (hasFullDto && listed && cached.type === 'project_channel' && !(!own && cached.snoozed)) {
+  if (hasFullDto && listed && cached.type === 'project_channel') {
     if (own) {
       pushProjectMessageSent(batcher, queryClient, conversationId, cached);
       return;

@@ -134,15 +134,15 @@ export class ProjectFeedRepository {
         ) ts ON true
         LEFT JOIN LATERAL (
           SELECT
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
+            CASE WHEN cm.user_id IS NULL THEN 0
                  ELSE COUNT(*) FILTER (WHERE um.urgent = true AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq))::int END AS unread_urgent,
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
+            CASE WHEN cm.user_id IS NULL THEN 0
                  ELSE COUNT(*) FILTER (WHERE NOT um.urgent AND NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND ${imp})::int END AS unread_important,
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
+            CASE WHEN cm.user_id IS NULL THEN 0
                  ELSE COUNT(*) FILTER (WHERE NOT ${EFFECTIVE_MUTED_SQL} AND cm.following = true
                    AND ((um.id = m.id AND um.seq <= cm.last_feed_read_seq)
                         OR (NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})))::int END AS unread_normal,
-            CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0
+            CASE WHEN cm.user_id IS NULL THEN 0
                  ELSE COUNT(*) FILTER (WHERE cm.following = true
                    AND (((um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND ${EFFECTIVE_MUTED_SQL})
                         OR (NOT (um.id = m.id AND um.seq <= cm.last_feed_read_seq) AND NOT um.urgent

@@ -282,6 +282,15 @@ export const conversationMutationHandlers = [
         { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
         { status: 404 },
       );
+    if (parsed.data.snoozed === true && conversation.unreadCount > 0) {
+      return HttpResponse.json(
+        {
+          code: ErrorCode.CHAT_SNOOZE_UNREAD,
+          message: 'Cannot snooze a conversation with unread messages',
+        },
+        { status: 409 },
+      );
+    }
     const { hidden, ...flags } = parsed.data;
     Object.assign(conversation, flags);
     if (hidden !== undefined) {

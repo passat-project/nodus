@@ -4,7 +4,7 @@ import { useAuthStore } from '../auth-store.js';
  * Диагностика десктоп-попапов (#811): кольцевой журнал решений гейта.
  * Редкий «попап не пришёл» нельзя воспроизвести по требованию — после факта
  * должно быть видно, событие дошло и какой гейт его погасил: свой автор,
- * неактивное окно, «смотрю в чат», mute/snooze, тред-наблюдатель, отказ
+ * неактивное окно, «смотрю в чат», mute, тред-наблюдатель, отказ
  * оболочки. Пишем ТОЛЬКО id/типы/причины — без текста сообщений и имён
  * (публичный репозиторий и приватность).
  *
@@ -22,7 +22,6 @@ export type PopupGateReason =
   | 'not_active'
   | 'looking'
   | 'muted'
-  | 'snoozed'
   | 'thread_wait'
   | 'sent'
   | 'rejected';
@@ -50,7 +49,6 @@ const REASONS: ReadonlySet<string> = new Set<PopupGateReason>([
   'not_active',
   'looking',
   'muted',
-  'snoozed',
   'thread_wait',
   'sent',
   'rejected',

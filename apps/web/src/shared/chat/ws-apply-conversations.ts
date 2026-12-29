@@ -250,7 +250,6 @@ export function patchConversationLastMessage(
     const isForeignNew =
       meId !== null &&
       message.author.id !== meId &&
-      !conversation.snoozed &&
       (isThreadReply || message.seq > conversation.myLastReadSeq) &&
       (last === null || message.seq > last.seq);
     if (!isForeignNew) {

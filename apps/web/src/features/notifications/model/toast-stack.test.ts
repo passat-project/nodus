@@ -51,7 +51,6 @@ describe('toast-store push', () => {
       personal: [],
       actions: { count: 0, latest: null },
       mutedConversations: new Set(),
-      snoozedConversations: new Set(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });
@@ -125,7 +124,6 @@ describe('toast-store syncWithAttention (#616)', () => {
       personal: [],
       actions: { count: 0, latest: null },
       mutedConversations: new Set(),
-      snoozedConversations: new Set(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });
@@ -180,7 +178,6 @@ describe('toast-store dismiss: прочтение на другом устрой
       ],
       actions: { count: 0, latest: null },
       mutedConversations: new Set(),
-      snoozedConversations: new Set(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });
@@ -291,7 +288,7 @@ describe('toast-store dismiss: прочтение на другом устрой
     expect(useNotificationsToastStore.getState().actions).toEqual({ count: 0, latest: null });
   });
 
-  it('resetSession сбрасывает personal, actions, mutedConversations, snoozedConversations и dnd (W14-13)', () => {
+  it('resetSession сбрасывает personal, actions, mutedConversations и dnd (W14-13)', () => {
     useNotificationsToastStore.setState({
       personal: [
         {
@@ -304,7 +301,6 @@ describe('toast-store dismiss: прочтение на другом устрой
       ],
       actions: { count: 2, latest: snap(2) },
       mutedConversations: new Set(['c1']),
-      snoozedConversations: new Set(['c2']),
       dnd: { enabled: false, start: '23:00', end: '07:00' },
     });
 
@@ -313,7 +309,6 @@ describe('toast-store dismiss: прочтение на другом устрой
     expect(next.personal).toEqual([]);
     expect(next.actions).toEqual({ count: 0, latest: null });
     expect(next.mutedConversations.size).toBe(0);
-    expect(next.snoozedConversations.size).toBe(0);
     expect(next.dnd).toEqual({ enabled: true, start: '22:00', end: '08:00' });
   });
 

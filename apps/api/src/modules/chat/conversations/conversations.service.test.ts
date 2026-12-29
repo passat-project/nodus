@@ -74,6 +74,7 @@ describe('ConversationsService', () => {
     findOrCreateDirect: vi.fn(),
     createGroup: vi.fn(),
     updateMemberSettings: vi.fn(),
+    unreadBucketsFor: vi.fn(),
     listMembers: vi.fn(),
     putDraft: vi.fn(),
   };
@@ -103,6 +104,12 @@ describe('ConversationsService', () => {
       rows.map((row: { id: string }) => ({ id: row.id })),
     );
     repo.listMembers.mockResolvedValue([]);
+    repo.unreadBucketsFor.mockResolvedValue({
+      urgent: 0,
+      important: 0,
+      normal: 0,
+      quiet: 0,
+    });
     repo.findListItem.mockImplementation(async (conversationId: string) =>
       makeListRow({ id: conversationId }),
     );
@@ -442,6 +449,54 @@ describe('ConversationsService', () => {
         { actorId: 'me-1', aggregateType: 'conversation', aggregateId: 'conv-1' },
       );
       expect(item).toEqual({ id: 'conv-1' });
+    });
+
+    it('patch: snoozed=true при непрочитанных → CHAT_SNOOZE_UNREAD, настройки не трогаются (#1960)', async () => {
+      repo.findMembership.mockResolvedValue({ conversationId: 'conv-1', userId: 'me-1' });
+      repo.unreadBucketsFor.mockResolvedValue({
+        urgent: 0,
+        important: 1,
+        normal: 0,
+        quiet: 0,
+      });
+
+      await expect(service.patch('me-1', 'conv-1', { snoozed: true })).rejects.toMatchObject({
+        code: ErrorCode.CHAT_SNOOZE_UNREAD,
+      });
+      expect(repo.updateMemberSettings).not.toHaveBeenCalled();
+      expect(eventBus.emit).not.toHaveBeenCalled();
+    });
+
+    it('patch: snoozed=true в прочитанной беседе и snoozed=false на непрочитанной разрешены', async () => {
+      repo.findMembership.mockResolvedValue({ conversationId: 'conv-1', userId: 'me-1' });
+      repo.unreadBucketsFor.mockResolvedValue({
+        urgent: 0,
+        important: 0,
+        normal: 1,
+        quiet: 0,
+      });
+
+      await service.patch('me-1', 'conv-1', { snoozed: false });
+      expect(repo.updateMemberSettings).toHaveBeenCalledWith(
+        'conv-1',
+        'me-1',
+        { snoozed: false },
+        'tx-handle',
+      );
+
+      repo.unreadBucketsFor.mockResolvedValue({
+        urgent: 0,
+        important: 0,
+        normal: 0,
+        quiet: 0,
+      });
+      await service.patch('me-1', 'conv-1', { snoozed: true });
+      expect(repo.updateMemberSettings).toHaveBeenCalledWith(
+        'conv-1',
+        'me-1',
+        { snoozed: true },
+        'tx-handle',
+      );
     });
 
     it('putDraft: не член → NOT_FOUND', async () => {

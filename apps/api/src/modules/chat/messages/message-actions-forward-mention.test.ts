@@ -62,7 +62,7 @@ describe('MessageActionsService.forward — @упоминание в комме�
       listMembersPage: vi.fn().mockResolvedValue([{ userId: PEER, role: 'member' }]),
       allocateSeqs: vi.fn().mockResolvedValue(10n),
       touchLastMessageAt: vi.fn(),
-      unsnooze: vi.fn(),
+      clearSnoozedForUser: vi.fn(),
       revealHidden: vi.fn(),
     };
     const threadParticipants = { upsert: vi.fn() };

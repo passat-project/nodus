@@ -242,7 +242,6 @@ export async function executeSendInTx(
   if (pollDraft === null && stickerHit === null) {
     await deps.drafts.clearDraft(conversationId, userId, tx);
   }
-  await deps.memberships.unsnooze(conversationId, userId, tx);
   await deps.memberships.revealHidden(conversationId, tx);
   // В3 (#456): автор и @упомянутые в чате папки автоматически включают «Следить».
   if (

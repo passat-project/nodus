@@ -73,6 +73,7 @@ export const chatStrings = {
   emojiGroupFlags: 'Флаги',
   voice: 'Голосовое сообщение',
   convMenuViewLater: 'Посмотреть позже',
+  convMenuUnsnooze: 'Убрать отметку',
   convMenuPin: 'Закрепить',
   convMenuUnpin: 'Открепить',
   convMenuMute: 'Выключить звук',

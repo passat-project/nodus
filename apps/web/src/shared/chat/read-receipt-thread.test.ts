@@ -123,13 +123,14 @@ describe('applyReadReceipt / applyOwnReadEvent — треды канала и un
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
   });
 
-  it('snoozed-канал при чтении треда не инвалидирует unreadSummary (#1677)', async () => {
+  it('snoozed-канал при чтении треда снимает отметку и обновляет сводку как обычный (#1960)', async () => {
     const client = clientWithList(row(CHANNEL, { snoozed: true, lastSeq: 5 }));
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
     await applyReadReceipt(client, CHANNEL, receipt(0, 18), { threadRootId: THREAD });
 
-    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+    expect(listRow(client, CHANNEL)?.snoozed).toBe(false);
   });
 
   it('чтение треда не подавляет WS-эхо прочтения ленты канала (#1677)', async () => {

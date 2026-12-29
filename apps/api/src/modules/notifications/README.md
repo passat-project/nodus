@@ -98,8 +98,9 @@ NotificationPriority>` не даст собрать код без строки.
   таймаут 150 мс) и задаёт индивидуальный grace period в `addBulk`: `urgent` — `3 с` (`online`) /
   `0 с` (`offline`); не-`urgent` — `30 с` (`online`) / `3 с` (`offline` + чат) / `0 с` (`offline` +
   не-чат). В момент отправки `WebPushWorker` перепроверяет `read_at` и актуальное состояние
-  участника чата (`CHAT_MEMBERSHIP_READER.memberState`: `snoozed`, `muted`, `lastReadSeq`;
-  для `chat.mention` — `lastReadAt >= created_at`, #1624). Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
+  участника чата (`CHAT_MEMBERSHIP_READER.memberState`: `muted`, `lastReadSeq`;
+  для `chat.mention` — `lastReadAt >= created_at`, #1624; отметка «Посмотреть позже»
+  push не глушит, #1960). Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
   RFC 8030) с `Urgency: high` для `urgent`/`high`, уважает DND (кроме `urgent`),
   пропускает `low`, проверяет allowlist официальных push-доменов и DNS-rebinding через
   кастомный `https.Agent`, маскирует текст конфиденциальных писем, секретных проектов

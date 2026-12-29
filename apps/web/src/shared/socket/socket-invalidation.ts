@@ -211,9 +211,9 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (isSystemKind) {
             if (isQuietSystemWelcome && !isOwnEvent(envelope.actorId ?? null) && conversationId) {
               const cached = cachedConversation(queryClient, conversationId);
-              if (cached !== undefined && !cached.snoozed) {
+              if (cached !== undefined) {
                 batcher.push(chatKeys.unreadSummary(), 'list');
-              } else if (cached === undefined) {
+              } else {
                 batcher.push(chatKeys.conversations(), 'list');
               }
             }

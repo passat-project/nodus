@@ -57,9 +57,9 @@ export interface ListSpaceEntitiesOpts {
 /** SQL-условие ранга приоритета непрочитанных: 3=urgent, 2=important, 1=normal, 0=quiet/read. */
 const PRIORITY_RANK_SQL = Prisma.sql`(
   CASE
-    WHEN NOT cm.snoozed AND ub.unread_urgent > 0 THEN 3
-    WHEN NOT cm.snoozed AND ub.unread_important > 0 THEN 2
-    WHEN NOT cm.snoozed AND ub.unread_normal > 0 THEN 1
+    WHEN ub.unread_urgent > 0 THEN 3
+    WHEN ub.unread_important > 0 THEN 2
+    WHEN ub.unread_normal > 0 THEN 1
     ELSE 0
   END
 )`;
@@ -96,15 +96,15 @@ export class ProjectSpaceEntitiesRepository {
         }>
       >(Prisma.sql`
         SELECT
-          COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_urgent,
-          COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_important,
-          COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_normal,
-          COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS unread_quiet,
+          COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden), 0)::int AS unread_urgent,
+          COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden), 0)::int AS unread_important,
+          COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden), 0)::int AS unread_normal,
+          COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS unread_quiet,
           MAX(lm.created_at) FILTER (WHERE NOT cm.hidden) AS last_activity_at,
           COALESCE(BOOL_OR(
             NOT cm.hidden AND (
               c.entity_closed = false
-              OR (NOT cm.snoozed AND (ub.unread_urgent + ub.unread_important + ub.unread_normal) > 0)
+              OR (ub.unread_urgent + ub.unread_important + ub.unread_normal) > 0
             )
           ), false) AS has_open_or_unread,
           COUNT(*) FILTER (WHERE NOT cm.hidden) > 0 AS has_any,
@@ -227,14 +227,14 @@ export class ProjectSpaceEntitiesRepository {
       }>
     >(Prisma.sql`
       SELECT
-        COALESCE(SUM(ub.unread_urgent) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_urgent,
-        COALESCE(SUM(ub.unread_important) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_important,
-        COALESCE(SUM(ub.unread_normal) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS tasks_normal,
-        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS tasks_quiet,
-        COALESCE(SUM(ub.unread_urgent) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_urgent,
-        COALESCE(SUM(ub.unread_important) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_important,
-        COALESCE(SUM(ub.unread_normal) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed), 0)::int AS letters_normal,
-        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS letters_quiet,
+        COALESCE(SUM(ub.unread_urgent) FILTER (WHERE c.type = 'task' AND NOT cm.hidden), 0)::int AS tasks_urgent,
+        COALESCE(SUM(ub.unread_important) FILTER (WHERE c.type = 'task' AND NOT cm.hidden), 0)::int AS tasks_important,
+        COALESCE(SUM(ub.unread_normal) FILTER (WHERE c.type = 'task' AND NOT cm.hidden), 0)::int AS tasks_normal,
+        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'task' AND NOT cm.hidden AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS tasks_quiet,
+        COALESCE(SUM(ub.unread_urgent) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden), 0)::int AS letters_urgent,
+        COALESCE(SUM(ub.unread_important) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden), 0)::int AS letters_important,
+        COALESCE(SUM(ub.unread_normal) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden), 0)::int AS letters_normal,
+        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE c.type = 'letter' AND NOT cm.hidden AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS letters_quiet,
         COALESCE(BOOL_OR(NOT cm.hidden AND c.type = 'letter'), false) AS has_letters,
         COALESCE(BOOL_OR(cm.pinned) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS pinned,
         COALESCE(BOOL_AND(${EFFECTIVE_MUTED_SQL}) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted
@@ -290,12 +290,12 @@ export class ProjectSpaceEntitiesRepository {
     }
     if (!opts.includeClosed && opts.searchIds === undefined) {
       conditions.push(
-        Prisma.sql`(c.entity_closed = false OR (NOT cm.snoozed AND (ub.unread_urgent + ub.unread_important + ub.unread_normal) > 0))`,
+        Prisma.sql`(c.entity_closed = false OR (ub.unread_urgent + ub.unread_important + ub.unread_normal) > 0)`,
       );
     }
     if (opts.unreadOnly) {
       conditions.push(
-        Prisma.sql`NOT cm.snoozed AND (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0`,
+        Prisma.sql`(ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0`,
       );
     }
     const activity = ACTIVITY_EXPR(opts.userId);

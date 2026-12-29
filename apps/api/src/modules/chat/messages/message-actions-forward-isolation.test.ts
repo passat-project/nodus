@@ -137,7 +137,7 @@ function setup(opts: {
     messages as never,
     messages as never,
     conversations as never,
-    { unsnooze: vi.fn(), revealHidden: vi.fn() } as never,
+    { clearSnoozedForUser: vi.fn(), revealHidden: vi.fn() } as never,
     { toFreshDto: vi.fn(async (row) => row) } as never,
     {
       run: async (fn: (tx: unknown) => Promise<unknown>) => {

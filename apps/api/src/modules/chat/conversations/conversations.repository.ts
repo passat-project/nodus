@@ -145,7 +145,7 @@ export class ConversationsRepository {
     }
     if (opts.unreadOnly) {
       conditions.push(
-        Prisma.sql`NOT cm.snoozed AND (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0`,
+        Prisma.sql`(ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet) > 0`,
       );
     }
     if (opts.excludeConfidential) {

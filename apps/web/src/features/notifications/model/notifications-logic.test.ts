@@ -54,7 +54,6 @@ const NO_FLAGS = {
   openConversationId: null,
   openThread: null,
   muted: new Set<string>(),
-  snoozed: new Set<string>(),
   dnd: { enabled: false, start: '22:00', end: '08:00' },
   userActive: true,
   now: new Date('2026-10-01T12:00:00+03:00'),
@@ -118,11 +117,6 @@ describe('shouldToast (подавления B-кейсов)', () => {
       'personal',
     );
     expect(shouldToast(snapshot({ priority: 'urgent' }), 0, ctx)).toBe('personal');
-  });
-
-  it('B4: snoozed — тихо (журнал копится)', () => {
-    const ctx = { ...NO_FLAGS, snoozed: new Set([CONV]) };
-    expect(shouldToast(snapshot(), 0, ctx)).toBeNull();
   });
 
   it('B5/F6: DND глушит, срочное пробивается', () => {

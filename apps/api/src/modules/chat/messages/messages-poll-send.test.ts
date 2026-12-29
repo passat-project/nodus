@@ -79,7 +79,7 @@ function setup(withPolls = true, conversationType: 'group' | 'direct' = 'group')
     })),
     listMembers: vi.fn(async () => []),
     clearDraft: vi.fn(async () => undefined),
-    unsnooze: vi.fn(async () => undefined),
+    clearSnoozedForUser: vi.fn(async () => false),
     revealHidden: vi.fn(async () => undefined),
     countMembers: vi.fn(async () => 5),
   };

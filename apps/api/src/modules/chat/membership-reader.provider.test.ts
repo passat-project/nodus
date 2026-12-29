@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MembershipReaderProvider } from './membership-reader.provider.js';
 
 describe('MembershipReaderProvider (#1624)', () => {
-  it('conversationState возвращает тип, название и участников включая snoozed и lastFeedRead*', async () => {
+  it('conversationState возвращает тип, название и участников включая lastFeedRead*', async () => {
     const readAt = new Date('2026-12-16T10:00:00.000Z');
     const feedReadAt = new Date('2026-12-16T09:30:00.000Z');
     const queryRaw = vi
@@ -13,7 +13,6 @@ describe('MembershipReaderProvider (#1624)', () => {
         {
           user_id: 'u-1',
           muted: false,
-          snoozed: true,
           following: true,
           last_read_seq: 12n,
           last_read_at: readAt,
@@ -33,7 +32,6 @@ describe('MembershipReaderProvider (#1624)', () => {
           muted: false,
           mutedUntil: null,
           muteMode: 'all',
-          snoozed: true,
           following: true,
           lastReadSeq: 12,
           lastReadAt: '2026-12-16T10:00:00.000Z',
@@ -49,7 +47,6 @@ describe('MembershipReaderProvider (#1624)', () => {
     const row = (user_id: string) => ({
       user_id,
       muted: false,
-      snoozed: false,
       following: true,
       last_read_seq: 1n,
       last_read_at: readAt,
@@ -84,7 +81,6 @@ describe('MembershipReaderProvider (#1624)', () => {
     const memberRow = {
       user_id: 'u-2',
       muted: true,
-      snoozed: false,
       following: false,
       last_read_seq: 42n,
       last_read_at: readAt,
