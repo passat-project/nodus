@@ -231,6 +231,19 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
         body: { dndEnabled: false },
       });
     });
+
+    // Отдельная кнопка настроек звука в шапке Центра (#2017).
+    fireEvent.click(screen.getByRole('button', { name: ui.notifications.soundTitle }));
+    const soundSwitch = await screen.findByRole('switch', { name: ui.notifications.soundTitle });
+    expect(soundSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(soundSwitch);
+
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith('/notifications/settings', {
+        method: 'PATCH',
+        body: { soundEnabled: false },
+      });
+    });
   });
 
   it('догрузка low не показывается при свёрнутой секции и появляется после раскрытия (#1199)', async () => {

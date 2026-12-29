@@ -92,6 +92,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /notifications': SELF,
   'GET /notifications/summary': SELF,
   'GET /notifications/settings': SELF,
+  'GET /notifications/custom-sound': SELF,
   'GET /notifications/:id/deliveries': SELF,
   'GET /notifications/push/vapid-key': SELF,
   'GET /notifications/push/subscriptions': SELF,

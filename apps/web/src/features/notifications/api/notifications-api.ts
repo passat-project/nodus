@@ -13,6 +13,7 @@ import type {
   NotificationPage,
   NotificationSettings,
   NotificationSummary,
+  UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
@@ -124,12 +125,31 @@ export function useReadNotification() {
   });
 }
 
-/** Правка DND-настроек (свои устройства синхронны рефечем). */
+/** Оптимистичная правка настроек уведомлений (DND и звук; I4 < 100 мс с откатом при ошибке). */
 export function useUpdateNotificationSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: Partial<NotificationSettings>) =>
+    mutationFn: (body: Partial<UpdateNotificationSettingsBody>) =>
       api<NotificationSettings>('/notifications/settings', { method: 'PATCH', body }),
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: notificationsKeys.settings() });
+      const prev = queryClient.getQueryData<NotificationSettings>(notificationsKeys.settings());
+      if (prev) {
+        queryClient.setQueryData<NotificationSettings>(notificationsKeys.settings(), {
+          ...prev,
+          ...body,
+        });
+      }
+      return { prev };
+    },
+    onError: (_error, _body, context) => {
+      if (context?.prev) {
+        queryClient.setQueryData(notificationsKeys.settings(), context.prev);
+      }
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(notificationsKeys.settings(), updated);
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
     },

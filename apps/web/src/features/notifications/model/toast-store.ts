@@ -13,6 +13,8 @@ import {
   isOpenConversationAtBottom,
 } from '../../../shared/chat/open-conversation.js';
 import { getOpenThread, isOpenThreadAtBottom } from '../../../shared/chat/open-thread.js';
+import { isDesktopShell } from '../../../shared/desktop/desktop-bridge-global.js';
+import { playNotificationSound } from '../../../shared/notifications/notification-sound.js';
 
 /**
  * Тост-контур уведомлений (#100, вердикты 30.09): стак личного (каждое
@@ -202,8 +204,18 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       now: new Date(),
     });
     if (lane === null) return;
+    // Мягкая волна `wave` (usePauseEscalation) по задумке беззвучна; остальные
+    // всплывающие тосты в браузере сопровождаются звуком 1-в-1 с показом (#2017).
+    const emitToastSound = () => {
+      if (snapshot.sourceId === 'wave' || isDesktopShell()) return;
+      void playNotificationSound({
+        urgent: snapshot.priority === 'urgent',
+        dedupKey: `toast:${snapshot.messageId ?? snapshot.notificationId}:${attempt}`,
+      });
+    };
     if (lane === 'actions') {
       set({ actions: { count: state.actions.count + 1, latest: snapshot } });
+      emitToastSound();
       return;
     }
     // B7 + #1460: тот же чат ≤60 с ИЛИ пользователь активно в этом же чате наверху —
@@ -246,6 +258,7 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
           };
         }),
       });
+      emitToastSound();
       return;
     }
     const nextItem: PersonalToast = {
@@ -260,18 +273,23 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
     // сначала убираем старейший не-urgent; если все 3 слота заняты urgent,
     // входящий не-urgent не выбивает срочные (остаётся в колокольчике).
     let personal = [...state.personal];
+    let displayed = false;
     if (personal.length >= PERSONAL_TOAST_CAP) {
       const nonUrgentIdx = personal.findIndex((t) => t.snapshot.priority !== 'urgent');
       if (nonUrgentIdx >= 0) {
         personal.splice(nonUrgentIdx, 1);
         personal.push(nextItem);
+        displayed = true;
       } else if (snapshot.priority === 'urgent') {
         personal = [...personal.slice(1), nextItem];
+        displayed = true;
       }
     } else {
       personal.push(nextItem);
+      displayed = true;
     }
     set({ personal });
+    if (displayed) emitToastSound();
   },
 
   dismissPersonal: (key) => set((s) => ({ personal: s.personal.filter((t) => t.key !== key) })),

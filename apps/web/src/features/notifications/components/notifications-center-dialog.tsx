@@ -18,6 +18,7 @@ import {
 } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
 import { NotificationDndPopover } from './notification-dnd-popover.js';
+import { NotificationSoundPopover } from './notification-sound-popover.js';
 import { NotificationReader } from './notification-reader.js';
 import { NotificationsFeed, type NotificationsFeedMode } from './notifications-feed.js';
 
@@ -131,6 +132,7 @@ export function NotificationsCenterDialog() {
               </div>
 
               <div className="order-2 ml-auto flex items-center gap-1 md:order-3">
+                <NotificationSoundPopover />
                 <NotificationDndPopover />
                 <Button
                   type="button"

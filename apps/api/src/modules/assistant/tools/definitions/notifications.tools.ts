@@ -16,9 +16,14 @@ import { notificationsMeta } from './meta/notifications.meta.js';
 function settingsText(data: unknown): string {
   const settings = asTyped<NotificationSettings>(data);
   if (!settings) return 'Настройки уведомлений недоступны.';
-  return settings.dndEnabled
+  const dndText = settings.dndEnabled
     ? `Не беспокоить: включено, тишина ${settings.dndStart}–${settings.dndEnd}`
     : 'Не беспокоить: выключено (уведомления приходят круглосуточно)';
+  const soundText =
+    settings.soundEnabled === false
+      ? 'Звук уведомлений: выключен'
+      : `Звук уведомлений: включён (${settings.soundPreset ?? 'nodus'})`;
+  return `${dndText}. ${soundText}`;
 }
 
 export const notificationsSettingsTool = defineTool({

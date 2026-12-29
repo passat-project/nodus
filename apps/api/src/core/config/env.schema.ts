@@ -105,6 +105,23 @@ const envSchema = z
     NOTIFY_URGENT_MAX_SEC: z.coerce.number().int().min(2).default(3600),
     NOTIFY_URGENT_DAILY_LIMIT: z.coerce.number().int().min(1).default(3),
     NOTIFY_URGENT_GROUP_MAX: z.coerce.number().int().min(2).default(20),
+    /** Серверное переопределение звука уведомлений для выбранных пользователей (#2017, опционально). */
+    NOTIFY_CUSTOM_SOUND_USER_IDS: z.preprocess(emptyToUndefined, z.string().optional()),
+    NOTIFY_CUSTOM_SOUND_SCOPE: z
+      .preprocess(emptyToUndefined, z.enum(['urgent', 'all']).optional())
+      .default('urgent'),
+    NOTIFY_CUSTOM_SOUND_VOLUME: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().min(0.1).max(1).optional(),
+    ),
+    NOTIFY_CUSTOM_SOUND_UNTIL: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .refine((v) => !Number.isNaN(Date.parse(v)), 'Ожидается ISO-дата окончания')
+        .optional(),
+    ),
+    NOTIFY_CUSTOM_SOUND_BASE64: z.preprocess(emptyToUndefined, z.string().optional()),
     /** Десктоп-оболочка (#254). */
     NODUS_SERVER_NAME: z.string().min(1).max(120).default('Nodus'),
     NODUS_MIN_SHELL_VERSION: z

@@ -22,6 +22,10 @@ import {
   sourceSectionOf,
 } from '../model/open-notification.js';
 import {
+  installNotificationSoundUnlock,
+  syncNotificationSoundSettings,
+} from '../../../shared/notifications/notification-sound.js';
+import {
   useNotificationSettings,
   useNotificationSummary,
   useReadNotification,
@@ -314,12 +318,16 @@ function useMutedSnoozeSync(): void {
   }, [data, setConversationFlags]);
 }
 
-/** Синхронизирует расписание «Не беспокоить» из серверных настроек в тост-стор (W14-12). */
+/** Синхронизирует расписание «Не беспокоить» и настройки звука из сервера (W14-12, #2017). */
 function useDndSettingsSync(): void {
   const setDnd = useNotificationsToastStore((s) => s.setDnd);
   const { data } = useNotificationSettings();
   useEffect(() => {
+    installNotificationSoundUnlock();
+  }, []);
+  useEffect(() => {
     if (!data) return;
     setDnd({ enabled: data.dndEnabled, start: data.dndStart, end: data.dndEnd });
+    syncNotificationSoundSettings(data);
   }, [data, setDnd]);
 }
