@@ -47,6 +47,15 @@ describe.skipIf(!process.env.DATABASE_URL)(
       // Все тесты набора крутят конвейер явно через `runPipeline()`: гасим фоновый
       // тикер outbox, чтобы он не разобрал `message_sent` до `POST /read` в #771.
       await quiesceOutbox(dispatcher);
+      // По умолчанию (#2021) личка и обычные группы выключены в колокольчике (`bell: false`).
+      // Включаем их для тестовых пользователей, чтобы проверить базовый конвейер журнала
+      // для direct/group сообщений (дефолтную фильтрацию покрывает отдельный тест ниже).
+      for (const user of [alice, bob, carol]) {
+        const patch = await fx.api(user, 'PATCH', '/notifications/settings', {
+          body: { categories: { direct: { bell: true }, groups: { bell: true } } },
+        });
+        expect(patch.status).toBe(200);
+      }
     }, 120_000);
 
     afterAll(async () => {

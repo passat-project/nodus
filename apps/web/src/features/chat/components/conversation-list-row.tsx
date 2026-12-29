@@ -1,4 +1,4 @@
-import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
+import { BellOff, Clock, EyeOff, Pin, VolumeX } from 'lucide-react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -7,7 +7,11 @@ import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { UserDeactivatedBadge } from '../../../shared/ui/user-deactivated-badge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { ConversationAvatar } from '../../../shared/chat/conversation-avatar.js';
-import { directPeer } from '../../../shared/chat/conversations.js';
+import {
+  directPeer,
+  isConversationEffectivelyMuted,
+  isConversationSoundOnly,
+} from '../../../shared/chat/conversations.js';
 import { chatConversationUrl } from '../../../shared/chat/messenger-nav.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
@@ -117,12 +121,28 @@ export function ConversationListRow({
                   strokeWidth={1.75}
                 />
               ) : null}
-              {conversation.muted ? (
+              {isConversationEffectivelyMuted(conversation) ? (
                 <BellOff
                   aria-label={ui.chat.convMenuMute}
                   className="size-3 shrink-0 text-muted-foreground"
                   strokeWidth={1.75}
-                />
+                >
+                  {conversation.mutedUntil ? (
+                    <title>
+                      {`${ui.chat.convMenuMutedUntilPrefix} ${new Date(
+                        conversation.mutedUntil,
+                      ).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}
+                    </title>
+                  ) : null}
+                </BellOff>
+              ) : isConversationSoundOnly(conversation) ? (
+                <VolumeX
+                  aria-label={ui.chat.convMenuMuteSoundOnly}
+                  className="size-3 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                >
+                  <title>{ui.chat.convMenuMuteSoundOnly}</title>
+                </VolumeX>
               ) : null}
               {conversation.snoozed ? (
                 <Clock

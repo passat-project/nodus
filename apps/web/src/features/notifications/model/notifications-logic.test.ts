@@ -108,9 +108,15 @@ describe('shouldToast (подавления B-кейсов)', () => {
     ).toBeNull();
   });
 
-  it('B3: muted-чат — нет (срочное пробивает)', () => {
+  it('B3: muted-чат глушит обычные сообщения и личку, но срочное и @упоминание пробивают (#2021)', () => {
     const ctx = { ...NO_FLAGS, muted: new Set([CONV]) };
-    expect(shouldToast(snapshot(), 0, ctx)).toBeNull();
+    expect(shouldToast(snapshot({ kind: 'chat.direct_message' }), 0, ctx)).toBeNull();
+    expect(
+      shouldToast(snapshot({ kind: 'chat.group_message', priority: 'medium' }), 0, ctx),
+    ).toBeNull();
+    expect(shouldToast(snapshot({ kind: 'chat.mention', priority: 'high' }), 0, ctx)).toBe(
+      'personal',
+    );
     expect(shouldToast(snapshot({ priority: 'urgent' }), 0, ctx)).toBe('personal');
   });
 
@@ -218,5 +224,30 @@ describe('shouldToast (подавления B-кейсов)', () => {
 
   it('F2: кап стака — 3 (предел десктопных попапов, #1038)', () => {
     expect(PERSONAL_TOAST_CAP).toBe(3);
+  });
+
+  it('#2021: @упоминание и прямой reply в группе пробивают muted, а истёкший mutedUntil снимает тишину без F5', () => {
+    const mutedFlags = { ...NO_FLAGS, muted: new Set([CONV]) };
+    expect(
+      shouldToast(snapshot({ kind: 'chat.group_message', priority: 'medium' }), 0, mutedFlags),
+    ).toBeNull();
+    expect(shouldToast(snapshot({ kind: 'chat.mention', priority: 'high' }), 0, mutedFlags)).toBe(
+      'personal',
+    );
+    expect(
+      shouldToast(snapshot({ kind: 'chat.group_message', priority: 'high' }), 0, mutedFlags),
+    ).toBe('personal');
+    expect(
+      shouldToast(snapshot({ kind: 'chat.direct_message', priority: 'high' }), 0, mutedFlags),
+    ).toBeNull();
+
+    // Истёкший mutedUntil: даже если muted-сет не пересчитан, карта mutedUntil возвращает показ.
+    const expiredUntil = new Map([[CONV, NO_FLAGS.now.getTime() - 60_000]]);
+    expect(
+      shouldToast(snapshot({ kind: 'chat.group_message', priority: 'medium' }), 0, {
+        ...mutedFlags,
+        mutedUntil: expiredUntil,
+      }),
+    ).toBe('actions');
   });
 });

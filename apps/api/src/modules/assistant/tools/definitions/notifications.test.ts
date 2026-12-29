@@ -74,6 +74,38 @@ describe('настройки уведомлений', () => {
     ).toBe(false);
   });
 
+  it('правка паузы концентрации и категорий отражается в summary и fields (#2021)', () => {
+    const input = {
+      patch: {
+        pauseUntil: '2026-12-30T09:00:00.000Z',
+        categories: {
+          direct: { bell: true, push: false },
+          groups: { bell: false },
+        },
+      },
+    };
+    const summary = notificationsUpdateSettingsTool.card!.summary(input, {} as never);
+    expect(summary).toContain('пауза: до');
+    expect(summary).toContain('Личные сообщения (колокольчик: вкл, пуши: выкл)');
+    expect(summary).toContain('Группы, чаты проектов и каналы (колокольчик: выкл)');
+
+    const fields = notificationsUpdateSettingsTool.card!.fields(input, {} as never);
+    expect(fields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: 'Пауза концентрации' }),
+        expect.objectContaining({
+          label: 'Категории уведомлений',
+          value: expect.stringContaining('Личные сообщения'),
+        }),
+      ]),
+    );
+
+    const clearPause = { patch: { pauseUntil: null } };
+    expect(notificationsUpdateSettingsTool.card!.summary(clearPause, {} as never)).toBe(
+      'пауза: снять',
+    );
+  });
+
   it('без флага notifications инструментов модуля нет', () => {
     const without = buildCatalog({ permissions: ['assistant.use'], features: [] });
     expect(without.some((tool) => tool.id.startsWith('notifications.'))).toBe(false);

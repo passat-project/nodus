@@ -1,10 +1,11 @@
-import type {
-  Notification,
-  NotificationKind,
-  NotificationPriority,
-  NotificationSummary,
+import {
+  notificationCategoryOf,
+  ui,
+  type Notification,
+  type NotificationKind,
+  type NotificationPriority,
+  type NotificationSummary,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 
 /**
  * Модель вкладок ленты уведомлений (#189, #1511, Slack-паттерн): системные вкладки
@@ -14,7 +15,7 @@ import { ui } from '@nodus/contracts';
  * скрыть; кастомные — переименовать/удалить. Чистые функции — unit-покрыты.
  */
 
-export const SYSTEM_TAB_IDS = ['all', 'urgent', 'high', 'mentions'] as const;
+export const SYSTEM_TAB_IDS = ['all', 'tasks', 'task_chats', 'mentions', 'urgent', 'high'] as const;
 export type SystemTabId = (typeof SYSTEM_TAB_IDS)[number];
 
 /** Вкладка «Все» — единственная незакрываемая (спека #189). */
@@ -38,16 +39,20 @@ export interface FeedTab {
 
 const SYSTEM_MATCHERS: Record<SystemTabId, (n: Notification) => boolean> = {
   all: () => true,
+  tasks: (n) => notificationCategoryOf(n.kind, n.sourceType) === 'tasks',
+  task_chats: (n) => n.kind === 'chat.task_message',
+  mentions: (n) => n.kind === 'chat.mention',
   urgent: (n) => n.priority === 'urgent',
   high: (n) => n.priority === 'high',
-  mentions: (n) => n.kind === 'chat.mention',
 };
 
 const SYSTEM_LABELS: Record<SystemTabId, string> = {
   all: ui.notifications.pillAll,
+  tasks: ui.notifications.pillTasks,
+  task_chats: ui.notifications.pillTaskChats,
+  mentions: ui.notifications.pillMentions,
   urgent: ui.notifications.pillUrgent,
   high: ui.notifications.pillHigh,
-  mentions: ui.notifications.pillMentions,
 };
 
 export function isSystemTabId(id: string): id is SystemTabId {
@@ -118,7 +123,12 @@ function isUnreadScopeComplete(
   if (tab.system === 'urgent' || tab.system === 'high') {
     return !hasMoreAttention;
   }
-  if (tab.system === 'all' || tab.system === 'mentions') {
+  if (
+    tab.system === 'all' ||
+    tab.system === 'tasks' ||
+    tab.system === 'task_chats' ||
+    tab.system === 'mentions'
+  ) {
     return !hasMoreAttention && !hasMoreBackground;
   }
   const def = customById.get(tab.id);
@@ -161,6 +171,14 @@ export function computeFeedTabCounts(params: {
     if (!searching && summary !== undefined) {
       if (tab.system === 'all') {
         result.set(tab.id, summary.attention + summary.low);
+        continue;
+      }
+      if (tab.system === 'tasks' && summary.tasks !== undefined) {
+        result.set(tab.id, summary.tasks);
+        continue;
+      }
+      if (tab.system === 'task_chats' && summary.taskChats !== undefined) {
+        result.set(tab.id, summary.taskChats);
         continue;
       }
       if (tab.system === 'urgent') {

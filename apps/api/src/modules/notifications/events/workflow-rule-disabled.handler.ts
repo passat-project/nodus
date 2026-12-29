@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   NOTIFICATION_EVENTS,
   RULE_LIMITS,
@@ -15,6 +15,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 
 /**
  * Автоотключение правила процесса (#448): `workflow.rule_disabled` пишет
@@ -34,6 +35,7 @@ export class WorkflowRuleDisabledHandler {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     private readonly logger: PinoLogger,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {
     this.logger.setContext(WorkflowRuleDisabledHandler.name);
   }
@@ -52,6 +54,14 @@ export class WorkflowRuleDisabledHandler {
     if (!ownerId) return;
     const subjectTitle = ruleName;
     const preview = `Правило отключено после ${RULE_LIMITS.failuresToDisable} сбоев подряд`;
+
+    // Предвычисляем гейт доставки ДО открытия транзакции `txRunner.run` (без вложенного пула, #2021).
+    const deliver = this.notifications
+      ? await this.notifications.shouldDeliver(ownerId, KIND_PRIORITY['rule_disabled'], undefined, {
+          kind: 'rule_disabled',
+          sourceType: 'workflow',
+        })
+      : true;
 
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
@@ -97,6 +107,7 @@ export class WorkflowRuleDisabledHandler {
               preview: row.preview,
               subjectTitle,
               actorName: null,
+              silent: !deliver,
             },
             attempt: 0,
             seq: Number(row.seq),

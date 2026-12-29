@@ -97,6 +97,8 @@ const KIND_ICON_SPEC: Record<NotificationKind, KindIconSpec> = {
   'urgent.message': { Icon: Zap, tone: 'primary' },
   'chat.direct_message': { Icon: MessageSquare, tone: 'info' },
   'chat.group_message': { Icon: MessageSquare, tone: 'info' },
+  'chat.task_message': { Icon: MessageSquare, tone: 'primary' },
+  'chat.letter_message': { Icon: Mail, tone: 'teal' },
   'chat.mention': { Icon: AtSign, tone: 'violet' },
   'chat.thread_reply': { Icon: MessageSquareReply, tone: 'info' },
   'chat.channel_post': { Icon: MessageSquare, tone: 'teal' },

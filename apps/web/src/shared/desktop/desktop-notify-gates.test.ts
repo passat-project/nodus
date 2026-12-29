@@ -1,5 +1,17 @@
 // @vitest-environment jsdom
+import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
+
+const apiMock = vi.hoisted(() => vi.fn());
+vi.mock('../api-client.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api-client.js')>();
+  return { ...actual, api: apiMock };
+});
+
+import { ApiError } from '../api-client.js';
+import { chatKeys } from '../chat/chat-keys.js';
+import { fetchConversationForPopup } from './desktop-notify-gates.js';
 
 import { useAuthStore } from '../auth-store.js';
 import { resetAttentionForTests } from '../attention/attention-store.js';
@@ -9,6 +21,10 @@ import {
   resetOpenConversationRegistry,
 } from '../chat/open-conversation.js';
 import { acquireOpenThread, resetOpenThreadRegistry } from '../chat/open-thread.js';
+import {
+  resetNotificationDeliveryPrefs,
+  syncNotificationDeliveryPrefs,
+} from '../notifications/notification-delivery-prefs.js';
 import { notifyDesktopMessage } from './desktop-notify.js';
 import {
   CONV,
@@ -33,6 +49,13 @@ beforeEach(() => {
   resetModalLayersForTests();
   resetPopupDecisionsForTests();
   resetAttentionForTests();
+  resetNotificationDeliveryPrefs();
+  syncNotificationDeliveryPrefs({
+    dndEnabled: false,
+    dndStart: '22:00',
+    dndEnd: '08:00',
+    pauseUntil: null,
+  });
   useAuthStore.setState({ user: { id: ME, displayName: 'Я', avatarUrl: null } } as never);
 });
 
@@ -131,5 +154,115 @@ describe('notifyDesktopMessage: модальный слой и диагност�
       expect.objectContaining({ reason: 'not_active', detail: 'scrolled_up' }),
     );
     release();
+  });
+
+  it('#2021: уважает паузу, матрицу категорий, following=false, muteMode=sound_only и пробивает mute @упоминанием/reply', () => {
+    // 1. Пауза фокуса глушит обычные, но urgent пробивает.
+    syncNotificationDeliveryPrefs({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    notifyDesktopMessage(messagePayload(), queryClientWith({}));
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+
+    notifyDesktopMessage(messagePayload({ urgent: true }), queryClientWith({}));
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    // 2. Снимаем паузу, выключаем пуши категории `groups`: групповой чат молчит, @упоминание приходит.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    syncNotificationDeliveryPrefs({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: null,
+      categories: { ...DEFAULT_NOTIFICATION_CATEGORIES, groups: { bell: false, push: false } },
+    });
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith({}, {}, { type: 'group', title: 'Отдел' }),
+    );
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+
+    notifyDesktopMessage(
+      messagePayload({ mentionedUserIds: [ME] }),
+      queryClientWith({}, {}, { type: 'group', title: 'Отдел' }),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    // 3. В muted-чате @упоминание и прямой reply пробивают тишину; muteMode=sound_only показывает попап.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    resetNotificationDeliveryPrefs();
+    syncNotificationDeliveryPrefs({ dndEnabled: false, pauseUntil: null });
+    notifyDesktopMessage(
+      messagePayload({ mentionedUserIds: [ME] }),
+      queryClientWith({ muted: true }, {}, { type: 'group', title: 'Отдел' }),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith(
+        { muted: false },
+        {},
+        { type: 'group', title: 'Отдел', muteMode: 'sound_only' },
+      ),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+
+    // 4. В `project_node` при `following: false` обычные сообщения молчат.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith({}, {}, { type: 'project_node', title: 'Папка КР', following: false }),
+    );
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+
+    // 5. Истёкший `mutedUntil` снимает тишину автоматически без F5 даже при stale `muted: true`.
+    vi.mocked(window.nodusDesktop!.showPopup).mockClear();
+    notifyDesktopMessage(
+      messagePayload(),
+      queryClientWith(
+        { muted: true },
+        {},
+        { type: 'group', title: 'Отдел', mutedUntil: new Date(Date.now() - 60_000).toISOString() },
+      ),
+    );
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
+  });
+
+  it('#2021: при холодном кэше догружает состояние беседы по GET /chat/conversations/:id и соблюдает muted/snoozed', async () => {
+    apiMock.mockReset();
+    apiMock.mockResolvedValueOnce({
+      id: CONV,
+      type: 'group',
+      title: 'Общий отдел',
+      muted: true,
+      mutedUntil: null,
+      muteMode: 'all',
+      snoozed: false,
+      following: true,
+      myLastReadSeq: 0,
+    });
+    const coldClient = new QueryClient();
+    notifyDesktopMessage(messagePayload(), coldClient);
+    await flush();
+    expect(apiMock).toHaveBeenCalledWith(`/chat/conversations/${CONV}`);
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
+    expect(getPopupDecisions()).toContainEqual(expect.objectContaining({ reason: 'muted' }));
+  });
+
+  it('#2021: fetchConversationForPopup кэширует null при 404, но не отравляет кэш при 5xx', async () => {
+    apiMock.mockReset();
+    const qc = new QueryClient();
+    apiMock.mockRejectedValueOnce(new ApiError('INTERNAL', 'Internal', 500));
+    await expect(fetchConversationForPopup(qc, CONV)).resolves.toBeNull();
+    expect(qc.getQueryData(chatKeys.conversationLookup(CONV))).toBeUndefined();
+
+    apiMock.mockRejectedValueOnce(new ApiError('NOT_FOUND', 'Not found', 404));
+    await expect(fetchConversationForPopup(qc, CONV)).resolves.toBeNull();
+    expect(qc.getQueryData(chatKeys.conversationLookup(CONV))).toBeNull();
   });
 });

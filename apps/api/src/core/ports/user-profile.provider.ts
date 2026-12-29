@@ -103,6 +103,19 @@ export class UserProfileProvider implements UserProfileReader {
     return rows.map((row) => this.toRef(row));
   }
 
+  /** Лёгкий поиск только `id` сотрудников всех статусов по ФИО без генерации подписанных аватаров (#2021). */
+  async searchAllIdsByDisplayName(query: string, limit: number): Promise<string[]> {
+    const predicate = buildSmartSearchSql(query, [{ expr: Prisma.sql`display_name` }]);
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT id::text AS id
+      FROM users
+      WHERE ${predicate}
+      ORDER BY last_name ASC, first_name ASC, id ASC
+      LIMIT ${limit}::int
+    `);
+    return rows.map((row) => row.id);
+  }
+
   /** Активные сотрудники из списка id (#176): уведомление @упоминания летит
    *  только действующим — деактивированный остаётся чипом-ссылкой в истории. */
   async filterActiveUserIds(userIds: string[], tx?: TransactionClient): Promise<string[]> {

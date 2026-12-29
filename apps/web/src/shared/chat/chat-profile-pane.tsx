@@ -27,7 +27,12 @@ import { useConversations } from './chat-queries.js';
 import { chatConversationUrl } from './messenger-nav.js';
 import { useUpdateConversation } from './conversation-actions.js';
 import { ConversationAvatar } from './conversation-avatar.js';
-import { canDeleteConversation, canLeaveConversation, conversationTitle } from './conversations.js';
+import {
+  canDeleteConversation,
+  canLeaveConversation,
+  conversationTitle,
+  isConversationEffectivelyMuted,
+} from './conversations.js';
 import { useConversationSubtitle } from './conversation-subtitle.js';
 import { useConversationVaultCounts } from './vault-api.js';
 import { useAuthStore } from '../auth-store.js';
@@ -130,9 +135,11 @@ export function ChatProfilePane({
     if (!canDelete) setDeleteOpen(false);
   }, [canDelete]);
 
+  const isMuted = isConversationEffectivelyMuted(item);
+
   function toggleMute() {
     if (!item) return;
-    update.mutate({ id: item.id, body: { muted: !item.muted } });
+    update.mutate({ id: item.id, body: { muted: !isMuted } });
   }
 
   async function copyLink() {
@@ -163,7 +170,7 @@ export function ChatProfilePane({
             {/* В read-only беседе у пользователя нет строки членства, PATCH /conversations/:id вернёт 404 (#1916). */}
             {!item.readOnly ? (
               <Button variant="outline" size="sm" onClick={toggleMute}>
-                {item.muted ? <BellOff data-testid="muted" /> : <Bell />}
+                {isMuted ? <BellOff data-testid="muted" /> : <Bell />}
                 {ui.chat.profileSound}
               </Button>
             ) : null}

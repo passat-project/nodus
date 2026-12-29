@@ -11,6 +11,8 @@ export const notificationsStrings = {
   /** Табы-фильтры ленты (Slack-паттерн: один всегда активен) + окно «+» (#189, #1511).
    *  Соответствуют 4-уровневой шкале приоритетов: «Срочные» (`urgent`) и «Важные» (`high`). */
   pillAll: 'Все',
+  pillTasks: 'Задачи',
+  pillTaskChats: 'Чаты задач',
   pillUrgent: 'Срочные',
   pillHigh: 'Важные',
   pillMentions: 'Упоминания',
@@ -42,6 +44,8 @@ export const notificationsStrings = {
     'urgent.message': 'Важное сообщение',
     'chat.direct_message': 'Личное сообщение',
     'chat.group_message': 'Сообщение в беседе',
+    'chat.task_message': 'Сообщение в задаче',
+    'chat.letter_message': 'Сообщение в письме',
     'chat.mention': 'Упоминание',
     'chat.thread_reply': 'Ответ в обсуждении',
     'chat.channel_post': 'Запись в канале',
@@ -105,11 +109,45 @@ export const notificationsStrings = {
   loadingMore: 'Загрузка…',
   /** Кнопка возврата из встроенного ридера к списку (#1199). */
   backToList: 'К списку',
-  /** Настройки режима «Не беспокоить» в шапке Центра (#1199). */
+  /** Настройки режима «Не беспокоить», фокуса и категорий в Центре уведомлений (#1199, #2021). */
   dndTitle: 'Не беспокоить',
   dndHint: 'Скрывать всплывающие уведомления (важные приходят всегда)',
   dndFrom: 'С',
   dndTo: 'До',
+  /** Встроенная панель настроек уведомлений (#2021). */
+  settingsTitle: 'Настройки уведомлений',
+  settingsButton: 'Настройки уведомлений',
+  pauseTitle: 'Режим концентрации',
+  pauseHint: 'Приостановить все всплывающие уведомления и пуши (кроме срочных)',
+  pause30m: '30 мин',
+  pause1h: '1 час',
+  pause2h: '2 часа',
+  pauseUntilTomorrow: 'До завтра',
+  pauseResume: 'Снять паузу',
+  pauseActiveUntil: 'Пауза до',
+  categoriesTitle: 'Категории уведомлений',
+  categoriesHint: 'Счётчики на левой панели разделов работают всегда',
+  categoryColBell: 'Колокольчик',
+  categoryColPush: 'Пуши',
+  categoryAlwaysOn: 'Всегда включено',
+  categoryLabels: {
+    urgent: 'Срочные (молния)',
+    direct: 'Личные сообщения',
+    mentions: 'Упоминания и ветки',
+    groups: 'Группы, чаты проектов и каналы',
+    entity_chats: 'Чаты задач и писем',
+    tasks: 'Задачи, сроки и согласования',
+    work_other: 'Письма, календарь, ресурсы и отсутствия',
+  },
+  /** Быстрая галочка прочтения записи на строке Центра (#2021). */
+  markReadAction: 'Отметить прочитанным',
+  /** Короткие подписи источника чат-уведомлений в строке Центра (отличают личку от группы/канала/задачи, #2021). */
+  chatSourceDirect: 'Личное сообщение',
+  chatSourceGroup: 'Групповой чат',
+  chatSourceChannel: 'Канал',
+  chatSourceThread: 'Обсуждение',
+  chatSourceTaskChat: 'Чат задачи',
+  chatSourceLetterChat: 'Чат письма',
   /** Настройки звука всплывающих уведомлений в отдельной кнопке шапки Центра (#2017). */
   soundTitle: 'Звук уведомлений',
   soundHint: 'Короткий сигнал при появлении всплывающего уведомления',
@@ -159,6 +197,8 @@ export const notificationsStrings = {
     'urgent.message': 'Важное сообщение, требует прочтения',
     'chat.direct_message': 'Личное сообщение',
     'chat.group_message': 'Сообщение в беседе',
+    'chat.task_message': 'Новое сообщение в чате задачи',
+    'chat.letter_message': 'Новое сообщение в чате письма',
     'chat.mention': 'Упоминание в сообщении',
     'chat.thread_reply': 'Ответ в обсуждении',
     'chat.channel_post': 'Новая запись в канале',

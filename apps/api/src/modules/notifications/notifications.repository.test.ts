@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 import type { PrismaService } from '../../core/database/prisma.service.js';
@@ -48,9 +49,39 @@ describe('NotificationsRepository.upsertSettings', () => {
       dndEnabled: true,
       dndStart: '23:00',
       dndEnd: '07:00',
+      pauseUntil: null,
+      categories: DEFAULT_NOTIFICATION_CATEGORIES,
       soundEnabled: true,
       soundPreset: 'nodus',
     });
+  });
+
+  it('поддерживает обновление pauseUntil и частичный merge categories в одном SQL (#2021)', async () => {
+    const pause = new Date('2026-12-29T18:00:00.000Z');
+    const $queryRaw = vi.fn(async () => [
+      {
+        dnd_enabled: true,
+        dnd_start: '22:00',
+        dnd_end: '08:00',
+        pause_until: pause,
+        categories: { direct: { bell: true, push: false } },
+        sound_enabled: true,
+        sound_preset: 'nodus',
+      },
+    ]);
+    const repo = makeRepo({ $queryRaw });
+
+    const result = await repo.upsertSettings('00000000-0000-4000-8000-000000000001', {
+      pauseUntil: pause.toISOString(),
+      categories: { direct: { bell: true, push: false } },
+    });
+
+    expect($queryRaw).toHaveBeenCalledTimes(1);
+    const text = sqlText(($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0]);
+    expect(text).toMatch(/jsonb_build_object/);
+    expect(result.pauseUntil).toBe(pause.toISOString());
+    expect(result.categories.direct).toEqual({ bell: true, push: false });
+    expect(result.categories.tasks).toEqual({ bell: true, push: true });
   });
 });
 
@@ -148,6 +179,8 @@ describe('NotificationsRepository: пакетные методы (#1278)', () =>
       dndEnabled: true,
       dndStart: '22:00',
       dndEnd: '08:00',
+      pauseUntil: null,
+      categories: DEFAULT_NOTIFICATION_CATEGORIES,
       soundEnabled: false,
       soundPreset: 'knock',
     });
@@ -176,8 +209,9 @@ describe('NotificationsRepository: пакетные методы (#1278)', () =>
   });
 });
 
-describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
-  it('поиск ?q= фильтрует по preview, subject_title и conversation_title, а toDtos возвращает subjectTitle', async () => {
+describe('NotificationsRepository: subject_title и умный поиск (#1626, #2021)', () => {
+  it('поиск ?q= использует умный поиск по preview, urgent_text, subject_title, conversation_title и ФИО автора, а toDtos возвращает subjectTitle', async () => {
+    const BORIS_ID = '00000000-0000-4000-8000-0000000000b1';
     const row = {
       id: '00000000-0000-4000-8000-000000000031',
       seq: 77n,
@@ -188,7 +222,7 @@ describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
       source_id: '00000000-0000-4000-8000-000000000041',
       source_seq: 0n,
       rule_id: null,
-      actor_id: null,
+      actor_id: BORIS_ID,
       preview: 'Истёк срок · был до 14.12 18:00',
       subject_title: 'Разработать платформу NormaCore',
       urgent_text: null,
@@ -202,16 +236,31 @@ describe('NotificationsRepository: subject_title и поиск (#1626)', () => {
       repeats_stopped_at: null,
     };
     const $queryRaw = vi.fn(async () => [row]);
-    const repo = makeRepo({ $queryRaw });
+    const searchAllByDisplayName = vi.fn(async (q: string) =>
+      q === 'бор' ? [{ id: BORIS_ID, displayName: 'Борис Ночной', avatarUrl: null }] : [],
+    );
+    const repo = new NotificationsRepository(
+      { $queryRaw } as unknown as PrismaService,
+      { messageAliveGuard: vi.fn() } as never,
+      { findRefs: vi.fn(async () => []), searchAllByDisplayName } as never,
+    );
 
     const page = await repo.list('00000000-0000-4000-8000-000000000011', {
       filter: 'attention',
-      q: 'NormaCore',
+      q: 'Бор NormaCore',
       limit: 50,
     });
-    const listSql = sqlText(($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0]);
-    expect(listSql).toMatch(/COALESCE\(subject_title, ''\) ILIKE/);
-    expect(listSql).toMatch(/COALESCE\(conversation_title, ''\) ILIKE/);
+    const query = ($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
+    const listSql = sqlText(query);
+    expect(searchAllByDisplayName).toHaveBeenCalledWith('бор', 200);
+    expect(listSql).toMatch(/replace\(lower\(COALESCE\(preview, ''\)\), 'ё', 'е'\) LIKE/);
+    expect(listSql).toMatch(/replace\(lower\(COALESCE\(urgent_text, ''\)\), 'ё', 'е'\) LIKE/);
+    expect(listSql).toMatch(/replace\(lower\(COALESCE\(subject_title, ''\)\), 'ё', 'е'\) LIKE/);
+    expect(listSql).toMatch(
+      /replace\(lower\(COALESCE\(conversation_title, ''\)\), 'ё', 'е'\) LIKE/,
+    );
+    expect(listSql).toMatch(/actor_id = ANY\(.+::uuid\[\]\)/);
+    expect(query.values).toContainEqual([BORIS_ID]);
     expect(page.rows).toHaveLength(1);
 
     const dtos = await repo.toDtos(page.rows);
@@ -224,7 +273,7 @@ describe('NotificationsRepository.summary (#1967)', () => {
 
   it('считает urgent/high/medium/low и mentions одним SQL-запросом с FILTER', async () => {
     const $queryRaw = vi.fn(async () => [
-      { urgent: 5n, high: 33n, medium: 24n, low: 2n, mentions: 10n },
+      { urgent: 5n, high: 33n, medium: 24n, low: 2n, mentions: 10n, tasks: 12n, task_chats: 4n },
     ]);
     const repo = makeRepo({ $queryRaw });
 
@@ -238,8 +287,17 @@ describe('NotificationsRepository.summary (#1967)', () => {
     expect(text).toMatch(/FILTER \(WHERE priority = 'medium'\) AS medium/);
     expect(text).toMatch(/FILTER \(WHERE priority = 'low'\) AS low/);
     expect(text).toMatch(/FILTER \(WHERE kind = 'chat\.mention'\) AS mentions/);
+    expect(text).toMatch(/FILTER \(WHERE kind = 'chat\.task_message'\) AS task_chats/);
     expect(text).toMatch(/read_at IS NULL/);
-    expect(result).toEqual({ urgent: 5, high: 33, medium: 24, low: 2, mentions: 10 });
+    expect(result).toEqual({
+      urgent: 5,
+      high: 33,
+      medium: 24,
+      low: 2,
+      mentions: 10,
+      tasks: 12,
+      taskChats: 4,
+    });
   });
 
   it('возвращает нули при пустом результате выборки', async () => {
@@ -252,6 +310,23 @@ describe('NotificationsRepository.summary (#1967)', () => {
       medium: 0,
       low: 0,
       mentions: 0,
+      tasks: 0,
+      taskChats: 0,
     });
+  });
+
+  it('markReadBySourceKinds помечает устаревшие kinds прочитанными и дедупит user_id (#2021)', async () => {
+    const $queryRaw = vi.fn(async () => [{ user_id: USER }, { user_id: USER }]);
+    const repo = makeRepo({ $queryRaw });
+
+    const affected = await repo.markReadBySourceKinds(
+      'task',
+      '00000000-0000-4000-8000-000000000041',
+      ['action.deadline', 'task.deadline_soon'],
+    );
+    expect(affected).toEqual([USER]);
+    expect(
+      await repo.markReadBySourceKinds('task', '00000000-0000-4000-8000-000000000041', []),
+    ).toEqual([]);
   });
 });

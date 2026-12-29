@@ -77,18 +77,22 @@ model NotificationDelivery {
   @@map("notification_deliveries")
 }
 
-/// Настройки уведомлений пользователя (DND-расписание и звук; ADR-0016 §3, #2017).
+/// Настройки уведомлений пользователя (DND-расписание, фокус, категории и звук; ADR-0016 §3, #2017, #2021).
 model NotificationSetting {
-  userId       String  @id @map("user_id") @db.Uuid
+  userId       String    @id @map("user_id") @db.Uuid
   /// Режим «Не беспокоить» (22:00–08:00 включён по умолчанию, #1578).
-  dndEnabled   Boolean @default(true) @map("dnd_enabled")
+  dndEnabled   Boolean   @default(true) @map("dnd_enabled")
   /// Окно «не беспокоить», локальное «HH:mm» (подавление на клиенте).
-  dndStart     String  @default("22:00") @map("dnd_start")
-  dndEnd       String  @default("08:00") @map("dnd_end")
+  dndStart     String    @default("22:00") @map("dnd_start")
+  dndEnd       String    @default("08:00") @map("dnd_end")
+  /// Временный режим концентрации («Пауза» до указанного момента; null — выкл., #2021).
+  pauseUntil   DateTime? @map("pause_until") @db.Timestamptz()
+  /// Персональная матрица 6 категорий уведомлений (колокольчик × пуши; `{}` = дефолты, #2021).
+  categories   Json      @default("{}")
   /// Включён ли звук всплывающих уведомлений (#2017).
-  soundEnabled Boolean @default(true) @map("sound_enabled")
+  soundEnabled Boolean   @default(true) @map("sound_enabled")
   /// Код встроенной мелодии обычных уведомлений (`nodus|knock|bamboo|glass`, #2017).
-  soundPreset  String  @default("nodus") @map("sound_preset")
+  soundPreset  String    @default("nodus") @map("sound_preset")
 
   @@map("notification_settings")
 }

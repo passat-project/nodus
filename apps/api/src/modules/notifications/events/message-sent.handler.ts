@@ -68,10 +68,15 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
 
     const state = await this.service.conversationState(payload.conversationId);
     if (!state) return; // беседа исчезла — журналимое событие потеряло источник
-    const watchers =
+    const [watchers, threadCursors] =
       payload.threadRootId !== null
-        ? await this.service.threadWatcherIds(payload.threadRootId)
-        : [];
+        ? await Promise.all([
+            this.service.threadWatcherIds(payload.threadRootId),
+            typeof this.service.threadReadCursors === 'function'
+              ? this.service.threadReadCursors(payload.threadRootId)
+              : Promise.resolve(undefined),
+          ])
+        : [[], undefined];
     const inserts = this.service.buildInsertsFromMessageEvent(
       {
         id: event.id,
@@ -83,6 +88,7 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
       },
       state,
       watchers,
+      ...(threadCursors ? [threadCursors] : []),
     );
     if (inserts.length === 0) return;
     const masked =

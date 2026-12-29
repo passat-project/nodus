@@ -7,7 +7,11 @@ import type {
   ChatThreadReadCursor,
 } from '../chat/membership-reader.port.js';
 import { PREVIEW_MAX, type NotificationInsert } from './notifications.repository.js';
-import { resolveMessageNotifications, KIND_PRIORITY } from './priority-resolver.js';
+import {
+  isMemberEffectivelyMuted,
+  resolveMessageNotifications,
+  KIND_PRIORITY,
+} from './priority-resolver.js';
 
 /**
  * Чистые сборщики строк журнала из событий чата (без I/O и DI): событие +
@@ -26,7 +30,11 @@ export interface MessageSentInsertEvent {
     threadRootId: string | null;
     urgent: boolean;
     mentionedUserIds: string[];
-    message?: { text?: string; textFormat?: string } | null;
+    message?: {
+      text?: string;
+      textFormat?: string;
+      reply?: { author?: { id?: string | null } | null } | null;
+    } | null;
   };
 }
 
@@ -54,9 +62,14 @@ export interface MessageEditedInsertEvent {
   };
 }
 
-/** Превью строки ленты: обрезка по PREVIEW_MAX, пустой текст — null. */
+/** Превью строки ленты: обрезка по PREVIEW_MAX на границе слова с «…», пустой текст — null. */
 function previewOf(text: string): string | null {
-  return text.length > 0 ? text.slice(0, PREVIEW_MAX) : null;
+  if (text.length === 0) return null;
+  if (text.length <= PREVIEW_MAX) return text;
+  const sliced = text.slice(0, PREVIEW_MAX - 1);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(PREVIEW_MAX * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.trimEnd()}…`;
 }
 
 /** Сборка строк журнала из события message_sent (вызывает хендлер). */
@@ -64,11 +77,20 @@ export function buildInsertsFromMessageEvent(
   event: MessageSentInsertEvent,
   state: ChatConversationState,
   threadWatcherIds: string[],
+  threadReadCursors?: ReadonlyMap<string, ChatThreadReadCursor>,
 ): NotificationInsert[] {
-  // #771: получатель, уже прочитавший беседу до seq сообщения (на этом или
-  // другом устройстве), уведомления не получает — гонка read-before-journal
-  // закрыта здесь, до создания строк.
-  const members = state.members.filter((m) => (m.lastReadSeq ?? 0) < event.payload.seq);
+  // #771/#2021: получатель, уже прочитавший свою область (ленту для корневого
+  // сообщения или конкретный тред по `threadReadCursors` для ответа треда)
+  // до seq сообщения, уведомления не получает.
+  const members = state.members.filter((m) => {
+    const readSeq =
+      event.payload.threadRootId === null
+        ? (m.lastFeedReadSeq ?? m.lastReadSeq ?? 0)
+        : threadReadCursors
+          ? (threadReadCursors.get(m.userId)?.lastReadSeq ?? 0)
+          : (m.lastReadSeq ?? 0);
+    return readSeq < event.payload.seq;
+  });
   const resolved = resolveMessageNotifications({
     conversationType: state.type,
     authorId: event.payload.authorId,
@@ -76,6 +98,7 @@ export function buildInsertsFromMessageEvent(
     threadRootId: event.payload.threadRootId,
     mentionedUserIds: event.payload.mentionedUserIds,
     threadWatcherIds,
+    replyToAuthorId: event.payload.message?.reply?.author?.id ?? null,
     members,
   });
   // Превью центра — БЕЗ токенов упоминаний и без сырой разметки Markdown (#224, #720):
@@ -173,7 +196,8 @@ export function buildInsertsFromEditedEvent(
       inserts.push({
         id: randomUUID(),
         user_id: m.userId,
-        priority: m.muted ? 'low' : KIND_PRIORITY['chat.mention'],
+        // Личное `@упоминание` из правки пробивает беззвучный режим чата (#2021).
+        priority: KIND_PRIORITY['chat.mention'],
         kind: 'chat.mention',
         source_type: 'conversation',
         source_id: event.payload.conversationId,
@@ -203,7 +227,7 @@ export function buildInsertsFromEditedEvent(
     inserts.push({
       id: randomUUID(),
       user_id: m.userId,
-      priority: m.muted ? 'low' : KIND_PRIORITY['chat.message_edited'],
+      priority: isMemberEffectivelyMuted(m) ? 'low' : KIND_PRIORITY['chat.message_edited'],
       kind: 'chat.message_edited',
       source_type: 'conversation',
       source_id: event.payload.conversationId,

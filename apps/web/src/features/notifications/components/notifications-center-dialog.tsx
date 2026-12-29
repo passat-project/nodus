@@ -1,6 +1,6 @@
-import { Search, X } from 'lucide-react';
-import { useState } from 'react';
-import { ui } from '@nodus/contracts';
+import { BellOff, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { isNotificationPaused, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
@@ -14,10 +14,11 @@ import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/seg
 import {
   flattenNotificationPages,
   useInfiniteNotifications,
+  useNotificationSettings,
   useNotificationSummary,
 } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
-import { NotificationDndPopover } from './notification-dnd-popover.js';
+import { NotificationSettingsPanel } from './notification-settings-panel.js';
 import { NotificationSoundPopover } from './notification-sound-popover.js';
 import { NotificationReader } from './notification-reader.js';
 import { NotificationsFeed, type NotificationsFeedMode } from './notifications-feed.js';
@@ -47,17 +48,34 @@ export function NotificationsCenterDialog() {
   const closeCenter = useNotificationDetailStore((s) => s.closeCenter);
 
   const [mode, setMode] = useState<NotificationsFeedMode>('unread');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim(), 200);
 
+  // Сбрасываем панель настроек и при программном закрытии Центра (`closeCenter`/`reset`, #2021).
+  useEffect(() => {
+    if (!open) setSettingsOpen(false);
+  }, [open]);
+
   const summary = useNotificationSummary();
+  const settings = useNotificationSettings(open);
+  const paused = isNotificationPaused(settings.data?.pauseUntil);
+  const dndEnabled = settings.data?.dndEnabled ?? true;
   const attention = useInfiniteNotifications(
     'attention',
     debouncedQuery,
-    open && mode === 'unread',
+    open && !settingsOpen && mode === 'unread',
   );
-  const low = useInfiniteNotifications('low', debouncedQuery, open && mode === 'unread');
-  const history = useInfiniteNotifications('all', debouncedQuery, open && mode === 'history');
+  const low = useInfiniteNotifications(
+    'low',
+    debouncedQuery,
+    open && !settingsOpen && mode === 'unread',
+  );
+  const history = useInfiniteNotifications(
+    'all',
+    debouncedQuery,
+    open && !settingsOpen && mode === 'history',
+  );
 
   const attentionItems = flattenNotificationPages(attention.data);
   const backgroundItems = flattenNotificationPages(low.data);
@@ -84,22 +102,30 @@ export function NotificationsCenterDialog() {
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) closeCenter();
+        if (!next) {
+          setSettingsOpen(false);
+          closeCenter();
+        }
       }}
     >
       <DialogContent
         mobileSheet={false}
         showCloseButton={false}
         onEscapeKeyDown={(event) => {
-          // Если пользователь открыл ридер из списка Центра, первый Esc
-          // возвращает к списку, а повторный закрывает окно.
+          // Если пользователь открыл ридер или настройки из списка Центра,
+          // первый Esc возвращает к списку, а повторный закрывает окно.
+          if (settingsOpen) {
+            event.preventDefault();
+            setSettingsOpen(false);
+            return;
+          }
           if (notificationId !== null && openedFromList) {
             event.preventDefault();
             backToList();
           }
         }}
         className={cn(
-          'flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]',
+          'flex h-[min(86vh,840px)] min-h-[420px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[min(92vw,1040px)]',
           isMobile &&
             'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[max(var(--keyboard-inset,0px),env(safe-area-inset-bottom,0px))] sm:max-w-none',
         )}
@@ -108,6 +134,8 @@ export function NotificationsCenterDialog() {
 
         {notificationId !== null ? (
           <NotificationReader inline />
+        ) : settingsOpen ? (
+          <NotificationSettingsPanel onBack={() => setSettingsOpen(false)} />
         ) : (
           <>
             {/* Шапка Центра: на десктопе в одну строку, на мобильном (< 768px) — 2 чистых ряда без переполнения (#1283). */}
@@ -133,13 +161,33 @@ export function NotificationsCenterDialog() {
 
               <div className="order-2 ml-auto flex items-center gap-1 md:order-3">
                 <NotificationSoundPopover />
-                <NotificationDndPopover />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={ui.notifications.settingsButton}
+                  title={ui.notifications.settingsButton}
+                  onClick={() => setSettingsOpen(true)}
+                  className={cn(
+                    'text-muted-foreground hover:bg-accent hover:text-foreground max-md:size-10',
+                    (paused || dndEnabled) && 'text-warning hover:text-warning',
+                  )}
+                >
+                  {paused ? (
+                    <BellOff className="size-4" strokeWidth={1.75} />
+                  ) : (
+                    <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+                  )}
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
                   aria-label={ui.common.close}
-                  onClick={closeCenter}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    closeCenter();
+                  }}
                   className="max-md:size-10"
                 >
                   <X className="size-4" strokeWidth={1.75} />

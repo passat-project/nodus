@@ -17,17 +17,50 @@ export class ConversationMembersRepository {
     return tx ?? this.prisma;
   }
 
-  /** Персьональные настройки списка (pinned/muted/snoozed/hidden). */
+  /** Персональные настройки списка (`pinned`, `muted`, `mutedUntil`, `muteMode`, `snoozed`, `hidden`, #2021).
+   *  Нормализует взаимоисключающие режимы тишины:
+   *  - `muted: true` → постоянный mute (`muted=true, muted_until=NULL, mute_mode='all'`);
+   *  - `mutedUntil: '<iso>'` → временный mute (`muted=false, muted_until=<ts>, mute_mode='all'`);
+   *  - `muteMode: 'sound_only'` → попапы без звука (`muted=false, muted_until=NULL, mute_mode='sound_only'`);
+   *  - `muted: false` (без `mutedUntil`/`sound_only`) → полное включение (`muted=false, muted_until=NULL, mute_mode='all'`). */
   async updateMemberSettings(
     conversationId: string,
     userId: string,
-    patch: { pinned?: boolean; muted?: boolean; snoozed?: boolean; hidden?: boolean },
+    patch: {
+      pinned?: boolean;
+      muted?: boolean;
+      mutedUntil?: string | null;
+      muteMode?: 'all' | 'sound_only';
+      snoozed?: boolean;
+      hidden?: boolean;
+    },
     tx?: TransactionClient,
   ): Promise<void> {
     const client = this.client(tx);
     const sets: Prisma.Sql[] = [];
     if (patch.pinned !== undefined) sets.push(Prisma.sql`pinned = ${patch.pinned}`);
-    if (patch.muted !== undefined) sets.push(Prisma.sql`muted = ${patch.muted}`);
+    if (patch.muted === true) {
+      sets.push(Prisma.sql`muted = true`);
+      sets.push(Prisma.sql`muted_until = NULL`);
+      sets.push(Prisma.sql`mute_mode = 'all'`);
+    } else if (typeof patch.mutedUntil === 'string') {
+      sets.push(Prisma.sql`muted = false`);
+      sets.push(Prisma.sql`muted_until = ${new Date(patch.mutedUntil)}::timestamptz`);
+      sets.push(Prisma.sql`mute_mode = 'all'`);
+    } else if (patch.muteMode === 'sound_only') {
+      sets.push(Prisma.sql`muted = false`);
+      sets.push(Prisma.sql`muted_until = NULL`);
+      sets.push(Prisma.sql`mute_mode = 'sound_only'`);
+    } else {
+      if (patch.muted === false) {
+        sets.push(Prisma.sql`muted = false`);
+        sets.push(Prisma.sql`muted_until = NULL`);
+        sets.push(Prisma.sql`mute_mode = 'all'`);
+      } else {
+        if (patch.mutedUntil === null) sets.push(Prisma.sql`muted_until = NULL`);
+        if (patch.muteMode === 'all') sets.push(Prisma.sql`mute_mode = 'all'`);
+      }
+    }
     if (patch.snoozed !== undefined) sets.push(Prisma.sql`snoozed = ${patch.snoozed}`);
     if (patch.hidden !== undefined) sets.push(Prisma.sql`hidden = ${patch.hidden}`);
     if (sets.length === 0) return;

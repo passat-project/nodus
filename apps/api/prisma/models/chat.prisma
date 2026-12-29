@@ -93,6 +93,10 @@ model ConversationMember {
   lastFeedReadAt  DateTime? @map("last_feed_read_at") @db.Timestamptz()
   pinned          Boolean   @default(false)
   muted           Boolean   @default(false)
+  /// Временное выключение уведомлений беседы до указанного момента (null — постоянно или вкл., #2021).
+  mutedUntil      DateTime? @map("muted_until") @db.Timestamptz()
+  /// Режим тишины беседы: `all` (обычный / полное выключение при muted) или `sound_only` (попапы без звука, #2021).
+  muteMode        String    @default("all") @map("mute_mode")
   /// «Посмотреть позже»: гасится своей отправкой/пересылкой (мок-семантика).
   snoozed         Boolean   @default(false)
   /// Архив беседы (история сохраняется). Раскрывается активностью (отправка/

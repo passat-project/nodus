@@ -5,11 +5,15 @@ import {
   ErrorCode,
   type ListNotificationsQuery,
   type Notification,
+  type NotificationCategoriesSettings,
   type NotificationDelivery,
   type NotificationFilter,
+  type NotificationKind,
   type NotificationSettings,
   type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
+import { buildBellVisibilityWhere, TASK_CATEGORY_SQL } from './notification-bell-filter.sql.js';
+import { buildNotificationSearchSql } from './notification-search.sql.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -130,23 +134,25 @@ export class NotificationsRepository {
     return this.messageLiveness.messageAliveGuard(Prisma.sql`notifications.message_id`);
   }
 
-  /** Страница журнала (filter + поиск + дельта afterSeq; курсор по seq). */
+  /** Страница журнала (filter + поиск + дельта afterSeq; курсор по seq).
+   *  Для непрочитанных фильтров (`filter !== 'all'`) применяет матрицу видимости колокольчика (#2021). */
   async list(
     userId: string,
     query: ListNotificationsQuery,
+    categories?: NotificationCategoriesSettings,
   ): Promise<{ rows: NotificationRow[]; hasMore: boolean }> {
     const conditions = [filterWhere(userId, query.filter), this.messageAliveGuard];
+    if (query.filter !== 'all' && categories) {
+      conditions.push(buildBellVisibilityWhere(categories));
+    }
     if (query.afterSeq !== undefined) {
       conditions.push(Prisma.sql`seq > ${parseNotificationSeqBigInt(query.afterSeq)}::bigint`);
     }
-    if (query.q !== undefined && query.q.length > 0) {
+    if (query.q !== undefined && query.q.trim().length > 0) {
       if (query.q.includes('\u0000')) {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid search query');
       }
-      const pattern = `%${query.q}%`;
-      conditions.push(
-        Prisma.sql`(preview ILIKE ${pattern} OR COALESCE(subject_title, '') ILIKE ${pattern} OR COALESCE(conversation_title, '') ILIKE ${pattern})`,
-      );
+      conditions.push(await buildNotificationSearchSql(query.q, this.userProfiles));
     }
     if (query.cursor !== undefined) {
       conditions.push(Prisma.sql`seq < ${parseNotificationSeqBigInt(query.cursor)}::bigint`);
@@ -160,25 +166,42 @@ export class NotificationsRepository {
     return { rows: rows.slice(0, query.limit), hasMore: rows.length > query.limit };
   }
 
-  /** Сводка «число + точка» (индикация + точные счётчики вкладок Центра, #1967). */
-  async summary(userId: string): Promise<{
+  /** Сводка «число + точка» (индикация + точные счётчики вкладок Центра, #1967, #2021). */
+  async summary(
+    userId: string,
+    categories?: NotificationCategoriesSettings,
+  ): Promise<{
     urgent: number;
     high: number;
     medium: number;
     low: number;
     mentions: number;
+    tasks: number;
+    taskChats: number;
   }> {
+    const bellWhere = buildBellVisibilityWhere(categories);
     const rows = await this.prisma.$queryRaw<
-      { urgent: bigint; high: bigint; medium: bigint; low: bigint; mentions: bigint }[]
+      {
+        urgent: bigint;
+        high: bigint;
+        medium: bigint;
+        low: bigint;
+        mentions: bigint;
+        tasks: bigint;
+        task_chats: bigint;
+      }[]
     >(Prisma.sql`
       SELECT
         count(*) FILTER (WHERE priority = 'urgent') AS urgent,
         count(*) FILTER (WHERE priority = 'high') AS high,
         count(*) FILTER (WHERE priority = 'medium') AS medium,
         count(*) FILTER (WHERE priority = 'low') AS low,
-        count(*) FILTER (WHERE kind = 'chat.mention') AS mentions
+        count(*) FILTER (WHERE kind = 'chat.mention') AS mentions,
+        count(*) FILTER (WHERE ${TASK_CATEGORY_SQL}) AS tasks,
+        count(*) FILTER (WHERE kind = 'chat.task_message') AS task_chats
       FROM notifications
       WHERE user_id = ${userId}::uuid AND read_at IS NULL AND ${this.messageAliveGuard}
+        AND ${bellWhere}
     `);
     const row = rows[0];
     return {
@@ -187,6 +210,8 @@ export class NotificationsRepository {
       medium: Number(row?.medium ?? 0),
       low: Number(row?.low ?? 0),
       mentions: Number(row?.mentions ?? 0),
+      tasks: Number(row?.tasks ?? 0),
+      taskChats: Number(row?.task_chats ?? 0),
     };
   }
 
@@ -289,7 +314,8 @@ export class NotificationsRepository {
     return rows.map((r) => r.user_id);
   }
 
-  /** Прочтение всех уведомлений сущности у пользователя (#252). */
+  /** Прочтение всех уведомлений сущности у пользователя (#252, #2021).
+   *  Для `conversation` не гасит срочные (`urgent`) — их можно закрыть только осознанным открытием. */
   async readByEntity(
     userId: string,
     sourceType: string,
@@ -297,11 +323,34 @@ export class NotificationsRepository {
     tx?: TransactionClient,
   ): Promise<number> {
     const client = tx ?? this.prisma;
+    const urgentGuard =
+      sourceType === 'conversation' ? Prisma.sql`AND priority <> 'urgent'` : Prisma.empty;
     return client.$executeRaw(Prisma.sql`
       UPDATE notifications SET read_at = now()
       WHERE user_id = ${userId}::uuid AND source_type = ${sourceType}
-        AND source_id = ${sourceId}::uuid AND read_at IS NULL
+        AND source_id = ${sourceId}::uuid AND read_at IS NULL ${urgentGuard}
     `);
+  }
+
+  /** Автогашение устаревших уведомлений заданных `kinds` по сущности у всех получателей (#2021).
+   *  Возвращает список затронутых `user_id` (уникальный) для эмита `notification.read`. */
+  async markReadBySourceKinds(
+    sourceType: string,
+    sourceId: string,
+    kinds: readonly NotificationKind[],
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    if (kinds.length === 0) return [];
+    const client = tx ?? this.prisma;
+    const rows = await client.$queryRaw<{ user_id: string }[]>(Prisma.sql`
+      UPDATE notifications SET read_at = now()
+      WHERE source_type = ${sourceType}
+        AND source_id = ${sourceId}::uuid
+        AND kind = ANY(${[...kinds]}::text[])
+        AND read_at IS NULL
+      RETURNING user_id
+    `);
+    return [...new Set(rows.map((r) => r.user_id))];
   }
 
   /** Чистка журнала по удалённому источнику-сущности (задача, #252): у
@@ -378,22 +427,26 @@ export class NotificationsRepository {
     `);
   }
 
-  /** Настройки пользователя (одна строка; null — дефолты). */
-  readSettings(userId: string): Promise<NotificationSettings | null> {
-    return queryNotificationSettings(this.prisma, userId);
+  /** Настройки пользователя (одна строка; null — дефолты; поддерживает активную транзакцию `tx`). */
+  readSettings(userId: string, tx?: TransactionClient): Promise<NotificationSettings | null> {
+    return queryNotificationSettings(tx ?? this.prisma, userId);
   }
 
   /** Пакетное чтение настроек получателей (1 SQL вместо N при групповом fan-out, #1278, #2017). */
-  readSettingsBatch(userIds: readonly string[]): Promise<Map<string, NotificationSettings>> {
-    return queryNotificationSettingsBatch(this.prisma, userIds);
+  readSettingsBatch(
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, NotificationSettings>> {
+    return queryNotificationSettingsBatch(tx ?? this.prisma, userIds);
   }
 
   /** Атомарный частичный upsert настроек уведомлений через `ON CONFLICT DO UPDATE` с `COALESCE`. */
   upsertSettings(
     userId: string,
     patch: Partial<UpdateNotificationSettingsBody>,
+    tx?: TransactionClient,
   ): Promise<NotificationSettings> {
-    return upsertNotificationSettings(this.prisma, userId, patch);
+    return upsertNotificationSettings(tx ?? this.prisma, userId, patch);
   }
 
   /** Запись доставки по каналу (журнал доставок, C11/D6). */

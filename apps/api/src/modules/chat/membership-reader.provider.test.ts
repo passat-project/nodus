@@ -31,6 +31,8 @@ describe('MembershipReaderProvider (#1624)', () => {
         {
           userId: 'u-1',
           muted: false,
+          mutedUntil: null,
+          muteMode: 'all',
           snoozed: true,
           following: true,
           lastReadSeq: 12,
@@ -133,5 +135,33 @@ describe('MembershipReaderProvider (#1624)', () => {
       lastReadAt: '2026-12-16T11:30:00.000Z',
     });
     expect(cursors.get('u-2')).toBeUndefined();
+  });
+
+  it('conversationState подтягивает название задачи и письма, если conversations.title = NULL (#2021)', async () => {
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ type: 'task', title: null, task_id: 't-1', letter_id: null }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ type: 'letter', title: null, task_id: null, letter_id: 'l-1' }])
+      .mockResolvedValueOnce([]);
+    const taskChat = {
+      refs: vi.fn(async () => [{ id: 't-1', title: 'Согласовать КР-2' }]),
+    };
+    const letterChat = {
+      refs: vi.fn(async () => [{ id: 'l-1', subject: 'Ответ заказчику', regNumber: 'Исх-12' }]),
+    };
+    const provider = new MembershipReaderProvider(
+      { $queryRaw: queryRaw } as never,
+      taskChat as never,
+      undefined,
+      undefined,
+      letterChat as never,
+    );
+
+    const taskState = await provider.conversationState('conv-task');
+    expect(taskState?.title).toBe('Согласовать КР-2');
+
+    const letterState = await provider.conversationState('conv-letter');
+    expect(letterState?.title).toBe('Ответ заказчику');
   });
 });

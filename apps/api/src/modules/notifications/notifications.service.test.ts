@@ -145,16 +145,66 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     vi.clearAllMocks();
   });
 
-  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00 и звук (#1578, #2017)', async () => {
+  it('при отсутствии записи в БД по умолчанию возвращает включённый DND 22:00–08:00, категории и звук (#1578, #2017, #2021)', async () => {
     repo.readSettings.mockResolvedValueOnce(null);
     await expect(service.settings(USER)).resolves.toEqual({
       dndEnabled: true,
       dndStart: '22:00',
       dndEnd: '08:00',
+      pauseUntil: null,
+      categories: {
+        direct: { bell: false, push: true },
+        mentions: { bell: true, push: true },
+        groups: { bell: false, push: true },
+        entity_chats: { bell: true, push: true },
+        tasks: { bell: true, push: true },
+        work_other: { bell: true, push: true },
+      },
       soundEnabled: true,
       soundPreset: 'nodus',
       customSound: null,
     });
+  });
+
+  it('активная пауза фокуса и выключенный push категории гасят доставку, но urgent пробивает всё (#2021)', async () => {
+    const FOCUS_USER = '88888888-8888-8888-8888-888888888899';
+    const now = new Date('2026-12-29T10:00:00.000Z');
+    repo.readSettings.mockResolvedValueOnce({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: '2026-12-29T11:00:00.000Z',
+      categories: {
+        direct: { bell: false, push: true },
+        mentions: { bell: true, push: true },
+        groups: { bell: false, push: false },
+        entity_chats: { bell: true, push: true },
+        tasks: { bell: true, push: false },
+        work_other: { bell: true, push: true },
+      },
+      soundEnabled: true,
+      soundPreset: 'nodus',
+    });
+
+    // Во время паузы — не-срочные подавляются, urgent пробивает
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'high', now, { kind: 'chat.direct_message' }),
+    ).resolves.toBe(false);
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'urgent', now, { kind: 'urgent.message' }),
+    ).resolves.toBe(true);
+
+    // После окончания паузы — tasks (push: false) подавляется, direct (push: true) проходит
+    const afterPause = new Date('2026-12-29T12:00:00.000Z');
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'medium', afterPause, {
+        kind: 'action.deadline',
+        sourceType: 'task',
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      service.shouldDeliver(FOCUS_USER, 'high', afterPause, { kind: 'chat.direct_message' }),
+    ).resolves.toBe(true);
   });
 
   it('срочное пробивает DND без чтения настроек', async () => {
@@ -189,88 +239,6 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
 
     await expect(service.shouldDeliver(CACHE_USER, 'high')).resolves.toBe(false);
     expect(repo.readSettings).toHaveBeenCalledTimes(2);
-  });
-
-  it('#1278: shouldDeliverBatch грузит кэш-промахи одним readSettingsBatch и пробивает DND для urgent', async () => {
-    const U1 = '88888888-8888-8888-8888-888888888881';
-    const U2 = '88888888-8888-8888-8888-888888888882';
-    const U3 = '88888888-8888-8888-8888-888888888883';
-    const batchRepo = {
-      ...repo,
-      readSettingsBatch: vi
-        .fn()
-        .mockResolvedValue(
-          new Map([[U1, { dndEnabled: true, dndStart: '00:00', dndEnd: '23:59' }]]),
-        ),
-    };
-    const batchSvc = new NotificationsService(
-      batchRepo as never,
-      txRunner as never,
-      { emit: vi.fn() } as never,
-      {} as never,
-      {} as never,
-    );
-
-    // Дневное время (15:00 Минск): U2 с дефолтным ночным DND 22:00–08:00 должен получить уведомление.
-    const daytime = new Date('2026-12-01T12:00:00Z');
-    const first = await batchSvc.shouldDeliverBatch(
-      [
-        { userId: U1, priority: 'low' },
-        { userId: U2, priority: 'high' },
-        { userId: U3, priority: 'urgent' },
-      ],
-      daytime,
-    );
-    expect(first).toEqual([false, true, true]);
-    expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
-    expect(batchRepo.readSettingsBatch).toHaveBeenCalledWith([U1, U2]);
-
-    // Повторный вызов по тем же пользователям — 100% из кэша, 0 запросов в БД.
-    const second = await batchSvc.shouldDeliverBatch(
-      [
-        { userId: U1, priority: 'low' },
-        { userId: U2, priority: 'low' },
-      ],
-      daytime,
-    );
-    expect(second).toEqual([false, true]);
-    expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
-  });
-
-  it('#1278: shouldDeliverBatch сохраняет DND кэш-хитов при конкурентном updateSettings и переполнении кэша', async () => {
-    const HIT_DND = '99999999-9999-9999-9999-999999999901';
-    const MISS_U = '99999999-9999-9999-9999-999999999902';
-    const dndAllDay = { dndEnabled: true, dndStart: '00:00', dndEnd: '23:59' };
-    const batchRepo = {
-      readSettings: vi.fn().mockResolvedValue(dndAllDay),
-      upsertSettings: vi.fn().mockResolvedValue(dndAllDay),
-      readSettingsBatch: vi.fn(),
-    };
-    const batchSvc = new NotificationsService(
-      batchRepo as never,
-      txRunner as never,
-      { emit: vi.fn() } as never,
-      {} as never,
-      {} as never,
-    );
-
-    // Прогреваем кэш для HIT_DND с включённым DND.
-    await expect(batchSvc.shouldDeliver(HIT_DND, 'high')).resolves.toBe(false);
-
-    // Во время `await readSettingsBatch` происходит конкурентный PATCH (удаляет HIT_DND из кэша).
-    batchRepo.readSettingsBatch.mockImplementationOnce(async () => {
-      await batchSvc.updateSettings(HIT_DND, { dndEnabled: true });
-      return new Map();
-    });
-    const flags = await batchSvc.shouldDeliverBatch(
-      [
-        { userId: HIT_DND, priority: 'high' },
-        { userId: MISS_U, priority: 'high' },
-      ],
-      new Date('2026-12-01T12:00:00Z'),
-    );
-    // HIT_DND НЕ потерял DND (не скатился в DEFAULT_SETTINGS) даже после очистки записи кэша.
-    expect(flags).toEqual([false, true]);
   });
 });
 

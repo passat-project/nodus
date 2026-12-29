@@ -11,16 +11,22 @@ export interface PresentableNotification {
   actorName: string | null;
 }
 
-/** Результат подготовки карточки уведомления для отображения в 2–3 строках (#1626). */
+/** Тип источника чат-уведомления для визуального различия лички, группы, канала, треда, чата задачи/письма (#2021). */
+export type ChatNotificationSourceKind =
+  'direct' | 'group' | 'channel' | 'thread' | 'task' | 'letter';
+
+/** Результат подготовки карточки уведомления для отображения в 2–3 строках (#1626, #2021). */
 export interface NotificationPresentation {
-  /** 'chat' (сверху автор → сообщение → беседа) или 'entity' (название объекта → причина). */
+  /** 'chat' (сверху автор → сообщение → источник) или 'entity' (название объекта → причина). */
   layout: 'chat' | 'entity';
   /** Верхняя строка: название задачи/письма/встречи/проекта или имя автора в чате. */
   title: string;
   /** Нижняя строка: подробная причина события или текст сообщения. */
   reason: string;
-  /** Контекст «где» (3-я строка только для групповых бесед/тредов). */
+  /** Контекст «где» (название беседы/задачи/письма для групповых бесед/тредов). */
   context: string | null;
+  /** Явный тип источника чат-уведомления с подписью (отличает личное сообщение от группы, канала и чата задачи). */
+  chatSource?: { kind: ChatNotificationSourceKind; label: string };
 }
 
 /** Регулярное выражение для удаления технического кода задачи «ПП-12345 · » из превью. */
@@ -244,6 +250,31 @@ function formatOtherEntity(item: PresentableNotification): { title: string; reas
   return { title, reason: withActor(reason, item.actorName) };
 }
 
+/** Определяет тип и подпись источника чат-уведомления (личка, группа, канал, ветка, чат задачи/письма, #2021). */
+function resolveChatSource(
+  kind: NotificationKind,
+  conversationTitle: string | null,
+): { kind: ChatNotificationSourceKind; label: string } {
+  switch (kind) {
+    case 'chat.direct_message':
+      return { kind: 'direct', label: ui.notifications.chatSourceDirect };
+    case 'chat.task_message':
+      return { kind: 'task', label: ui.notifications.chatSourceTaskChat };
+    case 'chat.letter_message':
+      return { kind: 'letter', label: ui.notifications.chatSourceLetterChat };
+    case 'chat.channel_post':
+      return { kind: 'channel', label: ui.notifications.chatSourceChannel };
+    case 'chat.thread_reply':
+      return { kind: 'thread', label: ui.notifications.chatSourceThread };
+    case 'chat.group_message':
+      return { kind: 'group', label: ui.notifications.chatSourceGroup };
+    default:
+      return conversationTitle
+        ? { kind: 'group', label: ui.notifications.chatSourceGroup }
+        : { kind: 'direct', label: ui.notifications.chatSourceDirect };
+  }
+}
+
 /** Преобразует запись уведомления в чистую структуру для 2-строчной карточки (Центр, тост, ридер). */
 export function presentNotification(item: PresentableNotification): NotificationPresentation {
   const isChat =
@@ -271,11 +302,13 @@ export function presentNotification(item: PresentableNotification): Notification
         reason = `${ui.notifications.chatEditedPrefix} ${rawText}`;
       }
     }
+    const conversationTitle = item.conversationTitle?.trim() || null;
     return {
       layout: 'chat',
       title,
       reason,
-      context: item.conversationTitle?.trim() || null,
+      context: conversationTitle,
+      chatSource: resolveChatSource(item.kind, conversationTitle),
     };
   }
 

@@ -264,7 +264,12 @@ export class WebPushService {
     // Фоновый low-приоритет и исключённые типы (правки #1624, «скоро срок» #1676) не будят телефон.
     if (row.priority === 'low' || isWebPushExcludedKind(row.kind)) return;
 
-    const allowed = await this.notificationsService.shouldDeliver(row.user_id, row.priority);
+    const allowed = await this.notificationsService.shouldDeliver(
+      row.user_id,
+      row.priority,
+      undefined,
+      { kind: row.kind, sourceType: row.source_type },
+    );
     if (!allowed) return;
 
     const subscriptions = await this.pushRepo.listByUserId(row.user_id);

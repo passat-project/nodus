@@ -4,6 +4,10 @@ import { useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import {
+  isConversationEffectivelyMuted,
+  isConversationSoundOnly,
+} from '../../../shared/chat/conversations.js';
 import { useConversations } from '../../../shared/chat/chat-queries.js';
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar, PersonAvatarById } from '../../../shared/ui/person-avatar.js';
@@ -303,19 +307,28 @@ function useActionsFollowJournal(summary: { attention: number } | undefined): vo
   }, [summary, syncWithAttention]);
 }
 
-/** Muted/snoozed беседы → тост-гейты (B3/B4): один запрос, тишина на моках. */
+/** Muted/mutedUntil/soundOnly/snoozed беседы → тост-гейты (B3/B4, #2021): один запрос, тишина на моках. */
 function useMutedSnoozeSync(): void {
   const setConversationFlags = useNotificationsToastStore((s) => s.setConversationFlags);
   const { data } = useConversations();
   useEffect(() => {
     if (!data) return;
+    const now = Date.now();
     const muted = new Set<string>();
+    const mutedUntil = new Map<string, number>();
+    const soundOnly = new Set<string>();
     const snoozed = new Set<string>();
     for (const c of data.items) {
-      if (c.muted) muted.add(c.id);
+      if (c.mutedUntil != null) {
+        const untilMs = Date.parse(c.mutedUntil);
+        if (Number.isFinite(untilMs)) mutedUntil.set(c.id, untilMs);
+      } else if (isConversationEffectivelyMuted(c, now)) {
+        muted.add(c.id);
+      }
+      if (isConversationSoundOnly(c, now)) soundOnly.add(c.id);
       if (c.snoozed) snoozed.add(c.id);
     }
-    setConversationFlags({ muted, snoozed });
+    setConversationFlags({ muted, mutedUntil, soundOnly, snoozed });
   }, [data, setConversationFlags]);
 }
 

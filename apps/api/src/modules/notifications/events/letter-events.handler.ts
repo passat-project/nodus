@@ -87,9 +87,35 @@ export class LetterNotificationWriter {
         })),
         tx,
       );
-      for (const row of created) {
-        // Режим «Не беспокоить» (#1142, аудит BIZ-07): журнал пишется, но живой тост гасится.
-        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
+      if (created.length === 0) return;
+      // Режим «Не беспокоить», пауза фокуса и матрица категорий (#1142, #2021):
+      // проверяем пачкой в текущей транзакции `tx`, без N+1 и без второго соединения из пула.
+      const deliverFlags =
+        typeof this.notifications.shouldDeliverBatch === 'function'
+          ? await this.notifications.shouldDeliverBatch(
+              created.map((row) => ({
+                userId: row.user_id,
+                priority: row.priority,
+                kind: row.kind,
+                sourceType: 'letter',
+              })),
+              undefined,
+              tx,
+            )
+          : await Promise.all(
+              created.map((row) =>
+                this.notifications.shouldDeliver(
+                  row.user_id,
+                  row.priority,
+                  undefined,
+                  { kind: row.kind, sourceType: 'letter' },
+                  tx,
+                ),
+              ),
+            );
+      for (let i = 0; i < created.length; i += 1) {
+        const row = created[i]!;
+        const silent = !deliverFlags[i];
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,

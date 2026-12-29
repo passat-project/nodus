@@ -101,7 +101,7 @@
 | `memory.list` | Блокнот: записи | system | чтение | read | list | заметка | — (вычислимый) | — | — | да |
 | `memory.save` | Блокнот: запомнить | system | чтение | write | remember | заметка | — (вычислимый) | — | — | нет |
 | `notifications.settings` | Уведомления: настройки | notifications | чтение | read | get | уведомление | GET /notifications/settings | — | notifications | нет |
-| `notifications.update_settings` | Уведомления: настроить режим тишины | notifications | запись | irreversible | update | уведомление | PATCH /notifications/settings | — | notifications | нет |
+| `notifications.update_settings` | Уведомления: настроить тишину и категории | notifications | запись | irreversible | update | уведомление | PATCH /notifications/settings | — | notifications | нет |
 | `projects.add_member` | Проекты: добавить участника | projects | запись | irreversible | create | участник | POST /projects/:id/members | — | projects | нет |
 | `projects.add_node` | Проекты: создать папку | projects | запись | write | create | папка | POST /projects/:id/nodes | — | projects | нет |
 | `projects.create` | Проекты: создать | projects | запись | irreversible | create | проект | POST /projects | project.create | projects | нет |

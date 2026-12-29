@@ -86,17 +86,23 @@ export function setShellFocusedFromShell(focused: boolean): void {
 export type DesktopPopupDelivery = 'sent' | 'invalid' | 'unavailable';
 
 /** Показать попап уведомления в оболочке (валидация контракта — на границе).
- *  Звук уведомления (#2017) проигрывается ровно после успешного принятия попапа оболочкой. */
-export async function desktopShowPopup(payload: unknown): Promise<DesktopPopupDelivery> {
+ *  Звук уведомления (#2017) проигрывается ровно после успешного принятия попапа оболочкой,
+ *  если не передан флаг `silentSound: true` (режим «Без звука» конкретного чата, #2021). */
+export async function desktopShowPopup(
+  payload: unknown,
+  options?: { silentSound?: boolean },
+): Promise<DesktopPopupDelivery> {
   const bridge = getDesktopBridge();
   if (!bridge) return 'unavailable';
   const parsed = popupPayloadSchema.safeParse(payload);
   if (!parsed.success) return 'invalid';
   await bridge.showPopup(parsed.data);
-  void playNotificationSound({
-    urgent: parsed.data.urgent,
-    dedupKey: `popup:${parsed.data.id}`,
-  });
+  if (!options?.silentSound || parsed.data.urgent) {
+    void playNotificationSound({
+      urgent: parsed.data.urgent,
+      dedupKey: `popup:${parsed.data.id}`,
+    });
+  }
   return 'sent';
 }
 

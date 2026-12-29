@@ -17,5 +17,6 @@ export const notificationsKeys = {
       ? [...notificationsKeys.all, 'infinite', filter]
       : [...notificationsKeys.all, 'infinite', filter, q],
   summary: () => [...notificationsKeys.all, 'summary'],
-  settings: () => [...notificationsKeys.all, 'settings'],
+  /** Вынесено из-под `notificationsKeys.all`, чтобы WS-события ленты и прочтение уведомлений не рефетчили личные настройки (#2021). */
+  settings: () => ['notification-settings'] as const,
 };

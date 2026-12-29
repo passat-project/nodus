@@ -95,13 +95,33 @@ export async function dispatchCreatedNotifications(opts: {
   } = opts;
   if (created.length === 0) return [];
 
-  // #1142/#1278: DND проверяем одним батчем (фолбэк на `shouldDeliver` для лёгких unit-моков).
+  // #1142/#1278/#2021: DND, паузу фокуса и категории пушей проверяем одним батчем в активной `tx`.
   const deliverFlags =
     typeof service.shouldDeliverBatch === 'function'
       ? await service.shouldDeliverBatch(
-          created.map((row) => ({ userId: row.user_id, priority: row.priority })),
+          created.map((row) => ({
+            userId: row.user_id,
+            priority: row.priority,
+            kind: row.kind,
+            sourceType: sourceType ?? null,
+          })),
+          undefined,
+          tx,
         )
-      : await Promise.all(created.map((row) => service.shouldDeliver(row.user_id, row.priority)));
+      : await Promise.all(
+          created.map((row) =>
+            service.shouldDeliver(
+              row.user_id,
+              row.priority,
+              undefined,
+              {
+                kind: row.kind,
+                sourceType: sourceType ?? null,
+              },
+              tx,
+            ),
+          ),
+        );
 
   let resolvedActorName = actorName;
   let actorAvatarUrl: string | null = null;

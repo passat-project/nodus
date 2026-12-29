@@ -4,6 +4,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import { ConversationAvatar } from '../../../../shared/chat/conversation-avatar.js';
+import { isConversationEffectivelyMuted } from '../../../../shared/chat/conversations.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import {
   formatDayShort,
@@ -109,7 +110,7 @@ export function ProjectEntityRow({
                   strokeWidth={1.75}
                 />
               ) : null}
-              {conversation.muted ? (
+              {isConversationEffectivelyMuted(conversation) ? (
                 <BellOff
                   aria-label={ui.chat.convMenuMute}
                   className="size-3 shrink-0 text-muted-foreground"

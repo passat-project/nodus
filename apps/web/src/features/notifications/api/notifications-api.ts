@@ -1,19 +1,16 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type InfiniteData,
-  type QueryClient,
-} from '@tanstack/react-query';
-import type {
-  ListNotificationsQuery,
-  Notification,
-  NotificationFilter,
-  NotificationPage,
-  NotificationSettings,
-  NotificationSummary,
-  UpdateNotificationSettingsBody,
+  mergeNotificationCategories,
+  ui,
+  type ListNotificationsQuery,
+  type Notification,
+  type NotificationFilter,
+  type NotificationPage,
+  type NotificationSettings,
+  type NotificationSummary,
+  type ReadNotificationsBySourceBody,
+  type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
@@ -22,9 +19,17 @@ import {
   broadcastNotificationSoundSettings,
   syncNotificationSoundSettings,
 } from '../../../shared/notifications/notification-sound.js';
+import {
+  applyGone,
+  applyGroupGone,
+  findNotificationInCache,
+  flattenNotificationPages,
+  isLiveNotificationListKey,
+  rollbackGone,
+} from './notifications-cache.helper.js';
 
 /** Канонические ключи — shared (второй потребитель: сокет-инвалидатор). */
-export { notificationsKeys };
+export { findNotificationInCache, flattenNotificationPages, notificationsKeys };
 
 /** Загрузить одну страницу журнала уведомлений по фильтру, поиску и курсору. */
 function fetchNotificationsPage(
@@ -61,42 +66,6 @@ export function useInfiniteNotifications(filter: NotificationFilter, q?: string,
   });
 }
 
-/** Найти уведомление по id во всём кэше журнала (обычные и infinite-страницы). */
-export function findNotificationInCache(queryClient: QueryClient, id: string): Notification | null {
-  const lists = queryClient.getQueriesData<CachedListData>({
-    queryKey: notificationsKeys.all,
-  });
-  for (const [, data] of lists) {
-    if (isPageData(data)) {
-      const hit = data.items.find((n) => n.id === id);
-      if (hit) return hit;
-    } else if (isInfiniteData(data)) {
-      for (const page of data.pages) {
-        const hit = page.items.find((n) => n.id === id);
-        if (hit) return hit;
-      }
-    }
-  }
-  return null;
-}
-
-/** Склеить страницы `useInfiniteNotifications` в плоский список без дублей. */
-export function flattenNotificationPages(
-  data: InfiniteData<NotificationPage> | undefined,
-): Notification[] {
-  if (!data) return [];
-  const seen = new Set<string>();
-  const out: Notification[] = [];
-  for (const page of data.pages) {
-    for (const item of page.items) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      out.push(item);
-    }
-  }
-  return out;
-}
-
 /** Сводка «число + точка» (колокольчик, document.title). */
 export function useNotificationSummary() {
   return useQuery({
@@ -105,23 +74,40 @@ export function useNotificationSummary() {
   });
 }
 
+/** Личные настройки уведомлений (DND, пауза фокуса, категории и звук, #2017, #2021).
+ *  `staleTime: 5 мин` — настройки меняются только самим пользователем. */
 export function useNotificationSettings(enabled = true) {
   return useQuery({
     queryKey: notificationsKeys.settings(),
     queryFn: () => api<NotificationSettings>('/notifications/settings'),
     enabled,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Отменяет летящие рефетчи живых списков и сводки перед оптимистичным гашением (I4). */
+async function cancelLiveNotificationQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+): Promise<void> {
+  await queryClient.cancelQueries({
+    queryKey: notificationsKeys.all,
+    predicate: (q) =>
+      isLiveNotificationListKey(q.queryKey) ||
+      (Array.isArray(q.queryKey) && q.queryKey[1] === 'summary'),
   });
 }
 
 /** Прочитать одно (E3): оптимистично — строка уходит из всех закэшированных
  *  страниц журнала (обычных и infinite) и счётчик яруса гасится ДО ответа
- *  сервера (I4, < 100 мс), откат при ошибке; важное читается как обычное
- *  (ack-механики нет, ревизия модели 05.10 — прочтение гасит и повторы). */
+ *  сервера (I4, < 100 мс), откат при ошибке; важное читается как обычное. */
 export function useReadNotification() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<Notification>(`/notifications/${id}/read`, { method: 'POST' }),
-    onMutate: async (id) => applyGone(queryClient, id),
+    onMutate: async (id) => {
+      await cancelLiveNotificationQueries(queryClient);
+      return applyGone(queryClient, id);
+    },
     onError: (_error, _id, context) => rollbackGone(queryClient, context),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
@@ -129,10 +115,49 @@ export function useReadNotification() {
   });
 }
 
-/** Последовательный счётчик активных мутаций настроек: защита от гонки ответов при быстрых кликах. */
-let settingsMutationSeq = 0;
+/** Быстрая галочка «Прочитано» на строке/группе Центра (#2021):
+ *  гасит ТОЛЬКО записи в журнале колокольчика (не трогает статус прочтения
+ *  чата в Мессенджере). Для одиночной строки — `POST /:id/read`, для группы
+ *  из нескольких строк — `POST /read-by-source` (с защитой `urgent` на бэке). */
+export function useMarkNotificationGroupRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { latest: Notification; count: number }): Promise<unknown> => {
+      if (params.count <= 1) {
+        return api<Notification>(`/notifications/${params.latest.id}/read`, { method: 'POST' });
+      }
+      const sourceType =
+        params.latest.sourceType === 'message' ? 'conversation' : params.latest.sourceType;
+      const sourceId =
+        sourceType === 'conversation'
+          ? (params.latest.conversationId ?? params.latest.sourceId)
+          : params.latest.sourceId;
+      const body: ReadNotificationsBySourceBody = {
+        sourceType: sourceType as ReadNotificationsBySourceBody['sourceType'],
+        sourceId,
+      };
+      return api<{ read: number }>('/notifications/read-by-source', { method: 'POST', body });
+    },
+    onMutate: async ({ latest, count }) => {
+      await cancelLiveNotificationQueries(queryClient);
+      return count <= 1 ? applyGone(queryClient, latest.id) : applyGroupGone(queryClient, latest);
+    },
+    onError: (_error, _params, context) => {
+      rollbackGone(queryClient, context);
+      toast.error(ui.common.saveError);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
+    },
+  });
+}
 
-/** Оптимистичная правка настроек уведомлений (DND и звук; I4 < 100 мс с откатом и защитой от гонок). */
+/** Последовательный счётчик активных мутаций настроек: защита от гонки ответов при быстрых кликах (#2017). */
+let settingsMutationSeq = 0;
+/** Отложенная инвалидация ленты и сводки при быстрой серии кликов (категория + сразу пауза/DND, #2021). */
+let pendingCategoriesInvalidation = false;
+
+/** Оптимистичная правка настроек уведомлений (DND, пауза фокуса, категории и звук; I4 < 100 мс с откатом и защитой от гонок). */
 export function useUpdateNotificationSettings() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -140,12 +165,22 @@ export function useUpdateNotificationSettings() {
       api<NotificationSettings>('/notifications/settings', { method: 'PATCH', body }),
     onMutate: async (body) => {
       const seq = ++settingsMutationSeq;
+      if (body.categories !== undefined) pendingCategoriesInvalidation = true;
       await queryClient.cancelQueries({ queryKey: notificationsKeys.settings() });
       const prev = queryClient.getQueryData<NotificationSettings>(notificationsKeys.settings());
       if (prev) {
+        const nextCategories = body.categories
+          ? mergeNotificationCategories(body.categories, prev.categories)
+          : prev.categories;
         queryClient.setQueryData<NotificationSettings>(notificationsKeys.settings(), {
           ...prev,
-          ...body,
+          ...(body.dndEnabled !== undefined ? { dndEnabled: body.dndEnabled } : {}),
+          ...(body.dndStart !== undefined ? { dndStart: body.dndStart } : {}),
+          ...(body.dndEnd !== undefined ? { dndEnd: body.dndEnd } : {}),
+          ...(body.pauseUntil !== undefined ? { pauseUntil: body.pauseUntil } : {}),
+          ...(body.soundEnabled !== undefined ? { soundEnabled: body.soundEnabled } : {}),
+          ...(body.soundPreset !== undefined ? { soundPreset: body.soundPreset } : {}),
+          categories: nextCategories,
         });
       }
       if (body.soundEnabled !== undefined || body.soundPreset !== undefined) {
@@ -164,6 +199,7 @@ export function useUpdateNotificationSettings() {
       } else {
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
       }
+      toast.error(ui.common.saveError);
     },
     onSuccess: (updated, body, context) => {
       if (context && context.seq !== settingsMutationSeq) return;
@@ -179,103 +215,12 @@ export function useUpdateNotificationSettings() {
     onSettled: (_data, _error, _body, context) => {
       if (context && context.seq !== settingsMutationSeq) return;
       void queryClient.invalidateQueries({ queryKey: notificationsKeys.settings() });
+      if (pendingCategoriesInvalidation) {
+        pendingCategoriesInvalidation = false;
+        void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
+      }
     },
   });
-}
-
-type CachedListData = NotificationPage | InfiniteData<NotificationPage> | undefined;
-
-interface GoneSnapshot {
-  lists: Array<[readonly unknown[], CachedListData]>;
-  summary: NotificationSummary | undefined;
-}
-
-/** Ключ страницы-истории журнала (filter='all') — ридер и «История» держат запись. */
-function isHistoryKey(key: unknown): boolean {
-  return (
-    Array.isArray(key) &&
-    key[0] === 'notifications' &&
-    (key[1] === 'list' || key[1] === 'infinite') &&
-    key[2] === 'all'
-  );
-}
-
-function isInfiniteData(value: CachedListData): value is InfiniteData<NotificationPage> {
-  return value !== undefined && 'pages' in value && Array.isArray(value.pages);
-}
-
-function isPageData(value: CachedListData): value is NotificationPage {
-  return value !== undefined && 'items' in value && Array.isArray(value.items);
-}
-
-function findMetaInCache(
-  lists: Array<[readonly unknown[], CachedListData]>,
-  id: string,
-): { priority: Notification['priority']; kind: Notification['kind'] } | null {
-  for (const [, data] of lists) {
-    if (isPageData(data)) {
-      const hit = data.items.find((n) => n.id === id);
-      if (hit) return { priority: hit.priority, kind: hit.kind };
-    } else if (isInfiniteData(data)) {
-      for (const page of data.pages) {
-        const hit = page.items.find((n) => n.id === id);
-        if (hit) return { priority: hit.priority, kind: hit.kind };
-      }
-    }
-  }
-  return null;
-}
-
-/** Убрать запись из кэша журнала до ответа сервера: страницы живых фильтров
- *  (attention/mentions/low) фильтруются по id, сводка −1 по ярусу записи.
- *  История 'all' НЕ трогается — ридер держит открытую запись и после гашения. */
-function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
-  const lists = queryClient.getQueriesData<CachedListData>({
-    queryKey: notificationsKeys.all,
-  });
-  const meta = findMetaInCache(lists, id);
-  const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
-  for (const [key, data] of lists) {
-    if (!data || isHistoryKey(key)) continue;
-    if (isPageData(data)) {
-      queryClient.setQueryData(key, {
-        ...data,
-        items: data.items.filter((n) => n.id !== id),
-      } satisfies NotificationPage);
-    } else if (isInfiniteData(data)) {
-      queryClient.setQueryData(key, {
-        ...data,
-        pages: data.pages.map((page) => ({
-          ...page,
-          items: page.items.filter((n) => n.id !== id),
-        })),
-      } satisfies InfiniteData<NotificationPage>);
-    }
-  }
-  if (summary && meta) {
-    queryClient.setQueryData(notificationsKeys.summary(), {
-      ...summary,
-      attention: Math.max(0, summary.attention - (meta.priority === 'low' ? 0 : 1)),
-      urgent: Math.max(0, summary.urgent - (meta.priority === 'urgent' ? 1 : 0)),
-      high: Math.max(0, summary.high - (meta.priority === 'high' ? 1 : 0)),
-      medium: Math.max(0, summary.medium - (meta.priority === 'medium' ? 1 : 0)),
-      low: Math.max(0, summary.low - (meta.priority === 'low' ? 1 : 0)),
-      ...(summary.mentions !== undefined
-        ? { mentions: Math.max(0, summary.mentions - (meta.kind === 'chat.mention' ? 1 : 0)) }
-        : {}),
-    } satisfies NotificationSummary);
-  }
-  return { lists, summary };
-}
-
-function rollbackGone(queryClient: QueryClient, snapshot: GoneSnapshot | undefined): void {
-  if (!snapshot) return;
-  for (const [key, data] of snapshot.lists) {
-    queryClient.setQueryData(key, data);
-  }
-  if (snapshot.summary) {
-    queryClient.setQueryData(notificationsKeys.summary(), snapshot.summary);
-  }
 }
 
 /** Дельта после reconnect (D1/D3): добор журнала по seq без полной перезагрузки. */
