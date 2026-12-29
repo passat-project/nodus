@@ -257,11 +257,11 @@ describe('notifyDesktopMessage: модальный слой и диагност�
   it('#2021: fetchConversationForPopup кэширует null при 404, но не отравляет кэш при 5xx', async () => {
     apiMock.mockReset();
     const qc = new QueryClient();
-    apiMock.mockRejectedValueOnce(new ApiError(500, 'Internal'));
+    apiMock.mockRejectedValueOnce(new ApiError('INTERNAL', 'Internal', 500));
     await expect(fetchConversationForPopup(qc, CONV)).resolves.toBeNull();
     expect(qc.getQueryData(chatKeys.conversationLookup(CONV))).toBeUndefined();
 
-    apiMock.mockRejectedValueOnce(new ApiError(404, 'Not found'));
+    apiMock.mockRejectedValueOnce(new ApiError('NOT_FOUND', 'Not found', 404));
     await expect(fetchConversationForPopup(qc, CONV)).resolves.toBeNull();
     expect(qc.getQueryData(chatKeys.conversationLookup(CONV))).toBeNull();
   });
