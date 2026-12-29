@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 import { SliderPanel } from './slider-panel.js';
+import { hasOpenModalOverlay } from './slider-panel-focus.js';
 
 // Видимость полосы и утилиты шапки вне провайдеров не тестируются здесь.
 vi.mock('./rail-visibility.js', () => ({ useRailHidden: () => false }));
@@ -87,6 +88,30 @@ describe('SliderPanel: dormant-отмена и focus-trap поверх мода�
       expect(event.defaultPrevented).toBe(false);
     } finally {
       modal.remove();
+    }
+  });
+
+  it('hasOpenModalOverlay игнорирует открытый AttachmentViewer/Dialog в скрытом слоте вкладки (#1992)', () => {
+    const hiddenSlot = document.createElement('div');
+    hiddenSlot.setAttribute('data-tab-viewer-slot', 't1');
+    hiddenSlot.setAttribute('data-tab-hidden', 'true');
+    hiddenSlot.setAttribute('inert', '');
+
+    const viewerDialog = document.createElement('div');
+    viewerDialog.setAttribute('role', 'dialog');
+    viewerDialog.setAttribute('aria-modal', 'true');
+    viewerDialog.setAttribute('data-slot', 'dialog-content');
+    hiddenSlot.append(viewerDialog);
+    document.body.append(hiddenSlot);
+
+    try {
+      expect(hasOpenModalOverlay()).toBe(false);
+
+      hiddenSlot.removeAttribute('data-tab-hidden');
+      hiddenSlot.removeAttribute('inert');
+      expect(hasOpenModalOverlay()).toBe(true);
+    } finally {
+      hiddenSlot.remove();
     }
   });
 });
