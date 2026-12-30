@@ -9,6 +9,7 @@ import { Marked, type marked } from 'marked';
 import { buildMentionToken } from '@nodus/contracts';
 
 import { NodusEntityLink } from './nodus-entity-link.js';
+import { NodusKeepDragSelection } from './rich-text-drag-selection.js';
 import { NodusBulletList, NodusOrderedList, NodusParagraph } from './rich-text-nodes.js';
 import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
@@ -33,6 +34,7 @@ export {
   escapeRichTextMarkers,
   type RichTextMarkdownProfile,
 } from './rich-text-markdown-escape.js';
+export { NodusKeepDragSelection } from './rich-text-drag-selection.js';
 export { NodusBulletList, NodusOrderedList, NodusParagraph } from './rich-text-nodes.js';
 export { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
@@ -302,6 +304,7 @@ export function createRichTextExtensions({
     NodusTextColor,
     NodusHighlight,
     NodusFormattingShortcuts,
+    NodusKeepDragSelection,
     // Таблицы включены и в профиле `chat` для умной вставки (Ctrl+V Markdown/HTML/TSV),
     // при этом кнопка ручной вставки в тулбаре чата скрыта (`isDoc`).
     Table.configure({ resizable: false }),
