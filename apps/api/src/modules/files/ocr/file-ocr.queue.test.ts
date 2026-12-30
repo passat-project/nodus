@@ -8,6 +8,7 @@ const bullMocks = vi.hoisted(() => {
     active: 2,
     delayed: 0,
   }));
+  const queueGetCountsPerPriority = vi.fn(async () => ({ '1': 0, '5': 0 }));
   const queueClose = vi.fn(async () => undefined);
   const workerClose = vi.fn(async () => undefined);
   const workerHandlers = new Map<string, (...args: unknown[]) => void>();
@@ -22,6 +23,7 @@ const bullMocks = vi.hoisted(() => {
   return {
     queueAdd,
     queueGetJobCounts,
+    queueGetCountsPerPriority,
     queueClose,
     workerClose,
     workerHandlers,
@@ -39,12 +41,16 @@ const bullMocks = vi.hoisted(() => {
 });
 
 vi.mock('bullmq', () => ({
+  DelayedError: class MockDelayedError extends Error {
+    override name = 'DelayedError';
+  },
   UnrecoverableError: class MockUnrecoverableError extends Error {
     override name = 'UnrecoverableError';
   },
   Queue: class MockQueue {
     add = bullMocks.queueAdd;
     getJobCounts = bullMocks.queueGetJobCounts;
+    getCountsPerPriority = bullMocks.queueGetCountsPerPriority;
     close = bullMocks.queueClose;
   },
   Worker: class MockWorker {
@@ -82,6 +88,15 @@ describe('FileOcrQueue и FileOcrWorker', () => {
   beforeEach(() => {
     process.env.REDIS_URL = 'redis://localhost:6379';
     bullMocks.queueAdd.mockReset();
+    bullMocks.queueGetJobCounts.mockReset();
+    bullMocks.queueGetJobCounts.mockResolvedValue({
+      wait: 5,
+      prioritized: 10,
+      active: 2,
+      delayed: 0,
+    });
+    bullMocks.queueGetCountsPerPriority.mockReset();
+    bullMocks.queueGetCountsPerPriority.mockResolvedValue({ '1': 0, '5': 0 });
     bullMocks.queueClose.mockClear();
     bullMocks.workerClose.mockClear();
     bullMocks.redisDisconnect.mockClear();
@@ -260,6 +275,25 @@ describe('FileOcrQueue и FileOcrWorker', () => {
 
     bullMocks.queueGetJobCounts.mockRejectedValueOnce(new Error('redis timeout'));
     expect(await queue.getPendingCount()).toBeNull();
+    await queue.onModuleDestroy();
+  });
+
+  it('getPendingCountForPriorities суммирует выбранные приоритеты + wait/active и fail-closed при сбое (#1941)', async () => {
+    bullMocks.queueGetCountsPerPriority.mockResolvedValueOnce({ '1': 3, '5': 14 });
+    bullMocks.queueGetJobCounts.mockResolvedValueOnce({
+      wait: 2,
+      prioritized: 110_000,
+      active: 1,
+      delayed: 50,
+    });
+    const queue = new FileOcrQueue(getFileOcrConfig({}), mockLogger as never);
+    expect(await queue.getPendingCountForPriorities([0, 1, 5, 5])).toBe(20);
+    expect(bullMocks.queueGetCountsPerPriority).toHaveBeenCalledWith([1, 5]);
+
+    expect(await queue.getPendingCountForPriorities([])).toBe(0);
+
+    bullMocks.queueGetCountsPerPriority.mockRejectedValueOnce(new Error('redis down'));
+    expect(await queue.getPendingCountForPriorities([1, 5])).toBeNull();
     await queue.onModuleDestroy();
   });
 });

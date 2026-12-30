@@ -19,27 +19,36 @@ import {
   isAssistantBridgeReady,
   openAssistantWithQueryViaBridge,
 } from '../../../shared/lib/assistant-bridge.js';
-import { useAssistantStore } from '../model/assistant-store.js';
+import { assistantDraftKey, useAssistantStore } from '../model/assistant-store.js';
 import { useAssistantHotkey } from './assistant-entry.js';
 
 beforeEach(() => {
   mocks.enabled.mockReset();
   mocks.focusComposerWhenFree.mockReset();
-  useAssistantStore.setState({ open: false });
-  useChatDrafts.getState().setText('assistant', '');
+  useAssistantStore.setState({ open: false, activeId: null });
+  useChatDrafts.setState({ drafts: {} });
 });
 afterEach(cleanup);
 
-describe('useAssistantHotkey: регистрация моста assistant-bridge (#1253)', () => {
-  it('при включённом ассистенте регистрирует мост, кладёт текст в черновик и открывает панель', () => {
+describe('useAssistantHotkey: регистрация моста assistant-bridge (#1253, #2039)', () => {
+  it('при включённом ассистенте регистрирует мост, кладёт текст в черновик активной сессии и открывает панель', () => {
     mocks.enabled.mockReturnValue(true);
     const { unmount } = renderHook(() => useAssistantHotkey());
 
     expect(isAssistantBridgeReady()).toBe(true);
     expect(openAssistantWithQueryViaBridge('  Расскажи про фундамент  ')).toBe(true);
     expect(useAssistantStore.getState().open).toBe(true);
-    expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Расскажи про фундамент');
-    expect(mocks.focusComposerWhenFree).toHaveBeenCalledWith('assistant');
+    expect(useChatDrafts.getState().drafts[assistantDraftKey(null)]?.text).toBe(
+      'Расскажи про фундамент',
+    );
+    expect(mocks.focusComposerWhenFree).toHaveBeenCalledWith(assistantDraftKey(null));
+
+    useAssistantStore.setState({ activeId: 'sess-42' });
+    expect(openAssistantWithQueryViaBridge('Вопрос по сессии')).toBe(true);
+    expect(useChatDrafts.getState().drafts[assistantDraftKey('sess-42')]?.text).toBe(
+      'Вопрос по сессии',
+    );
+    expect(mocks.focusComposerWhenFree).toHaveBeenCalledWith(assistantDraftKey('sess-42'));
 
     unmount();
     expect(isAssistantBridgeReady()).toBe(false);

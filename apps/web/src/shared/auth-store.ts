@@ -210,9 +210,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             if (!options?.suppressAdminModeToast) {
               markAdminModeTokenSynced(tokens.accessToken);
               notifyAdminModeChanged();
-              if (wasAdmin && !isNowAdmin) {
+              const lostSupervision =
+                Boolean(current.user?.adminSupervision) && !nextUser?.adminSupervision;
+              if ((wasAdmin && !isNowAdmin) || lostSupervision) {
                 clearSensitiveAdminCache();
-                toast.info(ui.auth.adminModeExpiredToast);
+                if (wasAdmin && !isNowAdmin) {
+                  toast.info(ui.auth.adminModeExpiredToast);
+                }
               } else {
                 void queryClient.invalidateQueries();
               }

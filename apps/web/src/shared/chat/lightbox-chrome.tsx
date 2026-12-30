@@ -19,6 +19,28 @@ const CONTROL_CLASS =
 const POINTER_CHROME_HIDE_MS = 2200;
 
 /**
+ * Половина высоты верхней панели просмотрщика (#2032): группа масштаба/крестика
+ * (кнопки до `size-10` + `p-1`) при максимальном `--ui-scale: 1.25` = 60 px.
+ * Верхний хром стоит `-translate-y-1/2`, поэтому центр не поднимаем выше
+ * кромки панели оболочки плюс зазор — иначе кнопки уходят под панель окна.
+ */
+const LIGHTBOX_TOP_BAR_HALF = 30;
+
+/** Минимальный зазор между верхней панелью оболочки и кнопками просмотрщика. */
+const SHELL_PANEL_GAP = 8;
+
+/**
+ * Центр верхнего хрома просмотрщика (#2032): в браузере — прежняя середина
+ * поля (7,5% экрана пополам, вердикт 25.11.2026), в десктоп-оболочке —
+ * не выше видимой кромки под строкой панели окна (`shellPanel` = 40 px).
+ */
+export function resolveLightboxChromeTop(viewportHeight: number, shellPanel: number): number {
+  const preferred = (viewportHeight * 0.075) / 2;
+  if (shellPanel <= 0) return preferred;
+  return Math.max(preferred, shellPanel + SHELL_PANEL_GAP + LIGHTBOX_TOP_BAR_HALF);
+}
+
+/**
  * Управление видимостью хрома медиа-просмотрщика (#1465, модель Telegram):
  * - боковые шевроны `←`/`→` (`arrowsVisible`) появляются ТОЛЬКО при реальном
  *   движении мыши и мгновенно скрываются при листании стрелками клавиатуры;

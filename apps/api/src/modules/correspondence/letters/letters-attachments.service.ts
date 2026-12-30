@@ -13,7 +13,9 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { canViewLetter, letterAccessOf } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterAttachmentsRepository } from './letter-attachments.repository.js';
 import type { UploadedLetterFile } from './letters-manual-create.service.js';
@@ -41,6 +43,7 @@ export class LettersAttachmentsService {
     private readonly eventBus: EventBus,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** `POST /letters/:id/attachments` — загрузка основного документа, приложений или скана подписи. */
@@ -89,7 +92,11 @@ export class LettersAttachmentsService {
       await this.txRunner.run(async (tx) => {
         await this.repo.lock(tx, letterId);
         const fresh = await this.repo.findDetailById(letterId, tx);
-        if (!fresh || fresh.deletedAt !== null) {
+        if (
+          !fresh ||
+          fresh.deletedAt !== null ||
+          (await isLetterHiddenBySecretProject(user, fresh.projectId, this.projects, tx))
+        ) {
           throw DomainException.notFound('Letter not found');
         }
         const freshParticipants = await this.repo.participants(letterId, tx);
@@ -176,7 +183,11 @@ export class LettersAttachmentsService {
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, letterId);
       const fresh = await this.repo.findDetailById(letterId, tx);
-      if (!fresh || fresh.deletedAt !== null) {
+      if (
+        !fresh ||
+        fresh.deletedAt !== null ||
+        (await isLetterHiddenBySecretProject(user, fresh.projectId, this.projects, tx))
+      ) {
         throw DomainException.notFound('Letter not found');
       }
       const freshParticipants = await this.repo.participants(letterId, tx);

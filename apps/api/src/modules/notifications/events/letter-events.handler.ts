@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   letterPressReturnedPayloadSchema,
@@ -18,6 +18,10 @@ import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
+import {
+  LETTER_VISIBILITY_READER,
+  type LetterVisibilityReader,
+} from '../../correspondence/ports/letter-visibility.port.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
@@ -39,17 +43,39 @@ export class LetterNotificationWriter {
     private readonly featureFlags: FeatureFlagService,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     private readonly notifications: NotificationsService,
+    @Optional()
+    @Inject(LETTER_VISIBILITY_READER)
+    private readonly letterVisibility?: LetterVisibilityReader,
   ) {}
 
-  /** Записывает уведомления указанным получателям (кроме самого актора события). */
+  /** Записывает уведомления указанным получателям (кроме самого актора события),
+   *  перепроверяя актуальную видимость письма (в т.ч. закрытых проектов, #2038). */
   async writeToUsers(
     event: DomainEvent<Record<string, unknown>>,
     userIds: readonly string[],
     notice: { kind: NotificationKind; letterId: string; preview: string; subjectTitle?: string },
   ): Promise<void> {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
-    const recipients = [...new Set(userIds)].filter((id) => id && id !== event.actorId);
-    if (recipients.length === 0) return;
+    const rawRecipients = [...new Set(userIds)].filter((id) => id && id !== event.actorId);
+    if (rawRecipients.length === 0) return;
+    let recipients = rawRecipients;
+    if (typeof this.letterVisibility?.visibleViewerIdsForLetter === 'function') {
+      const viewers = await Promise.all(
+        rawRecipients.map(async (id) => ({
+          id,
+          permissions:
+            typeof this.membership.effectivePermissions === 'function'
+              ? await this.membership.effectivePermissions(id, undefined, { fresh: true })
+              : [],
+        })),
+      );
+      const visible = await this.letterVisibility.visibleViewerIdsForLetter(
+        notice.letterId,
+        viewers,
+      );
+      recipients = rawRecipients.filter((id) => visible.has(id));
+      if (recipients.length === 0) return;
+    }
 
     const actorRef =
       event.actorId && typeof this.notifications.actorRef === 'function'

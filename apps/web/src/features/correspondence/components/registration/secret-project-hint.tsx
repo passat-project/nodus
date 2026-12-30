@@ -18,10 +18,22 @@ function SecretProjectHintInner({ projectId }: { projectId: string }) {
   );
 }
 
+/** Определяет закрытость выбранного проекта по свежему списку проектов с фолбэком на проект карточки (#2038). */
+export function isSecretLetterProject(
+  projectId: string | null | undefined,
+  projects: readonly { id: string; visibility: string }[] | undefined,
+  fallback?: { id: string; visibility?: string } | null,
+): boolean {
+  if (!projectId) return false;
+  const listed = projects?.find((p) => p.id === projectId)?.visibility;
+  const fallbackVis = fallback?.id === projectId ? fallback.visibility : undefined;
+  return (listed ?? fallbackVis) === 'secret';
+}
+
 /**
- * Короткая подсказка под выбором проекта в форме письма (BIZ-06.1):
+ * Короткая подсказка под выбором проекта в форме письма (BIZ-06.1, #2038):
  * появляется только если выбран секретный проект (`visibility === 'secret'`),
- * предупреждая о строгом требовании состава участников.
+ * предупреждая об автоматической конфиденциальности и требовании состава участников.
  */
 export function SecretProjectHint({ projectId }: { projectId: string | null | undefined }) {
   const queryClient = useContext(QueryClientContext);

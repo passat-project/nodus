@@ -648,7 +648,7 @@ pub fn window_close(app: AppHandle) {
     }
 }
 
-/// Перетаскивание окна за пустое место панели (pointerdown левой кнопкой).
+/// Перетаскивание окна за пустое место панели (mousedown левой кнопкой, detail === 1).
 #[tauri::command]
 pub fn window_start_dragging(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {

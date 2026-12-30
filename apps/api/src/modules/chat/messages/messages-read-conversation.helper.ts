@@ -28,6 +28,7 @@ import type { MessagesReadStateRepository } from './messages-read-state.reposito
 import { isConfidentialConversation } from './messages-send-prepare.js';
 import type { MessagesRepository } from './messages.repository.js';
 import { warmMissingPreviews } from './preview-warmup.js';
+import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -158,6 +159,7 @@ export interface ReadConversationDeps {
   eventBus: EventBus;
   threadParticipants: ThreadParticipantsRepository;
   threadReads: ThreadReadsRepository;
+  projectChat?: ProjectChatReader;
   taskChat?: TaskChatReader;
 }
 
@@ -176,6 +178,12 @@ export async function executeReadConversation(
   const actor = normalizeTaskChatActor(actorOrUserId);
   const userId = actor.id;
   await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
+  await assertProjectConversationAccess(
+    deps.conversations,
+    deps.projectChat,
+    conversationId,
+    actor,
+  );
   return deps.txRunner.run(async (tx) => {
     // Блокируем строку членства (`FOR UPDATE`), чтобы сериализовать квитанции
     // с исключением участника (`removeMember`/`removeMembers`) и параллельными

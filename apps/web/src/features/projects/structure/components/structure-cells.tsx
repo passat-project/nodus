@@ -5,7 +5,7 @@ import type {
   NodeKind,
   TaskListItem,
 } from '@nodus/contracts';
-import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
+import { isCompletedState, isCustomFieldValueFilled, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -184,18 +184,24 @@ export function taskCell(
     return attributeRenderCell(definition, value, refs, { formula });
   }
   switch (fieldId) {
-    case 'name':
+    case 'name': {
+      // Завершённые задачи в структуре отображаются зачёркнутыми, отклонённые — нет (#2053).
+      const done = isCompletedState(task.stage.systemState, task.stage.outcome);
       return (
         <span className="flex min-w-0 items-center gap-2">
           <ProcessTypeGlyph
             icon={task.type.icon ?? 'file-text'}
             className="size-3.5 shrink-0 text-muted-foreground"
           />
-          <span className="truncate text-sm" title={task.title}>
+          <span
+            className={cn('truncate text-sm', done && 'text-muted-foreground line-through')}
+            title={task.title}
+          >
             {task.title}
           </span>
         </span>
       );
+    }
     case 'progress':
       return <ProgressCell done={task.checklistDone} total={task.checklistTotal} />;
     case 'plan':

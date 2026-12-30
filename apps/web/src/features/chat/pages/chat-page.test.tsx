@@ -11,6 +11,8 @@ interface BodyProps {
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
   selectedProjectId?: string | null;
+  initialProjectId?: string | null;
+  onDesktopSelectProject?: (projectId: string) => void;
   onSelectProjectId?: (projectId: string | null) => void;
 }
 
@@ -306,5 +308,29 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     });
 
     backSpy.mockRestore();
+  });
+
+  it('десктоп: ручной выбор другого проекта очищает устаревший conversationId в URL (#2052)', () => {
+    h.search = { tab: 'projects' };
+    h.conversation = { id: 'c-task', type: 'task' };
+    mount();
+    h.navigate.mockClear();
+
+    act(() => h.bodyProps.onDesktopSelectProject?.('p-miory'));
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    const call = h.navigate.mock.calls[0]![0] as {
+      to: string;
+      replace?: boolean;
+      search: (prev: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(call.to).toBe('/chat');
+    expect(call.replace).toBe(true);
+    expect(call.search({ tab: 'projects', thread: 't-1', message: 'm-1', cards: 'x' })).toEqual({
+      tab: 'projects',
+      project: 'p-miory',
+      thread: undefined,
+      message: undefined,
+      cards: 'x',
+    });
   });
 });

@@ -1,9 +1,14 @@
+import { TASK_EVENTS } from '@nodus/contracts';
+
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { audienceIds } from '../access/task-access.js';
 import { taskNumberTarget, type TaskNumberContext } from '../ports/number-host.provider.js';
 import { isParentTaskVisibleForNumbering } from '../tasks/task-number-target.js';
+import { filterActiveTaskAudience } from '../tasks/task-project-move.guard.js';
 import type { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import type { TasksRepository } from '../tasks/tasks.repository.js';
 
@@ -70,5 +75,44 @@ export async function numberTaskTarget(
       customFields: task.customFields,
     },
     context,
+  );
+}
+
+/** Присваивает автономера задаче в транзакции перехода с учётом целевого `systemState` (#630, #2038). */
+export async function applyTaskNumbers(
+  deps: { tasks: TasksRepository; projects: ProjectReader; events: EventBus },
+  tx: TransactionClient,
+  taskId: string,
+  actorId: string,
+  numbers: Readonly<Record<string, string>>,
+  meta?: { targetSystemState?: string },
+): Promise<void> {
+  const task = await deps.tasks.findWithParticipants(taskId, tx);
+  const next = { ...(task.customFields as Record<string, unknown>), ...numbers };
+  await deps.tasks.updateFields(tx, taskId, { customFields: next as never });
+  const audienceTask = meta?.targetSystemState
+    ? { ...task, systemState: meta.targetSystemState }
+    : task;
+  const audience = await filterActiveTaskAudience(
+    deps.projects,
+    audienceTask,
+    audienceIds(task),
+    tx,
+  );
+  await deps.events.emit(
+    tx,
+    TASK_EVENTS.UPDATED,
+    {
+      taskId: task.id,
+      number: task.number,
+      audience,
+      fields: Object.keys(numbers).map((fieldId) => `cf.${fieldId}`),
+      customFieldChanges: Object.entries(numbers).map(([fieldId, display]) => ({
+        fieldId,
+        from: null,
+        to: display,
+      })),
+    },
+    { actorId, aggregateType: 'task', aggregateId: task.id },
   );
 }

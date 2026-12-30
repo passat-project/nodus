@@ -223,6 +223,7 @@ export class TaskFormApplier {
         // — 422 `FIELD_LOCKED`; причины окно не спрашивает (её даёт PATCH).
         const written = await this.writer.apply(tx, actor, task, patch, keys, {
           ...(meta ? { writableKeys: meta.writableKeys } : {}),
+          ...(meta?.targetSystemState ? { effectiveSystemState: meta.targetSystemState } : {}),
           ...(patch.assigneeId !== undefined && meta?.writableKeys?.has('assignee')
             ? { skipDelegateObserver: true }
             : {}),
@@ -234,12 +235,14 @@ export class TaskFormApplier {
         // следующий GET несут свежие значения (обработчик опаздывает на
         // цикл диспетчера — карточка «отстаёт на шаг»).
         if (written.customFieldChanges.length > 0) {
-          await this.formulas.recalcOwnAfterValuesChange(
-            tx,
-            actor.id,
-            taskId,
-            written.customFieldChanges.map((change) => change.fieldId),
-          );
+          const fieldIds = written.customFieldChanges.map((change) => change.fieldId);
+          if (meta?.targetSystemState) {
+            await this.formulas.recalcOwnAfterValuesChange(tx, actor.id, taskId, fieldIds, {
+              effectiveSystemState: meta.targetSystemState,
+            });
+          } else {
+            await this.formulas.recalcOwnAfterValuesChange(tx, actor.id, taskId, fieldIds);
+          }
         }
         // Пересчёт скрытого автоназвания после правки полей в окне перехода (#1616).
         if (this.catalog && this.titleEvaluator) {
@@ -295,12 +298,12 @@ export class TaskFormApplier {
       if (!access.canLogTime && !meta?.pressCompletion) {
         throw DomainException.forbidden('Time logging not allowed');
       }
-      const entry = await this.time.addManualInTx(
-        tx,
-        actor.id,
-        { id: task.id, projectId: task.projectId },
-        input.time,
-      );
+      const taskTarget = { id: task.id, projectId: task.projectId };
+      const entry = meta?.targetSystemState
+        ? await this.time.addManualInTx(tx, actor.id, taskTarget, input.time, {
+            effectiveSystemState: meta.targetSystemState,
+          })
+        : await this.time.addManualInTx(tx, actor.id, taskTarget, input.time);
       timeEntryId = entry.id;
     }
 
@@ -352,7 +355,12 @@ export class TaskFormApplier {
       .map((lock) => ({ key: lock.key, editors: next[lock.key]!.editors }));
     if (changed.length === 0) return;
     await this.tasks.updateFields(tx, taskId, { fieldLocks: next });
-    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      meta.targetSystemState ? { ...task, systemState: meta.targetSystemState } : task,
+      audienceIds(task),
+      tx,
+    );
     // Маркер замков (#496, Р9): без `customFieldChanges` пересчёт формул на
     // этом payload ничего не делает; история и аудит видят кнопку-источник.
     await this.eventBus.emit(

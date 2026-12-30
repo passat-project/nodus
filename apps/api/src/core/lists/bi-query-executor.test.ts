@@ -99,6 +99,7 @@ describe('BI SQL-движок: KPI, Chart 1D/2D, Pivot и Table (#1466)', () => 
       kind: 'kpi',
       value: 1500.46,
       hint: 'Обнаружены разные валюты',
+      warning: 'mixed_currencies',
     });
   });
 

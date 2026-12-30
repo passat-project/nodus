@@ -61,7 +61,7 @@ function makeService() {
     findRefs: vi.fn(async () => []),
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
   };
-  const projectChat = { canPost: vi.fn(async () => true) };
+  const projectChat = { canView: vi.fn(async () => true), canPost: vi.fn(async () => true) };
   const service = new MessageActionsService(
     messages as never,
     messages as never, // запись (MessagesWriteRepository)

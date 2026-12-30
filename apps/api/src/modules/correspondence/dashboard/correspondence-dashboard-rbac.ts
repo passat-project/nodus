@@ -10,10 +10,13 @@ export interface LetterDashboardCrossFilters {
   userId?: string;
 }
 
-/** Prisma-условие конфиденциальности (1:1 зеркало `letter-query-where.ts`). */
-export function buildLetterConfidentialityWhere(actor: AuthUser): Prisma.LetterWhereInput {
+/** Prisma-условие конфиденциальности и скрытых закрытых проектов (1:1 зеркало `letter-query-where.ts`, #2038). */
+export function buildLetterConfidentialityWhere(
+  actor: AuthUser,
+  hiddenProjectIds?: readonly string[],
+): Prisma.LetterWhereInput {
   if (actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL)) return {};
-  return {
+  const confidentialWhere: Prisma.LetterWhereInput = {
     OR: [
       { confidential: false },
       { addresseeId: actor.id },
@@ -23,6 +26,13 @@ export function buildLetterConfidentialityWhere(actor: AuthUser): Prisma.LetterW
       { signedById: actor.id },
       { direction: 'outgoing', createdBy: actor.id },
       { participants: { some: { userId: actor.id } } },
+    ],
+  };
+  if (!hiddenProjectIds || hiddenProjectIds.length === 0) return confidentialWhere;
+  return {
+    AND: [
+      confidentialWhere,
+      { OR: [{ projectId: null }, { projectId: { notIn: [...hiddenProjectIds] } }] },
     ],
   };
 }
@@ -53,12 +63,13 @@ export function buildLetterCrossFilterWhere(
   return extra;
 }
 
-/** SQL-предикат конфиденциальности, рамки и кросс-фильтров писем (1:1 зеркало `letter-query-where.ts`, I8). */
+/** SQL-предикат конфиденциальности, скрытых проектов, рамки и кросс-фильтров писем (1:1 зеркало `letter-query-where.ts`, I8, #2038). */
 export function buildLettersRbacSql(
   actor: AuthUser,
   scopeProjectIds: string[] | null,
   filters?: LetterDashboardCrossFilters,
   deptUserIds?: readonly string[],
+  hiddenProjectIds?: readonly string[],
 ): Prisma.Sql[] {
   const parts: Prisma.Sql[] = [
     Prisma.sql`l."deleted_at" IS NULL`,
@@ -78,6 +89,11 @@ export function buildLettersRbacSql(
         WHERE lp."letter_id" = l."id" AND lp."user_id" = ${actor.id}::uuid
       )
     )`);
+    if (hiddenProjectIds && hiddenProjectIds.length > 0) {
+      parts.push(
+        Prisma.sql`(l."project_id" IS NULL OR l."project_id" <> ALL(${[...hiddenProjectIds]}::uuid[]))`,
+      );
+    }
   }
   if (scopeProjectIds !== null) {
     parts.push(

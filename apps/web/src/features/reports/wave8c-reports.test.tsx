@@ -190,6 +190,10 @@ describe('reports module hardening (W12-12..W12-17)', () => {
       <DeleteReportDialog report={tpl} pending={false} onClose={vi.fn()} onConfirm={vi.fn()} />,
     );
     expect(screen.getByText(ui.reports.dialogs.deleteUsageLoadError)).toBeTruthy();
+    // При ошибке загрузки привязок шаблона удаление остаётся заблокированным (fail-closed, #2040).
+    expect(
+      (screen.getByRole('button', { name: ui.reports.tree.delete }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.retry }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });

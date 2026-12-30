@@ -118,7 +118,7 @@ describe('MessageMenu: копирование markdown-сообщений (#1699
     expect(writeText).not.toHaveBeenCalled();
     expect(await readBlobText(items[0]!.data['text/plain']!)).toBe('Срочно: - 150 мм');
     expect(await readBlobText(items[0]!.data['text/html']!)).toBe(
-      '<p><strong>Срочно</strong>: - 150 мм</p>',
+      '<div data-nodus-rich="1"><p><strong>Срочно</strong>: - 150 мм</p></div>',
     );
   });
 
@@ -166,7 +166,9 @@ describe('MessageMenu: копирование markdown-сообщений (#1699
 
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(await readBlobText(items[0]!.data['text/plain']!)).toBe('Срочно');
-    expect(await readBlobText(items[0]!.data['text/html']!)).toBe('<strong>Срочно</strong>');
+    expect(await readBlobText(items[0]!.data['text/html']!)).toBe(
+      '<span data-nodus-rich="1"><strong>Срочно</strong></span>',
+    );
   });
 
   it('при отсутствии ClipboardItem откатывается на writeText с чистым текстом без ** и \\', async () => {

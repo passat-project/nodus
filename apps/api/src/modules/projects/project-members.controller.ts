@@ -144,6 +144,7 @@ export class ProjectMembersController {
   }
 
   @Delete(':id/members/:userId')
+  @HttpCode(204)
   @Audit({ action: 'project.member_remove', entity: 'project' })
   @ApiParam({ name: 'id', description: 'UUID проекта', schema: { type: 'string', format: 'uuid' } })
   @ApiParam({

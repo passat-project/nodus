@@ -348,6 +348,24 @@ export class LetterFieldsValidator {
     ];
     await assertProjectMembersMasked(this.projects, projectId, unique, tx, actor);
   }
+
+  /**
+   * Проверяет, является ли проект закрытым (`visibility !== 'open'`, fail-closed при отсутствии порта, #2038).
+   * При передаче `tx` берёт `FOR SHARE` на строке проекта, исключая TOCTOU-гонку с переводом `open → secret`.
+   */
+  async isSecretProject(
+    projectId: string | null | undefined,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!projectId) return false;
+    if (!this.projects) return true;
+    const states = await this.projects.knowledgeStates(
+      [projectId],
+      tx,
+      tx ? { lockForShare: true } : undefined,
+    );
+    return states.get(projectId)?.visibility !== 'open';
+  }
 }
 
 /** ISO-дата → Date для колонки DATE (полночь UTC — контракт DTO). */

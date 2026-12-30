@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   escapeHtml,
   renderAdminPasswordResetMail,
+  renderEmailChangedMail,
   renderInviteMail,
   renderInviteReissueMail,
   renderPasswordChangedMail,
@@ -76,5 +77,34 @@ describe('Шаблоны системных писем (#991, #1486, В1)', () =
         expiresAt,
       }),
     ).toThrow(/Unsupported protocol/);
+  });
+
+  it('генерирует уведомление о смене рабочей почты (логина) с экранированием и ссылкой входа (#2043)', () => {
+    const rendered = renderEmailChangedMail({
+      recipientName: '<b>Анна</b>',
+      oldEmail: 'a.ermakovich@passatproekt.by',
+      newEmail: 'a.grinyuk@passatproekt.by',
+      changedAt: expiresAt,
+      loginUrl: 'https://nodus.passatproekt.by/login',
+      timeZone: 'Europe/Minsk',
+    });
+
+    expect(rendered.subject).toContain('логин');
+    expect(rendered.html).toContain('&lt;b&gt;Анна&lt;/b&gt;');
+    expect(rendered.html).toContain('a.ermakovich@passatproekt.by');
+    expect(rendered.html).toContain('a.grinyuk@passatproekt.by');
+    expect(rendered.html).toContain('https://nodus.passatproekt.by/login');
+    expect(rendered.text).toContain('Ваш пароль не изменился');
+    expect(rendered.text).toContain('https://nodus.passatproekt.by/login');
+
+    const withoutUrl = renderEmailChangedMail({
+      recipientName: 'Анна',
+      oldEmail: 'old@passatproekt.by',
+      newEmail: 'new@passatproekt.by',
+      changedAt: expiresAt,
+      loginUrl: null,
+      timeZone: 'Europe/Minsk',
+    });
+    expect(withoutUrl.html).not.toContain('Войти в Nodus');
   });
 });

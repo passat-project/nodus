@@ -1,8 +1,13 @@
 import type { MailDeliveryStatus } from '@nodus/contracts';
 
-/** Вид системного письма для безопасного логирования без содержимого и токенов (#991, #1486). */
+/** Вид системного письма для безопасного логирования без содержимого и токенов (#991, #1486, #2043). */
 export type SystemMailKind =
-  'invite' | 'invite_reissue' | 'admin_password_reset' | 'self_password_reset' | 'password_changed';
+  | 'invite'
+  | 'invite_reissue'
+  | 'admin_password_reset'
+  | 'self_password_reset'
+  | 'password_changed'
+  | 'email_changed';
 
 /** Сообщение для отправки через системный робот-ящик портала (#991). */
 export interface SystemMailMessage {

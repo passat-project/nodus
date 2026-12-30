@@ -153,3 +153,93 @@ export async function loadLetterCatalogStages(
     typeName: stage.typeName,
   }));
 }
+
+/** Загружает видимые ответы и ссылки «Ответ на» для страницы писем (вынесено из `LettersQueryService`, I5). */
+export async function loadVisibleLetterReplies<T extends { id: string }>(
+  relations: { registeredRepliesOf(ids: readonly string[]): Promise<Map<string, T[]>> } | undefined,
+  letterIds: readonly string[],
+  resolveVisible: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
+): Promise<Map<string, T[]>> {
+  if (!relations || letterIds.length === 0) return new Map();
+  const raw = await relations.registeredRepliesOf(letterIds);
+  const allIds = [...raw.values()].flat().map((ref) => ref.id);
+  if (allIds.length === 0) return new Map();
+  const visible = await resolveVisible(allIds);
+  return new Map(
+    [...raw]
+      .map(([parentId, list]) => [parentId, list.filter((ref) => visible.has(ref.id))] as const)
+      .filter(([, kept]) => kept.length > 0),
+  );
+}
+
+/** Загружает видимые бейджи «Ответ на» для страницы писем (I5). */
+export async function loadVisibleLetterReplyTos<T extends { id: string }>(
+  repo: { replyTos(ids: readonly string[]): Promise<Map<string, T>> },
+  letterIds: readonly string[],
+  resolveVisible: (ids: readonly string[]) => Promise<ReadonlySet<string>>,
+): Promise<Map<string, T>> {
+  const refs = await repo.replyTos(letterIds);
+  const visible = await resolveVisible([...refs.values()].map((ref) => ref.id));
+  return new Map([...refs].filter(([, ref]) => visible.has(ref.id)));
+}
+
+/** Собирает страницу `LetterListItem[]` с учётом вложений, просмотров, ответов и чатов (I5). */
+export async function hydrateLetterPageItems<TRow extends { id: string }, TItem>(deps: {
+  user: AuthUser;
+  rows: readonly TRow[];
+  registrarStageIds?: ReadonlySet<string>;
+  repo: {
+    attachmentCounts(ids: readonly string[]): Promise<Map<string, number>>;
+    viewedLetterIds(userId: string, ids: readonly string[]): Promise<Set<string>>;
+    replyTos(ids: readonly string[]): Promise<Map<string, LetterRef>>;
+  };
+  relations?: { registeredRepliesOf(ids: readonly string[]): Promise<Map<string, LetterRef[]>> };
+  holders: { heldLetterIds?(userId: string, ids: readonly string[]): Promise<ReadonlySet<string>> };
+  chatMembership?: {
+    unreadLetterIds?(userId: string, ids: readonly string[]): Promise<ReadonlySet<string>>;
+  };
+  visibleIds: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  collectRequiresMyAction: (
+    user: AuthUser,
+    rows: readonly TRow[],
+    held: ReadonlySet<string>,
+    registrarStageIds?: ReadonlySet<string>,
+  ) => Set<string>;
+  toListItems: (
+    rows: readonly TRow[],
+    counts: Map<string, number>,
+    user: AuthUser,
+    replyTos: Map<string, LetterRef>,
+    viewed: Set<string>,
+    extra: {
+      repliesByLetter: Map<string, LetterRef[]>;
+      requiresMyAction: Set<string>;
+      unreadChat: ReadonlySet<string>;
+    },
+  ) => Promise<TItem[]>;
+}): Promise<TItem[]> {
+  const ids = deps.rows.map((row) => row.id);
+  const [counts, viewed, replyTos, repliesByLetter, held, unreadChat] = await Promise.all([
+    deps.repo.attachmentCounts(ids),
+    deps.repo.viewedLetterIds(deps.user.id, ids),
+    loadVisibleLetterReplyTos(deps.repo, ids, deps.visibleIds),
+    loadVisibleLetterReplies(deps.relations, ids, deps.visibleIds),
+    typeof deps.holders.heldLetterIds === 'function'
+      ? deps.holders.heldLetterIds(deps.user.id, ids)
+      : Promise.resolve(new Set<string>()),
+    deps.chatMembership?.unreadLetterIds
+      ? deps.chatMembership.unreadLetterIds(deps.user.id, ids)
+      : Promise.resolve(new Set<string>()),
+  ]);
+  const requiresMyAction = deps.collectRequiresMyAction(
+    deps.user,
+    deps.rows,
+    held,
+    deps.registrarStageIds,
+  );
+  return deps.toListItems(deps.rows, counts, deps.user, replyTos, viewed, {
+    repliesByLetter,
+    requiresMyAction,
+    unreadChat,
+  });
+}

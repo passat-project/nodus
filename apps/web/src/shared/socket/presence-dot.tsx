@@ -37,8 +37,9 @@ export interface PresenceDotProps {
 
 /**
  * Компактная точка присутствия в правом нижнем углу аватара (#772, #1225):
- * зелёная (`bg-success`) — онлайн, янтарная (`bg-warning`) — отошёл;
- * при `offline` не рисуется.
+ * зелёная (`bg-presence-online`) — онлайн, янтарно-оранжевая
+ * (`bg-presence-away`) — отошёл; при `offline` не рисуется. Отдельные токены
+ * присутствия (#2036) различаются с первого взгляда в размере 6–8 px.
  */
 export function PresenceDot({
   status,
@@ -58,7 +59,7 @@ export function PresenceDot({
         'pointer-events-none absolute rounded-full',
         SIZE_CLASSES[size],
         RING_CLASSES[ring],
-        status === 'online' ? 'bg-success' : 'bg-warning',
+        status === 'online' ? 'bg-presence-online' : 'bg-presence-away',
       )}
     />
   );

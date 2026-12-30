@@ -1,15 +1,17 @@
 import { Fragment } from 'react';
-import { MoreHorizontal, Zap } from 'lucide-react';
-import type { FolderAvailableAction, ProjectNode, TaskListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { ChevronDown, ChevronRight, MoreHorizontal, Zap } from 'lucide-react';
+import type { FolderAvailableAction, NodeKind, ProjectNode, TaskListItem } from '@nodus/contracts';
+import { isCompletedState, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { useLongPress } from '../../../../shared/lib/use-long-press.js';
 import { AdaptiveSheet } from '../../../../shared/ui/adaptive-sheet.js';
 import { stageTone } from '../../../../shared/ui/board/stage-tone.js';
+import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import type { RowMenuItem } from '../../../../shared/views/row-menu.js';
 import { useFolderActions } from '../api/folder-actions-api.js';
+import type { StructureRow } from '../lib/structure-tree.js';
 
 /** Максимальная визуальная глубина отступа на узком экране. */
 export const MAX_MOBILE_DEPTH = 5;
@@ -89,6 +91,101 @@ function MobileFolderActionRows({
   );
 }
 
+/** Строка папки в мобильном дереве структуры: тап — свойства, удержание/`⋯` — шторка действий. */
+export function MobileStructureNodeRow({
+  row,
+  kind,
+  isCollapsed,
+  onToggleBranch,
+  onSelect,
+  onOpenMenu,
+}: {
+  row: Extract<StructureRow, { kind: 'node' }>;
+  kind: NodeKind | undefined;
+  isCollapsed: boolean;
+  onToggleBranch: () => void;
+  onSelect: () => void;
+  onOpenMenu: () => void;
+}) {
+  const indent = Math.min(row.depth, MAX_MOBILE_DEPTH) * MOBILE_INDENT_PX;
+  const metaParts: string[] = [];
+  if (kind?.name) metaParts.push(kind.name);
+  if (row.subtree.taskCount > 0)
+    metaParts.push(`${row.subtree.doneCount}/${row.subtree.taskCount}`);
+  const longPress = useLongPress(() => onOpenMenu(), { canStart: isNotRowControl });
+  return (
+    <div
+      role="listitem"
+      data-mobile-structure-node={row.node.id}
+      {...longPress}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onOpenMenu();
+      }}
+      style={{ paddingLeft: `${8 + indent}px` }}
+      className="flex min-h-14 select-none items-center gap-1 border-b border-border/60 py-2 pr-2 transition-colors active:bg-accent/50"
+    >
+      {row.hasChildren ? (
+        <button
+          type="button"
+          data-mobile-row-control=""
+          aria-label={isCollapsed ? ui.tasks.expandBranch : ui.tasks.collapseBranch}
+          aria-expanded={!isCollapsed}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleBranch();
+          }}
+          className="flex h-9 w-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
+        >
+          {isCollapsed ? (
+            <ChevronRight className="size-4" strokeWidth={1.75} />
+          ) : (
+            <ChevronDown className="size-4" strokeWidth={1.75} />
+          )}
+        </button>
+      ) : (
+        <span className="w-6 shrink-0" aria-hidden />
+      )}
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      >
+        <NodeKindTile
+          icon={kind?.icon ?? 'folder'}
+          color={kind?.color ?? 'blue'}
+          className="size-8"
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-foreground">{row.node.name}</span>
+            {isCollapsed && row.descendantCount > 0 ? (
+              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                +{row.descendantCount}
+              </span>
+            ) : null}
+          </span>
+          {metaParts.length > 0 ? (
+            <span className="truncate text-xs text-muted-foreground">{metaParts.join(' · ')}</span>
+          ) : null}
+        </span>
+      </button>
+      <button
+        type="button"
+        data-mobile-row-control=""
+        aria-label={ui.common.rowMenu}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenMenu();
+        }}
+        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
+      >
+        <MoreHorizontal className="size-4" strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+}
+
 /** Строка задачи-листа в мобильном списке структуры (без таблицы и чекбоксов). */
 export function MobileStructureTaskRow({
   task,
@@ -102,6 +199,8 @@ export function MobileStructureTaskRow({
   onOpenMenu: () => void;
 }) {
   const tone = stageTone[task.stage.color];
+  // Завершённые задачи в структуре отображаются зачёркнутыми, отклонённые — нет (#2053).
+  const done = isCompletedState(task.stage.systemState, task.stage.outcome);
   // Папка на глубине d: 8 + d*16 (отступ) + 24 (стрелка) + 4 (gap) + 32 (иконка) = 68 + d*16.
   // Задача внутри папки d имеет depth = d + 1, поэтому 52 + depth*16 = 68 + d*16 —
   // задача всегда начинается строго правее иконки своей папки; в «Без папки» (depth = 0) — 16px.
@@ -127,7 +226,14 @@ export function MobileStructureTaskRow({
       >
         <span aria-hidden className={cn('size-2 shrink-0 rounded-full', tone.dot)} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm text-foreground">{task.title}</span>
+          <span
+            className={cn(
+              'truncate text-sm',
+              done ? 'text-muted-foreground line-through' : 'text-foreground',
+            )}
+          >
+            {task.title}
+          </span>
           <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
             <span className="truncate">{task.stage.name}</span>
             {assignee ? (

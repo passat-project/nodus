@@ -202,7 +202,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
 
     it('синхронизация из проекта убирает и возвращает участника канала', async () => {
       const removed = await fx.api(alice, 'DELETE', `/projects/${projectId}/members/${carol.id}`);
-      expect(removed.status).toBe(200);
+      expect(removed.status).toBe(204);
       await waitFor(async () => !(await channelMemberIds()).has(carol.id), 'channel without carol');
 
       const added = await fx.api(alice, 'POST', `/projects/${projectId}/members`, {

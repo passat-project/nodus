@@ -70,6 +70,7 @@ import {
   executeReadConversation,
 } from './messages-read-conversation.helper.js';
 import { executeEditMessage } from './messages-edit.helper.js';
+import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import { canViewTaskConversation, type TaskChatActor } from './task-conversation-access.helper.js';
 import { AttachmentsRepository } from './attachments.repository.js';
 import { ThumbnailQueue } from './thumbnail.queue.js';
@@ -205,6 +206,12 @@ export class MessagesService {
       actor,
     );
     if (!taskCanView) throw DomainException.notFound('Conversation not found');
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     const clientMessageId = idempotencyKey ?? randomUUID();
     const mentionMatches = body.poll
       ? []

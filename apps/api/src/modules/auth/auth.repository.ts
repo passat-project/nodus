@@ -318,6 +318,50 @@ export class AuthRepository {
     return rows.map((row) => row.id);
   }
 
+  /**
+   * Отзывает чужие сессии пользователя (кроме `exceptId`), созданные ДО момента `before` (#2043).
+   * Возвращает отдельно только что отозванные (`newlyRevokedIds`) и полный список отозванных
+   * в 20-минутном окне (`allRevokedIds`), чтобы критичный outbox-обработчик при ретраях после
+   * сбоя Redis не дублировал `USER_SESSIONS_REVOKED` и при этом гарантированно дозаписывал все `sid`.
+   */
+  async revokeOtherSessionsBefore(
+    userId: string,
+    before: Date,
+    exceptId: string,
+    tx?: TransactionClient,
+  ): Promise<{ newlyRevokedIds: string[]; allRevokedIds: string[] }> {
+    const client = tx ?? this.prisma;
+    const now = new Date();
+    const recentCutoff = new Date(Math.min(before.getTime(), now.getTime()) - 20 * 60_000);
+    const rows = await client.$queryRaw<{ id: string; is_new: boolean }[]>(Prisma.sql`
+      WITH newly_revoked AS (
+        UPDATE sessions
+        SET revoked_at = ${now}, admin_elevated_until = NULL
+        WHERE user_id = ${userId}::uuid
+          AND revoked_at IS NULL
+          AND created_at <= ${before}
+          AND id <> ${exceptId}::uuid
+        RETURNING id
+      )
+      SELECT id, true AS is_new FROM newly_revoked
+      UNION
+      SELECT id, false AS is_new FROM sessions
+      WHERE user_id = ${userId}::uuid
+        AND created_at <= ${before}
+        AND id <> ${exceptId}::uuid
+        AND revoked_at >= ${recentCutoff}
+        AND expires_at > ${now}
+        AND id NOT IN (SELECT id FROM newly_revoked)
+    `);
+    const newlyRevokedIds: string[] = [];
+    const allRevokedIds: string[] = [];
+    for (const row of rows) {
+      allRevokedIds.push(row.id);
+      if (row.is_new) newlyRevokedIds.push(row.id);
+    }
+    return { newlyRevokedIds, allRevokedIds };
+  }
+
   /** Активные сессии пользователя для списка «Мои сессии». */
   async listActiveSessions(userId: string): Promise<SessionRow[]> {
     return this.prisma.session.findMany({

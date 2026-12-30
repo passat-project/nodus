@@ -15,9 +15,10 @@ import struct
 import tempfile
 import threading
 import zlib
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 from fastapi import HTTPException, Request, UploadFile
@@ -1802,7 +1803,7 @@ class AutonomyResilienceTests(unittest.TestCase):
             release.set()
 
     def test_configure_ort_session_defaults_sets_threads_and_disables_spinning(self) -> None:
-        """_configure_ort_session_defaults отключает busy-spin и ограничивает потоки во всех сессиях ORT."""
+        """_configure_ort_session_defaults отключает busy-spin, CPU-арену и mem_pattern на CPU (#1899, #1941)."""
         import engine as ocr_engine
 
         captured_opts: list[object] = []
@@ -1811,6 +1812,8 @@ class AutonomyResilienceTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.intra_op_num_threads = 0
                 self.inter_op_num_threads = 0
+                self.enable_cpu_mem_arena = True
+                self.enable_mem_pattern = True
                 self.entries: dict[str, str] = {}
 
             def add_session_config_entry(self, key: str, value: str) -> None:
@@ -1828,16 +1831,135 @@ class AutonomyResilienceTests(unittest.TestCase):
         # Имитируем ранний `from onnxruntime import InferenceSession` до инициализации движка (#1899).
         early_imported_ref = fake_ort.InferenceSession
         with patch.dict("sys.modules", {"onnxruntime": fake_ort}):
-            ocr_engine._configure_ort_session_defaults(omp_threads=4, allow_spinning=False)
-            early_imported_ref("model.onnx")
+            ocr_engine._configure_ort_session_defaults(omp_threads=4, allow_spinning=False, device="cpu")
+            early_imported_ref("model-cpu.onnx")
+            ocr_engine._configure_ort_session_defaults(omp_threads=4, allow_spinning=False, device="cuda")
+            early_imported_ref("model-cuda.onnx")
 
-        self.assertEqual(len(captured_opts), 1)
-        opts = captured_opts[0]
-        assert isinstance(opts, FakeSessionOptions)
-        self.assertEqual(opts.intra_op_num_threads, 4)
-        self.assertEqual(opts.inter_op_num_threads, 1)
-        self.assertEqual(opts.entries.get("session.intra_op.allow_spinning"), "0")
-        self.assertEqual(opts.entries.get("session.inter_op.allow_spinning"), "0")
+        self.assertEqual(len(captured_opts), 2)
+        cpu_opts, cuda_opts = captured_opts
+        assert isinstance(cpu_opts, FakeSessionOptions)
+        assert isinstance(cuda_opts, FakeSessionOptions)
+        self.assertEqual(cpu_opts.intra_op_num_threads, 4)
+        self.assertEqual(cpu_opts.inter_op_num_threads, 1)
+        self.assertFalse(cpu_opts.enable_cpu_mem_arena)
+        self.assertFalse(cpu_opts.enable_mem_pattern)
+        self.assertEqual(cpu_opts.entries.get("session.intra_op.allow_spinning"), "0")
+        self.assertEqual(cpu_opts.entries.get("session.inter_op.allow_spinning"), "0")
+        # В CUDA-режиме CPU-арена отключена, но mem_pattern оставляется на усмотрение CUDA EP.
+        self.assertFalse(cuda_opts.enable_cpu_mem_arena)
+        self.assertTrue(cuda_opts.enable_mem_pattern)
+
+    def test_engine_initialize_forces_det_limit_type_max_and_syncs_global_max_side(self) -> None:
+        """OcrEngine.initialize передаёт Det.limit_type='max', Global.max_side_len >= limit_side_len и disable CPU arena (#1941)."""
+        import engine as ocr_engine
+
+        captured_params: list[dict[str, object]] = []
+
+        class FakeRapidOCR:
+            def __init__(self, params: dict[str, object]) -> None:
+                captured_params.append(dict(params))
+
+        fake_enum = SimpleNamespace(
+            SERVER="server",
+            MOBILE="mobile",
+            CYRILLIC="cyrillic",
+            ESLAV="eslav",
+            ONNXRUNTIME="onnxruntime",
+            PPOCRV5="ppocrv5",
+            CH="ch",
+        )
+        with patch.dict(os.environ, {"OCR_LIMIT_SIDE_LEN": "2048", "OCR_DEVICE": "cpu"}, clear=True):
+            cfg = load_config()
+        eng = ocr_engine.OcrEngine(cfg)
+        with (
+            patch.object(ocr_engine, "RapidOCR", FakeRapidOCR),
+            patch.object(ocr_engine, "RapidOrientation", None),
+            patch.object(ocr_engine, "ModelType", fake_enum),
+            patch.object(ocr_engine, "LangRec", fake_enum),
+            patch.object(ocr_engine, "EngineType", fake_enum),
+            patch.object(ocr_engine, "OCRVersion", fake_enum),
+            patch.object(ocr_engine, "LangDet", fake_enum),
+            patch.object(ocr_engine, "_configure_ort_session_defaults") as ort_mock,
+        ):
+            eng.initialize()
+
+        ort_mock.assert_called_once_with(cfg.omp_threads, cfg.allow_spinning, device="cpu")
+        self.assertEqual(len(captured_params), 1)
+        params = captured_params[0]
+        self.assertEqual(params["Det.limit_type"], "max")
+        self.assertEqual(params["Det.limit_side_len"], 2048)
+        self.assertEqual(params["Global.max_side_len"], 2048)
+        self.assertFalse(params["EngineConfig.onnxruntime.enable_cpu_mem_arena"])
+
+    def test_trim_process_memory_calls_gc_and_linux_malloc_trim(self) -> None:
+        """trim_process_memory запускает gc.collect и на Linux вызывает libc.malloc_trim(0) (#1941)."""
+        import engine as ocr_engine
+
+        prev_handle = ocr_engine._libc_handle
+        prev_loaded = ocr_engine._libc_loaded
+        try:
+            ocr_engine._libc_handle = None
+            ocr_engine._libc_loaded = False
+
+            with patch.object(ocr_engine.sys, "platform", "win32"), patch.object(
+                ocr_engine.gc, "collect"
+            ) as gc_mock:
+                self.assertFalse(ocr_engine.trim_process_memory())
+                gc_mock.assert_called_once()
+
+            fake_libc = MagicMock()
+            fake_libc.malloc_trim.return_value = 1
+            ocr_engine._libc_handle = None
+            ocr_engine._libc_loaded = False
+            with (
+                patch.object(ocr_engine.sys, "platform", "linux"),
+                patch.object(ocr_engine.ctypes, "CDLL", return_value=fake_libc),
+                patch.object(ocr_engine.gc, "collect") as gc_mock,
+            ):
+                self.assertTrue(ocr_engine.trim_process_memory())
+                gc_mock.assert_called_once()
+                fake_libc.malloc_trim.assert_called_once_with(0)
+        finally:
+            ocr_engine._libc_handle = prev_handle
+            ocr_engine._libc_loaded = prev_loaded
+
+    def test_dockerfile_limits_glibc_malloc_arenas(self) -> None:
+        """Dockerfile выставляет MALLOC_ARENA_MAX=2 для ограничения фрагментации RSS без swap (#1941)."""
+        dockerfile = (Path(__file__).resolve().parent / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("MALLOC_ARENA_MAX=2", dockerfile)
+
+    def test_ocr_image_and_pdf_pages_trim_memory_after_processing(self) -> None:
+        """/v1/ocr/image и /v1/ocr/pdf-pages вызывают trim_process_memory() в finally после обработки (#1941)."""
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 32), color=(255, 255, 255)).save(img_buf, format="PNG")
+        img_req = _make_multipart_request(img_buf.getvalue(), filename="sample.png", path="/v1/ocr/image")
+        fake_res = ocr_app.OcrPageResult(page=1, text="Тест", confidence=0.95, rotation=0)
+
+        with (
+            patch.object(ocr_app.engine, "recognize_page", return_value=fake_res),
+            patch.object(ocr_app, "trim_process_memory") as trim_img_mock,
+        ):
+            resp = asyncio.run(ocr_app.ocr_image(img_req))
+        assert isinstance(resp, ocr_app.OcrResponse)
+        trim_img_mock.assert_called_once()
+
+        pdf_req = _make_multipart_request(
+            b"%PDF-1.7\nbody", fields={"pages": "1"}, filename="sample.pdf", path="/v1/ocr/pdf-pages"
+        )
+        fake_page = PreparedPage(page=1, image=Image.new("RGB", (64, 32), color=(255, 255, 255)))
+        with (
+            patch.object(
+                ocr_app,
+                "iter_pdf_pages",
+                return_value=(1, ((1, fake_page, None) for _ in range(1))),
+            ),
+            patch.object(ocr_app.engine, "recognize_page", return_value=fake_res),
+            patch.object(ocr_app, "trim_process_memory") as trim_pdf_mock,
+        ):
+            pdf_resp = asyncio.run(ocr_app.ocr_pdf_pages(pdf_req))
+        assert isinstance(pdf_resp, ocr_app.OcrResponse)
+        trim_pdf_mock.assert_called_once()
 
     def test_http_disconnect_triggers_on_hang_without_waiting_full_timeout(self) -> None:
         """При http.disconnect зависший C++-поток ждётся только cancel_grace_sec, не весь timeout_sec (#1899)."""

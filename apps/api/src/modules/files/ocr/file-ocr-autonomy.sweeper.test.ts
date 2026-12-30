@@ -8,6 +8,7 @@ import {
   FileOcrAutonomySweeper,
   mapUsageToOcrSourceKind,
   OCR_SWEEP_LOW_WATERMARK,
+  OCR_SWEEP_MAX_TOTAL_QUEUE,
 } from './file-ocr-autonomy.sweeper.js';
 import { FileOcrService } from './file-ocr.service.js';
 
@@ -72,6 +73,57 @@ describe('FileOcrAutonomySweeper и потоковая ветка FileOcrService
     repository.findCandidates.mockRejectedValueOnce(new Error('pg busy'));
     expect(await sweeper.sweepOnce()).toBe(0);
     expect(mockLogger.warn).toHaveBeenCalled();
+  });
+
+  it('при длинном хвосте картинок чата (>= 200) добирает приоритетные документы писем/БЗ/задач/проектов поверх хвоста (#1941)', async () => {
+    const repository = {
+      findCandidates: vi.fn(async () => [
+        { fileId: 'doc-1', version: 1, source: 'task', category: 'pdf_cad' },
+        { fileId: 'doc-2', version: 1, source: 'project', category: 'office' },
+      ]),
+    };
+    const queue = {
+      getPendingCount: vi.fn(async () => 110_000),
+      getPendingCountForPriorities: vi.fn(async () => 150),
+      enqueueTriage: vi.fn(async () => undefined),
+    };
+    const sweeper = new FileOcrAutonomySweeper(
+      {
+        maxFileBytes: 524_288_000,
+        chatEnabled: true,
+        priorities: { letter: 1, document: 5, chatDoc: 8, tail: 10, chatImage: 20 },
+      } as never,
+      repository as never,
+      queue as never,
+      mockLogger as never,
+      { isAvailable: () => true } as never,
+    );
+
+    // Высокоприоритетных 150 < 200 → добирает до 50 (200 - 150) строго из деловых источников.
+    // В полосу backpressure включён и `tail` (10), чтобы хвостовые чанки PDF не голодали и не копились.
+    expect(await sweeper.sweepOnce()).toBe(2);
+    expect(queue.getPendingCountForPriorities).toHaveBeenCalledWith([1, 5, 10]);
+    expect(repository.findCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedSources: ['letter', 'kb', 'task', 'project'],
+        limit: 50,
+      }),
+    );
+
+    // Если в высокоприоритетной полосе уже >= 200 или Redis вернул null — пропускает SQL.
+    repository.findCandidates.mockClear();
+    queue.getPendingCountForPriorities.mockResolvedValueOnce(OCR_SWEEP_LOW_WATERMARK);
+    expect(await sweeper.sweepOnce()).toBe(0);
+    expect(repository.findCandidates).not.toHaveBeenCalled();
+
+    queue.getPendingCountForPriorities.mockResolvedValueOnce(null as never);
+    expect(await sweeper.sweepOnce()).toBe(0);
+    expect(repository.findCandidates).not.toHaveBeenCalled();
+
+    // Предохранитель Redis: при общей глубине >= 150 000 не ставит даже приоритетные.
+    queue.getPendingCount.mockResolvedValueOnce(OCR_SWEEP_MAX_TOTAL_QUEUE);
+    expect(await sweeper.sweepOnce()).toBe(0);
+    expect(repository.findCandidates).not.toHaveBeenCalled();
   });
 
   it('onModuleInit планирует/очищает таймеры, уважает OCR_AUTO_BACKFILL_ENABLED=false и FileOcrAutonomyRepository', async () => {

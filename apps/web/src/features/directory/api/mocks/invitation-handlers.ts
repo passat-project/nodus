@@ -21,6 +21,7 @@ import {
   invalidCustomFieldResponse,
 } from './directory-mock-custom-fields.js';
 import { createInvitationTokenState } from './invitation-token-state.js';
+import { changeEmailMockHandler } from './change-email-mock-handler.js';
 
 /** Состояние directory-мока для приглашений (#101): список, карточки и
  *  справочники живут в `directory-handlers.ts`; фабрика получает геттеры. */
@@ -198,6 +199,8 @@ export function invitationHandlers(state: InvitationMockState) {
       }
       return HttpResponse.json(tokens.issueToken(card.id, card.email, 'reset'));
     }),
+
+    changeEmailMockHandler(state, tokens),
 
     http.get('/api/v1/invitations/:token', ({ params }) => {
       const entry = tokens.tokenOrError(String(params.token), 'invite');

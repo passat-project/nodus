@@ -275,6 +275,11 @@ export function useRestoreKbRevision(pageId: string) {
       qc.setQueryData(kbKeys.page(pageId), updated);
       void qc.invalidateQueries({ queryKey: kbKeys.revisions(pageId) });
       void qc.invalidateQueries({ queryKey: kbKeys.spaces() });
+      // Откат ревизии папки/родительской статьи мог сменить заголовок —
+      // обновляем дерево и хлебные крошки всех открытых дочерних статей (#2039).
+      void qc.invalidateQueries({ queryKey: kbKeys.pages() });
+      void qc.invalidateQueries({ queryKey: kbKeys.tree(updated.spaceId, false) });
+      void qc.invalidateQueries({ queryKey: kbKeys.tree(updated.spaceId, true) });
     },
     onError: (err) => toastApiError(err),
   });

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ui, type AssistantSession } from '@nodus/contracts';
 
 import { EMPTY_DRAFT, useChatDrafts } from '../../../shared/chat/chat-drafts.js';
-import { useAssistantStore } from '../model/assistant-store.js';
+import { assistantDraftKey, useAssistantStore } from '../model/assistant-store.js';
 import { SESSION } from './assistant-body.fixture.js';
 
 const h = vi.hoisted(() => ({
@@ -91,13 +91,13 @@ beforeEach(() => {
   });
   useAssistantStore.getState().patchLive({ compacting: true });
   useChatDrafts.setState({
-    drafts: { assistant: { ...EMPTY_DRAFT, text: 'Мой черновик' } },
+    drafts: { [assistantDraftKey('s-1')]: { ...EMPTY_DRAFT, text: 'Мой черновик' } },
   });
 });
 
 afterEach(() => {
   cleanup();
-  useAssistantStore.setState({ open: false, activeId: null, live: null });
+  useAssistantStore.setState({ open: false, activeId: null, live: null, bridgeDraft: null });
   useChatDrafts.setState({ drafts: {} });
 });
 
@@ -145,6 +145,49 @@ describe('AssistantBody: дневная граница и блокировка �
     expect(h.composerProps.current?.running).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
     expect(h.sendMutate).not.toHaveBeenCalled();
-    expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Мой черновик');
+    expect(useChatDrafts.getState().drafts[assistantDraftKey('s-1')]?.text).toBe('Мой черновик');
+  });
+
+  it('черновик моста assistant-bridge переносится при авто-выборе сегодняшнего диалога и сбросе вчерашнего (#2039)', () => {
+    const now = new Date().toISOString();
+    useAssistantStore.setState({
+      open: true,
+      activeId: null,
+      live: null,
+      bridgeDraft: { key: assistantDraftKey(null), text: 'Вопрос из Ctrl+K' },
+    });
+    useChatDrafts.getState().setText(assistantDraftKey(null), 'Вопрос из Ctrl+K');
+    h.sessions.mockReturnValue({
+      data: { items: [{ ...SESSION, id: 's-today', lastMessageAt: now }] },
+      isPending: false,
+    });
+    const first = render(<AssistantBody />);
+    expect(useAssistantStore.getState().activeId).toBe('s-today');
+    expect(useChatDrafts.getState().drafts[assistantDraftKey('s-today')]?.text).toBe(
+      'Вопрос из Ctrl+K',
+    );
+    expect(useChatDrafts.getState().drafts[assistantDraftKey(null)]).toBeUndefined();
+    first.unmount();
+
+    const yesterday = {
+      ...SESSION,
+      id: 's-old',
+      createdAt: '2026-11-17T08:00:00.000Z',
+      lastMessageAt: '2026-11-17T09:00:00.000Z',
+    };
+    useAssistantStore.setState({
+      open: true,
+      activeId: 's-old',
+      live: null,
+      bridgeDraft: { key: assistantDraftKey('s-old'), text: 'Вопрос в новый день' },
+    });
+    useChatDrafts.getState().setText(assistantDraftKey('s-old'), 'Вопрос в новый день');
+    h.sessions.mockReturnValue({ data: { items: [yesterday] }, isPending: false });
+    render(<AssistantBody />);
+    expect(useAssistantStore.getState().activeId).toBeNull();
+    expect(useChatDrafts.getState().drafts[assistantDraftKey(null)]?.text).toBe(
+      'Вопрос в новый день',
+    );
+    expect(useChatDrafts.getState().drafts[assistantDraftKey('s-old')]).toBeUndefined();
   });
 });

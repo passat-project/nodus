@@ -214,7 +214,10 @@ export class KbPagesService {
 
       let affectedPageIds = [row.id];
       const statusChanged = input.status !== undefined && input.status !== current.status;
-      if (plan.nextTitle !== current.title || statusChanged) {
+      // Признак смены заголовка/статуса самой страницы (не зависит от числа скрытых
+      // потомков — исключает 1-битный оракул существования черновиков в WS, #2039).
+      const affectsSubtree = plan.nextTitle !== current.title || statusChanged;
+      if (affectsSubtree) {
         affectedPageIds = (await this.repository.subtreeWithDepth(tx, row.id)).map((i) => i.id);
       }
       const chain = this.audience ? await this.repository.ancestorChain(row.id, tx) : [];
@@ -230,6 +233,7 @@ export class KbPagesService {
           pageId: row.id,
           spaceId: row.spaceId,
           affectedPageIds,
+          ...(affectsSubtree ? { affectsSubtree: true } : {}),
           previousStatus: current.status,
           statusChanged,
           ...routing,

@@ -6,6 +6,7 @@ import { isRichTextColor, RICH_TEXT_COLORS, type RichTextColor } from '@nodus/co
 import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../lib/card-bridge.js';
+import { handleRichTextCopy } from './rich-text-clipboard.js';
 import { escapeRichTextMarkers } from './rich-text-markdown-escape.js';
 import { remarkNodusRichText } from './remark-nodus-rich-text.js';
 import './rich-text.css';
@@ -311,6 +312,7 @@ export const RichTextView = memo(function RichTextView({
 
   return (
     <div
+      onCopy={(event) => handleRichTextCopy(event, event.currentTarget)}
       className={cn(
         'min-w-0 wrap-anywhere',
         isChat

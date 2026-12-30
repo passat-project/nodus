@@ -124,6 +124,8 @@ export class TaskFieldsWriter {
        *  кнопки перехода маршрута (#741, #1961): там передача по процессу выводит
        *  исполнителя из задачи, в отличие от ручного делегирования в карточке. */
       skipDelegateObserver?: boolean;
+      /** Целевое системное состояние стадии при вызове из окна перехода (#2038). */
+      effectiveSystemState?: string;
     } = {},
   ): Promise<{ customFieldChanges: RegistryFieldChange[] }> {
     const reparent = patch.parentId !== undefined;
@@ -348,6 +350,7 @@ export class TaskFieldsWriter {
       formulaDepth: opts.formulaDepth,
       lockResult,
       lockReason: opts.lockReason,
+      effectiveSystemState: opts.effectiveSystemState,
     });
     return { customFieldChanges: fieldChanges };
   }

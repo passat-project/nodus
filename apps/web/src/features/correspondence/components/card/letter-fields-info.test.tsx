@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ui, type LetterDetail } from '@nodus/contracts';
 
 import { LetterFieldAlerts, LetterReadOnlyHint } from './letter-fields-alerts.js';
-import { infoFieldDefs } from './letter-fields-info.js';
+import { confidentialFieldDef, infoFieldDefs } from './letter-fields-info.js';
 
 afterEach(cleanup);
 
@@ -80,5 +80,31 @@ describe('infoFieldDefs для исходящего письма (#464)', () => 
     expect(screen.getByText(ui.letters.card.mailStorageIncomplete)).toBeTruthy();
     expect(screen.getByText(ui.letters.card.mailBodyPdfIssue)).toBeTruthy();
     expect(screen.getByText(ui.letters.card.readOnlyHint)).toBeTruthy();
+  });
+
+  it('confidentialFieldDef включает и блокирует тумблер для закрытого проекта (#2038)', () => {
+    const baseLetter = { id: 'l-1', confidential: false } as unknown as LetterDetail;
+    const secretDef = confidentialFieldDef({
+      letter: baseLetter,
+      editable: true,
+      isSecretProject: true,
+      onChange: () => undefined,
+    });
+    const { rerender } = render(<div>{secretDef.render()}</div>);
+    const toggle = screen.getByRole('switch') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(toggle.disabled).toBe(true);
+    expect(screen.getByText(ui.letters.confidential.secretProjectConfidentialHint)).toBeTruthy();
+
+    const regularDef = confidentialFieldDef({
+      letter: { ...baseLetter, confidential: true } as unknown as LetterDetail,
+      editable: true,
+      isSecretProject: false,
+      onChange: () => undefined,
+    });
+    rerender(<div>{regularDef.render()}</div>);
+    const openToggle = screen.getByRole('switch') as HTMLButtonElement;
+    expect(openToggle.disabled).toBe(false);
+    expect(screen.getByText(ui.letters.confidential.hint)).toBeTruthy();
   });
 });

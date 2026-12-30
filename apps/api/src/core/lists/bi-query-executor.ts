@@ -9,12 +9,20 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import type { PeriodBounds } from '../ports/dashboard-period.js';
+import { executeBiChart2d } from './bi-query-chart-2d.js';
 import {
   buildBiCrossFilterClausesSql,
   buildBiPeriodClauseSql,
 } from './bi-query-context-filters.js';
+import {
+  allCurrenciesCrossJoinSql,
+  currencyAggColumnSql,
+  extractCurrencyIds,
+  isMoneyAggregation,
+  resolveBiCurrencySummary,
+} from './bi-query-currency.js';
 import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
-import { buildBiChart2dResult, executeBiKpi, executeBiPivot } from './bi-query-pivot.js';
+import { executeBiKpi, executeBiPivot } from './bi-query-pivot.js';
 import {
   BI_EMPTY_LABEL,
   buildDimSql,
@@ -34,7 +42,6 @@ import {
 export { executeBiDrilldown, joinWhereSql } from './bi-query-drilldown.js';
 
 const MAX_BUCKETS = 50;
-const MAX_SERIES = 12;
 
 /**
  * Универсальный исполнитель No-Code BI-конструктора (KPI, Chart 1D/2D/multi-measure,
@@ -111,84 +118,17 @@ async function executeBiChartOrLeaderboard(
           : Prisma.sql`3 DESC`;
 
   if (kind === 'chart' && bq.seriesBy) {
-    const serField = resolveBiField(bq.seriesBy.field, spec);
-    const serDim = buildDimSql(serField, bq.seriesBy.dateBucket);
-    const m0 = bq.measures[0] ?? { fn: 'count' as const };
-    const lateralSql = buildUnnestSql([grpField, serField]);
-    const sumDivisorSql = buildMultiSumDivisorSql(
-      pickUnnestMultiField([grpField, serField]),
-      filters,
-      spec,
+    return executeBiChart2d(
+      tx,
       bq,
-    );
-    const { sql: mSql } = buildMeasureSql(m0, spec, sumDivisorSql);
-    const grpDeferred = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
-    const serDeferred = Boolean(serField.labelForKeyExpr && !bq.seriesBy.dateBucket);
-    const rows =
-      grpDeferred || serDeferred
-        ? await tx.$queryRaw<
-            { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[]
-          >`
-            SELECT
-              agg.g_key,
-              ${
-                grpDeferred
-                  ? Prisma.sql`COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL})`
-                  : Prisma.sql`agg.g_label`
-              } AS g_label,
-              ${
-                serDeferred
-                  ? Prisma.sql`COALESCE(NULLIF(btrim((${serField.labelForKeyExpr!(Prisma.sql`agg.s_key`)})::text), ''), ${BI_EMPTY_LABEL})`
-                  : Prisma.sql`agg.s_key`
-              } AS s_label,
-              agg.val,
-              agg.cnt
-            FROM (
-              SELECT
-                COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-                ${
-                  grpDeferred
-                    ? Prisma.sql`NULL::text`
-                    : Prisma.sql`COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
-                } AS g_label,
-                ${
-                  serDeferred
-                    ? Prisma.sql`COALESCE(NULLIF(btrim((${serDim.keyExpr})::text), ''), '__empty__')`
-                    : Prisma.sql`COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
-                } AS s_key,
-                ${mSql} AS val,
-                COUNT(*)::int AS cnt
-              FROM ${spec.fromSql} ${lateralSql}
-              WHERE ${whereSql}
-              GROUP BY 1, 2, 3
-              ORDER BY 4 DESC
-              LIMIT 600
-            ) agg
-          `
-        : await tx.$queryRaw<
-            { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[]
-          >`
-            SELECT
-              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-              COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-              COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS s_label,
-              ${mSql} AS val,
-              COUNT(*)::int AS cnt
-            FROM ${spec.fromSql} ${lateralSql}
-            WHERE ${whereSql}
-            GROUP BY 1, 2, 3
-            ORDER BY 4 DESC
-            LIMIT 600
-          `;
-    if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
-    return buildBiChart2dResult(
-      rows,
-      m0.fn,
-      bq.sortBy,
+      spec,
+      whereSql,
+      grpField,
+      grpDim,
       isDateBucket,
       limit,
-      MAX_SERIES,
       generatedAt,
+      filters,
     );
   }
 
@@ -207,44 +147,112 @@ async function executeBiChartOrLeaderboard(
       label: m.label ?? built.resolvedField?.label ?? 'Количество',
       sql: built.sql,
       unit: built.resolvedField?.scaleDivisor === 60 ? 'ч' : undefined,
+      currencyExpr: isMoneyAggregation(m.fn, built.resolvedField?.currencyExpr)
+        ? built.resolvedField!.currencyExpr!
+        : undefined,
     };
   });
-  const primaryUnit = builtMeasures[0]?.unit;
-  const selectMeasures = builtMeasures.map(
-    (m) => Prisma.sql`${m.sql} AS ${Prisma.raw(`"${m.alias}"`)}`,
+  const moneyMeasures = builtMeasures.filter((m) => Boolean(m.currencyExpr));
+  const currencyAliasesList = moneyMeasures.map((_, idx) => `_currencies_${idx}`);
+  const currencyCols = moneyMeasures.map((m, idx) =>
+    currencyAggColumnSql(m.currencyExpr!, currencyAliasesList[idx]),
   );
+  const selectMeasures = [
+    ...builtMeasures.map((m) => Prisma.sql`${m.sql} AS ${Prisma.raw(`"${m.alias}"`)}`),
+    ...currencyCols,
+  ];
   const deferLabel = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
   const measureAliases = builtMeasures.map((m) => Prisma.raw(`agg."${m.alias}"`));
-  const rows = deferLabel
-    ? await tx.$queryRaw<Record<string, unknown>[]>`
-        SELECT
-          agg.g_key,
-          COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-          ${Prisma.join(measureAliases, ', ')}
-        FROM (
+  const hasMoney = moneyMeasures.length > 0;
+  const allCurrJoin = hasMoney ? allCurrenciesCrossJoinSql(currencyAliasesList) : Prisma.empty;
+  const allCurrCol = hasMoney ? Prisma.sql`, cur."_all_currencies"` : Prisma.empty;
+  // При наличии денежных мер выносим `GROUP BY` в CTE `grouped`, чтобы собрать валюты
+  // по ВСЕМ группам до `ORDER BY ... LIMIT` без второго скана базовой таблицы (#2040).
+  const rows = hasMoney
+    ? deferLabel
+      ? await tx.$queryRaw<Record<string, unknown>[]>`
+          WITH grouped AS (
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              ${Prisma.join(selectMeasures, ', ')}
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1
+          )
+          SELECT
+            agg.g_key,
+            COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+            ${Prisma.join(measureAliases, ', ')}${allCurrCol}
+          FROM grouped agg
+          ${allCurrJoin}
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `
+      : await tx.$queryRaw<Record<string, unknown>[]>`
+          WITH grouped AS (
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+              ${Prisma.join(selectMeasures, ', ')}
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1, 2
+          )
+          SELECT
+            agg.g_key,
+            agg.g_label,
+            ${Prisma.join(measureAliases, ', ')}${allCurrCol}
+          FROM grouped agg
+          ${allCurrJoin}
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `
+    : deferLabel
+      ? await tx.$queryRaw<Record<string, unknown>[]>`
+          SELECT
+            agg.g_key,
+            COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+            ${Prisma.join(measureAliases, ', ')}
+          FROM (
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              ${Prisma.join(selectMeasures, ', ')}
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1
+          ) agg
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `
+      : await tx.$queryRaw<Record<string, unknown>[]>`
           SELECT
             COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+            COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
             ${Prisma.join(selectMeasures, ', ')}
           FROM ${spec.fromSql} ${lateralSql}
           WHERE ${whereSql}
-          GROUP BY 1
-        ) agg
-        ORDER BY ${orderSql}
-        LIMIT ${limit}
-      `
-    : await tx.$queryRaw<Record<string, unknown>[]>`
-        SELECT
-          COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-          COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-          ${Prisma.join(selectMeasures, ', ')}
-        FROM ${spec.fromSql} ${lateralSql}
-        WHERE ${whereSql}
-        GROUP BY 1, 2
-        ORDER BY ${orderSql}
-        LIMIT ${limit}
-      `;
+          GROUP BY 1, 2
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `;
 
   if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
+
+  const currencySummary = hasMoney
+    ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rows))
+    : {};
+  // Единицу валюты ставим в `primaryUnit`, только если все меры денежные и однородны,
+  // чтобы вторая денежная мера не перезаписывала единицу первой (`COUNT`/`ч`, #2040).
+  const firstIsMoney = Boolean(builtMeasures[0]?.currencyExpr);
+  const allMoney = firstIsMoney && builtMeasures.every((m) => Boolean(m.currencyExpr));
+  const primaryUnit = currencySummary.warning
+    ? undefined
+    : allMoney
+      ? currencySummary.unit
+      : firstIsMoney
+        ? undefined
+        : builtMeasures[0]?.unit;
+  const warningProp = currencySummary.warning ? { warning: currencySummary.warning } : {};
 
   if (kind === 'leaderboard') {
     return {
@@ -253,6 +261,7 @@ async function executeBiChartOrLeaderboard(
       data: {
         kind: 'leaderboard',
         ...(primaryUnit ? { unit: primaryUnit } : {}),
+        ...warningProp,
         rows: rows.map((r) => ({
           id: String(r.g_key ?? ''),
           label: String(r.g_label ?? BI_EMPTY_LABEL),
@@ -276,6 +285,7 @@ async function executeBiChartOrLeaderboard(
       data: {
         kind: 'chart',
         ...(primaryUnit ? { unit: primaryUnit } : {}),
+        ...warningProp,
         points,
         categories: points.map((p) => p.label),
         series: builtMeasures.map((m) => ({
@@ -290,6 +300,6 @@ async function executeBiChartOrLeaderboard(
   return {
     status: 'ok',
     generatedAt,
-    data: { kind: 'chart', ...(primaryUnit ? { unit: primaryUnit } : {}), points },
+    data: { kind: 'chart', ...(primaryUnit ? { unit: primaryUnit } : {}), ...warningProp, points },
   };
 }

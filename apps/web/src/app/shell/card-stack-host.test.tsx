@@ -116,7 +116,7 @@ vi.mock('../../features/correspondence/components/card/letter-card.js', async ()
 vi.mock('../../features/correspondence/components/card/letter-title.js', () => ({
   LetterTitle: () => null,
 }));
-vi.mock('../../features/directory/api/directory-api.js', () => ({
+vi.mock('../../shared/api/users-list.js', () => ({
   useUsersList: () => ({ data: undefined }),
 }));
 vi.mock('../../features/directory/components/employee-card.js', () => ({

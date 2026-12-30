@@ -58,4 +58,14 @@ export const richTextStrings = {
   tableWrapOff: 'Без переноса',
   tableScrollHint: 'Есть скрытые колонки',
   tableSize: (rows: number, cols: number) => `${rows} × ${cols}`,
+
+  /** Компактная плашка переключения режима после внешней вставки или вставки Markdown (#2042). */
+  pasteBarLabel: 'Режим вставки текста',
+  pasteExternalListNotice: 'Список вставлен текстом',
+  pasteRichNotice: 'Вставлено с форматированием',
+  pasteMarkdownNotice: 'Обнаружено форматирование текста',
+  pasteKeepAsList: 'Оставить списком',
+  pasteAsPlain: 'Только текст',
+  pasteApplyMarkdown: 'Применить форматирование',
+  pasteDismiss: 'Скрыть подсказку',
 } as const;

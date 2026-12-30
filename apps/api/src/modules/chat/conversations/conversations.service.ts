@@ -166,6 +166,7 @@ export class ConversationsService {
         memberships: this.memberships,
         txRunner: this.txRunner,
         taskChat: this.taskChat,
+        projectChat: this.projects,
         assertAiVisible: (id) => this.assertAiVisible(id),
         emitUserState: (tx, uid, cid) => emitConversationUserState(this.eventBus, tx, uid, cid),
       },

@@ -76,6 +76,9 @@ export interface ProjectReader extends FilterTreeEvalCapability {
    *  5-секундного окна кэша (у задач этот путь уже обходит кэш). */
   freshViewScopeFor(actor: ProjectActor): Promise<ProjectViewScope>;
 
+  /** Синхронный сброс локального TTL-кэша видимости после изменения состава/видимости проекта (#2038). */
+  invalidateScopeCache?(): void;
+
   /** Привязка задачи к проекту доступна актёру: проект существует, не в
    *  архиве и виден (открытый/участие/view_secret); иначе — 422 (#432, Р5). */
   assertTaskProjectVisible(

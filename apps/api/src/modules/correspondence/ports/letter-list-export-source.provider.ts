@@ -180,6 +180,12 @@ export class LetterListExportSource implements ListExportSource {
       canViewConfidential(actor),
       canRegister,
     );
+    // Исключённый из закрытого проекта не должен выгружать его письма в CSV (I8, #2038).
+    if (!canViewConfidential(actor) && hiddenProjectIds.length > 0) {
+      parts.push(
+        Prisma.sql`(l.project_id IS NULL OR l.project_id::text <> ALL(${hiddenProjectIds}))`,
+      );
+    }
     if (j) {
       parts.push(
         ...journalFiltersSql(j as ListLettersQuery, portfolioProjectIds, hiddenProjectIds),

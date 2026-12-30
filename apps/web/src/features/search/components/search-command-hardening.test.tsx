@@ -291,4 +291,34 @@ describe('SearchCommand — закалка поведения и доступн�
     fireEvent.click(screen.getByRole('button', { name: ui.search.close }));
     expect(useSearchStore.getState().open).toBe(false);
   });
+
+  it('ошибка догрузки «Показать ещё» сохраняет найденные результаты и даёт «Повторить» через fetchNextPage (#2039)', () => {
+    const fetchNextPage = vi.fn();
+    const refetch = vi.fn();
+    mocks.searchHits.mockReturnValue([hitA, hitB]);
+    mocks.useSearchResults.mockReturnValue(
+      makeResults({
+        isError: true,
+        isFetchNextPageError: true,
+        hasNextPage: true,
+        fetchNextPage,
+        refetch,
+      }),
+    );
+
+    render(<SearchCommand />);
+    fireEvent.change(screen.getByPlaceholderText(ui.search.placeholder), {
+      target: { value: 'админ' },
+    });
+
+    // Первая страница остаётся на экране, полноэкранный экран ошибки не перекрывает выдачу.
+    expect(screen.getByText('Администратор портала')).toBeTruthy();
+    expect(screen.getByText('Пожарная безопасность')).toBeTruthy();
+    const alert = screen.getByTestId('search-next-page-error');
+    expect(alert.textContent).toContain(ui.search.errorTitle);
+
+    fireEvent.click(screen.getByRole('button', { name: ui.search.retry }));
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(refetch).not.toHaveBeenCalled();
+  });
 });

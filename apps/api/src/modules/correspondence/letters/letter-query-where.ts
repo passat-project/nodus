@@ -178,7 +178,9 @@ export function registrationValuesOf(row: LetterDetailRow): RegistrationValues {
     subject: row.subject ?? '',
     receiptMethodId: row.receiptMethodId ?? '',
     projectId: row.projectId,
-    addresseeId: row.addresseeId ?? '',
+    // Сохраняем `null` для незаполненного адресата (а не `""`), чтобы в
+    // `LETTER_UPDATED.changes.from` не уходила пустая строка вместо UUID (#2039).
+    addresseeId: row.addresseeId,
     responseDeadline: row.responseDeadline ? row.responseDeadline.toISOString().slice(0, 10) : null,
     replyToLetterId: null,
   };
@@ -256,4 +258,31 @@ export async function secretProjectsExclusionWhere(allSecretProjectIds?: () => P
   return secretIds.length === 0
     ? []
     : [{ OR: [{ projectId: null }, { projectId: { notIn: secretIds } }] }];
+}
+
+/** Prisma-условие исключения писем скрытых от пользователя закрытых проектов (#2038). */
+export async function hiddenProjectsExclusionWhere(
+  user: AuthUser,
+  viewScopeFor?: (actor: AuthUser) => Promise<{ hiddenProjectIds: string[] }>,
+) {
+  if (canViewConfidential(user) || !viewScopeFor) return [];
+  const scope = await viewScopeFor(user);
+  return scope.hiddenProjectIds.length === 0
+    ? []
+    : [{ OR: [{ projectId: null }, { projectId: { notIn: scope.hiddenProjectIds } }] }];
+}
+
+/** Фильтрует строки писем, исключая привязанные к скрытым закрытым проектам пользователя (#2038). */
+export async function filterHiddenProjectLetterRows<T extends { projectId: string | null }>(
+  user: AuthUser,
+  rows: readonly T[],
+  viewScopeFor?: (actor: AuthUser) => Promise<{ hiddenProjectIds: string[] }>,
+): Promise<T[]> {
+  if (canViewConfidential(user) || !viewScopeFor || !rows.some((r) => r.projectId !== null)) {
+    return [...rows];
+  }
+  const { hiddenProjectIds } = await viewScopeFor(user);
+  if (hiddenProjectIds.length === 0) return [...rows];
+  const hidden = new Set(hiddenProjectIds);
+  return rows.filter((row) => !row.projectId || !hidden.has(row.projectId));
 }

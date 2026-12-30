@@ -121,6 +121,7 @@ export class MessageActionsService {
         userProfiles: this.userProfiles,
         letterChat: this.letterChat,
         taskChat: this.taskChat,
+        projectChat: this.projectChat,
         projectReader: this.projectReader,
         calendarPrivacy: this.calendarPrivacy,
       },

@@ -11,11 +11,13 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { TaskOriginReader } from '../../tasks/ports/task-origin-reader.port.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   canRegisterLetters,
   canViewLetter,
   hasConfidentialRegistrarAccess,
 } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import type { LetterAudienceService } from '../events/letter-audience.service.js';
 import type { LetterFieldsValidator } from './letter-fields.validator.js';
 import type { LetterFieldsWriter } from './letter-fields.writer.js';
@@ -176,6 +178,7 @@ export async function lockVisibleLetter(
   tx: TransactionClient,
   user: AuthUser,
   id: string,
+  projects?: ProjectReader,
 ): Promise<{
   fresh: LetterDetailRow;
   participants: Awaited<ReturnType<LettersRepository['participants']>>;
@@ -183,7 +186,13 @@ export async function lockVisibleLetter(
 }> {
   await repo.lock(tx, id);
   const fresh = await repo.findDetailById(id, tx);
-  if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+  if (
+    !fresh ||
+    fresh.deletedAt !== null ||
+    (await isLetterHiddenBySecretProject(user, fresh.projectId, projects, tx))
+  ) {
+    throw DomainException.notFound('Letter not found');
+  }
   const participants = await repo.participants(id, tx);
   const participantIds = new Set(participants.map((participant) => participant.userId));
   if (!canViewLetter(user, fresh, participantIds)) {
@@ -261,4 +270,36 @@ export async function assertProjectChangeAllowed(
       { field: 'project' },
     );
   }
+}
+
+/**
+ * Вычисляет итоговый гриф `confidential` при PATCH письма с учётом закрытого проекта (#2038):
+ * привязка к закрытому проекту автоматически включает `confidential: true` и запрещает снятие.
+ */
+export async function resolveLetterUpdateConfidential(
+  deps: { repo: LettersRepository; validator: LetterFieldsValidator },
+  tx: TransactionClient,
+  user: AuthUser,
+  id: string,
+  fresh: LetterDetailRow,
+  effectiveProjectId: string | null,
+  requestedConfidential: boolean | undefined,
+): Promise<{ effectiveConfidential: boolean; confidentialChanged: boolean }> {
+  const inSecretProject =
+    effectiveProjectId && typeof deps.validator.isSecretProject === 'function'
+      ? await deps.validator.isSecretProject(effectiveProjectId, tx)
+      : false;
+  if (inSecretProject && requestedConfidential === false) {
+    throw DomainException.forbidden(
+      'Cannot remove confidential flag from letter in secret project',
+    );
+  }
+  const effectiveConfidential = inSecretProject
+    ? true
+    : (requestedConfidential ?? fresh.confidential);
+  const confidentialChanged = effectiveConfidential !== fresh.confidential;
+  if (confidentialChanged && effectiveConfidential === false) {
+    await assertConfidentialRemovalAllowed(deps.repo, tx, user, id, fresh);
+  }
+  return { effectiveConfidential, confidentialChanged };
 }

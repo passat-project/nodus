@@ -5,12 +5,14 @@ import {
   chatMessageUrl,
   messengerTabForType,
   messengerTabSearch,
+  notifyMessengerTargetOpen,
   resolveChatTab,
   stageMessengerConversation,
   stageMessengerNavigation,
   stageMessengerThread,
   subscribeMessengerConversation,
   subscribeMessengerNavigation,
+  subscribeMessengerTargetOpen,
   subscribeMessengerThread,
   takeMessengerConversation,
   takeMessengerNavigation,
@@ -148,5 +150,38 @@ describe('messenger-nav', () => {
     expect(resolveChatTab(undefined, 'letter')).toBe('projects');
     expect(resolveChatTab(undefined, 'direct')).toBe('chats');
     expect(resolveChatTab(undefined, undefined)).toBe('chats');
+  });
+
+  it('notifyMessengerTargetOpen / subscribeMessengerTargetOpen изолированы по tabId (#2052)', () => {
+    const tab1Events: Array<{ conversationId: string; threadRootId: string | null }> = [];
+    const tab2Events: Array<{ conversationId: string; threadRootId: string | null }> = [];
+    const unsub1 = subscribeMessengerTargetOpen((t) => tab1Events.push(t), 'tab-1');
+    const unsub2 = subscribeMessengerTargetOpen((t) => tab2Events.push(t), 'tab-2');
+
+    notifyMessengerTargetOpen('c-task-1', null, 'tab-1');
+    expect(tab1Events).toEqual([{ conversationId: 'c-task-1', threadRootId: null }]);
+    expect(tab2Events).toEqual([]);
+
+    unsub1();
+    notifyMessengerTargetOpen('c-task-2', 'root-1', 'tab-1');
+    expect(tab1Events).toHaveLength(1);
+    unsub2();
+  });
+
+  it('повторные подписки/отписки subscribeMessengerTargetOpen снимают onTabDispose без утечек (#2052)', async () => {
+    const { disposeTabResources } = await import('../lib/tab-dirty-registry.js');
+    for (let i = 0; i < 20; i += 1) {
+      const unsub = subscribeMessengerTargetOpen(() => {}, 'tab-leak-check');
+      unsub();
+    }
+    // Повторная подписка после серии отписок работает и чисто освобождается при disposeTabResources.
+    const hits: string[] = [];
+    subscribeMessengerTargetOpen((t) => hits.push(t.conversationId), 'tab-leak-check');
+    notifyMessengerTargetOpen('c-1', null, 'tab-leak-check');
+    expect(hits).toEqual(['c-1']);
+
+    disposeTabResources('tab-leak-check');
+    notifyMessengerTargetOpen('c-2', null, 'tab-leak-check');
+    expect(hits).toEqual(['c-1']);
   });
 });

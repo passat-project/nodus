@@ -1,11 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode, isDashOnlyMarker, sameCustomFieldValue } from '@nodus/contracts';
 import type { CustomFieldValue, CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { WorkflowFormApplied } from '../../../core/ports/workflow-entity.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { LetterAttachedRefsRepository } from '../letters/letter-attached-refs.repository.js';
 import { LetterAttachedRefsValidator } from '../letters/letter-attached-refs.validator.js';
@@ -89,6 +91,7 @@ export class LetterFormApplier {
     private readonly threading: LetterThreadingService,
     private readonly attached: LetterAttachedRefsRepository,
     private readonly attachedValidator: LetterAttachedRefsValidator,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async apply(
@@ -173,8 +176,18 @@ export class LetterFormApplier {
     diff('receiptMethodId', letter.receiptMethodId, values.receiptMethodId);
     diff('projectId', letter.projectId, values.projectId);
     diff('addresseeId', letter.addresseeId, values.addresseeId);
-    // Монотонность грифа (#377 audit): для исходящего ответа на конфиденциальное
-    // письмо нельзя снять `confidential: false` через форму перехода.
+    // Монотонность грифа (#377 audit; #2038): нельзя снять `confidential: false`
+    // для ответа на конфиденциальное письмо или письма в закрытом проекте;
+    // при привязке к закрытому проекту гриф включается автоматически.
+    const inSecretProject =
+      values.projectId && typeof this.validator.isSecretProject === 'function'
+        ? await this.validator.isSecretProject(values.projectId, tx)
+        : false;
+    if (inSecretProject && extra.confidential === false) {
+      throw DomainException.forbidden(
+        'Cannot remove confidential flag from letter in secret project',
+      );
+    }
     if (extra.confidential === false && letter.direction === 'outgoing') {
       const existingReply = await this.letters.replyTo(letter.id, tx);
       if (existingReply) {
@@ -186,10 +199,11 @@ export class LetterFormApplier {
         }
       }
     }
+    const nextConfidential = inSecretProject ? true : extra.confidential;
     // Флаг «Конфиденциально» из окна регистрации (#461): дифф нужен движку —
     // по нему адаптер эмитит letter_updated, и files снимает кэш текста.
-    if (extra.confidential !== null) {
-      diff('confidential', letter.confidential, extra.confidential);
+    if (nextConfidential !== null) {
+      diff('confidential', letter.confidential, nextConfidential);
     }
     diff('responseDeadline', isoOf(letter.responseDeadline), values.responseDeadline);
 
@@ -209,7 +223,7 @@ export class LetterFormApplier {
       projectId: values.projectId,
       addresseeId: values.addresseeId,
       responseDeadline: asDate(values.responseDeadline),
-      ...(extra.confidential === null ? {} : { confidential: extra.confidential }),
+      ...(nextConfidential === null ? {} : { confidential: nextConfidential }),
     });
     if (attachedRows !== null) await this.attached.replace(tx, letter.id, attachedRows);
 
@@ -255,7 +269,13 @@ export class LetterFormApplier {
     tx?: TransactionClient,
   ): Promise<boolean> {
     const row = await this.letters.findDetailById(letterId, tx);
-    if (!row || row.deletedAt !== null) return false;
+    if (
+      !row ||
+      row.deletedAt !== null ||
+      (await isLetterHiddenBySecretProject(actor, row.projectId, this.projects, tx))
+    ) {
+      return false;
+    }
     const needMembers =
       row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
     const members = needMembers
@@ -276,7 +296,12 @@ export class LetterFormApplier {
     actor: { id: string; permissions: readonly string[] },
   ): Promise<boolean> {
     const target = await this.letters.replyTargetById(tx, replyToLetterId);
-    if (!target) throw relationFail('not_found');
+    if (
+      !target ||
+      (await isLetterHiddenBySecretProject(actor, target.projectId, this.projects, tx))
+    ) {
+      throw relationFail('not_found');
+    }
     // Конфиденциальное или незарегистрированное исходящее вне участия
     // регистратора не связывается и не подтверждается (#461 Р4, #464).
     const needMembers =

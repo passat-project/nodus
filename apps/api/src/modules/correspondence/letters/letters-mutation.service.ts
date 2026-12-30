@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сервис мутаций писем (правка, удаление спама, участники, просмотр, #55, #2038) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
@@ -22,6 +23,7 @@ import {
   letterAccessOf,
 } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
@@ -41,12 +43,12 @@ import {
   registrationValuesOf,
 } from './letter-query-where.js';
 import {
-  assertConfidentialRemovalAllowed,
   assertJoinableSecretProject,
   assertLetterUpdateGuards,
   assertProjectChangeAllowed,
   emitLetterParticipantsAdded,
   lockVisibleLetter,
+  resolveLetterUpdateConfidential,
   syncOutgoingRoundParticipants,
 } from './letter-mutation.helpers.js';
 import { LettersQueryService } from './letters-query.service.js';
@@ -75,21 +77,24 @@ export class LettersMutationService {
     @Optional() private readonly audience?: LetterAudienceService,
     @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
     @Optional() @Inject(TASK_ORIGIN_READER) private readonly origins?: TaskOriginReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** `PATCH /letters/:id` — правка реквизитов письма канцелярией или автором черновика. */
   async update(user: AuthUser, id: string, body: UpdateLetterBody): Promise<LetterDetail> {
+    const check = (
+      t: Parameters<typeof canEditLetterRow>[1],
+      p: Parameters<typeof canEditLetterRow>[2],
+    ) => {
+      if (!canEditLetterRow(user, t, p))
+        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
+      if (body.addresseeId !== undefined && t.registeredAt !== null)
+        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
+    };
     const row = await this.query.visibleRow(user, id);
-    const initialParticipants = await this.repo.participants(id);
-    if (!canEditLetterRow(user, row, initialParticipants)) {
-      throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
-    }
-    if (body.addresseeId !== undefined && row.registeredAt !== null) {
-      throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
-    }
-    if (!canRegisterLetters(user) && hasIncomingOnlyFields(body)) {
+    check(row, await this.repo.participants(id));
+    if (!canRegisterLetters(user) && hasIncomingOnlyFields(body))
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter fields are not editable');
-    }
     const today = companyDate(new Date());
     await this.txRunner.run(async (tx) => {
       const { fresh, participants: freshParticipants } = await lockVisibleLetter(
@@ -97,13 +102,9 @@ export class LettersMutationService {
         tx,
         user,
         id,
+        this.projects,
       );
-      if (!canEditLetterRow(user, fresh, freshParticipants)) {
-        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
-      }
-      if (body.addresseeId !== undefined && fresh.registeredAt !== null) {
-        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
-      }
+      check(fresh, freshParticipants);
       await assertProjectChangeAllowed(this.origins, id, fresh.projectId, body.projectId, tx);
       const { data, changes } = await this.validator.patch(
         registrationValuesOf(fresh),
@@ -140,19 +141,23 @@ export class LettersMutationService {
           });
         }
       }
-      // «Конфиденциально» (#461, Р4): флаг в карточке; история — «Да/Нет».
-      // Монотонность грифа: нельзя снять `confidential` с ответа на конфиденциальное
-      // входящее письмо; снятие грифа на не-черновике доступно только канцелярии.
-      const confidentialChanged =
-        body.confidential !== undefined && body.confidential !== fresh.confidential;
+      // «Конфиденциально» (#461, Р4; #2038): автоконфиденциальность и монотонность грифа.
+      const effectiveProjectId =
+        data.projectId !== undefined ? (data.projectId as string | null) : fresh.projectId;
+      const { effectiveConfidential, confidentialChanged } = await resolveLetterUpdateConfidential(
+        { repo: this.repo, validator: this.validator },
+        tx,
+        user,
+        id,
+        fresh,
+        effectiveProjectId,
+        body.confidential,
+      );
       if (confidentialChanged) {
-        if (body.confidential === false) {
-          await assertConfidentialRemovalAllowed(this.repo, tx, user, id, fresh);
-        }
         changes.push({
           field: 'confidential',
           from: String(fresh.confidential),
-          to: String(body.confidential),
+          to: String(effectiveConfidential),
         });
       }
       if (changes.length === 0) return;
@@ -161,22 +166,22 @@ export class LettersMutationService {
       const signerChange = changes.find((change) => change.field === 'signerId');
       await this.repo.update(tx, id, {
         ...data,
-        ...(body.confidential === undefined ? {} : { confidential: body.confidential }),
+        ...(confidentialChanged ? { confidential: effectiveConfidential } : {}),
       });
       // Синхронный пересчёт формул письма в той же tx (#632): ответ PATCH
       // несёт свежие значения — обработчик опаздывает на цикл диспетчера.
       const changedFieldIds = changes
-        .filter((change) => change.field.startsWith('cf.'))
-        .map((change) => change.field.slice(3));
-      if (changedFieldIds.length > 0) {
+        .filter((c) => c.field.startsWith('cf.'))
+        .map((c) => c.field.slice(3));
+      if (changedFieldIds.length > 0)
         await this.letterFormulas.recalcAfterValuesChange(tx, user.id, id, changedFieldIds);
-      }
       // Если изменились согласующие или подписанты исходящего (#464) —
       // зеркалим их в `letter_participants` (роль `'round'`), чтобы дать им
       // видимость черновика и доступ в чат письма без чтения JSONB в SQL.
       const updatedForRouting = {
         ...fresh,
-        confidential: body.confidential ?? fresh.confidential,
+        projectId: effectiveProjectId,
+        confidential: effectiveConfidential,
         addresseeId: (data.addresseeId as string | null | undefined) ?? fresh.addresseeId,
       };
       await syncOutgoingRoundParticipants(
@@ -191,11 +196,10 @@ export class LettersMutationService {
       );
       if (attachedRows !== null) await this.attached.replace(tx, id, attachedRows);
       const routing = this.audience ? await this.audience.routingFor(updatedForRouting, tx) : {};
-      const projectChanged = changes.some((change) => change.field === 'projectId');
       const needFileIds =
-        body.confidential === true ||
-        (confidentialChanged && body.confidential === false) ||
-        projectChanged;
+        effectiveConfidential ||
+        confidentialChanged ||
+        changes.some((c) => c.field === 'projectId');
       const letterFileIds = needFileIds ? await this.repo.fileIds(id, tx) : undefined;
       await this.eventBus.emit(
         tx,
@@ -206,8 +210,9 @@ export class LettersMutationService {
           ...(body.counterpartyId !== undefined ? { counterpartyId: body.counterpartyId } : {}),
           ...(signerChange ? { signerId: signerChange.to as string | null } : {}),
           registered: fresh.registeredAt !== null,
-          // Передаём `fileIds` при смене грифа или привязки к проекту (ADR-0050, #1275, #1709).
-          ...(body.confidential !== undefined ? { confidential: body.confidential } : {}),
+          ...(confidentialChanged || body.confidential !== undefined
+            ? { confidential: effectiveConfidential }
+            : {}),
           ...(letterFileIds !== undefined ? { fileIds: letterFileIds } : {}),
           ...routing,
         },
@@ -217,10 +222,7 @@ export class LettersMutationService {
     return this.query.detail(user, id);
   }
 
-  /** `DELETE /letters/:id` — спам из «Новые» (Р12 + надгробие #56, Р13):
-   *  файлы и вложения сносятся физически, строка письма живёт с deleted_at и
-   *  Message-ID — повторный импорт удалённого (сброс UIDVALIDITY, полный
-   *  переобход) не возвращает мусор в «Новые». */
+  /** `DELETE /letters/:id` — спам из «Новые» (Р12 + надгробие #56, Р13). */
   async deleteSpam(user: AuthUser, id: string): Promise<void> {
     const assertDeletable = (item: Parameters<typeof letterAccessOf>[1]) => {
       if (!letterAccessOf(user, item, false).canDeleteSpam)
@@ -247,18 +249,12 @@ export class LettersMutationService {
     await this.storage.remove(fileIds).catch(() => undefined);
   }
 
-  /** `POST /letters/:id/join` — «Присоединиться к обсуждению» (идемпотентно).
-   *  Канцелярия может «начать обсуждение» и до регистрации (редизайн #56),
-   *  остальным — только зарегистрированное письмо. */
+  /** `POST /letters/:id/join` — «Присоединиться к обсуждению» (идемпотентно). */
   async join(user: AuthUser, id: string): Promise<LetterDetail> {
     const row = await this.query.visibleRow(user, id);
     const participants = await this.repo.participants(id);
     const isParticipant =
-      participants.some((participant) => participant.userId === user.id) ||
-      row.addresseeId === user.id;
-    // У конфиденциального «Присоединиться» может только регистратор ЭТОГО
-    // письма или держатель права (#461, Р4): прочая канцелярия письма не
-    // видит, а участнику присоединяться незачем.
+      participants.some((p) => p.userId === user.id) || row.addresseeId === user.id;
     if (!letterAccessOf(user, row, isParticipant).canJoin) {
       throw DomainException.notFound('Letter is not joinable');
     }
@@ -269,7 +265,13 @@ export class LettersMutationService {
   /** Личное присоединение — одиночная вставка (join) с перепроверкой под FOR UPDATE. */
   private async addOneParticipant(user: AuthUser, id: string, userId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      const { fresh, participantIds } = await lockVisibleLetter(this.repo, tx, user, id);
+      const { fresh, participantIds } = await lockVisibleLetter(
+        this.repo,
+        tx,
+        user,
+        id,
+        this.projects,
+      );
       const isParticipant = participantIds.has(user.id) || fresh.addresseeId === user.id;
       if (!letterAccessOf(user, fresh, isParticipant).canJoin) {
         throw DomainException.notFound('Letter is not joinable');
@@ -308,7 +310,7 @@ export class LettersMutationService {
     }
     const added: string[] = [];
     await this.txRunner.run(async (tx) => {
-      const { fresh } = await lockVisibleLetter(this.repo, tx, user, id);
+      const { fresh } = await lockVisibleLetter(this.repo, tx, user, id, this.projects);
       if (!canInviteLetterParticipants(user, fresh, role)) {
         throw DomainException.forbidden('Letter participant invite not allowed');
       }
@@ -321,10 +323,9 @@ export class LettersMutationService {
       if (fresh.projectId) {
         await this.validator.assertSecretProjectMembers?.(fresh.projectId, userIds, tx, user);
       }
-      for (const userId of userIds) {
+      for (const userId of userIds)
         if (await this.repo.addParticipant(tx, id, userId, role)) added.push(userId);
-      }
-      if (added.length > 0) {
+      if (added.length > 0)
         await emitLetterParticipantsAdded(
           { eventBus: this.eventBus, audience: this.audience },
           tx,
@@ -334,13 +335,11 @@ export class LettersMutationService {
           added,
           { role, regNumber: fresh.regNumber, subject: fresh.subject },
         );
-      }
     });
     return this.query.detail(user, id);
   }
 
-  /** `POST /letters/:id/view` — личный признак «просмотрено» (редизайн #56):
-   *  не бизнес-действие — без аудита и события; идемпотентен. */
+  /** `POST /letters/:id/view` — личный признак «просмотрено» (редизайн #56). */
   async markViewed(user: AuthUser, id: string): Promise<void> {
     await this.query.visibleRow(user, id);
     await this.repo.markViewed(id, user.id);

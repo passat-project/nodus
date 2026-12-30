@@ -156,12 +156,19 @@ describe('кнопки окна и drag-зона', () => {
 
     const zone = container.querySelector('[data-shell-drag-zone]') as HTMLElement;
     expect(zone).not.toBeNull();
-    fireEvent.pointerDown(zone, { button: 0 });
+    // Первый клик левой кнопкой — перетаскивание окна.
+    fireEvent.mouseDown(zone, { button: 0, detail: 1 });
     expect(bridge.windowStartDragging).toHaveBeenCalledTimes(1);
-    // Не-левая кнопка окно не тащит.
-    fireEvent.pointerDown(zone, { button: 2 });
+    // Второй клик двойного (detail 2) — разворот/восстановление, НЕ drag (#2033).
+    fireEvent.mouseDown(zone, { button: 0, detail: 2 });
+    expect(bridge.windowToggleMaximize).toHaveBeenCalledTimes(1);
     expect(bridge.windowStartDragging).toHaveBeenCalledTimes(1);
-
+    // Не-левая кнопка окно не тащит и не разворачивает.
+    fireEvent.mouseDown(zone, { button: 2, detail: 1 });
+    fireEvent.mouseDown(zone, { button: 2, detail: 2 });
+    expect(bridge.windowStartDragging).toHaveBeenCalledTimes(1);
+    expect(bridge.windowToggleMaximize).toHaveBeenCalledTimes(1);
+    // Отдельный dblclick больше не дублирует переключение (логика на mousedown).
     fireEvent.doubleClick(zone);
     expect(bridge.windowToggleMaximize).toHaveBeenCalledTimes(1);
   });

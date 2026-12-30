@@ -153,6 +153,9 @@ export function useProjectTaskPages(
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: projectId.length > 0,
+    // Защита от шторма последовательного рефетча десятков страниц при закрытии/повторном открытии
+    // крупных проектов (#2053); реальные изменения задач приходят мгновенно через WS-инвалидацию.
+    staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
 }

@@ -81,15 +81,17 @@ describe('useStructureModel: полный набор задач проекта (
     const taskIds = new Set(result.current.tasks.map((task) => task.id));
     expect(taskIds.size).toBe(250);
     expect(result.current.isLoading).toBe(false);
+    expect(result.current.isLoadingMoreTasks).toBe(false);
     // Агрегаты строятся по полному набору: секция «Без папки» видит все 250.
     expect(result.current.noNodeRow).toMatchObject({ kind: 'noNode', count: 250 });
   });
 
-  it('пока есть недогруженные страницы — включён индикатор загрузки', () => {
+  it('пока догружаются следующие страницы — экран уже открыт (isLoading=false), активен isLoadingMoreTasks (#2053)', () => {
     fake.blockFetch = true;
     const { result } = renderModel();
     expect(result.current.tasks).toHaveLength(100);
-    expect(result.current.isLoading).toBe(true);
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isLoadingMoreTasks).toBe(true);
     fake.blockFetch = false;
   });
 });

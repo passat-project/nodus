@@ -162,6 +162,8 @@ export async function emitTaskFieldWriteEvents(params: {
   formulaDepth?: number;
   lockResult: ReturnType<typeof assertFieldLocks> | null;
   lockReason?: string;
+  /** Целевое системное состояние стадии при вызове из окна перехода (#2038). */
+  effectiveSystemState?: string;
 }): Promise<void> {
   const {
     tx,
@@ -185,12 +187,13 @@ export async function emitTaskFieldWriteEvents(params: {
     formulaDepth,
     lockResult,
     lockReason,
+    effectiveSystemState,
   } = params;
   // Актёр правки — в аудитории СВОЕЙ записи (#632); для закрытого проекта
-  // аудитория активной задачи отбирается через filterActiveTaskAudience (#1794).
+  // аудитория активной задачи отбирается через filterActiveTaskAudience (#1794, #2038).
   const audience = await filterActiveTaskAudience(
     projects,
-    after,
+    effectiveSystemState ? { ...after, systemState: effectiveSystemState } : after,
     audienceIds(after, foreignWrite ? [row.assigneeId] : [row.assigneeId, actorId]),
     tx,
     foreignWrite ? [] : [actorId],

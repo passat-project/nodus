@@ -80,7 +80,10 @@ describe('MessageActionsService.forward — @упоминание в комме�
       } as never,
       threadParticipants as never,
       { applyForwardCopies: vi.fn() } as never,
-      { canPost: vi.fn().mockResolvedValue(true) } as never,
+      {
+        canView: vi.fn().mockResolvedValue(true),
+        canPost: vi.fn().mockResolvedValue(true),
+      } as never,
       undefined,
       undefined,
       undefined,

@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Loader2 } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -82,11 +82,14 @@ export function StructureNoNodeRowView({
   count,
   dropActive,
   collapsed,
+  loadingMore = false,
   onToggle,
 }: {
   count: number;
   dropActive: boolean;
   collapsed: boolean;
+  /** Идёт фоновая догрузка следующих страниц задач проекта (#2053). */
+  loadingMore?: boolean;
   onToggle: () => void;
 }) {
   const drop = useDroppable({ id: NO_NODE_DROP_ID });
@@ -113,6 +116,13 @@ export function StructureNoNodeRowView({
         </button>
         <span className="text-sm font-medium text-foreground">{ui.structure.noNodeSection}</span>
         <span className="font-mono text-label-sm tabular-nums">{count}</span>
+        {loadingMore ? (
+          <Loader2
+            aria-hidden
+            className="size-4 shrink-0 animate-spin text-muted-foreground"
+            strokeWidth={1.75}
+          />
+        ) : null}
         <span className="truncate text-label-sm">{ui.structure.noNodeHint}</span>
       </div>
     </div>

@@ -35,6 +35,7 @@ import { MessageDtoMapper } from './message-dto.mapper.js';
 import { MessagePinsRepository, type PinRecord } from './message-pins.repository.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
+import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -150,6 +151,12 @@ export class MessagePinsService {
     const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) {
@@ -214,6 +221,12 @@ export class MessagePinsService {
     const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     await this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) {

@@ -49,7 +49,7 @@ export const shellApi = {
   windowMinimize: () => invoke<void>('window_minimize'),
   windowToggleMaximize: () => invoke<void>('window_toggle_maximize'),
   windowClose: () => invoke<void>('window_close'),
-  /** Перетаскивание за пустое место панели (pointerdown левой кнопкой). */
+  /** Перетаскивание за пустое место панели (mousedown левой кнопкой, detail === 1). */
   windowStartDragging: () => invoke<void>('window_start_dragging'),
   windowIsMaximized: () => invoke<boolean>('window_is_maximized'),
 

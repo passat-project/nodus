@@ -237,7 +237,7 @@ describe('PR 4C закалка KB: W11-10 и W11-12 (#1709)', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       KB_EVENTS.PAGE_UPDATED,
-      expect.objectContaining({ affectedPageIds: [pageId, childId] }),
+      expect.objectContaining({ affectedPageIds: [pageId, childId], affectsSubtree: true }),
       expect.anything(),
     );
   });

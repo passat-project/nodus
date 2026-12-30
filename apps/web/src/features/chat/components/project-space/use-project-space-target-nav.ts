@@ -87,6 +87,8 @@ export function useProjectSpaceTargetNav(opts: {
   targetConversationId?: string;
   targetConversation?: ConversationListItem | null;
   targetThreadRootId?: string | null;
+  /** Счётчик явных внешних переходов — форсирует повторное открытие той же беседы (#2052). */
+  targetNavNonce?: number;
   localJump?: LocalProjectSpaceJump | null;
   channelConvId?: string;
   generalConvId?: string;
@@ -106,6 +108,7 @@ export function useProjectSpaceTargetNav(opts: {
     targetConversationId,
     targetConversation,
     targetThreadRootId,
+    targetNavNonce = 0,
     localJump,
     channelConvId,
     generalConvId,
@@ -120,7 +123,7 @@ export function useProjectSpaceTargetNav(opts: {
 
   useEffect(() => {
     const externalKey = targetConversationId
-      ? `${targetConversationId}:${targetThreadRootId ?? ''}`
+      ? `${targetConversationId}:${targetThreadRootId ?? ''}:${targetNavNonce}`
       : null;
 
     if (localJump && appliedLocalRef.current !== localJump.nonce) {
@@ -176,6 +179,7 @@ export function useProjectSpaceTargetNav(opts: {
     onSelectTask,
     targetConversation,
     targetConversationId,
+    targetNavNonce,
     targetThreadRootId,
   ]);
 }

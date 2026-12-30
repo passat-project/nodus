@@ -107,11 +107,17 @@ export function useMessengerProjectSelection(opts: {
   tab: string;
   conversationId?: string;
   threadRootId: string | null;
+  /** Счётчик явных внешних переходов: заставляет вернуть целевой проект даже при том же `conversationId` (#2052). */
+  targetNavNonce?: number;
   active: ConversationListItem | null | undefined;
   projectItems: readonly ProjectMessengerItem[];
   projectsLoading: boolean;
   isFiltered: boolean;
   isMobile: boolean;
+  /** Начальный проект на десктопе (из `?project=` при снятии `conversationId`, #2052). */
+  initialProjectId?: string | null;
+  /** Коллбэк ручного выбора проекта на десктопе — очищает устаревший `conversationId` из URL (#2052). */
+  onDesktopSelectProject?: (projectId: string) => void;
   /** Управляемый id открытого проекта на мобильном (`/chat?tab=projects&project=...`). */
   controlledProjectId?: string | null;
   /** Коллбэк смены открытого проекта на мобильном (пуш в историю / откат). */
@@ -121,16 +127,21 @@ export function useMessengerProjectSelection(opts: {
     tab,
     conversationId,
     threadRootId,
+    targetNavNonce = 0,
     active,
     projectItems,
     projectsLoading,
     isFiltered,
     isMobile,
+    initialProjectId,
+    onDesktopSelectProject,
     controlledProjectId,
     onControlledProjectChange,
   } = opts;
   const isControlled = controlledProjectId !== undefined;
-  const [localProjectId, setLocalProjectId] = useState<string | null>(null);
+  const [localProjectId, setLocalProjectId] = useState<string | null>(
+    () => initialProjectId ?? null,
+  );
   const [selectedSnapshot, setSelectedSnapshot] = useState<ProjectMessengerItem | null>(null);
 
   const selectedProjectId = isControlled ? controlledProjectId : localProjectId;
@@ -155,11 +166,15 @@ export function useMessengerProjectSelection(opts: {
 
   const lastNavTargetRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!conversationId || !targetSpaceId) return;
+    if (!conversationId) {
+      lastNavTargetRef.current = undefined;
+      return;
+    }
+    if (!targetSpaceId) return;
     // На мобильном обычные беседы на вкладке «Чаты» не должны выставлять проект впрок (#1619).
     if (isMobile && tab !== 'projects') return;
-    if (isFiltered && lastNavTargetRef.current) return;
-    const navKey = `${conversationId}:${threadRootId ?? ''}`;
+    if (isFiltered && lastNavTargetRef.current && targetNavNonce === 0) return;
+    const navKey = `${conversationId}:${threadRootId ?? ''}:${targetNavNonce}`;
     if (lastNavTargetRef.current === navKey || projectsLoading) return;
     lastNavTargetRef.current = navKey;
     if (!isControlled) setLocalProjectId(targetSpaceId);
@@ -170,6 +185,7 @@ export function useMessengerProjectSelection(opts: {
     isMobile,
     projectsLoading,
     tab,
+    targetNavNonce,
     targetSpaceId,
     threadRootId,
   ]);
@@ -222,6 +238,7 @@ export function useMessengerProjectSelection(opts: {
         onControlledProjectChange?.(project.id);
       } else {
         setLocalProjectId(project.id);
+        onDesktopSelectProject?.(project.id);
       }
     },
     clearSelection: () => {

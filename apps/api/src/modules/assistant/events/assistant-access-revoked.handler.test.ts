@@ -73,4 +73,37 @@ describe('AssistantAccessRevokedHandler (SEC-16)', () => {
     expect(repo.cancelProposedActionsByUser).toHaveBeenCalledTimes(1);
     expect(repo.cancelProposedActionsByUser).toHaveBeenCalledWith('u-revoked');
   });
+
+  it('прерывает прогоны при USER_EMAIL_CHANGED только если revokeSessions=true (#2043)', async () => {
+    const runner = { cancelByUser: vi.fn() };
+    const continuation = { cancelByUser: vi.fn(async () => undefined) };
+    const roles = { effectivePermissions: vi.fn() };
+    const repo = { cancelProposedActionsByUser: vi.fn(async () => 1) };
+    const handler = new AssistantAccessRevokedHandler(
+      runner as never,
+      continuation as never,
+      roles as never,
+      repo as never,
+    );
+
+    await handler.handle({
+      id: 'e3',
+      type: DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
+      actorId: 'admin',
+      createdAt: new Date().toISOString(),
+      payload: { userId: 'u-inv', revokeSessions: false },
+    });
+    expect(runner.cancelByUser).not.toHaveBeenCalled();
+
+    await handler.handle({
+      id: 'e4',
+      type: DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
+      actorId: 'admin',
+      createdAt: new Date().toISOString(),
+      payload: { userId: 'u-act', revokeSessions: true },
+    });
+    expect(continuation.cancelByUser).toHaveBeenCalledWith('u-act');
+    expect(runner.cancelByUser).toHaveBeenCalledWith('u-act');
+    expect(repo.cancelProposedActionsByUser).toHaveBeenCalledWith('u-act');
+  });
 });

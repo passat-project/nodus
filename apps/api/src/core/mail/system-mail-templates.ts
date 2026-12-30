@@ -24,6 +24,16 @@ export interface PasswordChangedTemplateParams {
   timeZone?: string;
 }
 
+/** Параметры письма-уведомления о смене рабочей почты (логина) администратором (#2043). */
+export interface EmailChangedTemplateParams {
+  recipientName: string;
+  oldEmail: string;
+  newEmail: string;
+  changedAt: Date;
+  loginUrl?: string | null;
+  timeZone?: string;
+}
+
 /** Строгое экранирование динамических строк в HTML (защита от XSS/инъекций в письмах). */
 export function escapeHtml(value: string): string {
   return value
@@ -239,4 +249,41 @@ export function renderPasswordChangedMail(
   ].join('\n');
 
   return { subject: t.passwordChanged.subject, html, text };
+}
+
+/** Шаблон письма-уведомления о смене рабочей почты (логина) администратором (#2043). */
+export function renderEmailChangedMail(params: EmailChangedTemplateParams): RenderedMailTemplate {
+  const tz = params.timeZone ?? companyTimeZone();
+  const changedLabel = companyDateTimeWithYearRu(params.changedAt, tz);
+  const t = ui.mail.templates;
+  const greeting = `${t.greetingPrefix} ${params.recipientName.trim() || t.fallbackName}!`;
+  const mainLine = `${t.emailChanged.bodyPrefix} (${changedLabel}).`;
+  const oldLine = `${t.emailChanged.previousLabel} ${params.oldEmail}`;
+  const newLine = `${t.emailChanged.nextLabel} ${params.newEmail}`;
+  const safeLoginUrl = params.loginUrl ? assertSafeHttpUrl(params.loginUrl) : undefined;
+
+  const html = wrapHtmlLayout({
+    title: t.emailChanged.title,
+    greeting,
+    bodyParagraphs: [mainLine, oldLine, newLine, t.emailChanged.reloginNote],
+    ...(safeLoginUrl ? { button: { label: t.emailChanged.button, url: safeLoginUrl } } : {}),
+    footerNote: t.emailChanged.securityNote,
+  });
+
+  const text = [
+    `${t.brandName} — ${t.brandSubtitle}`,
+    '',
+    t.emailChanged.title,
+    '',
+    greeting,
+    mainLine,
+    oldLine,
+    newLine,
+    t.emailChanged.reloginNote,
+    ...(safeLoginUrl ? ['', `${t.emailChanged.button}: ${safeLoginUrl}`] : []),
+    '',
+    t.emailChanged.securityNote,
+  ].join('\n');
+
+  return { subject: t.emailChanged.subject, html, text };
 }

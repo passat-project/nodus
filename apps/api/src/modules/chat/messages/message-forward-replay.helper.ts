@@ -5,7 +5,11 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { CalendarPrivacyReader } from '../../calendar/ports/calendar-privacy-reader.port.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
-import type { ProjectActor, ProjectReader } from '../../projects/ports/project-reader.port.js';
+import type {
+  ProjectActor,
+  ProjectChatReader,
+  ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import type {
@@ -16,6 +20,7 @@ import { resolveChatPopupMasked } from './conversation-popup-mask.helper.js';
 import { resolveMentionTargets } from './mentions.js';
 import type { MessageRow } from './message-row.js';
 import type { MessagesWriteRepository } from './messages-write.repository.js';
+import { assertProjectConversationsAccess } from './project-conversation-access.helper.js';
 import { assertTaskConversationsAccess } from './task-conversation-access.helper.js';
 
 /** Формирует набор идемпотентных ключей блока пересылки (`:c` + `:0..:N`, #317, #2006). */
@@ -63,6 +68,7 @@ export async function prepareForwardPreTx(
     userProfiles: UserProfileReader;
     letterChat?: LetterChatReader;
     taskChat?: TaskChatReader;
+    projectChat?: ProjectChatReader;
     projectReader?: ProjectReader;
     calendarPrivacy?: CalendarPrivacyReader;
   },
@@ -81,6 +87,12 @@ export async function prepareForwardPreTx(
   await assertTaskConversationsAccess(
     deps.conversations,
     deps.taskChat,
+    [targetConversationId, body.sourceConversationId],
+    actor,
+  );
+  await assertProjectConversationsAccess(
+    deps.conversations,
+    deps.projectChat,
     [targetConversationId, body.sourceConversationId],
     actor,
   );

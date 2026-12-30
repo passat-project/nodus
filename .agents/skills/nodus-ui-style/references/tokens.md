@@ -20,6 +20,7 @@
 | `--segmented-active` / `--segmented-active-foreground` | `--accent` / `--accent-foreground` | активный сегмент-«пилюля» (`SEGMENTED_ACTIVE_TONAL`): в светлой — прежний accent, вид не менялся (#664) |
 | `--border` / `--input` | black/9% / black/14% | бордюры hairline |
 | `--success` `#2E7D57` · `--warning` `#8F6A10` · `--danger` `#C0392B` · `--info` `#3D6BA6` | семантика (+`-soft` пастель) |
+| `--presence-online` `#1B8F52` · `--presence-away` `#CC7000` | точки присутствия на аватарах 6–8 px (#2036): чистый зелёный и насыщенный янтарно-оранжевый, контраст к `card`/`background` ≥ 3:1 |
 | `--tone-violet` `#6A4FB3` · `--tone-teal` `#16736F` · `--tone-orange` `#A8541A` · `--tone-pink` `#A63C6F` · `--tone-cyan` `#1C6F91` | палитра тонов стадий/типов (#403) + `-soft` пастель; данные, не хром |
 | `--sidebar` | `#F4F2F0` | рейка/полоса = тон периметра (воздушность, план R1) |
 | `--chat-zone` | `#EDEBE8` | углубление ленты чата (каналы/личные/треды — один токен) |
@@ -46,6 +47,7 @@
 | `--segmented-active` / `--segmented-active-foreground` | `--primary` / `--primary-foreground` | активный сегмент-«пилюля» (`SEGMENTED_ACTIVE_TONAL`): accent на поповере даёт 1.04:1 и невидим, primary — 3.81:1 к фону, подпись 4.51:1 (AA), #664 |
 | `--border` / `--input` | white/9% / white/14% | бордюры hairline |
 | `--success` `#6FA287` · `--warning` `#C9A45B` · `--danger` `#C8584A` · `--info` `#7A93B2` | семантика приглушённая холодная (+`-soft` пары) |
+| `--presence-online` `#3CCF8E` · `--presence-away` `#F2A93B` | точки присутствия (#2036), яркие производные для тёмной подложки, контраст к `card`/`background` ≥ 3:1 |
 | `--tone-violet` `#B0A0F0` · `--tone-teal` `#6FC6C2` · `--tone-orange` `#E0A06A` · `--tone-pink` `#E29AB9` · `--tone-cyan` `#78C2DD` | палитра тонов стадий/типов (#403), осветлённые производные (+`-soft`) |
 | `--sidebar` | `#0A0A0B` | рейка/полоса = тон периметра (воздушность, план R1) |
 | `--chat-zone` | `#0E0E10` | зона ленты чата — средняя ступень нейтральной лестницы чёрного, между периметром `#0A0A0B` и карточкой `#121214` (исследование #269: чисто чёрный на больших площадях — антипаттерн Material; цветной подтон зоны запрещён владельцем — «всё вокруг оттенками чёрного») |

@@ -28,8 +28,9 @@ WebView2 через `navigator.clipboard` ненадёжен (требует ф�
 влезает в четверть зоны снапа на 1920-экранах. Строку панели рисует страница:
 высота — контракт `SHELL_PANEL_HEIGHT = 40` px (packages/contracts,
 `desktop-bridge.schema.ts`); px, не rem — строка панели не масштабируется
-`--ui-scale` (урок ADR-0011). Пустое место строки: pointerdown левой →
-`window_start_dragging`, двойной клик → `window_toggle_maximize`. Геометрию
+`--ui-scale` (урок ADR-0011). Пустое место строки: `mousedown` левой кнопкой
+(`detail === 1`) → `window_start_dragging`, второй клик двойного (`detail === 2`)
+→ `window_toggle_maximize` (как в штатной drag-зоне Tauri). Геометрию
 между запусками по-прежнему ведёт `tauri-plugin-window-state` (ADR-0039):
 DECORATIONS в состоянии нет, безрамочность безусловна.
 

@@ -235,7 +235,55 @@ describe.skipIf(!process.env.DATABASE_URL)(
         kind: 'kpi',
         value: 3800,
         hint: 'Обнаружены разные валюты',
+        warning: 'mixed_currencies',
       });
+      const mixedBq = {
+        entity: 'folders' as const,
+        groupBy: { field: 'name' },
+        measures: [{ fn: 'sum' as const, field: `ind.${indMoneyId}` }],
+        where: [],
+        sortBy: 'value_desc' as const,
+        limit: 10,
+      };
+      const [chartMixed, leadMixed, pivotMixed] = await Promise.all([
+        executeBiBuilderQuery(
+          fx.prisma,
+          {
+            kind: 'chart',
+            source: 'projects',
+            metric: 'projects_active',
+            period: 'all',
+            builderQuery: mixedBq,
+          },
+          spec,
+          rbac,
+          null,
+        ),
+        executeBiBuilderQuery(
+          fx.prisma,
+          {
+            kind: 'leaderboard',
+            source: 'projects',
+            metric: 'projects_active',
+            period: 'all',
+            limit: 10,
+            builderQuery: mixedBq,
+          },
+          spec,
+          rbac,
+          null,
+        ),
+        executeBiBuilderQuery(
+          fx.prisma,
+          { kind: 'pivot', period: 'all', builderQuery: mixedBq },
+          spec,
+          rbac,
+          null,
+        ),
+      ]);
+      expect(chartMixed.data).toMatchObject({ kind: 'chart', warning: 'mixed_currencies' });
+      expect(leadMixed.data).toMatchObject({ kind: 'leaderboard', warning: 'mixed_currencies' });
+      expect(pivotMixed.data).toMatchObject({ kind: 'pivot', warning: 'mixed_currencies' });
 
       // 3. Фильтр MoneyValue `{ amount: 500, currencyId: 'BYN' }` (`gte`) отбирает только Папку 1 (1000 BYN).
       const kpiByn = await executeBiBuilderQuery(
@@ -264,7 +312,30 @@ describe.skipIf(!process.env.DATABASE_URL)(
         rbac,
         null,
       );
-      expect(kpiByn.data).toMatchObject({ kind: 'kpi', value: 1000, hint: undefined });
+      expect(kpiByn.data).toMatchObject({ kind: 'kpi', value: 1000, unit: 'BYN', hint: undefined });
+      const tableMoney = await executeBiBuilderQuery(
+        fx.prisma,
+        {
+          kind: 'table',
+          period: 'all',
+          limit: 10,
+          builderQuery: {
+            entity: 'folders',
+            measures: [{ fn: 'count' }],
+            columns: ['name', `ind.${indMoneyId}`],
+            where: [],
+            sortBy: 'value_desc',
+            limit: 10,
+          },
+        },
+        spec,
+        rbac,
+        null,
+      );
+      const moneyVals = (
+        tableMoney.data as { rows: { cells: Record<string, string | null> }[] }
+      ).rows.map((r) => r.cells[`ind.${indMoneyId}`]);
+      expect(moneyVals).toEqual(expect.arrayContaining(['1000 BYN', '2500 USD']));
 
       // 4. `executeBiTable` и `executeBiDrilldown` возвращают `total = 3` при `limit = 1` за один SQL-запрос.
       const tableRes = await executeBiBuilderQuery(

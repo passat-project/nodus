@@ -163,15 +163,18 @@ describe('мутации сессий (#893)', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.sessions() });
   });
 
-  it('отмена прогона — POST на cancel', async () => {
+  it('отмена прогона — POST на cancel и инвалидация списка сессий (#2039)', async () => {
     const fetchMock = vi.fn(async () => json({}));
     vi.stubGlobal('fetch', fetchMock);
-    const { result } = renderHook(() => useCancelAssistantRun(), { wrapper: wrapper(client()) });
+    const queryClient = client();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => useCancelAssistantRun(), { wrapper: wrapper(queryClient) });
     act(() => result.current.mutate(RUN_ID));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`/api/v1/assistant/runs/${RUN_ID}/cancel`);
     expect(init.method).toBe('POST');
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.sessions() });
   });
 });
 
@@ -189,6 +192,7 @@ describe('useSendAssistantMessage: вопрос без фантомных пуз
     });
     vi.stubGlobal('fetch', fetchMock);
     const queryClient = client();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     useAssistantStore.setState({ activeId: SESSION_ID });
     queryClient.setQueryData(assistantKeys.messages(SESSION_ID), {
       items: [],
@@ -211,6 +215,8 @@ describe('useSendAssistantMessage: вопрос без фантомных пуз
 
     resolvePost(json({ runId: RUN_ID, messageId: MESSAGE_ID }));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    // Список сессий инвалидируется сразу после POST /messages, не дожидаясь конца SSE (#2039).
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.sessions() });
     expect(useAssistantStore.getState().live).toMatchObject({
       runId: RUN_ID,
       sessionId: SESSION_ID,

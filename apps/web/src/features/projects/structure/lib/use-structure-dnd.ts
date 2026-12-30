@@ -81,6 +81,8 @@ function zoneOf(y: number, top: number, height: number): DropZone {
 export interface StructureDnd {
   context: React.ComponentProps<typeof DndContext>;
   active: DragPayload | null;
+  /** Фактический id перетаскиваемого draggable-узла (`node:<id>` | `task:<id>`), #2053. */
+  activeId?: string | null;
   dropTarget: DropTarget | null;
 }
 
@@ -108,6 +110,7 @@ export function useStructureDnd({
   disabled?: boolean;
 }): StructureDnd {
   const [active, setActive] = useState<DragPayload | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const expandTimer = useRef<number | null>(null);
   const desktopSensors = useSensors(
@@ -157,6 +160,7 @@ export function useStructureDnd({
 
   const onDragStart = useCallback((event: DragStartEvent) => {
     setActive((event.active.data.current as DragPayload | undefined) ?? null);
+    setActiveId(String(event.active.id));
   }, []);
 
   const onDragMove = useCallback(
@@ -212,6 +216,7 @@ export function useStructureDnd({
   const finish = useCallback(() => {
     clearTimer();
     setActive(null);
+    setActiveId(null);
     targetRef.current = null;
     setDropTarget(null);
   }, [clearTimer]);
@@ -248,6 +253,7 @@ export function useStructureDnd({
       onDragCancel: finish,
     },
     active,
+    activeId,
     dropTarget,
   };
 }

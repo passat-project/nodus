@@ -70,9 +70,9 @@ export function handleCrossTabAdminModeTransition(
   if (prevUntil === nextUntil && prevSup === nextSup) return;
   if (!markAdminModeTokenSynced(accessToken)) return;
   notifyAdminModeChanged();
-  if (!nextUntil) {
+  if (!nextUntil || (prevSup && !nextSup)) {
     clearSensitiveAdminCache();
-    if (prevUntil && messageType === 'refreshed') {
+    if (!nextUntil && prevUntil && messageType === 'refreshed') {
       toast.info(ui.auth.adminModeExpiredToast);
     }
   } else {
@@ -95,6 +95,7 @@ export function clearSensitiveAdminCache(): void {
 
 /** Декодированные клиентские claim-ы access-JWT (только для мгновенного обновления UI). */
 export interface DecodedAccessJwtClaims {
+  email: string | null;
   permissions: string[] | null;
   adm: boolean;
   admExp: number | null;
@@ -112,11 +113,13 @@ export function decodeAccessJwtClaims(token: string): DecodedAccessJwtClaims | n
     const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
     const json = new TextDecoder('utf-8').decode(bytes);
     const parsed = JSON.parse(json) as {
+      email?: unknown;
       permissions?: unknown;
       adm?: unknown;
       admExp?: unknown;
       admSup?: unknown;
     };
+    const email = typeof parsed.email === 'string' && parsed.email.length > 0 ? parsed.email : null;
     const permissions =
       Array.isArray(parsed.permissions) &&
       parsed.permissions.every((item): item is string => typeof item === 'string')
@@ -126,13 +129,13 @@ export function decodeAccessJwtClaims(token: string): DecodedAccessJwtClaims | n
     const admExp =
       typeof parsed.admExp === 'number' && Number.isFinite(parsed.admExp) ? parsed.admExp : null;
     const admSup = parsed.admSup === true;
-    return { permissions, adm, admExp, admSup };
+    return { email, permissions, adm, admExp, admSup };
   } catch {
     return null;
   }
 }
 
-/** Применяет claim-ы access-JWT (`permissions`, `admExp`, `admSup`) к `AuthUser` без ожидания `/auth/me`. */
+/** Применяет claim-ы access-JWT (`email`, `permissions`, `admExp`, `admSup`) к `AuthUser` без ожидания `/auth/me`. */
 export function patchUserFromJwt(user: AuthUser, token: string): AuthUser {
   const claims = decodeAccessJwtClaims(token);
   if (!claims) return user;
@@ -140,6 +143,7 @@ export function patchUserFromJwt(user: AuthUser, token: string): AuthUser {
     claims.adm && claims.admExp !== null ? new Date(claims.admExp * 1000).toISOString() : null;
   return {
     ...user,
+    ...(claims.email ? { email: claims.email } : {}),
     ...(claims.permissions ? { permissions: claims.permissions } : {}),
     ...(user.adminModeUntil !== undefined || claims.adm
       ? { adminModeUntil, adminSupervision: claims.adm && claims.admSup }

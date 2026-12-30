@@ -17,6 +17,7 @@ import { RoleAccessChangedHandler } from './events/role-access-changed.handler.j
 import { PasswordCredentialEventsHandler } from './events/password-credential-events.handler.js';
 import { SessionRevocationEventsHandler } from './events/session-revocation-events.handler.js';
 import { UserDeactivatedHandler } from './events/user-deactivated.handler.js';
+import { UserEmailChangedHandler } from './events/user-email-changed.handler.js';
 import { UserRolesChangedHandler } from './events/user-roles-changed.handler.js';
 import { IdentityLoader } from './identity.loader.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
@@ -57,6 +58,7 @@ import { TokenService } from './token.service.js';
     // чтобы немедленный /auth/refresh после 401 уже видел чистую эпоху (#1431).
     OrgRoleCacheInvalidatorHandler,
     UserDeactivatedHandler,
+    UserEmailChangedHandler,
     UserRolesChangedHandler,
     RoleAccessChangedHandler,
     PasswordCredentialEventsHandler,

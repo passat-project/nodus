@@ -46,12 +46,15 @@ export function ProjectSpace({
   targetConversationId,
   targetConversation,
   targetThreadRootId,
+  targetNavNonce = 0,
   onBackToList,
 }: {
   project: ProjectMessengerItem;
   targetConversationId?: string;
   targetConversation?: ConversationListItem | null;
   targetThreadRootId?: string | null;
+  /** Счётчик явных внешних переходов к той же беседе (например, повторная пересылка, #2052). */
+  targetNavNonce?: number;
   onBackToList?: () => void;
 }) {
   const isMobile = useIsMobile();
@@ -86,10 +89,10 @@ export function ProjectSpace({
     nonce: number;
   } | null>(null);
 
-  // Смена внешнего deep-link сбрасывает незавершённый локальный прыжок, чтобы не перекрывать навигацию.
+  // Смена внешнего deep-link или повторный переход сбрасывает незавершённый локальный прыжок.
   useEffect(() => {
     setLocalJump(null);
-  }, [targetConversationId, targetThreadRootId]);
+  }, [targetConversationId, targetThreadRootId, targetNavNonce]);
 
   // Закрытие главного окна крестиком `[×]` (уход в трей, #1569): закрываем
   // открытый тред/обсуждение и возвращаем пространство проекта на «Ленту»,
@@ -148,6 +151,7 @@ export function ProjectSpace({
     targetConversationId,
     targetConversation,
     targetThreadRootId,
+    targetNavNonce,
     localJump: localJumpTarget,
     channelConvId: channelConv?.id,
     generalConvId: generalConv?.id,

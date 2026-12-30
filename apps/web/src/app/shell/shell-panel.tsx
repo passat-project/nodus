@@ -123,11 +123,17 @@ export function ShellPanel() {
           <div
             className="h-full min-w-0 flex-1"
             data-shell-drag-zone
-            onPointerDown={(event) => {
+            // Счётчик кликов `detail` как в штатной drag-зоне Tauri (#2033):
+            // второй клик двойного — разворот/восстановление, а не новый drag.
+            onMouseDown={(event) => {
               if (event.button !== 0) return;
-              desktopWindowStartDragging();
+              if (event.detail === 2) {
+                event.preventDefault();
+                desktopWindowToggleMaximize();
+                return;
+              }
+              if (event.detail === 1) desktopWindowStartDragging();
             }}
-            onDoubleClick={() => desktopWindowToggleMaximize()}
           />
         </div>
 

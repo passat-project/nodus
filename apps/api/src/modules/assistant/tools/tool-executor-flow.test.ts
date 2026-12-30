@@ -52,11 +52,12 @@ describe('ToolExecutorService: инструмент → API портала (#892
       expect.objectContaining({
         method: 'GET',
         url: '/api/v1/tasks?view=list&scope=mine&limit=5&search=%D1%81%D0%BC%D0%B5%D1%82%D0%B0%20%D0%B8%20%D1%86%D0%B5%D0%BD%D1%8B',
-        headers: {
+        headers: expect.objectContaining({
           authorization: 'Bearer employee-token',
           accept: 'application/json',
           'x-nodus-search-priority': 'assistant',
-        },
+          'x-nodus-internal-ai-privacy': expect.any(String),
+        }),
       }),
     );
   });

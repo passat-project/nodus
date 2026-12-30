@@ -9,17 +9,24 @@ import { Marked, type marked } from 'marked';
 import { buildMentionToken } from '@nodus/contracts';
 
 import { NodusEntityLink } from './nodus-entity-link.js';
+import { NodusKeepDragSelection } from './rich-text-drag-selection.js';
 import { NodusBulletList, NodusOrderedList, NodusParagraph } from './rich-text-nodes.js';
 import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
 export { NodusEntityLink } from './nodus-entity-link.js';
 export {
-  isExternalHtmlListPaste,
   plainTextToParagraphNodes,
   toggleSmartList,
-  tryHandleListPaste,
   type SmartListKind,
 } from './rich-text-list-commands.js';
+export { handleSmartRichPaste } from './rich-text-paste-bridge.js';
+export type { PasteOffer, PasteOfferAction, SmartRichPasteOptions } from './rich-text-paste.js';
+export {
+  RichTextPasteBar,
+  useRichTextPasteControlRef,
+  useRichTextPasteOffer,
+  type RichTextPasteControl,
+} from './rich-text-paste-bar.js';
 export {
   escapeLeadingHeadingLines,
   escapeLeadingPlusListLines,
@@ -27,6 +34,7 @@ export {
   escapeRichTextMarkers,
   type RichTextMarkdownProfile,
 } from './rich-text-markdown-escape.js';
+export { NodusKeepDragSelection } from './rich-text-drag-selection.js';
 export { NodusBulletList, NodusOrderedList, NodusParagraph } from './rich-text-nodes.js';
 export { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
@@ -296,6 +304,7 @@ export function createRichTextExtensions({
     NodusTextColor,
     NodusHighlight,
     NodusFormattingShortcuts,
+    NodusKeepDragSelection,
     // Таблицы включены и в профиле `chat` для умной вставки (Ctrl+V Markdown/HTML/TSV),
     // при этом кнопка ручной вставки в тулбаре чата скрыта (`isDoc`).
     Table.configure({ resizable: false }),
