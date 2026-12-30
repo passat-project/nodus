@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from 'lucide-react';
+import { EyeOff, Pencil, Trash2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
   ContextMenu,
@@ -11,16 +11,16 @@ import { cn } from '@nodus/ui/lib/utils';
 import type { FeedTab } from '../model/feed-tabs.js';
 
 /**
- * Вкладка-фильтр Центра уведомлений (#189): «Все» — защищена (без ПКМ);
- * системная («Важные», «Упоминания») — только «Скрыть»; кастомная —
- * «Переименовать» и «Удалить».
+ * Вкладка-фильтр Центра уведомлений (#189, #2072): «Все» — защищена (без ПКМ);
+ * системная («Задачи», «Чаты задач», «Упоминания», «Срочные», «Важные») — «Скрыть»;
+ * пользовательская — «Настроить» (название и фильтры) и «Удалить».
  */
 export function FeedTabButton({
   tab,
   active,
   count,
   onSelect,
-  onRename,
+  onEdit,
   onDelete,
   onHide,
 }: {
@@ -29,7 +29,7 @@ export function FeedTabButton({
   /** Точный счётчик вкладки; `undefined` скрывает бейдж, если полный итог не загружен (история/пагинация, #1967). */
   count?: number;
   onSelect: () => void;
-  onRename?: () => void;
+  onEdit?: () => void;
   onDelete?: () => void;
   onHide?: () => void;
 }) {
@@ -40,7 +40,7 @@ export function FeedTabButton({
       aria-selected={active}
       onClick={onSelect}
       className={cn(
-        'h-7 rounded-4xl px-3 text-xs font-medium transition-colors',
+        'inline-flex h-[1.8rem] shrink-0 items-center rounded-4xl px-3 optical-center text-xs font-medium whitespace-nowrap transition-colors',
         active ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/60',
       )}
     >
@@ -50,15 +50,15 @@ export function FeedTabButton({
       ) : null}
     </button>
   );
-  if (onRename === undefined && onHide === undefined) return button;
+  if (onEdit === undefined && onHide === undefined) return button;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
       <ContextMenuContent>
-        {onRename !== undefined ? (
-          <ContextMenuItem onSelect={onRename}>
+        {onEdit !== undefined ? (
+          <ContextMenuItem onSelect={onEdit}>
             <Pencil />
-            {ui.notifications.tabsRename}
+            {ui.notifications.tabsEdit}
           </ContextMenuItem>
         ) : null}
         {onDelete !== undefined ? (
@@ -68,7 +68,10 @@ export function FeedTabButton({
           </ContextMenuItem>
         ) : null}
         {onHide !== undefined ? (
-          <ContextMenuItem onSelect={onHide}>{ui.notifications.tabsHide}</ContextMenuItem>
+          <ContextMenuItem onSelect={onHide}>
+            <EyeOff />
+            {ui.notifications.tabsHide}
+          </ContextMenuItem>
         ) : null}
       </ContextMenuContent>
     </ContextMenu>

@@ -14,16 +14,16 @@ import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
 import { FeedTabButton } from './feed-tab-button.js';
 import { LoadMoreButton, UnreadFeedBody } from './notifications-feed-body.js';
 import { NotificationRow } from './notification-row.js';
-import { TabsSettingsDialog } from './tabs-settings-dialog.js';
+import { TabsManagePopover } from './tabs-manage-popover.js';
 
 /** Режим отображения журнала в Центре уведомлений (#1199). */
 export type NotificationsFeedMode = 'unread' | 'history';
 
 /**
- * Лента Центра уведомлений (#189, #1199):
- * - верхняя полоса вкладок-фильтров (системные «Все», «Важные», «Упоминания»
- *   + кастомные вкладки пользователя по `kind` и `priority`; «+» — окно
- *   настройки, ПКМ — переименовать/удалить/скрыть, «Все» защищена);
+ * Лента Центра уведомлений (#189, #1199, #2072):
+ * - верхняя полоса вкладок-фильтров (системные и кастомные в пользовательском порядке;
+ *   «+» открывает встроенный конструктор новой вкладки, иконка настройки справа —
+ *   поповер управления видимостью и порядком вкладок, ПКМ — настроить/удалить/скрыть);
  * - режим «Новые»: группировка по источнику (важное → высокий → средний) +
  *   свёрнутый журнал низкого приоритета;
  * - режим «История»: хронологический список всех записей (непрочитанные
@@ -34,6 +34,10 @@ export type NotificationsFeedMode = 'unread' | 'history';
  */
 export function NotificationsFeed({
   mode,
+  activeTabId,
+  onSelectTab,
+  onCreateTab,
+  onEditTab,
   summary,
   attentionItems,
   backgroundItems,
@@ -52,6 +56,11 @@ export function NotificationsFeed({
   onLoadMoreHistory,
 }: {
   mode: NotificationsFeedMode;
+  /** Текущая выбранная вкладка (управляется Центром, чтобы не терялась после конструктора). */
+  activeTabId: string;
+  onSelectTab: (tabId: string) => void;
+  onCreateTab: () => void;
+  onEditTab: (tabId: string) => void;
   /** Точная серверная сводка непрочитанных для стабильных счётчиков системных вкладок (#1967). */
   summary?: NotificationSummary;
   attentionItems: Notification[];
@@ -72,17 +81,18 @@ export function NotificationsFeed({
 }) {
   const custom = useNotificationTabsStore((s) => s.custom);
   const hiddenSystem = useNotificationTabsStore((s) => s.hiddenSystem);
+  const order = useNotificationTabsStore((s) => s.order);
   const removeTab = useNotificationTabsStore((s) => s.removeTab);
   const hideSystemTab = useNotificationTabsStore((s) => s.hideSystemTab);
-  const [tab, setTab] = useState<string>('all');
   const [backgroundOpen, setBackgroundOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const openNotification = useOpenNotification({ fromList: true });
   const markGroupRead = useMarkNotificationGroupRead();
 
-  const tabs = useMemo(() => resolveTabs(custom, hiddenSystem), [custom, hiddenSystem]);
-  const activeId = ensureActiveTab(tab, tabs);
+  const tabs = useMemo(
+    () => resolveTabs(custom, hiddenSystem, order),
+    [custom, hiddenSystem, order],
+  );
+  const activeId = ensureActiveTab(activeTabId, tabs);
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0]!;
 
   const unreadSource = useMemo(
@@ -129,23 +139,18 @@ export function NotificationsFeed({
     [historyItems, active, activeId],
   );
 
-  function openSettings(editing: string | null): void {
-    setEditingId(editing);
-    setSettingsOpen(true);
-  }
-
   const isUnreadEmpty = attentionGroups.length === 0 && backgroundGroups.length === 0;
   const isHistoryEmpty = filteredHistory.length === 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Полоса вкладок-фильтров — на мобильном в одну прокручиваемую строку, чтобы «+» не падал на 2-й ряд. */}
-      <div className="shrink-0 border-b border-border px-4 py-2 md:px-5 md:py-2.5">
+      {/* Полоса вкладок-фильтров: слева вкладки + «+» (создать), справа поповер управления составом и порядком (#2072). */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 md:px-5 md:py-2.5">
         <div
           role="tablist"
           aria-label={ui.notifications.centerTitle}
           data-no-scrollbar
-          className="flex flex-nowrap items-center gap-1.5 overflow-x-auto md:flex-wrap md:overflow-visible"
+          className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto md:flex-wrap md:overflow-visible"
         >
           {tabs.map((t) => (
             <FeedTabButton
@@ -153,8 +158,8 @@ export function NotificationsFeed({
               tab={t}
               active={t.id === activeId}
               count={counts.get(t.id)}
-              onSelect={() => setTab(t.id)}
-              onRename={t.system === null ? () => openSettings(t.id) : undefined}
+              onSelect={() => onSelectTab(t.id)}
+              onEdit={t.system === null ? () => onEditTab(t.id) : undefined}
               onDelete={t.system === null ? () => removeTab(t.id) : undefined}
               onHide={
                 t.system !== null && t.system !== 'all' ? () => hideSystemTab(t.system!) : undefined
@@ -165,14 +170,16 @@ export function NotificationsFeed({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="shrink-0 text-muted-foreground"
-            aria-label={ui.notifications.tabAdd}
-            title={ui.notifications.tabAdd}
-            onClick={() => openSettings(null)}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+            aria-label={ui.notifications.tabCreate}
+            title={ui.notifications.tabCreate}
+            onClick={onCreateTab}
           >
             <Plus className="size-4" strokeWidth={1.75} />
           </Button>
         </div>
+
+        <TabsManagePopover onCreateTab={onCreateTab} onEditTab={onEditTab} />
       </div>
 
       {/* Тело списка занимает всю оставшуюся высоту окна (без прыжков). */}
@@ -242,16 +249,6 @@ export function NotificationsFeed({
           </section>
         )}
       </div>
-
-      {settingsOpen ? (
-        <TabsSettingsDialog
-          key={editingId ?? 'new'}
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          editing={custom.find((t) => t.id === editingId) ?? null}
-          nested
-        />
-      ) : null}
     </div>
   );
 }

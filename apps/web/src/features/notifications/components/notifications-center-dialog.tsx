@@ -18,10 +18,15 @@ import {
   useNotificationSummary,
 } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
+import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
 import { NotificationSettingsPanel } from './notification-settings-panel.js';
 import { NotificationSoundPopover } from './notification-sound-popover.js';
 import { NotificationReader } from './notification-reader.js';
 import { NotificationsFeed, type NotificationsFeedMode } from './notifications-feed.js';
+import { TabEditorPanel } from './tab-editor-panel.js';
+
+/** Режим встроенного конструктора вкладки внутри Центра уведомлений (#2072). */
+type TabEditorState = { mode: 'create' } | { mode: 'edit'; tabId: string } | null;
 
 const MODE_OPTIONS: ReadonlyArray<{ value: NotificationsFeedMode; label: string }> = [
   { value: 'unread', label: ui.notifications.modeUnread },
@@ -48,14 +53,26 @@ export function NotificationsCenterDialog() {
   const closeCenter = useNotificationDetailStore((s) => s.closeCenter);
 
   const [mode, setMode] = useState<NotificationsFeedMode>('unread');
+  const [activeTabId, setActiveTabId] = useState<string>('all');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tabEditor, setTabEditor] = useState<TabEditorState>(null);
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim(), 200);
+  const customTabs = useNotificationTabsStore((s) => s.custom);
 
-  // Сбрасываем панель настроек и при программном закрытии Центра (`closeCenter`/`reset`, #2021).
+  // Сбрасываем встроенные подэкраны при программном закрытии Центра (`closeCenter`/`reset`, #2021, #2072).
   useEffect(() => {
-    if (!open) setSettingsOpen(false);
+    if (!open) {
+      setSettingsOpen(false);
+      setTabEditor(null);
+    }
   }, [open]);
+
+  const feedVisible = open && !settingsOpen && tabEditor === null;
+  const editingTab =
+    tabEditor?.mode === 'edit'
+      ? (customTabs.find((tab) => tab.id === tabEditor.tabId) ?? null)
+      : null;
 
   const summary = useNotificationSummary();
   const settings = useNotificationSettings(open);
@@ -64,17 +81,13 @@ export function NotificationsCenterDialog() {
   const attention = useInfiniteNotifications(
     'attention',
     debouncedQuery,
-    open && !settingsOpen && mode === 'unread',
+    feedVisible && mode === 'unread',
   );
-  const low = useInfiniteNotifications(
-    'low',
-    debouncedQuery,
-    open && !settingsOpen && mode === 'unread',
-  );
+  const low = useInfiniteNotifications('low', debouncedQuery, feedVisible && mode === 'unread');
   const history = useInfiniteNotifications(
     'all',
     debouncedQuery,
-    open && !settingsOpen && mode === 'history',
+    feedVisible && mode === 'history',
   );
 
   const attentionItems = flattenNotificationPages(attention.data);
@@ -104,6 +117,7 @@ export function NotificationsCenterDialog() {
       onOpenChange={(next) => {
         if (!next) {
           setSettingsOpen(false);
+          setTabEditor(null);
           closeCenter();
         }
       }}
@@ -111,9 +125,18 @@ export function NotificationsCenterDialog() {
       <DialogContent
         mobileSheet={false}
         showCloseButton={false}
+        onInteractOutside={(event) => {
+          // Когда открыт конструктор вкладки с вводимыми данными, клик мимо окна не закрывает Центр.
+          if (tabEditor !== null) event.preventDefault();
+        }}
         onEscapeKeyDown={(event) => {
-          // Если пользователь открыл ридер или настройки из списка Центра,
+          // Если пользователь открыл ридер, настройки или конструктор вкладки из списка Центра,
           // первый Esc возвращает к списку, а повторный закрывает окно.
+          if (tabEditor !== null) {
+            event.preventDefault();
+            setTabEditor(null);
+            return;
+          }
           if (settingsOpen) {
             event.preventDefault();
             setSettingsOpen(false);
@@ -136,6 +159,19 @@ export function NotificationsCenterDialog() {
           <NotificationReader inline />
         ) : settingsOpen ? (
           <NotificationSettingsPanel onBack={() => setSettingsOpen(false)} />
+        ) : tabEditor !== null ? (
+          <TabEditorPanel
+            key={tabEditor.mode === 'edit' ? tabEditor.tabId : 'create'}
+            editing={editingTab}
+            onBack={() => setTabEditor(null)}
+            onSaved={(savedId) => {
+              setActiveTabId(savedId);
+              setTabEditor(null);
+            }}
+            onDeleted={() => {
+              setTabEditor(null);
+            }}
+          />
         ) : (
           <>
             {/* Шапка Центра: на десктопе в одну строку, на мобильном (< 768px) — 2 чистых ряда без переполнения (#1283). */}
@@ -232,6 +268,10 @@ export function NotificationsCenterDialog() {
             ) : (
               <NotificationsFeed
                 mode={mode}
+                activeTabId={activeTabId}
+                onSelectTab={setActiveTabId}
+                onCreateTab={() => setTabEditor({ mode: 'create' })}
+                onEditTab={(tabId) => setTabEditor({ mode: 'edit', tabId })}
                 summary={summary.data}
                 attentionItems={attentionItems}
                 backgroundItems={backgroundItems}

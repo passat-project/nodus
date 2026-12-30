@@ -18,8 +18,18 @@ import {
 export const SYSTEM_TAB_IDS = ['all', 'tasks', 'task_chats', 'mentions', 'urgent', 'high'] as const;
 export type SystemTabId = (typeof SYSTEM_TAB_IDS)[number];
 
-/** Вкладка «Все» — единственная незакрываемая (спека #189). */
+/** Вкладка «Все» — единственная незакрываемая и всегда первая (спека #189, #2072). */
 export const PROTECTED_TAB: SystemTabId = 'all';
+
+/** Перемещаемые и скрываемые системные вкладки в порядке по умолчанию. */
+export const MOVABLE_SYSTEM_TAB_IDS = [
+  'tasks',
+  'task_chats',
+  'mentions',
+  'urgent',
+  'high',
+] as const;
+export type MovableSystemTabId = (typeof MOVABLE_SYSTEM_TAB_IDS)[number];
 
 export interface CustomFeedTab {
   id: string;
@@ -35,6 +45,15 @@ export interface FeedTab {
   label: string;
   system: SystemTabId | null;
   match: (n: Notification) => boolean;
+}
+
+/** Элемент поповера управления вкладками: единый упорядоченный список системных (кроме «Все») и своих вкладок (#2072). */
+export interface ManagedTabEntry {
+  id: string;
+  label: string;
+  system: MovableSystemTabId | null;
+  visible: boolean;
+  customTab: CustomFeedTab | null;
 }
 
 const SYSTEM_MATCHERS: Record<SystemTabId, (n: Notification) => boolean> = {
@@ -59,6 +78,11 @@ export function isSystemTabId(id: string): id is SystemTabId {
   return (SYSTEM_TAB_IDS as readonly string[]).includes(id);
 }
 
+/** Проверяет, что идентификатор относится к скрываемой/перемещаемой системной вкладке (не «Все»). */
+export function isMovableSystemTabId(id: string): id is MovableSystemTabId {
+  return (MOVABLE_SYSTEM_TAB_IDS as readonly string[]).includes(id);
+}
+
 /** Кастомный фильтр: обе оси независимы, пустой список оси = «любой». */
 export function matchesCustomTab(tab: CustomFeedTab, n: Notification): boolean {
   const kindOk = tab.kinds.length === 0 || tab.kinds.includes(n.kind);
@@ -66,25 +90,88 @@ export function matchesCustomTab(tab: CustomFeedTab, n: Notification): boolean {
   return kindOk && priorityOk;
 }
 
-/** Видимые вкладки: системные минус скрытые, затем кастомные (порядок юзера).
- *  «Все» не скрывается даже при прямом вызове — защита дублирует схему стора. */
-export function resolveTabs(custom: CustomFeedTab[], hiddenSystem: string[]): FeedTab[] {
+/**
+ * Возвращает полный упорядоченный список всех перемещаемых вкладок (системных кроме «Все»
+ * и кастомных) для панели управления и расчёта полосы вкладок (#2072).
+ * Сохраняет пользовательский `order`, отбрасывает удалённые/дублирующиеся ID и
+ * аккуратно дописывает новые вкладки в конец в дефолтном порядке.
+ */
+export function resolveOrderedTabEntries(
+  custom: readonly CustomFeedTab[],
+  hiddenSystem: readonly string[],
+  order: readonly string[] = [],
+): ManagedTabEntry[] {
   const hidden = new Set(
     hiddenSystem.filter((id): id is SystemTabId => isSystemTabId(id) && id !== PROTECTED_TAB),
   );
-  const system = SYSTEM_TAB_IDS.filter((id) => !hidden.has(id)).map((id) => ({
-    id,
-    label: SYSTEM_LABELS[id],
-    system: id,
-    match: SYSTEM_MATCHERS[id],
-  }));
-  const customTabs = custom.map((t) => ({
-    id: t.id,
-    label: t.name,
-    system: null,
-    match: (n: Notification) => matchesCustomTab(t, n),
-  }));
-  return [...system, ...customTabs];
+  const customById = new Map(custom.map((t) => [t.id, t]));
+  const defaultIds: string[] = [...MOVABLE_SYSTEM_TAB_IDS, ...custom.map((t) => t.id)];
+  const allowed = new Set(defaultIds);
+
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of order) {
+    if (id === PROTECTED_TAB || !allowed.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    orderedIds.push(id);
+  }
+  for (const id of defaultIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    orderedIds.push(id);
+  }
+
+  return orderedIds.map((id): ManagedTabEntry => {
+    if (isMovableSystemTabId(id)) {
+      return {
+        id,
+        label: SYSTEM_LABELS[id],
+        system: id,
+        visible: !hidden.has(id),
+        customTab: null,
+      };
+    }
+    const customTab = customById.get(id)!;
+    return {
+      id: customTab.id,
+      label: customTab.name,
+      system: null,
+      visible: true,
+      customTab,
+    };
+  });
+}
+
+/** Видимые вкладки: «Все» всегда первая, затем видимые системные и кастомные в порядке `order`. */
+export function resolveTabs(
+  custom: CustomFeedTab[],
+  hiddenSystem: string[],
+  order: readonly string[] = [],
+): FeedTab[] {
+  const allTab: FeedTab = {
+    id: PROTECTED_TAB,
+    label: SYSTEM_LABELS[PROTECTED_TAB],
+    system: PROTECTED_TAB,
+    match: SYSTEM_MATCHERS[PROTECTED_TAB],
+  };
+  const rest: FeedTab[] = resolveOrderedTabEntries(custom, hiddenSystem, order)
+    .filter((entry) => entry.visible)
+    .map((entry) =>
+      entry.system !== null
+        ? {
+            id: entry.id,
+            label: entry.label,
+            system: entry.system,
+            match: SYSTEM_MATCHERS[entry.system],
+          }
+        : {
+            id: entry.id,
+            label: entry.label,
+            system: null,
+            match: (n: Notification) => matchesCustomTab(entry.customTab!, n),
+          },
+    );
+  return [allTab, ...rest];
 }
 
 /** Активная вкладка после удаления/скрытия — «Все» (всегда доступна). */

@@ -45,6 +45,7 @@ function PopoverContent({
   sideOffset = 6,
   collisionPadding = 8,
   mobileSheet = true,
+  onWheel,
   children,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
@@ -62,10 +63,16 @@ function PopoverContent({
         sideOffset={sheet ? 0 : sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          'pointer-events-auto z-[70] w-72 origin-(--radix-popover-content-transform-origin) rounded-xl bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
-          sheet && 'flex flex-col overflow-y-auto overscroll-contain px-3 pt-0',
+          'pointer-events-auto z-[70] w-72 origin-(--radix-popover-content-transform-origin) overscroll-contain rounded-xl bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          sheet && 'flex flex-col overflow-y-auto px-3 pt-0',
           className,
         )}
+        onWheel={(event) => {
+          // Поповер через Portal поверх модального Dialog лежит вне дерева DialogContent —
+          // останавливаем всплытие wheel, чтобы react-remove-scroll родителя не глушил скролл (#2072).
+          event.stopPropagation();
+          onWheel?.(event);
+        }}
         {...props}
       >
         {sheet ? (
