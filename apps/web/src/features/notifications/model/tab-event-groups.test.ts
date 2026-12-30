@@ -9,7 +9,7 @@ import {
 } from './tab-event-groups.js';
 
 describe('tab-event-groups (#2072): полное покрытие типов уведомлений', () => {
-  it('каждый NotificationKind из контракта попадает ровно в одну из 7 категорий', () => {
+  it('каждый NotificationKind из контракта попадает ровно в одну из категорий', () => {
     const flat = ALL_NOTIFICATION_CATEGORIES.flatMap((category) => KINDS_BY_CATEGORY[category]);
     expect(new Set(flat).size).toBe(ALL_NOTIFICATION_KINDS.length);
     expect(flat.length).toBe(ALL_NOTIFICATION_KINDS.length);

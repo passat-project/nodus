@@ -10,7 +10,7 @@ import {
 /** Полный список типов событий из контракта: новые `kind` подхватываются автоматически. */
 export const ALL_NOTIFICATION_KINDS: readonly NotificationKind[] = notificationKindSchema.options;
 
-/** Распределение всех `NotificationKind` по 7 категориям для конструктора вкладок (#2072). */
+/** Распределение всех `NotificationKind` по категориям контракта для конструктора вкладок (#2072). */
 export const KINDS_BY_CATEGORY: Record<NotificationCategory, readonly NotificationKind[]> =
   ALL_NOTIFICATION_CATEGORIES.reduce(
     (acc, category) => {

@@ -47,6 +47,9 @@ export function TabEditorEventsPane({
     categoryKinds.length > 0 && categoryKinds.every((kind) => selectedSet.has(kind));
 
   const subgroups = useMemo(() => getCategorySubgroups(activeCategory), [activeCategory]);
+  const categoryDescription = (
+    ui.notifications.tabsCategoryDescriptions as Partial<Record<NotificationCategory, string>>
+  )[activeCategory];
 
   const searchResults = useMemo(() => {
     if (!isSearching) return [];
@@ -136,9 +139,9 @@ export function TabEditorEventsPane({
               <div className="text-sm font-medium text-foreground">
                 {ui.notifications.categoryLabels[activeCategory]}
               </div>
-              <p className="text-xs text-muted-foreground">
-                {ui.notifications.tabsCategoryDescriptions[activeCategory]}
-              </p>
+              {categoryDescription ? (
+                <p className="text-xs text-muted-foreground">{categoryDescription}</p>
+              ) : null}
             </div>
 
             {subgroups ? (
