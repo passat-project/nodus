@@ -82,5 +82,42 @@ describe('KbAccessService (AiPrivacyContext)', () => {
       }),
     );
     expect(corpCloud.canRead).toBe(false);
+
+    // Корпоративная БЗ с ограниченным чтением (`readMode = 'restricted'`) скрыта для облачного ИИ даже у админа (#2038).
+    const restrictedCorporate = {
+      id: 'sp-corp-restricted',
+      kind: 'corporate' as const,
+      projectId: null,
+      curatorId: 'u1',
+      readMode: 'restricted' as const,
+      editMode: 'restricted' as const,
+      isSystem: false,
+      archivedAt: null,
+      accessRules: [{ level: 'read', subjectKind: 'user', subjectId: 'u1' }],
+    };
+    const restrictedNormal = await service.resolveSpaceAccess(restrictedCorporate as never, {
+      id: 'u1',
+      permissions: ['kb.read', 'kb.manage_all'],
+    });
+    expect(restrictedNormal.canRead).toBe(true);
+    const restrictedCloud = await AiPrivacyContext.run(true, () =>
+      service.resolveSpaceAccess(restrictedCorporate as never, {
+        id: 'u1',
+        permissions: ['kb.read', 'kb.manage_all'],
+      }),
+    );
+    expect(restrictedCloud.canRead).toBe(false);
+
+    // Открытая корпоративная БЗ (`readMode = 'all'`) остаётся доступной облачному ИИ.
+    const openCorporate = {
+      ...restrictedCorporate,
+      id: 'sp-corp-open',
+      readMode: 'all' as const,
+      accessRules: [],
+    };
+    const openCloud = await AiPrivacyContext.run(true, () =>
+      service.resolveSpaceAccess(openCorporate as never, actor),
+    );
+    expect(openCloud.canRead).toBe(true);
   });
 });

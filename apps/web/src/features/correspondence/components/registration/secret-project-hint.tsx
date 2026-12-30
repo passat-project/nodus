@@ -19,9 +19,9 @@ function SecretProjectHintInner({ projectId }: { projectId: string }) {
 }
 
 /**
- * Короткая подсказка под выбором проекта в форме письма (BIZ-06.1):
+ * Короткая подсказка под выбором проекта в форме письма (BIZ-06.1, #2038):
  * появляется только если выбран секретный проект (`visibility === 'secret'`),
- * предупреждая о строгом требовании состава участников.
+ * предупреждая об автоматической конфиденциальности и требовании состава участников.
  */
 export function SecretProjectHint({ projectId }: { projectId: string | null | undefined }) {
   const queryClient = useContext(QueryClientContext);

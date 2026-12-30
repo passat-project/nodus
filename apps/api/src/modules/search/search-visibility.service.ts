@@ -103,6 +103,8 @@ export class SearchVisibilityService {
       options.needProjectScope === true ||
       needMessages ||
       needTasks ||
+      active.includes('letter') ||
+      (needFiles && enabled.includes('letter')) ||
       active.includes('project') ||
       active.includes('project_node');
     const needKb = active.includes('kb_page') || (needFiles && enabled.includes('kb_page'));
@@ -280,6 +282,7 @@ export class SearchVisibilityService {
       OR (${a}.acl_kind = 'conversation' AND ${conversationReadable})
       OR (
         ${a}.acl_kind = 'letter'
+        AND (${canViewConfidential ? Prisma.sql`TRUE` : hiddenGate})
         AND (
           (
             ${a}.registered

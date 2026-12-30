@@ -253,6 +253,8 @@ export interface WorkflowFormMeta {
    *  нажавшего — настройку задал автор маршрута. Остальные правила данных
    *  (формульные ячейки, замки, активные сотрудники) действуют как обычно. */
   automation?: true;
+  /** Целевое системное состояние стадии перехода (`closed`, если переход может закрыть сущность, #2038). */
+  targetSystemState?: string;
 }
 
 /** Нажатая кнопка для замков (#496, Р4): имя на момент нажатия — подпись
@@ -260,6 +262,8 @@ export interface WorkflowFormMeta {
 export interface WorkflowLockMeta {
   transitionId: string;
   transitionName: string;
+  /** Целевое системное состояние стадии перехода (для отсечения внешних участников при закрытии, #2038). */
+  targetSystemState?: string;
 }
 
 export interface WorkflowEntityAdapter {

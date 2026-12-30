@@ -10,7 +10,7 @@ import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
-import { canViewLetter } from '../access/letter-access.js';
+import { canViewConfidential, canViewLetter } from '../access/letter-access.js';
 import { LetterAttachmentsRepository } from '../letters/letter-attachments.repository.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 
@@ -63,8 +63,20 @@ export class LetterFileAccess implements FileAccessContributor {
         }
       }
     }
-    const visible = alive.some((letter) =>
-      canViewLetter({ id: userId, permissions }, letter, new Set(letter.participants)),
+    // Письма закрытого проекта доступны только участникам проекта (или `correspondence.view_confidential`, #2038).
+    let hiddenProjects: ReadonlySet<string> = new Set();
+    if (
+      !canViewConfidential({ permissions }) &&
+      alive.some((letter) => Boolean(letter.projectId)) &&
+      this.projects?.viewScopeFor
+    ) {
+      const scope = await this.projects.viewScopeFor({ id: userId, permissions });
+      hiddenProjects = new Set(scope.hiddenProjectIds);
+    }
+    const visible = alive.some(
+      (letter) =>
+        (!letter.projectId || !hiddenProjects.has(letter.projectId)) &&
+        canViewLetter({ id: userId, permissions }, letter, new Set(letter.participants)),
     );
     // deny — вето поверх владения файлом (#461): загрузивший скан не читает
     // файл письма, которое ему больше не видно (конфиденциальность, чужой

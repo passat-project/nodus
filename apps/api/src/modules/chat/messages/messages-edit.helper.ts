@@ -8,7 +8,7 @@ import type { FileTextPurger } from '../../../core/ports/file-text-purger.port.j
 import type { StorageUsageRegistry } from '../../../core/ports/storage-usage.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
-import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
+import type { ProjectChatReader, ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
@@ -31,6 +31,7 @@ import type { MessagesLifecycleRepository } from './messages-lifecycle.repositor
 import { applyMessageEditMutation } from './messages-send-guards.js';
 import { isConfidentialConversation } from './messages-send-prepare.js';
 import type { MessagesRepository } from './messages.repository.js';
+import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -49,6 +50,7 @@ export interface EditMessageDeps {
   userProfiles: UserProfileReader;
   threadParticipants: ThreadParticipantsRepository;
   vault: VaultWriteRepository;
+  projectChat?: ProjectChatReader;
   taskChat?: TaskChatReader;
   letterChat?: LetterChatReader;
   fileTextPurger?: FileTextPurger;
@@ -73,6 +75,12 @@ export async function executeEditMessage(
   const actor = normalizeTaskChatActor(actorOrUserId);
   const userId = actor.id;
   await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
+  await assertProjectConversationAccess(
+    deps.conversations,
+    deps.projectChat,
+    conversationId,
+    actor,
+  );
   await assertConversationVisibleForAi(deps.conversations, conversationId, {
     letterChat: deps.letterChat,
     taskChat: deps.taskChat,

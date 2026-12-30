@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { useProjectsList } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FormFieldShell } from '../../../../shared/forms/form-grid.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
@@ -147,6 +148,13 @@ export function OutgoingLetterDialog({
   const submitting = createOutgoing.isPending || uploadingFiles;
 
   /** Закрытие диалога: заблокировано на время создания черновика и загрузки файлов. */
+  const { data: projectsData } = useProjectsList({ enabled: open });
+  // Письмо в закрытом проекте всегда конфиденциально (#2038).
+  const isSecretProject = Boolean(
+    projectId && projectsData?.items.find((p) => p.id === projectId)?.visibility === 'secret',
+  );
+  const lockedConfidential = Boolean(selectedReplyTo?.confidential) || isSecretProject;
+
   function handleOpenChange(next: boolean) {
     if (!next && (submitting || submittingRef.current)) return;
     if (!next) createdDraftRef.current = null;
@@ -167,7 +175,7 @@ export function OutgoingLetterDialog({
           signerId: signer?.id ?? null,
           projectId,
           ...(selectedReplyTo ? { replyToLetterId: selectedReplyTo.id } : {}),
-          confidential: selectedReplyTo?.confidential ? true : confidential,
+          confidential: lockedConfidential ? true : confidential,
           ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
         });
         createdDraftRef.current = created;
@@ -283,7 +291,7 @@ export function OutgoingLetterDialog({
               attachments={attachments}
               onAttachmentsChange={setAttachments}
               confidential={confidential}
-              lockedConfidential={Boolean(selectedReplyTo?.confidential)}
+              lockedConfidential={lockedConfidential}
               onConfidentialChange={setConfidential}
               customFields={customFields}
               onCustomFieldChange={(fieldId, next) => {

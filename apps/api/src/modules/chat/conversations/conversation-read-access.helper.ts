@@ -2,6 +2,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -47,6 +48,12 @@ export async function resolveConversationReadAccess(
   const membership = await deps.conversations.findMembership(conversationId, actor.id);
   if (membership) {
     await assertTaskConversationAccess(deps.conversations, deps.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      deps.conversations,
+      deps.projectChat,
+      conversationId,
+      actor,
+    );
     return { isMember: true, membership };
   }
 

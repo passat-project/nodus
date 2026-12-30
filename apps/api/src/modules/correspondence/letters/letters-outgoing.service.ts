@@ -199,6 +199,15 @@ export class LettersOutgoingService {
     await this.txRunner.run(async (tx) => {
       // Лочим родительское письмо и перепроверяем видимость/удаление/гриф внутри транзакции.
       let effectiveConfidential = confidential;
+      // При привязке исходящего к закрытому проекту гриф `confidential` включается автоматически (#2038).
+      if (
+        !effectiveConfidential &&
+        projectId &&
+        typeof this.validator.isSecretProject === 'function' &&
+        (await this.validator.isSecretProject(projectId, tx))
+      ) {
+        effectiveConfidential = true;
+      }
       if (replyTarget) {
         if (typeof this.repo.lock === 'function') {
           await this.repo.lock(tx, replyTarget.id);

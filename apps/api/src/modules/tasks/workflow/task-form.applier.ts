@@ -223,6 +223,7 @@ export class TaskFormApplier {
         // — 422 `FIELD_LOCKED`; причины окно не спрашивает (её даёт PATCH).
         const written = await this.writer.apply(tx, actor, task, patch, keys, {
           ...(meta ? { writableKeys: meta.writableKeys } : {}),
+          ...(meta?.targetSystemState ? { effectiveSystemState: meta.targetSystemState } : {}),
           ...(patch.assigneeId !== undefined && meta?.writableKeys?.has('assignee')
             ? { skipDelegateObserver: true }
             : {}),
@@ -352,7 +353,12 @@ export class TaskFormApplier {
       .map((lock) => ({ key: lock.key, editors: next[lock.key]!.editors }));
     if (changed.length === 0) return;
     await this.tasks.updateFields(tx, taskId, { fieldLocks: next });
-    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      meta.targetSystemState ? { ...task, systemState: meta.targetSystemState } : task,
+      audienceIds(task),
+      tx,
+    );
     // Маркер замков (#496, Р9): без `customFieldChanges` пересчёт формул на
     // этом payload ничего не делает; история и аудит видят кнопку-источник.
     await this.eventBus.emit(

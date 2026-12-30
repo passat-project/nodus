@@ -40,7 +40,12 @@ export class ResultRevisions {
     task: ResultTask,
     data: { text: string; messageIds: string[]; attachmentIds: string[]; fileIds?: string[] },
     snaps: readonly ChatMessageSnapshot[],
-    opts?: { fromTransition?: boolean; filesMeta?: SystemFileRef[] },
+    opts?: {
+      fromTransition?: boolean;
+      filesMeta?: SystemFileRef[];
+      /** Эффективное целевое состояние стадии (если переход закрывает задачу, #2038). */
+      effectiveSystemState?: string;
+    },
   ): Promise<{ result: Awaited<ReturnType<ResultsRepository['create']>>; fileCount: number }> {
     const fileIds = data.fileIds ?? [];
     const result = await this.repo.create(tx, {
@@ -55,12 +60,12 @@ export class ResultRevisions {
     const cleanedExcerpt = stripRichTextToPlain(rawExcerptSource).trim();
     const excerpt = cleanedExcerpt.length > 0 ? cleanedExcerpt.slice(0, 240) : undefined;
     const sourceMessageId = data.messageIds[0];
-    // Для закрытой задачи закрытого проекта отсекаем внешних участников из WS-аудитории (#1794).
+    // Для закрытой (или закрываемой переходом) задачи закрытого проекта отсекаем внешних участников из WS-аудитории (#1794, #2038).
     const audience = await filterActiveTaskAudience(
       this.projects,
       {
         projectId: task.projectId ?? null,
-        systemState: task.systemState ?? '',
+        systemState: opts?.effectiveSystemState ?? task.systemState ?? '',
         creatorId: task.creatorId,
         assigneeId: task.assigneeId,
         participants: task.participants,

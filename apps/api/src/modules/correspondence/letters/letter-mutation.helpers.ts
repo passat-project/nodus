@@ -262,3 +262,35 @@ export async function assertProjectChangeAllowed(
     );
   }
 }
+
+/**
+ * Вычисляет итоговый гриф `confidential` при PATCH письма с учётом закрытого проекта (#2038):
+ * привязка к закрытому проекту автоматически включает `confidential: true` и запрещает снятие.
+ */
+export async function resolveLetterUpdateConfidential(
+  deps: { repo: LettersRepository; validator: LetterFieldsValidator },
+  tx: TransactionClient,
+  user: AuthUser,
+  id: string,
+  fresh: LetterDetailRow,
+  effectiveProjectId: string | null,
+  requestedConfidential: boolean | undefined,
+): Promise<{ effectiveConfidential: boolean; confidentialChanged: boolean }> {
+  const inSecretProject =
+    effectiveProjectId && typeof deps.validator.isSecretProject === 'function'
+      ? await deps.validator.isSecretProject(effectiveProjectId, tx)
+      : false;
+  if (inSecretProject && requestedConfidential === false) {
+    throw DomainException.forbidden(
+      'Cannot remove confidential flag from letter in secret project',
+    );
+  }
+  const effectiveConfidential = inSecretProject
+    ? true
+    : (requestedConfidential ?? fresh.confidential);
+  const confidentialChanged = effectiveConfidential !== fresh.confidential;
+  if (confidentialChanged && effectiveConfidential === false) {
+    await assertConfidentialRemovalAllowed(deps.repo, tx, user, id, fresh);
+  }
+  return { effectiveConfidential, confidentialChanged };
+}

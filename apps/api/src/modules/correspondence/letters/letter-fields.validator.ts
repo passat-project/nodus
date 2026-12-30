@@ -348,6 +348,20 @@ export class LetterFieldsValidator {
     ];
     await assertProjectMembersMasked(this.projects, projectId, unique, tx, actor);
   }
+
+  /**
+   * Проверяет, является ли проект закрытым (`visibility !== 'open'`, fail-closed при отсутствии порта, #2038).
+   * Используется для автоматического включения грифа `confidential` при привязке письма к закрытому проекту.
+   */
+  async isSecretProject(
+    projectId: string | null | undefined,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!projectId) return false;
+    if (!this.projects) return true;
+    const states = await this.projects.knowledgeStates([projectId], tx);
+    return states.get(projectId)?.visibility !== 'open';
+  }
 }
 
 /** ISO-дата → Date для колонки DATE (полночь UTC — контракт DTO). */

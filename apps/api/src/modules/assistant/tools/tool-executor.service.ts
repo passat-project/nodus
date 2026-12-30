@@ -5,7 +5,10 @@ import { errorMessages } from '@nodus/contracts';
 
 import { RequestSecurityContext } from '../../../core/http/request-security-context.js';
 import { AI_SEARCH_PRIORITY_HEADER } from '../../../core/ports/ai-search-priority-gate.port.js';
-import { AiPrivacyContext } from '../../../core/privacy/ai-privacy-context.js';
+import {
+  AI_PRIVACY_INJECT_HEADER,
+  AiPrivacyContext,
+} from '../../../core/privacy/ai-privacy-context.js';
 import { asRecord, finalize, str } from './projections.js';
 import {
   ToolExecutionError,
@@ -277,6 +280,9 @@ export class ToolExecutorService {
     }
     const excludeConfidential =
       options.excludeConfidential ?? AiPrivacyContext.shouldExcludeConfidential();
+    // Одноразовый процессный токен пробрасывает `AiPrivacyContext` через ленивый
+    // `light-my-request` в Fastify `onRequest` без возможности подделки снаружи (#2038).
+    const privacyToken = AiPrivacyContext.issueInjectToken(excludeConfidential);
     // Пробрасываем реальный IP клиента в fastify.inject, чтобы при продовом ADMIN_ALLOWED_CIDRS
     // без loopback вызов инструмента ассистента не подменял IP на 127.0.0.1 (#2018).
     const remoteAddress = RequestSecurityContext.current()?.clientIp ?? undefined;
@@ -290,6 +296,7 @@ export class ToolExecutorService {
           accept: 'application/json',
           // Вызовы поиска из ИИ-ассистента идут со средним приоритетом GPU (уступают Ctrl+K, обгоняют фон, #1386).
           [AI_SEARCH_PRIORITY_HEADER]: 'assistant',
+          [AI_PRIVACY_INJECT_HEADER]: privacyToken,
           ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
         },
         ...(options.body !== undefined ? { payload: options.body as object } : {}),
@@ -316,6 +323,7 @@ export class ToolExecutorService {
     try {
       settled = await Promise.race([call.catch(() => 'aborted' as const), timeout, abortedPromise]);
     } finally {
+      AiPrivacyContext.revokeInjectToken(privacyToken);
       if (timer) clearTimeout(timer);
       if (onAbort) signal.removeEventListener('abort', onAbort);
     }

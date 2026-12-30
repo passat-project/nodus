@@ -176,6 +176,18 @@ export function pickTransition(
   return picked;
 }
 
+/** Вычисляет целевое `systemState = 'closed'` для окна перехода (fail-closed по `toStageId` и `route_if`, #2038). */
+export function resolveFormTargetSystemState(
+  stages: readonly { id: string; systemState: string }[],
+  t: TransitionDef,
+): string | undefined {
+  const closedIds = new Set(stages.filter((s) => s.systemState === 'closed').map((s) => s.id));
+  if (closedIds.has(t.toStageId)) return 'closed';
+  return t.rules.steps.some((s) => s.kind === 'route_if' && closedIds.has(s.toStageId))
+    ? 'closed'
+    : undefined;
+}
+
 /** Окно перехода (#380): одна граница у перехода и действия — состав ввода
  *  сверяет вызывающий (`assertFormAllowed`), здесь запись значений адаптером
  *  с ключами мимо замка записи (#496, Р4, В10). */
@@ -190,9 +202,17 @@ export async function applyWindowForm(
   pressCompletion = false,
   automation = false,
   lastPressedUserId?: string,
+  targetSystemState?: string,
 ): Promise<WorkflowFormApplied> {
   if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
-  const meta = formMetaOf(t, facts, pressCompletion, automation, lastPressedUserId);
+  const meta = formMetaOf(
+    t,
+    facts,
+    pressCompletion,
+    automation,
+    lastPressedUserId,
+    targetSystemState,
+  );
   // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по уже
   // прочитанным под lock фактам `facts`, без лишнего повторного чтения (#1440).
   if (form.time && t.form?.enabled) {
@@ -216,6 +236,7 @@ export function formMetaOf(
   pressCompletion = false,
   automation = false,
   lastPressedUserId?: string,
+  targetSystemState?: string,
 ): WorkflowFormMeta {
   const { sections } = windowOf(t.form, t.rules);
   return {
@@ -223,6 +244,7 @@ export function formMetaOf(
     ...(pressCompletion ? { pressCompletion: true } : {}),
     ...(lastPressedUserId ? { lastPressedUserId } : {}),
     ...(automation ? { automation: true } : {}),
+    ...(targetSystemState ? { targetSystemState } : {}),
   };
 }
 

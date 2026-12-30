@@ -136,4 +136,67 @@ describe('LetterProjectPrivacyHandler (#1709)', () => {
     expect(regSecret.attachments.findFileIdsByLetterId).toHaveBeenCalledWith(LETTER_ID);
     expect(regSecret.textPurger?.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
   });
+
+  it('при переводе проекта в secret автоматически переводит привязанные письма в confidential и эмитит LETTER_UPDATED (#2038)', async () => {
+    const attachments = {
+      findFileIdsByProjectId: vi.fn(async () => FILE_IDS),
+      findFileIdsByLetterId: vi.fn(async () => FILE_IDS),
+      findNonConfidentialLetterIdsByProjectId: vi.fn(async () => [LETTER_ID]),
+    };
+    const logger = { setContext: vi.fn(), info: vi.fn() };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () => new Map([[PROJECT_ID, { status: 'active', visibility: 'secret', name: 'П' }]]),
+      ),
+    };
+    const textPurger = { purgeByFileIds: vi.fn(async (ids: readonly string[]) => ids.length) };
+    const row = {
+      id: LETTER_ID,
+      projectId: PROJECT_ID,
+      confidential: false,
+      deletedAt: null,
+      registeredAt: new Date('2026-12-20T10:00:00.000Z'),
+    };
+    const letters = {
+      findNonConfidentialByProjectId: vi.fn(async () => [row]),
+      lock: vi.fn(async () => undefined),
+      findDetailById: vi.fn(async () => row),
+      update: vi.fn(async () => undefined),
+      fileIds: vi.fn(async () => FILE_IDS),
+    };
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<void>) => fn({})) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    const audience = { routingFor: vi.fn(async () => ({ audience: ['u1'] })) };
+
+    const handler = new LetterProjectPrivacyHandler(
+      attachments as never,
+      logger as never,
+      projects as never,
+      textPurger as never,
+      letters as never,
+      txRunner as never,
+      eventBus as never,
+      audience as never,
+    );
+
+    await handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['visibility'] }),
+    );
+
+    expect(letters.update).toHaveBeenCalledWith(expect.anything(), LETTER_ID, {
+      confidential: true,
+    });
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      expect.objectContaining({
+        letterId: LETTER_ID,
+        confidential: true,
+        fileIds: FILE_IDS,
+        audience: ['u1'],
+      }),
+      expect.objectContaining({ aggregateId: LETTER_ID }),
+    );
+    expect(textPurger.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
+  });
 });

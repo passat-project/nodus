@@ -2,12 +2,16 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CORRESPONDENCE_EVENTS, PROJECT_EVENTS, type DomainEvent } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
 import {
   FILE_TEXT_PURGER,
   type FileTextPurger,
 } from '../../../core/ports/file-text-purger.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { LetterAttachmentsRepository } from '../letters/letter-attachments.repository.js';
+import { LettersRepository } from '../letters/letters.repository.js';
+import { LetterAudienceService } from './letter-audience.service.js';
 
 /**
  * Обработчик очистки текстового кэша вложений писем при смене приватности проекта (ADR-0050, #1709).
@@ -29,17 +33,21 @@ export class LetterProjectPrivacyHandler {
     private readonly logger: PinoLogger,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() @Inject(FILE_TEXT_PURGER) private readonly textPurger?: FileTextPurger,
+    @Optional() private readonly letters?: LettersRepository,
+    @Optional() private readonly txRunner?: TransactionRunner,
+    @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {
     this.logger.setContext(LetterProjectPrivacyHandler.name);
   }
 
   /** Обрабатывает смену видимости проекта или привязки письма к проекту и очищает кэш текста вложений. */
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (!this.textPurger) return;
     if (event.type === PROJECT_EVENTS.UPDATED) {
-      await this.handleProjectUpdated(event.payload);
+      await this.handleProjectUpdated(event.payload, event.actorId ?? null);
       return;
     }
+    if (!this.textPurger) return;
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_UPDATED) {
       await this.handleLetterUpdated(event.payload);
       return;
@@ -49,8 +57,15 @@ export class LetterProjectPrivacyHandler {
     }
   }
 
-  /** При переводе проекта `open → secret` (или недоступности статуса — fail-closed) чистит кэш вложений его писем. */
-  private async handleProjectUpdated(payload: Record<string, unknown>): Promise<void> {
+  /**
+   * При переводе проекта `open → secret` (или недоступности статуса — fail-closed):
+   * 1) переводит привязанные неконфиденциальные письма в `confidential: true` с публикацией `letter.updated` (#2038);
+   * 2) очищает текстовый кэш всех вложений писем этого проекта.
+   */
+  private async handleProjectUpdated(
+    payload: Record<string, unknown>,
+    actorId: string | null,
+  ): Promise<void> {
     const projectId = nonEmptyString(payload['projectId']);
     if (!projectId) return;
     const fields = stringList(payload['fields']);
@@ -62,8 +77,50 @@ export class LetterProjectPrivacyHandler {
       return;
     }
     if (await this.isOpenProject(projectId)) return;
+    await this.markProjectLettersConfidential(projectId, actorId);
+    if (!this.textPurger) return;
     const fileIds = await this.attachments.findFileIdsByProjectId(projectId);
     await this.purge(fileIds, { projectId });
+  }
+
+  /** Переводит открытые письма закрывшегося проекта в конфиденциальные с переиндексацией и синхронизацией чатов (#2038). */
+  private async markProjectLettersConfidential(
+    projectId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    if (!this.letters || !this.txRunner || !this.eventBus) return;
+    const lettersRepo = this.letters;
+    const eventBus = this.eventBus;
+    const candidateIds =
+      typeof this.attachments.findNonConfidentialLetterIdsByProjectId === 'function'
+        ? await this.attachments.findNonConfidentialLetterIdsByProjectId(projectId)
+        : [];
+    if (candidateIds.length === 0) return;
+    await this.txRunner.run(async (tx) => {
+      for (const letterId of candidateIds) {
+        await lettersRepo.lock(tx, letterId);
+        const fresh = await lettersRepo.findDetailById(letterId, tx);
+        if (!fresh || fresh.deletedAt !== null || fresh.confidential) continue;
+        if (fresh.projectId !== projectId) continue;
+        await lettersRepo.update(tx, fresh.id, { confidential: true });
+        const updated = { ...fresh, confidential: true };
+        const routing = this.audience ? await this.audience.routingFor(updated, tx) : {};
+        const fileIds = await lettersRepo.fileIds(fresh.id, tx);
+        await eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+          {
+            letterId: fresh.id,
+            changes: [{ field: 'confidential', from: 'false', to: 'true' }],
+            registered: fresh.registeredAt !== null,
+            confidential: true,
+            fileIds,
+            ...routing,
+          },
+          { actorId, aggregateType: 'letter', aggregateId: fresh.id },
+        );
+      }
+    });
   }
 
   /** При переносе письма в секретный (или недоступный — fail-closed) проект чистит кэш его вложений. */

@@ -31,6 +31,7 @@ import { AttachedRefsSection } from './attached-refs-section.js';
 import { RegistrationAttributes } from './registration-attributes.js';
 import { DateInput } from './date-input.js';
 import { ReplySuggestion } from './reply-suggestion.js';
+import { useProjectsList } from '../../../../shared/api/projects-list.js';
 import { SecretProjectHint } from './secret-project-hint.js';
 import { SignerField } from './signer-field.js';
 
@@ -61,6 +62,13 @@ export function RegistrationFields({
   const prefix = useId();
   const { data: methods = [] } = useReceiptMethods();
   const { data: definitions } = useCustomFieldDefinitions('letter');
+  const { data: projectsData } = useProjectsList({ enabled: projectsAvailable('letters') });
+  // Закрытый проект автоматически включает и блокирует гриф «Конфиденциально» (#2038).
+  const isSecretProject = Boolean(
+    value.projectId &&
+    projectsData?.items.find((p) => p.id === value.projectId)?.visibility === 'secret',
+  );
+  const effectiveConfidential = isSecretProject ? true : value.confidential;
   // Атрибуты типа письма — привязка «Где используется» (#631, Р3).
   const attributes = (definitions ?? []).filter((definition) =>
     bindingsOf(definition).processTypeIds.includes(letter.typeId),
@@ -247,12 +255,17 @@ export function RegistrationFields({
         <div className="flex min-h-8 items-center gap-2.5">
           <Switch
             id={fieldId('confidential')}
-            checked={value.confidential}
+            checked={effectiveConfidential}
+            disabled={isSecretProject}
             aria-describedby={errorId('confidential')}
             onCheckedChange={(confidential) => set({ confidential })}
           />
-          {value.confidential ? (
-            <span className="text-xs text-muted-foreground">{ui.letters.confidential.hint}</span>
+          {effectiveConfidential ? (
+            <span className="text-xs text-muted-foreground">
+              {isSecretProject
+                ? ui.letters.confidential.secretProjectConfidentialHint
+                : ui.letters.confidential.hint}
+            </span>
           ) : null}
         </div>,
       )}
@@ -279,7 +292,18 @@ export function RegistrationFields({
             <>
               <ProjectPicker
                 value={value.projectId ?? undefined}
-                onChange={(projectId) => set({ projectId: projectId ?? null })}
+                onChange={(projectId) => {
+                  const nextProjectId = projectId ?? null;
+                  const pickedSecret = Boolean(
+                    nextProjectId &&
+                    projectsData?.items.find((p) => p.id === nextProjectId)?.visibility ===
+                      'secret',
+                  );
+                  set({
+                    projectId: nextProjectId,
+                    ...(pickedSecret ? { confidential: true } : {}),
+                  });
+                }}
                 ariaLabel={ui.letters.fields.project}
               />
               <SecretProjectHint projectId={value.projectId} />

@@ -173,8 +173,18 @@ export class LetterFormApplier {
     diff('receiptMethodId', letter.receiptMethodId, values.receiptMethodId);
     diff('projectId', letter.projectId, values.projectId);
     diff('addresseeId', letter.addresseeId, values.addresseeId);
-    // Монотонность грифа (#377 audit): для исходящего ответа на конфиденциальное
-    // письмо нельзя снять `confidential: false` через форму перехода.
+    // Монотонность грифа (#377 audit; #2038): нельзя снять `confidential: false`
+    // для ответа на конфиденциальное письмо или письма в закрытом проекте;
+    // при привязке к закрытому проекту гриф включается автоматически.
+    const inSecretProject =
+      values.projectId && typeof this.validator.isSecretProject === 'function'
+        ? await this.validator.isSecretProject(values.projectId, tx)
+        : false;
+    if (inSecretProject && extra.confidential === false) {
+      throw DomainException.forbidden(
+        'Cannot remove confidential flag from letter in secret project',
+      );
+    }
     if (extra.confidential === false && letter.direction === 'outgoing') {
       const existingReply = await this.letters.replyTo(letter.id, tx);
       if (existingReply) {
@@ -186,10 +196,11 @@ export class LetterFormApplier {
         }
       }
     }
+    const nextConfidential = inSecretProject ? true : extra.confidential;
     // Флаг «Конфиденциально» из окна регистрации (#461): дифф нужен движку —
     // по нему адаптер эмитит letter_updated, и files снимает кэш текста.
-    if (extra.confidential !== null) {
-      diff('confidential', letter.confidential, extra.confidential);
+    if (nextConfidential !== null) {
+      diff('confidential', letter.confidential, nextConfidential);
     }
     diff('responseDeadline', isoOf(letter.responseDeadline), values.responseDeadline);
 
@@ -209,7 +220,7 @@ export class LetterFormApplier {
       projectId: values.projectId,
       addresseeId: values.addresseeId,
       responseDeadline: asDate(values.responseDeadline),
-      ...(extra.confidential === null ? {} : { confidential: extra.confidential }),
+      ...(nextConfidential === null ? {} : { confidential: nextConfidential }),
     });
     if (attachedRows !== null) await this.attached.replace(tx, letter.id, attachedRows);
 

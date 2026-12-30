@@ -261,7 +261,10 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
     }
     case 'file': {
       const parent = ctx.fileContexts?.get(row.source_id);
-      const projectId = parent?.project_id ?? null;
+      const rawProjectId = parent?.project_id ?? null;
+      const projectName = rawProjectId ? (ctx.projectNames.get(rawProjectId) ?? null) : null;
+      // Маскируем UUID закрытого проекта синхронно с его названием (#2038).
+      const projectId = projectName !== null ? rawProjectId : null;
       return {
         ...base,
         type: 'file',
@@ -273,7 +276,7 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
           contextId: parent?.source_id ?? null,
           contextLabel: parent ? fileContextLabel(parent, ctx) : null,
           projectId,
-          projectName: projectId ? (ctx.projectNames.get(projectId) ?? null) : null,
+          projectName,
           ...(parent?.source_type === 'message'
             ? {
                 conversationId: parent.conversation_id,

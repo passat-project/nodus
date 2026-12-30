@@ -3,7 +3,6 @@ import type {
   AuthUser,
   LetterDetail,
   LetterListItem,
-  LetterRef,
   ListLettersQuery,
   Paginated,
   TaskStage,
@@ -55,13 +54,23 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
+import {
+  canRegisterLetters,
+  canViewConfidential,
+  canViewLetter,
+  letterAccessOf,
+} from '../access/letter-access.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 import { resolveLetterDefaultTabs } from './letter-default-tabs.helper.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
 import { LetterDtoMapper } from './letter-dto.mapper.js';
 import { LetterHoldersRepository } from './letter-holders.repository.js';
-import { loadLetterCardContext, loadLetterCatalogStages } from './letter-query-detail.helper.js';
+import {
+  hydrateLetterPageItems,
+  loadLetterCardContext,
+  loadLetterCatalogStages,
+  loadVisibleLetterReplies,
+} from './letter-query-detail.helper.js';
 import {
   boxWhere,
   buildSearchWhere,
@@ -69,7 +78,9 @@ import {
   confidentialityWhere,
   fetchLetterRowsWithLayout,
   filterCloudLetterRows,
+  filterHiddenProjectLetterRows,
   filterVisibleLetterIds,
+  hiddenProjectsExclusionWhere,
   outgoingVisibilityWhere,
   secretProjectsExclusionWhere,
 } from './letter-query-where.js';
@@ -122,7 +133,9 @@ export class LettersQueryService {
       throw DomainException.forbidden('Letter registration permission required');
     }
     const excludeConfidential = AiPrivacyContext.shouldExcludeConfidential();
-    const secretProjectFilter = excludeConfidential ? await this.excludeSecretProjectsWhere() : [];
+    const secretProjectFilter = excludeConfidential
+      ? await this.excludeSecretProjectsWhere()
+      : await hiddenProjectsExclusionWhere(user, this.projects?.viewScopeFor?.bind(this.projects));
     const baseWhere = [
       boxWhere(q),
       ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
@@ -151,29 +164,22 @@ export class LettersQueryService {
   }
 
   /** DTO страницы писем (#435, #465: общий конвейер гидратации списка и ext-пути). */
-  async pageItems(
+  pageItems(
     user: AuthUser,
     rows: readonly LetterListRow[],
     opts?: { registrarStageIds?: ReadonlySet<string> },
   ): Promise<LetterListItem[]> {
-    const ids = rows.map((row) => row.id);
-    const [counts, viewed, replyTos, repliesByLetter, held, unreadChat] = await Promise.all([
-      this.repo.attachmentCounts(ids),
-      this.repo.viewedLetterIds(user.id, ids),
-      this.visibleReplyTos(user, ids),
-      this.visibleReplies(user, ids),
-      typeof this.holders.heldLetterIds === 'function'
-        ? this.holders.heldLetterIds(user.id, ids)
-        : Promise.resolve(new Set<string>()),
-      this.chatMembership?.unreadLetterIds
-        ? this.chatMembership.unreadLetterIds(user.id, ids)
-        : Promise.resolve(new Set<string>()),
-    ]);
-    const requiresMyAction = collectRequiresMyAction(user, rows, held, opts?.registrarStageIds);
-    return this.mapper.toListItems(rows, counts, user, replyTos, viewed, {
-      repliesByLetter,
-      requiresMyAction,
-      unreadChat,
+    return hydrateLetterPageItems({
+      user,
+      rows,
+      registrarStageIds: opts?.registrarStageIds,
+      repo: this.repo,
+      relations: this.relations,
+      holders: this.holders,
+      chatMembership: this.chatMembership,
+      visibleIds: (lids) => this.visibleIds(user, lids),
+      collectRequiresMyAction,
+      toListItems: (...args) => this.mapper.toListItems(...args),
     });
   }
 
@@ -206,7 +212,8 @@ export class LettersQueryService {
       customFields: this.customFields,
       outgoingMail: this.outgoingMail,
       visibleIds: (u, ids) => this.visibleIds(u, ids),
-      visibleReplies: (u, ids) => this.visibleReplies(u, ids),
+      visibleReplies: (u, ids) =>
+        loadVisibleLetterReplies(this.relations, ids, (lids) => this.visibleIds(u, lids)),
     });
     const detail = await this.mapper.toDetail(
       ctx.effectiveRow,
@@ -249,6 +256,12 @@ export class LettersQueryService {
         throw DomainException.notFound('Letter not found');
       }
     }
+    if (row.projectId && !canViewConfidential(user) && this.projects?.viewScopeFor) {
+      const scope = await this.projects.viewScopeFor(user, tx);
+      if (scope.hiddenProjectIds.includes(row.projectId)) {
+        throw DomainException.notFound('Letter not found');
+      }
+    }
     const needMembers = row.confidential || row.direction === 'outgoing';
     const participants = needMembers
       ? new Set((await this.repo.participants(id, tx)).map((participant) => participant.userId))
@@ -275,41 +288,17 @@ export class LettersQueryService {
     return this.repo.findDetailById(id, tx);
   }
 
-  /** Зарегистрированные не-аннулированные ответы на письма страницы (#464). */
-  private async visibleReplies(
-    user: AuthUser,
-    letterIds: readonly string[],
-  ): Promise<Map<string, LetterRef[]>> {
-    if (!this.relations || letterIds.length === 0) return new Map();
-    const raw = await this.relations.registeredRepliesOf(letterIds);
-    const allIds = [...raw.values()].flat().map((ref) => ref.id);
-    if (allIds.length === 0) return new Map();
-    const visible = await this.visibleIds(user, allIds);
-    const entries = [...raw]
-      .map(([parentId, list]) => [parentId, list.filter((ref) => visible.has(ref.id))] as const)
-      .filter(([, kept]) => kept.length > 0);
-    return new Map(entries);
-  }
-
-  /** Бейджи «Ответ на» страницы, отфильтрованные видимостью зрителя (#461). */
-  private async visibleReplyTos(
-    user: AuthUser,
-    letterIds: readonly string[],
-  ): Promise<Map<string, LetterRef>> {
-    const refs = await this.repo.replyTos(letterIds);
-    const visible = await this.visibleIds(
-      user,
-      [...refs.values()].map((ref) => ref.id),
-    );
-    return new Map([...refs].filter(([, ref]) => visible.has(ref.id)));
-  }
-
   /** Из переданных писем — видимые сотруднику (один батч на ссылки). */
   async visibleIds(user: AuthUser, letterIds: readonly string[]): Promise<ReadonlySet<string>> {
     const rows = await this.repo.visibilityRows([...new Set(letterIds)]);
-    const filtered = AiPrivacyContext.shouldExcludeConfidential()
+    const filteredCloud = AiPrivacyContext.shouldExcludeConfidential()
       ? await filterCloudLetterRows(rows, this.projects?.allSecretProjectIds?.bind(this.projects))
       : rows;
+    const filtered = await filterHiddenProjectLetterRows(
+      user,
+      filteredCloud,
+      this.projects?.viewScopeFor?.bind(this.projects),
+    );
     const needIds = filtered
       .filter((row) => row.confidential || row.direction === 'outgoing')
       .map((row) => row.id);

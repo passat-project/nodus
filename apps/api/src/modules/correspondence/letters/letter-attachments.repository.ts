@@ -182,4 +182,16 @@ export class LetterAttachmentsRepository {
     });
     return rows.map((row) => row.fileId);
   }
+
+  /** Живые неконфиденциальные письма проекта (при переводе проекта `open → secret`, #2038). */
+  async findNonConfidentialLetterIdsByProjectId(
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letter.findMany({
+      where: { projectId, deletedAt: null, confidential: false },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
 }

@@ -5,6 +5,7 @@ import type { LetterChatReader } from '../../correspondence/ports/letter-chat-re
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { LetterChatService } from '../letter-chat/letter-chat.service.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 import type { TaskChatService } from '../task-chat/task-chat.service.js';
 import type { ConversationMembersRepository } from './conversation-members.repository.js';
@@ -283,6 +284,17 @@ export async function loadReadableConversationRow(
     ) {
       throw DomainException.notFound('Conversation not found');
     }
+    // Синхронная проверка видимости проекта для проектных бесед (`project_chat`/`project_channel`/`project_node`, #2038).
+    await assertProjectConversationAccess(
+      deps.conversations,
+      deps.projects,
+      conversationId,
+      actor,
+      {
+        type: row.type,
+        projectId: row.project_id,
+      },
+    );
   } else {
     const taskId = await deps.conversations.findTaskId(conversationId);
     const feedAccess = await checkProjectFeedAccess(deps, conversationId, actor);
