@@ -34,6 +34,7 @@ import {
   LetterFormulaRecalcHandler,
   LetterFormulaRegisteredHandler,
 } from './events/letter-formula-recalc.handler.js';
+import { LetterWorkCalendarFormulaHandler } from './events/letter-work-calendar-formula.handler.js';
 import {
   LetterFormulaNodeSourceHandler,
   LetterFormulaProjectSourceHandler,
@@ -199,6 +200,7 @@ import { CorrespondenceStorageUsageContributor } from './storage-usage.provider.
     LetterFormulaRecalcHandler,
     LetterFormulaRegisteredHandler,
     LetterFormulaDefinitionHandler,
+    LetterWorkCalendarFormulaHandler,
     // Уборка ячеек удалённого письма (#632).
     LetterFormulaLifecycleHandler,
     // Формулы писем по событиям-источникам (#632): значения задач, проектов

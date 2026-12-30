@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
+  CALENDAR_EVENTS,
   CUSTOM_FIELD_EVENTS,
   PROJECT_EVENTS,
   REGISTRY_EVENTS,
@@ -87,13 +88,13 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       return;
     }
 
+    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
+      if (this.queue?.isReady()) return this.queue.enqueue(event);
+      return this.recalcWorkCalendarRegistries();
+    }
     if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
-      if (this.queue?.isReady()) {
-        await this.queue.enqueue(event);
-        return;
-      }
-      await this.handleDefinitionChanged(event.payload);
-      return;
+      if (this.queue?.isReady()) return this.queue.enqueue(event);
+      return this.handleDefinitionChanged(event.payload);
     }
 
     if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) {
@@ -134,14 +135,11 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       if (registryId) await this.recalcByRegistrySource(registryId);
       return;
     }
-    if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
-      await this.handleDefinitionChanged(event.payload);
-      return;
-    }
-    if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) {
-      await this.recalcTaskDependentRegistries();
-      return;
-    }
+    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED)
+      return this.recalcWorkCalendarRegistries();
+    if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED)
+      return this.handleDefinitionChanged(event.payload);
+    if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) return this.recalcTaskDependentRegistries();
     await this.handleContextSourceChanged(event.type, event.payload);
   }
 
@@ -183,6 +181,18 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     const targets = await this.formulaCells.bindingTargetsForChange({
       targetKind: 'registry_kind',
       registryId: sourceRegistryId,
+    });
+    for (const target of targets) {
+      await this.recalcRegistryRows(target.targetId, {});
+    }
+  }
+
+  /** Пересчитывает реестры с формулами, использующими `ВЫХОДНОЙ(...)` (#2061). */
+  private async recalcWorkCalendarRegistries(): Promise<void> {
+    if (!this.formulaCells.bindingTargetsForChange) return;
+    const targets = await this.formulaCells.bindingTargetsForChange({
+      targetKind: 'registry_kind',
+      sourceKind: 'work_calendar',
     });
     for (const target of targets) {
       await this.recalcRegistryRows(target.targetId, {});

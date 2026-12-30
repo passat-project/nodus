@@ -24,7 +24,13 @@ it('подписывается на обезличенный сигнал и с�
   const batcher = { push, dispose: vi.fn(), flush: vi.fn() };
   expect(DOMAIN_EVENTS.filter((name) => name.startsWith('calendar.'))).toEqual([
     CALENDAR_EVENTS.EVENT_CHANGED,
+    CALENDAR_EVENTS.WORK_CALENDAR_CHANGED,
   ]);
+  expect(pushCalendarKeys(batcher, CALENDAR_EVENTS.WORK_CALENDAR_CHANGED, { year: 2026 })).toBe(
+    true,
+  );
+  expect(push).toHaveBeenCalledWith(calendarKeys.workCalendarRoot(), 'list');
+  push.mockClear();
   expect(
     pushCalendarKeys(batcher, CALENDAR_EVENTS.EVENT_CHANGED, { eventId: 'a', change: 'updated' }),
   ).toBe(true);

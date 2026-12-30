@@ -70,7 +70,10 @@ export function extractDeps(ast: FormulaNode): FormulaDependency[] {
         }
         return;
       case 'op':
+        node.args.forEach((arg) => visit(arg, inFilter));
+        return;
       case 'call':
+        if (node.fn === 'is_day_off') add({ kind: 'work_calendar' });
         node.args.forEach((arg) => visit(arg, inFilter));
         return;
       case 'aggregate': {

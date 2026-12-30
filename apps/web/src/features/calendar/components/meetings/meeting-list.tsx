@@ -1,5 +1,12 @@
+import { useMemo } from 'react';
 import { CalendarDays, Lock, Repeat2 } from 'lucide-react';
-import { DEFAULT_CALENDAR_TIMEZONE, ui, type MeetingItem } from '@nodus/contracts';
+import {
+  DEFAULT_CALENDAR_TIMEZONE,
+  isWorkCalendarDayOff,
+  ui,
+  type MeetingItem,
+  type WorkCalendarMap,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { DataTable, type DataTableField } from '../../../../shared/views/data-table.js';
@@ -111,23 +118,53 @@ export function MeetingList({
   items,
   more,
   loading,
+  workCalendar,
   onNext,
 }: {
   mobile: boolean;
   items: MeetingItem[];
   more: boolean;
   loading: boolean;
+  workCalendar?: WorkCalendarMap;
   onNext: () => void;
 }) {
+  const columns = useMemo<DataTableField<MeetingItem>[]>(
+    () =>
+      meetingColumns.map((col) =>
+        col.id !== 'date'
+          ? col
+          : {
+              ...col,
+              render: (m) => {
+                const startDay = isoToMinskParts(m.startsAt).date;
+                const dayOff = isWorkCalendarDayOff(startDay, workCalendar);
+                return (
+                  <span className={cn('text-sm tabular-nums', dayOff && 'text-danger')}>
+                    {dates(m)}
+                  </span>
+                );
+              },
+            },
+      ),
+    [workCalendar],
+  );
+
   if (mobile)
     return (
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
         {items.map((m, index) => {
           const prev = items[index - 1];
+          const dayIso = isoToMinskParts(m.startsAt).date;
+          const dayOff = isWorkCalendarDayOff(dayIso, workCalendar);
           return (
             <div key={meetingKey(m)}>
-              {!prev || isoToMinskParts(prev.startsAt).date !== isoToMinskParts(m.startsAt).date ? (
-                <h3 className="pt-4 pb-1 text-sm font-semibold text-muted-foreground">
+              {!prev || isoToMinskParts(prev.startsAt).date !== dayIso ? (
+                <h3
+                  className={cn(
+                    'pt-4 pb-1 text-sm font-semibold',
+                    dayOff ? 'text-danger' : 'text-muted-foreground',
+                  )}
+                >
                   {fmt.format(new Date(m.startsAt))}
                 </h3>
               ) : null}
@@ -168,7 +205,7 @@ export function MeetingList({
   return (
     <div className="min-h-0 flex-1">
       <DataTable<MeetingItem>
-        defs={meetingColumns}
+        defs={columns}
         viewKey={MEETING_LIST}
         rows={items}
         label={t.title}

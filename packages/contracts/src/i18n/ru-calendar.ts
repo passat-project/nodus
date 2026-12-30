@@ -1,5 +1,6 @@
-import { resourceRequestStrings } from './ru-calendar-requests.js';
+import { calendarNotificationStrings, resourceRequestStrings } from './ru-calendar-requests.js';
 import { meetingStrings } from './ru-meetings.js';
+import { workCalendarStrings } from './ru-work-calendar.js';
 
 /**
  * Русские UI-строки раздела «Календарь → Ресурсы» и вкладки «Автоматизация → Ресурсы» (#470, I15).
@@ -8,6 +9,7 @@ import { meetingStrings } from './ru-meetings.js';
 export const calendarStrings = {
   meetings: meetingStrings,
   requests: resourceRequestStrings,
+  workCalendar: workCalendarStrings,
   /** Вкладки раздела «Календарь». */
   tabs: {
     calendar: 'Календарь',
@@ -281,7 +283,6 @@ export const calendarStrings = {
     dragTo: 'Станет',
     dragHint: 'Новое время бронирования сохранится после подтверждения',
   },
-  /** Названия цветовых тонов палитры ресурсов. */
   tones: {
     emerald: 'Изумрудный',
     blue: 'Синий',
@@ -291,7 +292,6 @@ export const calendarStrings = {
     orange: 'Оранжевый',
     slate: 'Графитовый',
   },
-  /** Русские подписи иконок типов ресурсов (для aria-label и подсказок). */
   icons: {
     DoorOpen: 'Переговорная',
     Car: 'Автомобиль',
@@ -304,11 +304,5 @@ export const calendarStrings = {
     Projector: 'Проектор',
     Box: 'Прочий ресурс',
   },
-  /** Уведомления о ресурсах и бронированиях. */
-  notifications: {
-    assignedOwner: 'Новое бронирование вашего ресурса',
-    approvalRequested: 'Запрос на согласование бронирования',
-    decision: 'Решение по бронированию ресурса',
-    cancelledByOther: 'Бронирование ресурса отменено',
-  },
+  notifications: calendarNotificationStrings,
 } as const;

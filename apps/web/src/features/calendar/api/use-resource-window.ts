@@ -5,8 +5,13 @@ import {
   useResourceBookings,
   useResources,
   useResourceTypes,
+  useWorkCalendarRange,
 } from '../../../shared/calendar/calendar-api.js';
-import { buildTimeline, shiftPeriod } from '../../../shared/ui/timeline/timeline-scale.js';
+import {
+  buildTimeline,
+  periodOf,
+  shiftPeriod,
+} from '../../../shared/ui/timeline/timeline-scale.js';
 import type { ResourcesViewState } from '../lib/calendar-view-state.js';
 import { resourceWindow, warmBookingNeighbors } from './calendar-prefetch.js';
 import { useCalendarWindow, useWarmCalendarWindows } from './use-calendar-window.js';
@@ -37,9 +42,14 @@ export function useResourceWindow(
   );
   const { frame, holding, cold, slow } = useCalendarWindow(current, userId ?? '', waiting, failed);
   const scale = frame.view.scale === 'list' ? 'week' : frame.view.scale;
-  const timeline = useMemo(
-    () => buildTimeline(scale, frame.view.anchor),
+  const periodBounds = useMemo(
+    () => periodOf(scale, frame.view.anchor),
     [scale, frame.view.anchor],
+  );
+  const workCalendar = useWorkCalendarRange(periodBounds.from, periodBounds.to);
+  const timeline = useMemo(
+    () => buildTimeline(scale, frame.view.anchor, workCalendar.map),
+    [scale, frame.view.anchor, workCalendar.map],
   );
   useWarmCalendarWindows(
     waiting || failed || !userId || serverFilter?.filterTree || serverFilter?.viewId

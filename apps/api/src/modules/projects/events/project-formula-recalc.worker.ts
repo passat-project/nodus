@@ -1,5 +1,10 @@
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { CUSTOM_FIELD_EVENTS, PROJECT_EVENTS, type DomainEvent } from '@nodus/contracts';
+import {
+  CALENDAR_EVENTS,
+  CUSTOM_FIELD_EVENTS,
+  PROJECT_EVENTS,
+  type DomainEvent,
+} from '@nodus/contracts';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
@@ -15,6 +20,7 @@ import {
   type ProjectFormulaRecalcJobData,
 } from './project-formula-recalc.queue.js';
 import { ProjectTypeFormulaHandler } from './project-type-formula.handler.js';
+import { ProjectWorkCalendarFormulaHandler } from './project-work-calendar-formula.handler.js';
 
 /**
  * Фоновый воркер массового пересчёта формул проектов и папок (`concurrency: 1`):
@@ -31,6 +37,7 @@ export class ProjectFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy
     @Optional() private readonly definitionHandler?: ProjectFormulaDefinitionHandler,
     @Optional() private readonly typeFormulaHandler?: ProjectTypeFormulaHandler,
     @Optional() private readonly nodeKindFormulaHandler?: ProjectNodeKindFormulaHandler,
+    @Optional() private readonly workCalendarHandler?: ProjectWorkCalendarFormulaHandler,
   ) {
     this.logger.setContext(ProjectFormulaRecalcWorker.name);
   }
@@ -65,6 +72,10 @@ export class ProjectFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy
   async dispatchEvent(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
       await this.definitionHandler?.processEvent(event);
+      return;
+    }
+    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
+      await this.workCalendarHandler?.processEvent(event);
       return;
     }
     if (event.type === PROJECT_EVENTS.TYPE_CHANGED) {

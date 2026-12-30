@@ -291,3 +291,29 @@ model CalendarReminder {
   @@index([entityId, status])
   @@map("calendar_reminders")
 }
+
+/// Производственный календарь компании (#2061): исключения из стандартного правила
+/// «пн–пт рабочие, сб–вс выходные». Ежегодные фиксированные праздники (`recurring = true`)
+/// хранятся с опорным високосным годом `2000-MM-DD`, исключения конкретного года —
+/// со своей календарной датой `YYYY-MM-DD` и приоритетнее ежегодных.
+model WorkCalendarDay {
+  /// Календарная дата (`2000-MM-DD` для `recurring = true`, иначе `YYYY-MM-DD`).
+  date             DateTime  @id @db.Date
+  /// Тип исключения: `holiday` (праздник/перенесённый выходной) | `workday` (рабочая суббота).
+  /// Задел #2062 расширит CHECK значением `shortened`.
+  kind             String    @db.VarChar(16)
+  /// Название праздника или комментарий к переносу.
+  name             String?   @db.VarChar(120)
+  /// Признак ежегодного повторения (по дню и месяцу, опорный год 2000).
+  recurring        Boolean   @default(false)
+  /// Парная дата переноса (для `holiday` — рабочая суббота; для `workday` — исходный будний день).
+  transferDate     DateTime? @map("transfer_date") @db.Date
+  /// Резерв под сокращённые предпраздничные дни (#2062): на сколько минут сокращён день.
+  shortenedMinutes Int?      @map("shortened_minutes")
+  /// Кто обновил запись — plain UUID без FK (I3).
+  updatedById      String?   @map("updated_by_id") @db.Uuid
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([recurring])
+  @@map("work_calendar_days")
+}

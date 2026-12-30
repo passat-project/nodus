@@ -1,4 +1,12 @@
-import { calendarDayCount, calendarDayNumber, shiftCalendarDate, ui } from '@nodus/contracts';
+import {
+  calendarDayCount,
+  calendarDayNumber,
+  formatWorkCalendarDayLabel,
+  resolveWorkCalendarDay,
+  shiftCalendarDate,
+  ui,
+  type WorkCalendarMap,
+} from '@nodus/contracts';
 
 /** Масштаб таймлайна: период целиком вписан в ширину экрана. */
 export type TimelineScale = 'day' | 'week' | 'month' | 'year';
@@ -11,8 +19,12 @@ export interface TimelineDay {
   day: number;
   /** День недели: 0 — воскресенье, 1 — понедельник. */
   weekday: number;
-  /** Суббота или воскресенье. */
+  /** Выходной день с учётом производственного календаря (сб/вс без переноса + праздники). */
   weekend: boolean;
+  /** Перенесённая рабочая суббота/воскресенье. */
+  workdayOverride?: boolean;
+  /** Подпись праздника или переноса для тултипа шапки таймлайна. */
+  calendarNote?: string | null;
 }
 
 /** Описание месяца и его диапазона колонок на шкале таймлайна. */
@@ -146,7 +158,11 @@ export function periodLabelSamples(scale: TimelineScale, anchor: string): string
 }
 
 /** Шкала периода: дни по порядку и месяцы с их положением на шкале. */
-export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
+export function buildTimeline(
+  scale: TimelineScale,
+  anchor: string,
+  workCalendar?: WorkCalendarMap,
+): Timeline {
   const { from, to } = periodOf(scale, anchor);
   const dayCount = calendarDayCount(from, to);
   const days: TimelineDay[] = [];
@@ -154,12 +170,15 @@ export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
   for (let index = 0; index < dayCount; index += 1) {
     const date = shiftCalendarDate(from, index);
     const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+    const resolved = resolveWorkCalendarDay(date, workCalendar);
     days.push({
       date,
       index,
       day: Number(date.slice(8, 10)),
       weekday,
-      weekend: weekday === 0 || weekday === 6,
+      weekend: resolved.isDayOff,
+      workdayOverride: resolved.isWorkdayOverride,
+      calendarNote: formatWorkCalendarDayLabel(resolved.override),
     });
     const key = date.slice(0, 7);
     const current = months[months.length - 1];

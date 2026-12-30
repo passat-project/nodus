@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FormulaNode } from '@nodus/contracts';
 
-import { evaluate } from './index.js';
+import { evaluate, extractDeps, type FormulaResolver } from './index.js';
 import { lit, op, resolver, self } from './test-kit.js';
 
 describe('evaluate: базовые значения и null-семантика', () => {
@@ -159,6 +159,28 @@ describe('evaluate: функции', () => {
     expect(datedif('2026-01-01', '2026-03-15', 'days')).toBe(73);
     expect(datedif('2026-01-01', '2026-03-15', 'months')).toBe(2);
     expect(datedif('2026-01-01', '2028-03-15', 'years')).toBe(2);
+  });
+
+  it('ВЫХОДНОЙ(дата): учитывает производственный календарь, fallback на сб/вс и извлекает зависимость work_calendar (#2061)', () => {
+    const ast: FormulaNode = { kind: 'call', fn: 'is_day_off', args: [self(1)] };
+    // Без резолвера производственного календаря работает стандартный fallback сб/вс.
+    expect(evaluate(ast, resolver({ self: { 1: '2026-04-25' } })).value).toBe(true); // суббота
+    expect(evaluate(ast, resolver({ self: { 1: '2026-04-20' } })).value).toBe(false); // понедельник
+    expect(evaluate(ast, resolver({ self: {} })).value).toBeNull();
+
+    // С производственным календарём: 2026-04-20 — перенесённый выходной, 2026-04-25 — рабочая суббота.
+    const base = resolver({ self: { 1: '2026-04-20' } });
+    const withCal: FormulaResolver = {
+      ...base,
+      isDayOff: (iso) => iso === '2026-04-20' || iso === '2026-01-01',
+    };
+    expect(evaluate(ast, withCal).value).toBe(true);
+    const withCalSat: FormulaResolver = {
+      ...resolver({ self: { 1: '2026-04-25' } }),
+      isDayOff: (iso) => iso === '2026-04-20',
+    };
+    expect(evaluate(ast, withCalSat).value).toBe(false);
+    expect(extractDeps(ast)).toContainEqual({ kind: 'work_calendar' });
   });
 });
 

@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { formatWorkCalendarDayLabel, resolveWorkCalendarDay, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useWorkCalendarYear } from '../calendar/work-calendar-api.js';
 import { AdaptiveSheet } from './adaptive-sheet.js';
 import { quickOptionDate, type DayCell, type QuickOptionId } from './date-time-grid.js';
 import { TimeSelect } from './time-select.js';
@@ -119,6 +120,7 @@ export function MobileDateTimeSheet({
   onApplyTime,
   onClear,
 }: MobileDateTimeSheetProps) {
+  const workCalendar = useWorkCalendarYear(view.year, { enabled: open && !yearMode });
   const currentMinute = timeStr.slice(3, 5);
 
   const footer =
@@ -229,10 +231,13 @@ export function MobileDateTimeSheet({
             </div>
           ) : (
             <div className="grid grid-cols-7 gap-1">
-              {ui.common.weekdaysShort.map((weekday) => (
+              {ui.common.weekdaysShort.map((weekday, idx) => (
                 <span
                   key={weekday}
-                  className="flex h-8 items-center justify-center text-label-sm font-semibold tracking-wide text-muted-foreground uppercase"
+                  className={cn(
+                    'flex h-8 items-center justify-center text-label-sm font-semibold tracking-wide uppercase',
+                    idx >= 5 ? 'text-danger' : 'text-muted-foreground',
+                  )}
                 >
                   {weekday}
                 </span>
@@ -240,8 +245,9 @@ export function MobileDateTimeSheet({
               {cells.map((cell) => {
                 const selected = value !== null && sameDay(cell.date, value);
                 const today = sameDay(cell.date, now);
-                const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
                 const iso = localDayIso(cell.date);
+                const resolved = resolveWorkCalendarDay(iso, workCalendar.map);
+                const dayNote = formatWorkCalendarDayLabel(resolved.override);
                 const disabledDay =
                   (minDate !== undefined && iso < minDate) ||
                   (maxDate !== undefined && iso > maxDate);
@@ -250,6 +256,7 @@ export function MobileDateTimeSheet({
                     key={cell.date.toISOString()}
                     type="button"
                     disabled={disabledDay}
+                    title={dayNote ?? undefined}
                     aria-current={selected ? 'date' : undefined}
                     onClick={() => {
                       if (!disabledDay) onCommitDay(cell.date);
@@ -257,12 +264,21 @@ export function MobileDateTimeSheet({
                     className={cn(
                       'flex h-10 items-center justify-center rounded-xl text-sm tabular-nums transition-colors',
                       disabledDay ? 'cursor-default text-muted-foreground/30' : 'active:bg-accent',
-                      !disabledDay && !cell.inMonth && 'text-muted-foreground/45',
+                      !disabledDay &&
+                        !cell.inMonth &&
+                        (resolved.isDayOff ? 'text-danger/45' : 'text-muted-foreground/45'),
                       !disabledDay &&
                         cell.inMonth &&
-                        weekend &&
+                        resolved.isDayOff &&
                         !selected &&
-                        'text-muted-foreground',
+                        (resolved.isHolidayOverride
+                          ? 'bg-danger/12 font-medium text-danger'
+                          : 'text-danger'),
+                      !disabledDay &&
+                        cell.inMonth &&
+                        resolved.isWorkdayOverride &&
+                        !selected &&
+                        'bg-primary/10 font-medium text-primary',
                       !disabledDay && today && !selected && 'font-semibold text-primary',
                       selected && 'bg-primary font-medium text-primary-foreground',
                     )}

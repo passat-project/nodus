@@ -19,6 +19,7 @@ import {
 import { meetingHandlers } from '../api/mocks/meetings-handlers.js';
 import { meetingsStore } from '../api/mocks/meetings-mock-data.js';
 import { resourcesHandlers } from '../api/mocks/resources-handlers.js';
+import { workCalendarHandlers } from '../api/mocks/work-calendar-handlers.js';
 import { meetingDraft } from '../lib/meeting-draft.js';
 import { slotAt } from '../lib/meeting-calendar.js';
 import { workdaysInterval } from '../lib/meeting-layout.js';
@@ -37,6 +38,7 @@ vi.mock('@tanstack/react-router', () => ({
 const server = setupServer(
   ...meetingHandlers,
   ...resourcesHandlers,
+  ...workCalendarHandlers,
   ...viewsHandlers,
   http.get('/api/v1/directory/users', ({ request }) => {
     const needle = new URL(request.url).searchParams.get('search') ?? '';

@@ -20,8 +20,8 @@ import { MonthDay } from './month-day.js';
 import { useDayMove } from './use-day-move.js';
 import { useMonthRange } from './use-month-range.js';
 
-/** Высоты строки недели в rem: число дня, дорожка записи с зазором, строка «Ещё N». */
-const DATE_ROW = 2.1;
+/** Высоты строки недели в rem: число дня (с переносом названия праздника в 2 строки), дорожка записи, «Ещё N». */
+const DATE_ROW = 2.45;
 const LANE_ROW = 1.375;
 const MORE_ROW = 1.35;
 const MIN_LANES = 3;
@@ -132,10 +132,13 @@ export function MonthGrid({ days, calendar }: { days: CalendarDay[]; calendar: C
             gridTemplateRows: `2rem repeat(${weeks.length}, minmax(min(7rem, 16vw), 1fr))`,
           }}
         >
-          {ui.common.weekdaysShort.map((day) => (
+          {ui.common.weekdaysShort.map((day, idx) => (
             <div
               key={day}
-              className="sticky top-0 z-20 flex items-center justify-center border-b border-border bg-card text-label font-medium text-muted-foreground"
+              className={cn(
+                'sticky top-0 z-20 flex items-center justify-center border-b border-border bg-card text-label font-medium',
+                idx >= 5 ? 'text-danger' : 'text-muted-foreground',
+              )}
             >
               {day}
             </div>

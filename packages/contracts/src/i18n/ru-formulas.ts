@@ -185,6 +185,7 @@ export const formulasStrings = {
     month: 'МЕСЯЦ',
     day: 'ДЕНЬ',
     datedif: 'РАЗНДАТ',
+    is_day_off: 'ВЫХОДНОЙ',
   },
   /** Группы палитры функций. */
   functionGroups: {

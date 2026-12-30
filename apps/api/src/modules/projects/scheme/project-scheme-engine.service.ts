@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   isFinalState,
   PROJECT_EVENTS,
@@ -17,6 +17,11 @@ import {
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
 } from '../../../core/ports/workflow-step-target.port.js';
+import {
+  WORK_CALENDAR_READER,
+  isSnapshotDayOff,
+  type WorkCalendarReader,
+} from '../../calendar/ports/work-calendar-reader.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -97,6 +102,9 @@ export class ProjectSchemeEngineService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Optional() @Inject(TASK_ORIGIN_READER) private readonly taskOrigins?: TaskOriginReader,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional()
+    @Inject(forwardRef(() => WORK_CALENDAR_READER))
+    private readonly workCalendar?: WorkCalendarReader,
   ) {}
 
   /**
@@ -235,7 +243,10 @@ export class ProjectSchemeEngineService {
       if (dup) return null;
     }
 
-    const definitions = await this.customFields.definitions({}, tx);
+    const [definitions, calendarSnap] = await Promise.all([
+      this.customFields.definitions({}, tx),
+      this.workCalendar ? this.workCalendar.snapshot(tx) : Promise.resolve(null),
+    ]);
     const prepared = prepareSchemeWorkPayload({
       project,
       card,
@@ -244,6 +255,9 @@ export class ProjectSchemeEngineService {
       fieldIdByNumber: new Map(definitions.map((d) => [d.number, d.id] as const)),
       optionLabels: extractOptionLabelsFromDefinitions(definitions),
       extraCustomFields: params.extraCustomFields,
+      ...(calendarSnap
+        ? { isDayOff: (isoDate: string) => isSnapshotDayOff(isoDate, calendarSnap) }
+        : {}),
     });
     const { assigneeId, fallbackNote } = await resolveSchemeWorkAssignee({
       tx,

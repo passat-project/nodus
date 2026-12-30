@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { Permission, ui, type MeetingInterval, type UserRef } from '@nodus/contracts';
 
 import { useCalendarCounters } from '../../../shared/api/calendar-counters.js';
+import { useWorkCalendarRange } from '../../../shared/calendar/calendar-api.js';
 import { useModuleEnabled } from '../../../shared/api/module-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
@@ -15,6 +16,7 @@ import { warmMeetingNeighbors } from '../api/calendar-prefetch.js';
 import { useMeetingLayers, useMeetings } from '../api/meeting-queries.js';
 import { useCalendarWindow, useWarmCalendarWindows } from '../api/use-calendar-window.js';
 import { CalendarLoadStatus } from '../components/calendar-load-status.js';
+import { CalendarSettingsDialog } from '../components/dialogs/calendar-settings-dialog.js';
 import { InvitationsDialog } from '../components/dialogs/invitations-dialog.js';
 import { CalendarToolbar } from '../components/meetings/calendar-toolbar.js';
 import { MeetingList } from '../components/meetings/meeting-list.js';
@@ -72,6 +74,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const [colleague, selectColleague] = useState<UserRef | null>(null);
   const [draft, setDraft] = useState<MeetingInterval | null>(null);
   const [invitationsOpen, setInvitationsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { data: counters } = useCalendarCounters();
   const visibleLayers = useMemo<Layer[]>(() => {
     const list: Layer[] = ['mine', 'company'];
@@ -99,6 +102,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
   const target = isValidIsoDay(search.date) ? search.date : today;
   const targetView = MEETING_VIEWS.find((v) => v === search.view) ?? preferredView;
   const { dates, range } = useMemo(() => meetingDates(targetView, target), [target, targetView]);
+  const workCalendar = useWorkCalendarRange(dates[0], dates.at(-1));
   const meetings = useMeetings({
     ...range,
     view: targetView,
@@ -121,9 +125,18 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
       view: targetView,
       items,
       colleagueId: colleague?.id,
-      days: groupByDay(dates, items, extras.deadlines, extras.birthdays),
+      days: groupByDay(dates, items, extras.deadlines, extras.birthdays, workCalendar.map),
     };
-  }, [target, targetView, meetings.data, dates, extras.deadlines, extras.birthdays, colleague?.id]);
+  }, [
+    target,
+    targetView,
+    meetings.data,
+    dates,
+    extras.deadlines,
+    extras.birthdays,
+    colleague?.id,
+    workCalendar.map,
+  ]);
   const { frame, holding, cold, slow } = useCalendarWindow(
     current,
     `${me?.id}:${canRead}:${tasks}`,
@@ -210,6 +223,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
           ready={toolbar.query.trim() === query && !waiting && !failed}
           invitationsUnread={counters?.invitations}
           onOpenInvitations={() => setInvitationsOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
         <CalendarLoadStatus
           slow={slow}
@@ -234,6 +248,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
               mobile={mobile}
               more={meetings.hasNextPage}
               loading={meetings.isFetchingNextPage}
+              workCalendar={workCalendar.map}
               onNext={() => void meetings.fetchNextPage()}
             />
           ) : view === 'month' ? (
@@ -251,6 +266,11 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
         />
       ) : null}
       <InvitationsDialog open={invitationsOpen} onClose={() => setInvitationsOpen(false)} />
+      <CalendarSettingsDialog
+        open={settingsOpen}
+        initialYear={Number(anchor.slice(0, 4))}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

@@ -195,6 +195,7 @@ export function isSteppableCalendarPeriod(
 export function formatPeriodTriggerLabel(
   globalPeriod: DashboardPeriod,
   parsed: CalendarSelection,
+  now: Date = new Date(),
 ): string {
   if (parsed?.kind === 'day') return formatRuDate(parsed.date);
   if (parsed?.kind === 'week') {
@@ -206,5 +207,14 @@ export function formatPeriodTriggerLabel(
   }
   if (parsed?.kind === 'year') return `${parsed.year} ${ui.reports.filters.yearSuffix}`;
   if (parsed?.kind === 'custom') return `${formatRuDate(parsed.from)} – ${formatRuDate(parsed.to)}`;
+  if (globalPeriod === 'this_month') {
+    const mName = ui.reports.filters.monthsFull[now.getMonth()] ?? '';
+    return `${mName} ${now.getFullYear()}`;
+  }
+  if (globalPeriod === 'prev_month') {
+    const prev = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1));
+    const mName = ui.reports.filters.monthsFull[prev.getUTCMonth()] ?? '';
+    return `${mName} ${prev.getUTCFullYear()}`;
+  }
   return ui.home.dashboard.periods[globalPeriod];
 }

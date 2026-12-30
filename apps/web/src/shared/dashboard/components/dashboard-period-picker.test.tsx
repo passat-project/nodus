@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { formatPeriodTriggerLabel } from './dashboard-period-calendar.js';
 import { DashboardPeriodPicker } from './dashboard-period-picker.js';
 
 afterEach(cleanup);
@@ -189,5 +190,20 @@ describe('DashboardPeriodPicker (#1616)', () => {
     expect(screen.getByText(ui.home.dashboard.periods.this_week)).toBeTruthy();
     fireEvent.click(screen.getByText(ui.home.dashboard.periods.today));
     expect(onPeriodChange).toHaveBeenCalledWith('today');
+  });
+
+  it('для this_month и prev_month показывает конкретный месяц и год, включая границу года (#2061)', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-15T10:00:00.000Z'));
+      expect(formatPeriodTriggerLabel('this_month', null)).toBe('Декабрь 2026');
+      expect(formatPeriodTriggerLabel('prev_month', null)).toBe('Ноябрь 2026');
+
+      vi.setSystemTime(new Date('2027-01-10T10:00:00.000Z'));
+      expect(formatPeriodTriggerLabel('this_month', null)).toBe('Январь 2027');
+      expect(formatPeriodTriggerLabel('prev_month', null)).toBe('Декабрь 2026');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -41,6 +41,8 @@ import { ResourceTypesService } from './resource-types/resource-types.service.js
 import { ResourcesController } from './resources/resources.controller.js';
 import { ResourcesRepository } from './resources/resources.repository.js';
 import { ResourcesService } from './resources/resources.service.js';
+import { WorkCalendarController } from './work-calendar/work-calendar.controller.js';
+import { WorkCalendarService } from './work-calendar/work-calendar.service.js';
 
 /**
  * Модуль «Календарь и ресурсы компании» (#470, эпик #475, ADR-0067).
@@ -59,6 +61,7 @@ import { ResourcesService } from './resources/resources.service.js';
     forwardRef(() => ViewsPortsModule),
   ],
   controllers: [
+    WorkCalendarController,
     MeetingsController,
     ResourceTypesController,
     ResourceBookingsController,
@@ -96,6 +99,7 @@ import { ResourcesService } from './resources/resources.service.js';
     CalendarCountersRepository,
     CalendarCountersService,
     CalendarDashboardProvider,
+    WorkCalendarService,
   ],
   exports: [CalendarPortsModule],
 })

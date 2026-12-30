@@ -8,6 +8,7 @@ import { RoleMembershipProvider } from '../../core/ports/role-membership.provide
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
+import { CalendarPortsModule } from '../calendar/calendar-ports.module.js';
 import { ChatNodePortsModule } from '../chat/ports/chat-node-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
@@ -60,6 +61,7 @@ import { NodeKindsService } from './node-kinds.service.js';
 import { NodeFormPolicy } from './node-form.policy.js';
 import { ProjectFieldValuesCleanupHandler } from './events/project-field-values-cleanup.handler.js';
 import { ProjectFormulaDefinitionHandler } from './events/formula-definition.handler.js';
+import { ProjectWorkCalendarFormulaHandler } from './events/project-work-calendar-formula.handler.js';
 import {
   ProjectFormulaRecalcHandler,
   ProjectNodeCreatedFormulaHandler,
@@ -153,6 +155,7 @@ import {
 @Module({
   imports: [
     AbsencesPortsModule,
+    forwardRef(() => CalendarPortsModule),
     ChatNodePortsModule,
     CrmPortsModule,
     CustomFieldsPortsModule,
@@ -233,6 +236,7 @@ import {
     ProjectNodeKindFormulaHandler,
     ProjectTypeFormulaHandler,
     ProjectFormulaDefinitionHandler,
+    ProjectWorkCalendarFormulaHandler,
     // Пересчёт формул проектов/папок по событиям задач (#632): задачи —
     // источник через ссылку (`v:task:*`) и состав выборки папки (I3).
     TaskUpdatedProjectFormulaHandler,

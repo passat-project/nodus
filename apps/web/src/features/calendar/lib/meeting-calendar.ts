@@ -1,5 +1,8 @@
 import {
   calendarDayCount,
+  formatWorkCalendarDayLabel,
+  formatWorkCalendarShortLabel,
+  resolveWorkCalendarDay,
   shiftCalendarDate,
   ui,
   type CalendarBirthdays,
@@ -8,6 +11,7 @@ import {
   type MeetingInterval,
   type MeetingItem,
   type UserRef,
+  type WorkCalendarMap,
 } from '@nodus/contracts';
 
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
@@ -22,7 +26,16 @@ export type Layers = typeof DEFAULT_LAYERS;
 export type Layer = keyof Layers;
 export interface CalendarDay {
   date: string;
+  /** Является ли день выходным с учётом производственного календаря (сб/вс без переноса + праздники). */
   weekend: boolean;
+  /** Явный праздник или перенесённый нерабочий день. */
+  holiday?: boolean;
+  /** Рабочая суббота/воскресенье по переносу. */
+  workdayOverride?: boolean;
+  /** Полная подпись праздника или переноса для тултипа и шапки дня. */
+  calendarNote?: string | null;
+  /** Короткая подпись праздника или переноса для ячейки месяца. */
+  calendarShortNote?: string | null;
   events: MeetingItem[];
   deadlines: CalendarDeadlines['items'];
   birthdays: CalendarBirthdays['items'];
@@ -69,16 +82,23 @@ export function groupByDay(
   items: MeetingItem[],
   deadlines: CalendarDay['deadlines'] = [],
   birthdays: CalendarDay['birthdays'] = [],
+  workCalendar?: WorkCalendarMap,
 ): CalendarDay[] {
   const days = new Map<string, CalendarDay>();
-  for (const date of dates)
+  for (const date of dates) {
+    const resolved = resolveWorkCalendarDay(date, workCalendar);
     days.set(date, {
       date,
-      weekend: [0, 6].includes(new Date(date).getUTCDay()),
+      weekend: resolved.isDayOff,
+      holiday: resolved.isHolidayOverride,
+      workdayOverride: resolved.isWorkdayOverride,
+      calendarNote: formatWorkCalendarDayLabel(resolved.override),
+      calendarShortNote: formatWorkCalendarShortLabel(resolved.override),
       events: [],
       deadlines: [],
       birthdays: [],
     });
+  }
   for (const event of items) {
     const { first, last } = meetingSpan(event);
     for (

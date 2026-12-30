@@ -28,7 +28,7 @@ export function TimelineBackdrop({
       currentHour < DAY_END_HOUR;
     return (
       <div className="pointer-events-none absolute inset-0" aria-hidden>
-        {weekend ? <div className="absolute inset-0 bg-foreground/[0.03]" /> : null}
+        {weekend ? <div className="absolute inset-0 bg-danger/[0.035]" /> : null}
         {hourVisible ? (
           <div
             data-today-line
@@ -65,7 +65,7 @@ export function TimelineBackdrop({
             .map((day) => (
               <div
                 key={day.date}
-                className="absolute inset-y-0 bg-foreground/[0.03]"
+                className="absolute inset-y-0 bg-danger/[0.035]"
                 style={{ left: `${day.index * dayWidth}%`, width: `${dayWidth}%` }}
               />
             ))

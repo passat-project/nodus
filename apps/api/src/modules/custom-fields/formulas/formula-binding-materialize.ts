@@ -165,7 +165,13 @@ function matchesChangeDeps(
   if (query.sourceKind !== undefined) {
     for (const dep of deps) {
       if (dep.kind === query.sourceKind) return true;
-      if (query.sourceKind !== 'registry_lookup' && dep.kind === 'system') return true;
+      if (
+        query.sourceKind !== 'registry_lookup' &&
+        query.sourceKind !== 'work_calendar' &&
+        dep.kind === 'system'
+      ) {
+        return true;
+      }
       if (
         query.sourceKind === 'folder' &&
         (dep.kind === 'node_tasks' || (dep.kind === 'related' && dep.selector === 'node_tasks'))

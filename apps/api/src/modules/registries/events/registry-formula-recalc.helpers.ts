@@ -1,4 +1,5 @@
 import {
+  CALENDAR_EVENTS,
   CORRESPONDENCE_EVENTS,
   CUSTOM_FIELD_EVENTS,
   DIRECTORY_EVENTS,
@@ -20,6 +21,7 @@ import type { RegistryRowsRepository } from '../registry-rows.repository.js';
 
 /** События, на которые подписан фоновый пересчёт формул и инвалидация кэша видимости реестров. */
 export const REGISTRY_FORMULA_RECALC_EVENTS = [
+  CALENDAR_EVENTS.WORK_CALENDAR_CHANGED,
   CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED,
   REGISTRY_EVENTS.UPDATED,
   REGISTRY_EVENTS.ARCHIVED,

@@ -1,5 +1,10 @@
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { CUSTOM_FIELD_EVENTS, PROJECT_EVENTS, TASK_EVENTS } from '@nodus/contracts';
+import {
+  CALENDAR_EVENTS,
+  CUSTOM_FIELD_EVENTS,
+  PROJECT_EVENTS,
+  TASK_EVENTS,
+} from '@nodus/contracts';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
@@ -7,6 +12,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { LetterFormulaDefinitionHandler } from './letter-formula-recalc.handler.js';
+import { LetterWorkCalendarFormulaHandler } from './letter-work-calendar-formula.handler.js';
 import { LetterFormulaRegistryRunner } from './letter-formula-registry.runner.js';
 import {
   LetterFormulaNodeSourceHandler,
@@ -43,6 +49,7 @@ export class LetterFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy 
     @Optional() private readonly taskSystemRunner?: LetterFormulaTaskSystemRunner,
     @Optional() private readonly deletedSource?: LetterFormulaDeletedSourceHandler,
     @Optional() private readonly nodeDeletedSource?: LetterFormulaNodeDeletedSourceHandler,
+    @Optional() private readonly workCalendarHandler?: LetterWorkCalendarFormulaHandler,
   ) {
     this.logger.setContext(LetterFormulaRecalcWorker.name);
   }
@@ -64,6 +71,9 @@ export class LetterFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy 
         switch (event.type) {
           case CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED:
             await this.definitionHandler?.processEvent(event);
+            return;
+          case CALENDAR_EVENTS.WORK_CALENDAR_CHANGED:
+            await this.workCalendarHandler?.processEvent(event);
             return;
           case TASK_EVENTS.UPDATED:
             await this.taskSource?.processEvent(event);

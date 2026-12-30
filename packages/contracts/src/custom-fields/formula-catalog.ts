@@ -132,6 +132,14 @@ export const FORMULA_FUNCTIONS: readonly FormulaFunctionSpec[] = [
     maxArgs: 3,
     group: 'date',
   },
+  {
+    id: 'is_day_off',
+    args: ['date'],
+    result: 'boolean',
+    minArgs: 1,
+    maxArgs: 1,
+    group: 'date',
+  },
 ];
 
 export const FORMULA_FUNCTION_BY_ID: ReadonlyMap<FormulaFunctionId, FormulaFunctionSpec> = new Map(

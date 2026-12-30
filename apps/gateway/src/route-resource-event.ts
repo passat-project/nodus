@@ -87,6 +87,14 @@ export function routeCalendarEvent(
   envelope: RealtimeEnvelope,
   payload: Record<string, unknown>,
 ): void {
+  if (envelope.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
+    if (typeof payload.year !== 'number') return;
+    const anonEnvelope: RealtimeEnvelope = { ...envelope, payload: { year: payload.year } };
+    delete (anonEnvelope as Partial<RealtimeEnvelope>).actorId;
+    delete (anonEnvelope as Partial<RealtimeEnvelope>).originTabId;
+    io.to(PRESENCE_ROOM).emit(envelope.type, anonEnvelope);
+    return;
+  }
   if (envelope.type !== CALENDAR_EVENTS.EVENT_CHANGED) return;
   const safePayload: Record<string, unknown> = {};
   if (typeof payload.eventId === 'string') safePayload.eventId = payload.eventId;

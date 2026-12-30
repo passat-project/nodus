@@ -44,28 +44,54 @@ function DayHead({
       style={{ gridColumn: column, gridRow: '1 / -1' }}
       className={cn(
         'min-w-0 border-l border-border/75',
-        inWeek && day.weekend && 'bg-muted/40',
+        inWeek && day.weekend && 'bg-danger/[0.045]',
         inWeek && current && 'bg-primary/[0.04]',
         isOver && 'bg-primary/[0.07]',
       )}
     >
       <div className="flex h-11 items-center justify-center">
         {!inWeek ? (
-          <h2 className="px-2 text-center text-base font-semibold tabular-nums">
-            {dayTitle(day.date)}
-          </h2>
+          <div className="flex items-center gap-2 px-2">
+            <h2
+              className={cn(
+                'text-center text-base font-semibold tabular-nums',
+                day.weekend && !current && 'text-danger',
+              )}
+            >
+              {dayTitle(day.date)}
+            </h2>
+            {day.calendarNote ? (
+              <span
+                className={cn(
+                  'rounded-md px-1.5 py-0.5 text-xs font-medium',
+                  day.workdayOverride ? 'bg-primary/10 text-primary' : 'bg-danger/10 text-danger',
+                )}
+              >
+                {day.calendarNote}
+              </span>
+            ) : day.weekend ? (
+              <span className="rounded-md bg-danger/10 px-1.5 py-0.5 text-xs font-medium text-danger">
+                {ui.calendar.workCalendar.dayOffBadge}
+              </span>
+            ) : null}
+          </div>
         ) : (
           <button
             type="button"
-            aria-label={periodLabel('day', day.date)}
+            aria-label={
+              day.calendarNote
+                ? `${periodLabel('day', day.date)} — ${day.calendarNote}`
+                : periodLabel('day', day.date)
+            }
+            title={day.calendarNote ?? undefined}
             aria-current={current ? 'date' : undefined}
             className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-accent"
             onClick={() => calendar.navigate(day.date, 'day')}
           >
             <span
               className={cn(
-                'text-label font-medium text-muted-foreground',
-                current && 'text-primary',
+                'text-label font-medium',
+                current ? 'text-primary' : day.weekend ? 'text-danger' : 'text-muted-foreground',
               )}
             >
               {name}
@@ -73,7 +99,8 @@ function DayHead({
             <span
               className={cn(
                 'inline-flex items-center justify-center optical-center text-base font-semibold tabular-nums',
-                day.weekend && 'text-muted-foreground',
+                day.weekend && !current && 'text-danger',
+                day.workdayOverride && !current && 'text-primary',
                 current && 'text-primary',
               )}
             >

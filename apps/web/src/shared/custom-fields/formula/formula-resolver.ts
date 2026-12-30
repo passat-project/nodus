@@ -1,6 +1,7 @@
 import type { CustomFieldValues, FormulaHostKind } from '@nodus/contracts';
 import type { FormulaRecord, FormulaResolver, FormulaValue } from '@nodus/formula-engine';
 
+import { isMockWorkCalendarDayOff } from '../../mocks/data/work-calendar.js';
 import { demoCustomFieldDefinitions } from '../../mocks/data/custom-fields.js';
 import { findLetter } from '../../mocks/data/letters.js';
 import { findDemoNodeRow } from '../../mocks/data/project-nodes.js';
@@ -212,5 +213,6 @@ export function resolverForHost(host: DemoFormulaHost): FormulaResolver {
           return [];
       }
     },
+    isDayOff: isMockWorkCalendarDayOff,
   };
 }

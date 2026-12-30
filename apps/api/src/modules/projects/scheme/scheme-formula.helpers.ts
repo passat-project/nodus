@@ -18,6 +18,8 @@ export interface SchemeFormulaContext {
   fieldIdByNumber?: ReadonlyMap<number, string>;
   /** Подписи значений справочников (`optionId -> label`) для красивого текста в названии. */
   optionLabels?: ReadonlyMap<string, string>;
+  /** Признак выходного дня по производственному календарю компании (#2061). */
+  isDayOff?: (isoDate: string) => boolean;
 }
 
 /** Вычисляет AST-формулу названия задачи схемы (строка ≤ 200 символов, фолбэк `cardName`). */
@@ -75,6 +77,7 @@ function evalFormulaAst(
         node.fn,
         node.args.map((arg) => evalFormulaAst(arg, ctx, depth + 1)),
         ctx.optionLabels,
+        ctx.isDayOff,
       );
     default:
       return null;
@@ -125,6 +128,7 @@ function evalCall(
   fn: string,
   args: readonly unknown[],
   optionLabels?: ReadonlyMap<string, string>,
+  isDayOff?: (isoDate: string) => boolean,
 ): unknown {
   switch (fn) {
     case 'if':
@@ -202,6 +206,16 @@ function evalCall(
       const b = parseDate(args[1]);
       if (!a || !b) return null;
       return Math.round((b.getTime() - a.getTime()) / 86_400_000);
+    }
+    case 'is_day_off': {
+      const d = parseDate(args[0]);
+      if (!d) return null;
+      const iso = `${String(d.getUTCFullYear()).padStart(4, '0')}-${String(
+        d.getUTCMonth() + 1,
+      ).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      if (isDayOff) return isDayOff(iso);
+      const dow = d.getUTCDay();
+      return dow === 0 || dow === 6;
     }
     default:
       return null;

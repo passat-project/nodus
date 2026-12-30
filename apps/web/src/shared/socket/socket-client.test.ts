@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CALENDAR_EVENTS,
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
   CUSTOM_FIELD_CATALOG_EVENTS,
@@ -149,6 +150,7 @@ describe('DOMAIN_EVENTS: подписка клиента (gotcha #311, #318)', (
  */
 describe('DOMAIN_EVENTS: ловушка «событие роутера без подписки» (A6-1)', () => {
   const CANDIDATES: string[] = [
+    ...Object.values(CALENDAR_EVENTS),
     ...Object.values(CHAT_EVENTS),
     ...Object.values(TASK_EVENTS),
     ...Object.values(CUSTOM_FIELD_EVENTS),

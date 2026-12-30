@@ -106,5 +106,15 @@ describe('scheme-formula.helpers (#38)', () => {
       ],
     };
     expect(evalSchemeFieldFormula(dateDiffAst, ctx)).toBe(10);
+
+    const dayOffAst: FormulaNode = {
+      kind: 'call',
+      fn: 'is_day_off',
+      args: [{ kind: 'literal', value: '2026-04-20' }],
+    };
+    expect(evalSchemeFieldFormula(dayOffAst, ctx)).toBe(false);
+    expect(
+      evalSchemeFieldFormula(dayOffAst, { ...ctx, isDayOff: (iso) => iso === '2026-04-20' }),
+    ).toBe(true);
   });
 });

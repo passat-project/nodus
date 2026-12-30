@@ -1,4 +1,4 @@
-import { CalendarDays, Inbox, Plus } from 'lucide-react';
+import { CalendarDays, Inbox, Plus, Settings } from 'lucide-react';
 import { shiftCalendarDate, ui, type MeetingItem, type UnreadBuckets } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -66,6 +66,7 @@ export function CalendarToolbar({
   userId,
   invitationsUnread,
   onOpenInvitations,
+  onOpenSettings,
 }: {
   calendar: CalendarControls;
   toolbar: FilterWorkspaceState;
@@ -79,6 +80,7 @@ export function CalendarToolbar({
   userId: string;
   invitationsUnread?: UnreadBuckets;
   onOpenInvitations?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const assist = useCalendarSearch({ calendar, toolbar, items, ready, canRead, userId });
   const create = (
@@ -106,7 +108,7 @@ export function CalendarToolbar({
           onClick={onOpenInvitations}
         >
           <Inbox className="size-[0.8rem] shrink-0" />
-          <span className="hidden @min-[620px]/bar:inline">{t.invitations}</span>
+          <span className="hidden @min-[1040px]/bar:inline">{t.invitations}</span>
           {hasAnyUnread(invitationsUnread) ? (
             <PriorityCountBadge unread={invitationsUnread} size="sm" />
           ) : null}
@@ -135,7 +137,7 @@ export function CalendarToolbar({
         }
       >
         <SelectTrigger
-          className="h-8 w-auto shrink-0 @min-[1020px]/bar:w-28"
+          className="h-8 w-auto shrink-0 @min-[1120px]/bar:w-28"
           aria-label={t.viewLabel}
         >
           <SelectValue />
@@ -150,11 +152,24 @@ export function CalendarToolbar({
           </SelectGroup>
         </SelectContent>
       </Select>
+      {onOpenSettings ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={ui.calendar.workCalendar.settingsButton}
+          title={ui.calendar.workCalendar.settingsButton}
+          data-open-calendar-settings-btn
+          onClick={onOpenSettings}
+        >
+          <Settings className="size-4" strokeWidth={1.75} />
+        </Button>
+      ) : null}
     </div>
   );
   return (
     <div className="@container/bar shrink-0" data-meeting-toolbar>
-      <div className="flex min-w-0 items-center gap-3 md:h-14 md:pr-4 md:pl-3">
+      <div className="flex min-w-0 items-center gap-2 md:h-14 md:pr-4 md:pl-3">
         {!compact ? period : null}
         <ListToolbar
           className="min-w-0 flex-1 px-0"
