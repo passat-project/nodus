@@ -190,9 +190,9 @@ export function EmployeeProfileTab({
                     aria-hidden
                     className={
                       presenceStatus === 'online'
-                        ? 'size-1.5 rounded-full bg-success'
+                        ? 'size-1.5 rounded-full bg-presence-online'
                         : presenceStatus === 'away'
-                          ? 'size-1.5 rounded-full bg-warning'
+                          ? 'size-1.5 rounded-full bg-presence-away'
                           : 'size-1.5 rounded-full bg-muted-foreground'
                     }
                   />

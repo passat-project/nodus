@@ -24,7 +24,7 @@ describe('PresenceDot и UserPresenceDot (#1225)', () => {
     expect(xs?.getAttribute('data-presence')).toBe('online');
     expect(xs?.getAttribute('title')).toBe(ui.common.online);
     expect(xs?.className).toContain('size-[6px]');
-    expect(xs?.className).toContain('bg-success');
+    expect(xs?.className).toContain('bg-presence-online');
     expect(xs?.className).toContain('ring-card');
     cleanup();
 
@@ -33,7 +33,7 @@ describe('PresenceDot и UserPresenceDot (#1225)', () => {
     expect(sm?.getAttribute('data-presence')).toBe('away');
     expect(sm?.getAttribute('title')).toBe(ui.common.away);
     expect(sm?.className).toContain('size-[7px]');
-    expect(sm?.className).toContain('bg-warning');
+    expect(sm?.className).toContain('bg-presence-away');
     expect(sm?.className).toContain('ring-background');
     cleanup();
 
