@@ -6,6 +6,7 @@ import { LettersMainDocumentService } from '../letters/letters-main-document.ser
 import { LettersOutgoingService } from '../letters/letters-outgoing.service.js';
 import { LetterListExportSource } from '../ports/letter-list-export-source.provider.js';
 import { LetterRefReaderProvider } from '../ports/letter-ref-reader.provider.js';
+import { LetterPressEvents } from '../workflow/letter-press-events.js';
 import { isLetterProjectSecret } from './letter-secret-project-access.js';
 
 const LETTER_ID = '00000000-0000-4000-8000-000000000501';
@@ -158,5 +159,57 @@ describe('letter-secret-project-access и смежные точки corresponden
     } as never);
     const whereSql = countFn.mock.calls[0]?.[0] as { values?: unknown[] } | undefined;
     expect(JSON.stringify(whereSql?.values ?? [])).toContain(SECRET_PROJECT);
+  });
+
+  it('LetterPressEvents отсекает исключённого из закрытого проекта из WS-аудитории всех press-событий (#2038)', async () => {
+    const memberId = '00000000-0000-4000-8000-000000000505';
+    const letters = {
+      findDetailById: vi.fn(async () =>
+        makeRow({ resolverId: OUTSIDER.id, addresseeId: memberId, projectId: SECRET_PROJECT }),
+      ),
+      participants: vi.fn(async () => [{ userId: OUTSIDER.id }, { userId: memberId }]),
+    };
+    const emit = vi.fn(async () => undefined);
+    const projects = { visibilityOf: vi.fn(async () => 'secret' as const) };
+    const projectChat = {
+      roster: vi.fn(async () => ({ managerId: memberId, memberIds: [memberId] })),
+    };
+    const membership = { holdersOf: vi.fn(async () => []) };
+    const pressEvents = new LetterPressEvents(
+      letters as never,
+      { emit } as never,
+      projects as never,
+      projectChat as never,
+      membership as never,
+    );
+
+    await pressEvents.completionBlocked(
+      {} as never,
+      { id: LETTER_ID } as never,
+      memberId,
+      {
+        transitionName: 'Согласовать',
+      },
+      ['Причина'],
+    );
+    expect(emit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      expect.objectContaining({ audience: [] }),
+      expect.anything(),
+    );
+
+    await pressEvents.started({} as never, { id: LETTER_ID } as never, {
+      transitionName: 'Ознакомлен',
+      participantIds: [OUTSIDER.id, memberId],
+      broadcast: false,
+      actorId: memberId,
+    });
+    expect(emit).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.any(String),
+      expect.objectContaining({ audience: [memberId] }),
+      expect.anything(),
+    );
   });
 });
