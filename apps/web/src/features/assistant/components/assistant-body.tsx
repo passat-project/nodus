@@ -7,6 +7,7 @@ import { ApiError } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { ChatComposer } from '../../../shared/chat/chat-composer.js';
 import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
+import { focusComposerWhenFree } from '../../../shared/chat/composer-focus.js';
 import { useScrollEndStore } from '../../../shared/chat/scroll-end-store.js';
 import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 import {
@@ -113,6 +114,20 @@ export function AssistantBody() {
     if (initialized.current && checkedDayRef.current === today) return;
     initialized.current = true;
     checkedDayRef.current = today;
+    const transferBridgeDraft = (nextId: string | null) => {
+      const { bridgeDraft, setBridgeDraft } = useAssistantStore.getState();
+      if (!bridgeDraft) return;
+      setBridgeDraft(null);
+      const nextKey = assistantDraftKey(nextId);
+      if (bridgeDraft.key !== nextKey) {
+        const drafts = useChatDrafts.getState();
+        if (drafts.drafts[bridgeDraft.key]?.text === bridgeDraft.text) {
+          drafts.setText(bridgeDraft.key, '');
+          drafts.setText(nextKey, bridgeDraft.text);
+        }
+        focusComposerWhenFree(nextKey);
+      }
+    };
     if (activeId) {
       const activeSession = sessions?.find((item) => item.id === activeId);
       if (
@@ -120,13 +135,19 @@ export function AssistantBody() {
         !isSameCompanyDay(activeSession.lastMessageAt ?? activeSession.createdAt, now)
       ) {
         setActive(null);
+        transferBridgeDraft(null);
+        return;
       }
+      useAssistantStore.getState().setBridgeDraft(null);
       return;
     }
     const latest = sessions?.[0];
     if (latest && isSameCompanyDay(latest.lastMessageAt ?? latest.createdAt, now)) {
       setActive(latest.id);
+      transferBridgeDraft(latest.id);
+      return;
     }
+    useAssistantStore.getState().setBridgeDraft(null);
   }, [open, sessionsQuery.isPending, sessions, activeId, setActive]);
 
   // Закрытие окна не бросает прогон в фоне: поток закрывается, сервер

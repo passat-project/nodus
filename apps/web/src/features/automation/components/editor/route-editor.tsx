@@ -161,7 +161,9 @@ function RouteEditorInner({
       staleDraftAt={staleDraftAt}
       remoteVersionConflict={Boolean(remoteVersionConflict)}
       dirty={dirty}
-      placement={form !== undefined ? 'bottom' : 'top'}
+      // При открытой форме или боковой панели инспектора холст сжимается —
+      // размещаем баннер снизу поверх всей области редактора, чтобы текст не обрезался (#2039).
+      placement={form !== undefined || panelOpen ? 'bottom' : 'top'}
       onResetDraft={() => {
         if (dirty) useRouteDocStore.getState().discard();
         schemeLayer?.onDiscardScheme?.();
@@ -175,7 +177,7 @@ function RouteEditorInner({
   );
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1">
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1">
       {/* Единственный редактор на экран (стор глобальный): пока рама
           приостановлена (`suspended` у ProcessTypeCard), этот компонент
           не смонтирован — черновик читает `loadedState` из localStorage. */}
@@ -212,10 +214,7 @@ function RouteEditorInner({
         }}
       />
       {form !== undefined ? (
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          {form}
-          {banners}
-        </div>
+        <div className="relative flex min-h-0 min-w-0 flex-1">{form}</div>
       ) : (
         <>
           <div className="flex min-w-0 flex-1 flex-col">
@@ -231,7 +230,6 @@ function RouteEditorInner({
                 // холст — тем же рабочим видом, что и после смены типа.
                 onTidy={() => useRouteDocStore.getState().arrange()}
               />
-              {banners}
             </div>
           </div>
 
@@ -248,6 +246,7 @@ function RouteEditorInner({
           {selection === null ? schemeLayer?.inspector : null}
         </>
       )}
+      {banners}
       {settings}
       <NavigationGuard dirty={anyDirty} />
 

@@ -35,6 +35,7 @@ describe('routeKbEvent (gateway, #1709)', () => {
         pageId: 'p-1',
         projectId: 'proj-1',
         affectedPageIds: ['p-1', 'p-2'],
+        affectsSubtree: true,
         fields: ['title'],
         realtimeBroadcast: true,
       },
@@ -55,7 +56,7 @@ describe('routeKbEvent (gateway, #1709)', () => {
     });
   });
 
-  it('при одном элементе в affectedPageIds не ставит affectsSubtree и не передаёт массив UUID (#2039)', async () => {
+  it('без явного affectsSubtree=true не вычисляет его по affectedPageIds.length (защита от оракула черновиков, #2039)', async () => {
     const { io, emitted } = makeIoMock();
     const incoming: RealtimeEnvelope = {
       type: KB_EVENTS.PAGE_UPDATED,
@@ -65,7 +66,7 @@ describe('routeKbEvent (gateway, #1709)', () => {
       payload: {
         spaceId: 's-1',
         pageId: 'p-1',
-        affectedPageIds: ['p-1'],
+        affectedPageIds: ['p-1', 'p-hidden-draft'],
         realtimeBroadcast: true,
       },
     };

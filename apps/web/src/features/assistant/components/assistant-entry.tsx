@@ -35,11 +35,15 @@ export function useAssistantHotkey() {
     if (!enabled) return;
     return registerAssistantBridge((prompt) => {
       const text = prompt.trim();
-      const draftKey = assistantDraftKey(useAssistantStore.getState().activeId);
+      const store = useAssistantStore.getState();
+      const draftKey = assistantDraftKey(store.activeId);
       if (text !== '') {
         useChatDrafts.getState().setText(draftKey, text);
+        // Запоминаем одноразовый перенос: если эффект дневной границы в `AssistantBody`
+        // сразу переключит `activeId`, предзаполненный запрос не потеряется (#2039).
+        store.setBridgeDraft({ key: draftKey, text });
       }
-      useAssistantStore.getState().setOpen(true);
+      store.setOpen(true);
       focusComposerWhenFree(draftKey);
     });
   }, [enabled]);
