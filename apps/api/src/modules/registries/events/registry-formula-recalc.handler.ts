@@ -89,21 +89,12 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     }
 
     if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
-      if (this.queue?.isReady()) {
-        await this.queue.enqueue(event);
-        return;
-      }
-      await this.recalcWorkCalendarRegistries();
-      return;
+      if (this.queue?.isReady()) return this.queue.enqueue(event);
+      return this.recalcWorkCalendarRegistries();
     }
-
     if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
-      if (this.queue?.isReady()) {
-        await this.queue.enqueue(event);
-        return;
-      }
-      await this.handleDefinitionChanged(event.payload);
-      return;
+      if (this.queue?.isReady()) return this.queue.enqueue(event);
+      return this.handleDefinitionChanged(event.payload);
     }
 
     if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) {
@@ -144,18 +135,11 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       if (registryId) await this.recalcByRegistrySource(registryId);
       return;
     }
-    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
-      await this.recalcWorkCalendarRegistries();
-      return;
-    }
-    if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
-      await this.handleDefinitionChanged(event.payload);
-      return;
-    }
-    if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) {
-      await this.recalcTaskDependentRegistries();
-      return;
-    }
+    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED)
+      return this.recalcWorkCalendarRegistries();
+    if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED)
+      return this.handleDefinitionChanged(event.payload);
+    if (event.type === WORKFLOW_EVENTS.TYPE_UPDATED) return this.recalcTaskDependentRegistries();
     await this.handleContextSourceChanged(event.type, event.payload);
   }
 

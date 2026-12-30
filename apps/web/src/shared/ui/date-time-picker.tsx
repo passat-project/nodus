@@ -122,7 +122,15 @@ export function DateTimePicker({
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
-      const base = validValue ?? new Date();
+      let base = validValue ?? new Date();
+      // Если значение не задано, а текущая дата вне `[minDate, maxDate]` (например, выбор даты 2027 года),
+      // открываем пикер сразу на границе допустимого диапазона вместо месяца с зачёркнутыми днями.
+      if (!validValue) {
+        const minDt = minDate ? new Date(`${minDate}T00:00:00`) : null;
+        const maxDt = maxDate ? new Date(`${maxDate}T00:00:00`) : null;
+        if (minDt && !Number.isNaN(minDt.getTime()) && base < minDt) base = minDt;
+        else if (maxDt && !Number.isNaN(maxDt.getTime()) && base > maxDt) base = maxDt;
+      }
       setNow(new Date());
       setView({ year: base.getFullYear(), month: base.getMonth() });
       setYearMode(false);
@@ -135,7 +143,7 @@ export function DateTimePicker({
   }
 
   const cells = useMemo(() => monthGridCells(view.year, view.month), [view]);
-  const workCalendar = useWorkCalendarYear(view.year, { enabled: open });
+  const workCalendar = useWorkCalendarYear(view.year, { enabled: open && !yearMode && !isMobile });
   // Блок из 16 лет (4×4, во всю высоту сетки месяца): клик по году в шапке;
   // стрелки листают блок целиком — до 1980-х два клика с пустой даты.
   const yearBlockStart = Math.floor(view.year / 16) * 16;

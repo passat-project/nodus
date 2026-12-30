@@ -82,12 +82,16 @@ export class ProjectWorkCalendarFormulaHandler {
       { cells: ownCells.length },
       'Пересчёт формул проектов и папок после обновления производственного календаря',
     );
+    const runBatch =
+      typeof this.txRunner.runRetryable === 'function'
+        ? this.txRunner.runRetryable.bind(this.txRunner)
+        : this.txRunner.run.bind(this.txRunner);
     const projectIds = [
       ...new Set(ownCells.filter((c) => c.hostKind === 'project').map((c) => c.hostId)),
     ].sort();
     for (let i = 0; i < projectIds.length; i += PROJECT_FORMULA_HOST_BATCH) {
       const batch = projectIds.slice(i, i + PROJECT_FORMULA_HOST_BATCH);
-      await this.txRunner.run(async (tx) => {
+      await runBatch(async (tx) => {
         for (const projectId of batch) {
           await this.formulas.recalcProjectCells(tx, actorId, projectId, [], 1);
         }
@@ -100,7 +104,7 @@ export class ProjectWorkCalendarFormulaHandler {
     for (let i = 0; i < nodeIds.length; i += PROJECT_FORMULA_HOST_BATCH) {
       const batch = nodeIds.slice(i, i + PROJECT_FORMULA_HOST_BATCH);
       const nodeDepths = new Map(batch.map((id) => [id, 1] as const));
-      await this.txRunner.run((tx) =>
+      await runBatch((tx) =>
         recalcProjectsThenNodes(
           { formulas: this.formulas, nodes: this.nodes },
           tx,

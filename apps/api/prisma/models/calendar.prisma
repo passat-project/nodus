@@ -312,7 +312,7 @@ model WorkCalendarDay {
   shortenedMinutes Int?      @map("shortened_minutes")
   /// Кто обновил запись — plain UUID без FK (I3).
   updatedById      String?   @map("updated_by_id") @db.Uuid
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@index([recurring])
   @@map("work_calendar_days")

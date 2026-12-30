@@ -105,4 +105,39 @@ describe('WorkCalendarRepository (#2061)', () => {
     });
     expect(result.map((d) => d.date)).toEqual(['2026-01-01', '2026-04-25']);
   });
+
+  it('replaceYear не стирает 2000-02-29 в невисокосном году и сохраняет recurring-праздник при перекрытии конкретным годом', async () => {
+    const deleteMany = vi.fn().mockResolvedValue({ count: 0 });
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
+    const findMany = vi.fn().mockResolvedValue([row('2026-01-01', 'workday', { name: 'Смена' })]);
+    const tx = { workCalendarDay: { deleteMany, createMany, findMany } };
+    const repo = new WorkCalendarRepository({} as never);
+
+    await repo.replaceYear(
+      tx as never,
+      2026,
+      [{ date: '2026-01-01', kind: 'workday', name: 'Смена' }],
+      'actor-1',
+    );
+
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          {
+            recurring: true,
+            date: {
+              notIn: [new Date('2000-02-29T00:00:00.000Z'), new Date('2000-01-01T00:00:00.000Z')],
+            },
+          },
+          {
+            recurring: false,
+            date: {
+              gte: new Date('2026-01-01T00:00:00.000Z'),
+              lte: new Date('2026-12-31T00:00:00.000Z'),
+            },
+          },
+        ],
+      },
+    });
+  });
 });

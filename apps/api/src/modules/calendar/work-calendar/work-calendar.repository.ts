@@ -138,9 +138,32 @@ export class WorkCalendarRepository {
     const from = fromIsoDate(`${year}-01-01`);
     const to = fromIsoDate(`${year}-12-31`);
 
+    // Не стираем ежегодные записи, которые физически не могут быть переданы в `PUT /:year`:
+    // 1) `2000-02-29` при сохранении невисокосного года;
+    // 2) `2000-MM-DD`, перекрытые в текущем году рабочей субботой или переносом (иначе исчезнут в других годах).
+    const preserveRecurringDates: Date[] = [];
+    if (!isValidWorkCalendarDate(`${year}-02-29`)) {
+      preserveRecurringDates.push(fromIsoDate(`${RECURRING_ANCHOR_YEAR}-02-29`));
+    }
+    for (const day of days) {
+      if (day.kind === 'workday' || Boolean(day.transferDate)) {
+        preserveRecurringDates.push(
+          fromIsoDate(`${RECURRING_ANCHOR_YEAR}-${day.date.slice(5, 10)}`),
+        );
+      }
+    }
+
     await tx.workCalendarDay.deleteMany({
       where: {
-        OR: [{ recurring: true }, { recurring: false, date: { gte: from, lte: to } }],
+        OR: [
+          {
+            recurring: true,
+            ...(preserveRecurringDates.length > 0
+              ? { date: { notIn: preserveRecurringDates } }
+              : {}),
+          },
+          { recurring: false, date: { gte: from, lte: to } },
+        ],
       },
     });
 

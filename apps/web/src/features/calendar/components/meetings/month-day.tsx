@@ -73,12 +73,13 @@ export function MonthDay({
           type="button"
           className={cn('absolute inset-0', !range && !busy && 'hover:bg-accent/25')}
           aria-label={ui.calendar.meetings.newAt(label)}
+          title={day.calendarNote ?? undefined}
           onPointerDown={(e) => select.start(e, day.date)}
           onClick={() => calendar.create(day.date)}
         >
           <Plus className="absolute top-2 right-2 size-[0.8rem] text-muted-foreground opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100" />
         </button>
-        <div className="relative flex items-center gap-1 p-1 pr-6">
+        <div className="pointer-events-none relative flex items-center gap-1 p-1 pr-6">
           <button
             type="button"
             aria-current={today ? 'date' : undefined}
@@ -86,7 +87,7 @@ export function MonthDay({
             title={day.calendarNote ?? undefined}
             onClick={() => calendar.navigate(day.date, 'day')}
             className={cn(
-              'inline-flex size-[1.6rem] shrink-0 items-center justify-center rounded-lg optical-center text-sm font-medium tabular-nums hover:bg-accent',
+              'pointer-events-auto inline-flex size-[1.6rem] shrink-0 items-center justify-center rounded-lg optical-center text-sm font-medium tabular-nums hover:bg-accent',
               day.weekend && !today && (outside ? 'text-danger/55' : 'text-danger'),
               !day.weekend && outside && 'text-muted-foreground/60',
               today && 'bg-primary text-primary-foreground hover:bg-primary-hover',
@@ -96,9 +97,8 @@ export function MonthDay({
           </button>
           {day.calendarShortNote ? (
             <span
-              title={day.calendarNote ?? day.calendarShortNote}
               className={cn(
-                'pointer-events-none min-w-0 line-clamp-2 text-label-xs leading-[1.2] font-normal break-words text-foreground/80',
+                'min-w-0 line-clamp-2 text-label-xs leading-[1.2] font-normal break-words text-foreground/80',
                 outside && 'text-muted-foreground/65',
               )}
             >

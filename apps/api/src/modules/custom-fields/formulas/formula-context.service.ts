@@ -278,8 +278,8 @@ export class FormulaContextService {
     // Снимок производственного календаря читаем один раз на всю батч-операцию (#2061).
     let workCalendarSnapshot: WorkCalendarSnapshot | null = null;
     if (needed.workCalendar && this.workCalendarReader) {
-      cache.workCalendarSnapshot ??= this.workCalendarReader.snapshot(tx);
-      workCalendarSnapshot = await cache.workCalendarSnapshot;
+      workCalendarSnapshot = await (cache.workCalendarSnapshot ??=
+        this.workCalendarReader.snapshot(tx));
     }
 
     return assembleFormulaContext({

@@ -58,4 +58,13 @@ export const workCalendarStrings = {
   /** Метки дней в Календаре и тултипах. */
   dayOffBadge: 'Выходной',
   workdayTransferBadge: 'Рабочий день',
+  transferDefaultName: 'Перенос рабочего дня',
+  workdayTransferLabel: (ddmm: string): string => `Рабочий день (перенос с ${ddmm})`,
+  workdayFallbackLabel: 'Рабочий выходной',
+  holidayTransferLabel: (ddmm: string): string => `Выходной (перенос на ${ddmm})`,
+  holidayFallbackLabel: 'Праздничный день',
+  workdayShortTransferLabel: (ddmm: string): string => `Перенос с ${ddmm}`,
+  workdayShortFallbackLabel: 'Рабочий',
+  holidayShortTransferLabel: (ddmm: string): string => `Перенос на ${ddmm}`,
+  holidayShortFallbackLabel: 'Праздник',
 } as const;

@@ -9,6 +9,8 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import {
+  WORK_CALENDAR_YEAR_MAX,
+  WORK_CALENDAR_YEAR_MIN,
   indexWorkCalendar,
   type PutWorkCalendarYearBody,
   type WorkCalendarDay,
@@ -53,16 +55,18 @@ export function workCalendarRangeOptions(from: string, to: string) {
   });
 }
 
-/** Читает исключения производственного календаря за год (безопасно работает без `QueryClientProvider` и при выключенном флаге `calendar`). */
+/** Читает исключения производственного календаря за год (безопасно работает без `QueryClientProvider`, вне диапазона `2020..2100` и при выключенном флаге `calendar`). */
 export function useWorkCalendarYear(year: number, options?: { enabled?: boolean }) {
   const client = useContext(QueryClientContext);
   const modules = useAuthStore((s) => s.user?.modules);
   const available = calendarAvailableForModules(modules);
+  const inRange =
+    Number.isInteger(year) && year >= WORK_CALENDAR_YEAR_MIN && year <= WORK_CALENDAR_YEAR_MAX;
   const query = useQuery(
     {
       ...workCalendarYearOptions(year),
-      enabled: Boolean(client) && available && (options?.enabled ?? true),
-      placeholderData: keepPreviousData,
+      enabled: Boolean(client) && available && inRange && (options?.enabled ?? true),
+      placeholderData: inRange ? keepPreviousData : undefined,
     },
     client ?? FALLBACK_QUERY_CLIENT,
   );
@@ -102,8 +106,13 @@ export function useSaveWorkCalendarYear() {
         body,
       }),
     onSuccess: (res, vars) => {
-      queryClient.setQueryData(calendarKeys.workCalendarYear(vars.year), res.days);
-      void queryClient.invalidateQueries({ queryKey: calendarKeys.workCalendarRoot() });
+      const savedKey = calendarKeys.workCalendarYear(vars.year);
+      queryClient.setQueryData(savedKey, res.days);
+      // Инвалидируем остальные годы и range-запросы (из-за `recurring`), не рефетча только что сохранённый год.
+      void queryClient.invalidateQueries({
+        queryKey: calendarKeys.workCalendarRoot(),
+        predicate: (q) => JSON.stringify(q.queryKey) !== JSON.stringify(savedKey),
+      });
     },
   });
 }

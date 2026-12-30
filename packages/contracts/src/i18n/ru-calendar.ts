@@ -283,7 +283,6 @@ export const calendarStrings = {
     dragTo: 'Станет',
     dragHint: 'Новое время бронирования сохранится после подтверждения',
   },
-  /** Названия цветовых тонов палитры ресурсов. */
   tones: {
     emerald: 'Изумрудный',
     blue: 'Синий',
@@ -293,7 +292,6 @@ export const calendarStrings = {
     orange: 'Оранжевый',
     slate: 'Графитовый',
   },
-  /** Русские подписи иконок типов ресурсов (для aria-label и подсказок). */
   icons: {
     DoorOpen: 'Переговорная',
     Car: 'Автомобиль',
@@ -306,7 +304,6 @@ export const calendarStrings = {
     Projector: 'Проектор',
     Box: 'Прочий ресурс',
   },
-  /** Уведомления о ресурсах и бронированиях. */
   notifications: {
     assignedOwner: 'Новое бронирование вашего ресурса',
     approvalRequested: 'Запрос на согласование бронирования',

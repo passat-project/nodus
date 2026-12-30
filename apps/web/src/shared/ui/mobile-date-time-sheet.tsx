@@ -120,7 +120,7 @@ export function MobileDateTimeSheet({
   onApplyTime,
   onClear,
 }: MobileDateTimeSheetProps) {
-  const workCalendar = useWorkCalendarYear(view.year, { enabled: open });
+  const workCalendar = useWorkCalendarYear(view.year, { enabled: open && !yearMode });
   const currentMinute = timeStr.slice(3, 5);
 
   const footer =

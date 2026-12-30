@@ -9,8 +9,6 @@ import {
   splitWorkCalendarIntoSections,
   ui,
   type WorkCalendarDay,
-  type WorkCalendarHolidayDraft,
-  type WorkCalendarTransferDraft,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { toast } from 'sonner';
@@ -29,73 +27,23 @@ import {
   SettingsSplitDialog,
   type SettingsSplitSection,
 } from '../../../../shared/ui/settings-split-dialog.js';
+import {
+  EMPTY_DRAFT,
+  hasIncompleteDraftRows,
+  serializeWorkCalendarDays,
+  validateWorkCalendarDraft,
+  type YearDraftState,
+} from './work-calendar-draft.js';
 import { WorkCalendarPanel, type WorkCalendarViewMode } from './work-calendar-panel.js';
 
 const t = ui.calendar.workCalendar;
 
-/** Локальный черновик выбранного года: хранит год атомарно со строками, чтобы смена года не мигала ошибками. */
-interface YearDraftState {
-  year: number | null;
-  holidays: WorkCalendarHolidayDraft[];
-  transfers: WorkCalendarTransferDraft[];
-  touched: boolean;
-}
-
-const EMPTY_DRAFT: YearDraftState = {
-  year: null,
-  holidays: [],
-  transfers: [],
-  touched: false,
-};
-
-/** Сериализует каноническое состояние года для точного сравнения «изменено ли». */
-function serializeDays(
-  holidays: readonly WorkCalendarHolidayDraft[],
-  transfers: readonly WorkCalendarTransferDraft[],
-): string {
-  return JSON.stringify(mergeWorkCalendarSections(holidays, transfers));
-}
-
-/** Валидирует черновик праздников и переносов выбранного года перед сохранением. */
-function validateDraft(
-  year: number,
-  holidays: readonly WorkCalendarHolidayDraft[],
-  transfers: readonly WorkCalendarTransferDraft[],
-): string | null {
-  const prefix = `${year}-`;
-  const seen = new Set<string>();
-  const checkDate = (date: string): string | null => {
-    if (!date) return t.validationDateRequired;
-    if (!date.startsWith(prefix)) return t.validationWrongYear(year);
-    if (seen.has(date)) return t.validationDuplicateDate(date);
-    seen.add(date);
-    return null;
-  };
-  for (const h of holidays) {
-    const err = checkDate(h.date);
-    if (err) return err;
-  }
-  for (const tr of transfers) {
-    if (!tr.offDate && !tr.workDate) return t.validationDateRequired;
-    if (tr.offDate && tr.workDate && tr.offDate === tr.workDate) {
-      return t.validationSameTransferDate;
-    }
-    if (tr.offDate) {
-      const err = checkDate(tr.offDate);
-      if (err) return err;
-    }
-    if (tr.workDate) {
-      const err = checkDate(tr.workDate);
-      if (err) return err;
-    }
-  }
-  return null;
-}
+/** Отложенное действие после подтверждения сброса несохранённых изменений. */
+type PendingDiscardAction = { kind: 'close' } | { kind: 'year'; year: number };
 
 /**
  * Окно «Настройки календаря» на штатном `SettingsSplitDialog` (#2061):
  * открывается кнопкой-шестерёнкой в правом углу шапки Календаря.
- * Слева — вертикальная колонка разделов настроек, справа — рабочая панель «Рабочий календарь».
  * Просмотр доступен всем сотрудникам; редактирование — по праву `calendar.manage_all`.
  */
 export function CalendarSettingsDialog({
@@ -117,21 +65,22 @@ export function CalendarSettingsDialog({
   const [year, setYear] = useState<number>(() => initialYear ?? new Date().getFullYear());
   const [viewMode, setViewMode] = useState<WorkCalendarViewMode>(() => (canEdit ? 'list' : 'grid'));
   const [draft, setDraft] = useState<YearDraftState>(EMPTY_DRAFT);
-  const [confirmClose, setConfirmClose] = useState(false);
+  const [pendingDiscard, setPendingDiscard] = useState<PendingDiscardAction | null>(null);
 
   const syncedKeyRef = useRef<string | null>(null);
+  const yearRef = useRef(year);
+  yearRef.current = year;
   const nextRowIdRef = useRef(1);
 
   const query = useWorkCalendarYear(year, { enabled: open });
   const saveMutation = useSaveWorkCalendarYear();
   const isFreshYearData = Boolean(query.data) && !query.isPlaceholderData;
 
-  // Сбрасываем состояние при закрытии/повторном открытии окна.
   useEffect(() => {
     if (!open) {
       syncedKeyRef.current = null;
       setDraft(EMPTY_DRAFT);
-      setConfirmClose(false);
+      setPendingDiscard(null);
       return;
     }
     const targetYear = initialYear ?? new Date().getFullYear();
@@ -160,7 +109,7 @@ export function CalendarSettingsDialog({
     }
   }, [open, year, calendarAvailable, queryClient]);
 
-  // Загружаем свежие данные выбранного года в локальный черновик (строго игнорируя placeholder прошлого года).
+  // Загружаем свежие данные выбранного года в черновик, строго игнорируя placeholder прошлого года.
   useEffect(() => {
     if (!open || !isFreshYearData || !query.data) return;
     const syncKey = `${year}:${query.dataUpdatedAt}`;
@@ -168,35 +117,30 @@ export function CalendarSettingsDialog({
     if (draft.year === year && draft.touched) return;
     syncedKeyRef.current = syncKey;
     const split = splitWorkCalendarIntoSections(query.data);
-    setDraft({
-      year,
-      holidays: split.holidays,
-      transfers: split.transfers,
-      touched: false,
-    });
+    setDraft({ year, holidays: split.holidays, transfers: split.transfers, touched: false });
   }, [open, year, isFreshYearData, query.data, query.dataUpdatedAt, draft.year, draft.touched]);
 
   const mergedDays = useMemo(
     () => mergeWorkCalendarSections(draft.holidays, draft.transfers),
     [draft.holidays, draft.transfers],
   );
-
   const serverSerialized = useMemo(
     () => (isFreshYearData && query.data ? JSON.stringify(query.data) : null),
     [isFreshYearData, query.data],
   );
-  // Черновик считается изменённым только после ручной правки текущего загруженного года.
+
+  // Учитываем и изменённые даты, и незаполненные добавленные строки (чтобы не терять ввод и показывать валидацию).
   const isDirty = useMemo(() => {
-    if (!canEdit || !draft.touched || draft.year !== year || serverSerialized === null) {
+    if (!canEdit || !draft.touched || draft.year !== year || serverSerialized === null)
       return false;
-    }
-    return serializeDays(draft.holidays, draft.transfers) !== serverSerialized;
+    if (hasIncompleteDraftRows(draft.holidays, draft.transfers)) return true;
+    return serializeWorkCalendarDays(draft.holidays, draft.transfers) !== serverSerialized;
   }, [canEdit, draft, year, serverSerialized]);
 
   const validationError = useMemo(() => {
-    if (!canEdit || !isDirty) return null;
-    return validateDraft(year, draft.holidays, draft.transfers);
-  }, [canEdit, isDirty, year, draft.holidays, draft.transfers]);
+    if (!canEdit || !draft.touched || draft.year !== year || !isFreshYearData) return null;
+    return validateWorkCalendarDraft(year, draft.holidays, draft.transfers);
+  }, [canEdit, draft, year, isFreshYearData]);
 
   const sections = useMemo<readonly SettingsSplitSection[]>(
     () => [
@@ -212,10 +156,9 @@ export function CalendarSettingsDialog({
 
   if (!open) return null;
 
-  const handleYearChange = (nextYear: number) => {
+  const applyYearChange = (nextYear: number) => {
     syncedKeyRef.current = null;
     setYear(nextYear);
-    // Если соседний год уже в кэше (благодаря prefetch), применяем его в том же рендере без мигания.
     const cached = queryClient.getQueryData<WorkCalendarDay[]>(
       calendarKeys.workCalendarYear(nextYear),
     );
@@ -232,8 +175,23 @@ export function CalendarSettingsDialog({
     }
   };
 
+  const handleYearChange = (nextYear: number) => {
+    if (saveMutation.isPending) return;
+    if (isDirty) {
+      setPendingDiscard({ kind: 'year', year: nextYear });
+      return;
+    }
+    applyYearChange(nextYear);
+  };
+
+  /** Безопасный мутатор черновика: игнорирует ввод, если год ещё грузится или идёт сохранение. */
+  const updateDraft = (updater: (prev: YearDraftState) => YearDraftState) => {
+    if (saveMutation.isPending) return;
+    setDraft((prev) => (prev.year !== year ? prev : updater(prev)));
+  };
+
   const handleSave = () => {
-    const err = validateDraft(year, draft.holidays, draft.transfers);
+    const err = validateWorkCalendarDraft(year, draft.holidays, draft.transfers);
     if (err) {
       toast.error(err);
       return;
@@ -241,16 +199,18 @@ export function CalendarSettingsDialog({
     saveMutation.mutate(
       { year, body: { days: mergedDays } },
       {
-        onSuccess: (res) => {
+        onSuccess: (res, vars) => {
+          toast.success(t.savedSuccess(vars.year));
+          // Защита от stale closure: обновляем локальный черновик, только если пользователь остался на том же году.
+          if (yearRef.current !== vars.year) return;
           syncedKeyRef.current = null;
           const split = splitWorkCalendarIntoSections(res.days);
           setDraft({
-            year,
+            year: vars.year,
             holidays: split.holidays,
             transfers: split.transfers,
             touched: false,
           });
-          toast.success(t.savedSuccess(year));
         },
         onError: (error) => {
           toast.error(error instanceof ApiError ? error.message : ui.common.saveError);
@@ -261,7 +221,7 @@ export function CalendarSettingsDialog({
 
   const handleRequestClose = () => {
     if (isDirty) {
-      setConfirmClose(true);
+      setPendingDiscard({ kind: 'close' });
       return;
     }
     onClose();
@@ -311,6 +271,7 @@ export function CalendarSettingsDialog({
           viewMode={viewMode}
           loading={isInitialLoad}
           switching={isSwitchingYear}
+          saving={saveMutation.isPending}
           error={query.isError && !query.data}
           holidays={draft.holidays}
           transfers={draft.transfers}
@@ -318,70 +279,66 @@ export function CalendarSettingsDialog({
           validationError={validationError}
           onYearChange={handleYearChange}
           onViewModeChange={setViewMode}
-          onAddHoliday={() => {
-            setDraft((prev) => ({
+          onAddHoliday={() =>
+            updateDraft((prev) => ({
               ...prev,
-              year,
               touched: true,
               holidays: [
                 ...prev.holidays,
                 { id: `hol-new:${nextRowIdRef.current++}`, date: '', name: '', recurring: false },
               ],
-            }));
-          }}
-          onUpdateHoliday={(id, patch) => {
-            setDraft((prev) => ({
+            }))
+          }
+          onUpdateHoliday={(id, patch) =>
+            updateDraft((prev) => ({
               ...prev,
-              year,
               touched: true,
               holidays: prev.holidays.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-            }));
-          }}
-          onRemoveHoliday={(id) => {
-            setDraft((prev) => ({
+            }))
+          }
+          onRemoveHoliday={(id) =>
+            updateDraft((prev) => ({
               ...prev,
-              year,
               touched: true,
               holidays: prev.holidays.filter((row) => row.id !== id),
-            }));
-          }}
-          onAddTransfer={() => {
-            setDraft((prev) => ({
+            }))
+          }
+          onAddTransfer={() =>
+            updateDraft((prev) => ({
               ...prev,
-              year,
               touched: true,
               transfers: [
                 ...prev.transfers,
                 { id: `tr-new:${nextRowIdRef.current++}`, offDate: '', workDate: '', name: '' },
               ],
-            }));
-          }}
-          onUpdateTransfer={(id, patch) => {
-            setDraft((prev) => ({
+            }))
+          }
+          onUpdateTransfer={(id, patch) =>
+            updateDraft((prev) => ({
               ...prev,
-              year,
               touched: true,
               transfers: prev.transfers.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-            }));
-          }}
-          onRemoveTransfer={(id) => {
-            setDraft((prev) => ({
+            }))
+          }
+          onRemoveTransfer={(id) =>
+            updateDraft((prev) => ({
               ...prev,
-              year,
               touched: true,
               transfers: prev.transfers.filter((row) => row.id !== id),
-            }));
-          }}
+            }))
+          }
           onRetry={() => void query.refetch()}
         />
       </SettingsSplitDialog>
 
       <FormUnsavedCloseDialog
-        open={confirmClose}
-        onStay={() => setConfirmClose(false)}
+        open={pendingDiscard !== null}
+        onStay={() => setPendingDiscard(null)}
         onDiscard={() => {
-          setConfirmClose(false);
-          onClose();
+          const action = pendingDiscard;
+          setPendingDiscard(null);
+          if (action?.kind === 'year') applyYearChange(action.year);
+          else onClose();
         }}
       />
     </>
