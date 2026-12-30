@@ -29,6 +29,7 @@ import {
 } from '../../../../shared/ui/settings-split-dialog.js';
 import {
   EMPTY_DRAFT,
+  createWorkCalendarDraftActions,
   hasIncompleteDraftRows,
   serializeWorkCalendarDays,
   validateWorkCalendarDraft,
@@ -189,6 +190,7 @@ export function CalendarSettingsDialog({
     if (saveMutation.isPending) return;
     setDraft((prev) => (prev.year !== year ? prev : updater(prev)));
   };
+  const draftActions = createWorkCalendarDraftActions(updateDraft, () => nextRowIdRef.current++);
 
   const handleSave = () => {
     const err = validateWorkCalendarDraft(year, draft.holidays, draft.transfers);
@@ -279,54 +281,7 @@ export function CalendarSettingsDialog({
           validationError={validationError}
           onYearChange={handleYearChange}
           onViewModeChange={setViewMode}
-          onAddHoliday={() =>
-            updateDraft((prev) => ({
-              ...prev,
-              touched: true,
-              holidays: [
-                ...prev.holidays,
-                { id: `hol-new:${nextRowIdRef.current++}`, date: '', name: '', recurring: false },
-              ],
-            }))
-          }
-          onUpdateHoliday={(id, patch) =>
-            updateDraft((prev) => ({
-              ...prev,
-              touched: true,
-              holidays: prev.holidays.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-            }))
-          }
-          onRemoveHoliday={(id) =>
-            updateDraft((prev) => ({
-              ...prev,
-              touched: true,
-              holidays: prev.holidays.filter((row) => row.id !== id),
-            }))
-          }
-          onAddTransfer={() =>
-            updateDraft((prev) => ({
-              ...prev,
-              touched: true,
-              transfers: [
-                ...prev.transfers,
-                { id: `tr-new:${nextRowIdRef.current++}`, offDate: '', workDate: '', name: '' },
-              ],
-            }))
-          }
-          onUpdateTransfer={(id, patch) =>
-            updateDraft((prev) => ({
-              ...prev,
-              touched: true,
-              transfers: prev.transfers.map((row) => (row.id === id ? { ...row, ...patch } : row)),
-            }))
-          }
-          onRemoveTransfer={(id) =>
-            updateDraft((prev) => ({
-              ...prev,
-              touched: true,
-              transfers: prev.transfers.filter((row) => row.id !== id),
-            }))
-          }
+          {...draftActions}
           onRetry={() => void query.refetch()}
         />
       </SettingsSplitDialog>

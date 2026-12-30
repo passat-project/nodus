@@ -1,4 +1,9 @@
-import type { CustomFieldValues, FormulaAggregateFrom, RecordUserRole } from '@nodus/contracts';
+import type {
+  CustomFieldValues,
+  FormulaAggregateFrom,
+  FormulaHostKind,
+  RecordUserRole,
+} from '@nodus/contracts';
 import type {
   FormulaDependency,
   FormulaRecord,
@@ -8,8 +13,21 @@ import type {
 } from '@nodus/formula-engine';
 
 import type { EmployeeFormulaRecord } from '../../directory/ports/employee-formula-values.port.js';
-import type { FormulaRecordData } from '../ports/record-values.port.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { FormulaRecordData, RecordReadOptions } from '../ports/record-values.port.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
+
+/** Формирует стабильный ключ кэша записи `FormulaContextCache.records`. */
+export function formulaRecordCacheKey(
+  kind: FormulaHostKind,
+  id: string,
+  actor: ProjectActor | undefined,
+  asHost: boolean,
+  refHost?: RecordReadOptions['refHost'],
+): string {
+  const refKey = refHost ? `${refHost.kind}:${refHost.id}` : '-';
+  return `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}:${refKey}`;
+}
 
 /** Что из окружения нужно формуле (по зависимостям AST). */
 export interface NeededSources {

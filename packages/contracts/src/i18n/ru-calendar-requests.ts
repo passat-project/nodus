@@ -14,3 +14,11 @@ export const resourceRequestStrings = {
   reject: 'Отклонить',
   rejectSubmit: 'Отклонить заявку',
 } as const;
+
+/** Уведомления о ресурсах и бронированиях (вынесены из `ru-calendar.ts` по I5). */
+export const calendarNotificationStrings = {
+  assignedOwner: 'Новое бронирование вашего ресурса',
+  approvalRequested: 'Запрос на согласование бронирования',
+  decision: 'Решение по бронированию ресурса',
+  cancelledByOther: 'Бронирование ресурса отменено',
+} as const;

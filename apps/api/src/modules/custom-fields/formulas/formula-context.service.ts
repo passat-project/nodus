@@ -35,7 +35,12 @@ import {
   prefetchEmployeeSourcesBatch,
   preloadEmployeeSources,
 } from './formula-context.employees.js';
-import { companyRecord, filterVisibleParent, neededSources } from './formula-context.helpers.js';
+import {
+  companyRecord,
+  filterVisibleParent,
+  formulaRecordCacheKey,
+  neededSources,
+} from './formula-context.helpers.js';
 import {
   isSyntheticHostVisible,
   preloadRegistryLookups,
@@ -53,17 +58,7 @@ import { FormulaValuesService } from './formula-values.service.js';
 /** Служебный нулевой UUID системного актора: не считается живым сотрудником для `current_user`. */
 export const NIL_ACTOR_ID = '00000000-0000-0000-0000-000000000000';
 
-/** Формирует стабильный ключ кэша записи `FormulaContextCache.records`. */
-export function formulaRecordCacheKey(
-  kind: FormulaHostKind,
-  id: string,
-  actor: ProjectActor | undefined,
-  asHost: boolean,
-  refHost?: RecordReadOptions['refHost'],
-): string {
-  const refKey = refHost ? `${refHost.kind}:${refHost.id}` : '-';
-  return `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}:${refKey}`;
-}
+export { formulaRecordCacheKey };
 
 /** Собранный контекст вычисления: резолвер движка + зависимости + хост. */
 export interface FormulaContext {

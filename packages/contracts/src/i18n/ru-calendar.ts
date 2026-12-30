@@ -1,4 +1,4 @@
-import { resourceRequestStrings } from './ru-calendar-requests.js';
+import { calendarNotificationStrings, resourceRequestStrings } from './ru-calendar-requests.js';
 import { meetingStrings } from './ru-meetings.js';
 import { workCalendarStrings } from './ru-work-calendar.js';
 
@@ -304,10 +304,5 @@ export const calendarStrings = {
     Projector: 'Проектор',
     Box: 'Прочий ресурс',
   },
-  notifications: {
-    assignedOwner: 'Новое бронирование вашего ресурса',
-    approvalRequested: 'Запрос на согласование бронирования',
-    decision: 'Решение по бронированию ресурса',
-    cancelledByOther: 'Бронирование ресурса отменено',
-  },
+  notifications: calendarNotificationStrings,
 } as const;

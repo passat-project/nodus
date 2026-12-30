@@ -97,3 +97,54 @@ export function formatRuDateWithWeekday(iso: string): string {
   const dow = ui.common.weekdaysShort[(dt.getUTCDay() + 6) % 7] ?? '';
   return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)} (${dow})`;
 }
+
+/** Собирает набор коллбэков правки строк праздников и переносов поверх `updateDraft`. */
+export function createWorkCalendarDraftActions(
+  updateDraft: (updater: (prev: YearDraftState) => YearDraftState) => void,
+  nextId: () => number,
+) {
+  return {
+    onAddHoliday: () =>
+      updateDraft((prev) => ({
+        ...prev,
+        touched: true,
+        holidays: [
+          ...prev.holidays,
+          { id: `hol-new:${nextId()}`, date: '', name: '', recurring: false },
+        ],
+      })),
+    onUpdateHoliday: (id: string, patch: Partial<WorkCalendarHolidayDraft>) =>
+      updateDraft((prev) => ({
+        ...prev,
+        touched: true,
+        holidays: prev.holidays.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+      })),
+    onRemoveHoliday: (id: string) =>
+      updateDraft((prev) => ({
+        ...prev,
+        touched: true,
+        holidays: prev.holidays.filter((row) => row.id !== id),
+      })),
+    onAddTransfer: () =>
+      updateDraft((prev) => ({
+        ...prev,
+        touched: true,
+        transfers: [
+          ...prev.transfers,
+          { id: `tr-new:${nextId()}`, offDate: '', workDate: '', name: '' },
+        ],
+      })),
+    onUpdateTransfer: (id: string, patch: Partial<WorkCalendarTransferDraft>) =>
+      updateDraft((prev) => ({
+        ...prev,
+        touched: true,
+        transfers: prev.transfers.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+      })),
+    onRemoveTransfer: (id: string) =>
+      updateDraft((prev) => ({
+        ...prev,
+        touched: true,
+        transfers: prev.transfers.filter((row) => row.id !== id),
+      })),
+  };
+}
