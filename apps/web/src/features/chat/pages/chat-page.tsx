@@ -2,60 +2,25 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
-import {
-  getActiveMobileHistory,
-  stripExitGuardFlags,
-} from '../../../app/shell/mobile-history-stack.js';
+import { stripExitGuardFlags } from '../../../app/shell/mobile-history-stack.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { cachedConversation, useConversationById } from '../../../shared/chat/chat-queries.js';
 import { conversationTitle } from '../../../shared/chat/conversations.js';
 import { requestMessageJump } from '../../../shared/chat/jump-store.js';
-import {
-  messengerTabForType,
-  messengerTabSearch,
-  resolveChatTab,
-} from '../../../shared/chat/messenger-nav.js';
+import { messengerTabForType, resolveChatTab } from '../../../shared/chat/messenger-nav.js';
 import { isMobileViewport, useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MessengerBody, type ChatTab } from '../components/messenger-body.js';
 import { setPortalTabTitle } from '../../../shared/lib/tab-bridge.js';
 import { useTabId } from '../../../shared/lib/tab-context.js';
 import { ui } from '@nodus/contracts';
-
-/** Search адреса беседы, выбранной из списка/поиска: тред прошлой беседы
- *  сбрасывается, вкладка — по типу НОВОЙ беседы (#1062); прочие параметры
- *  (стек карточек `?cards=`) сохраняются. Тип неизвестен — вкладку не трогаем. */
-function selectSearch(
-  prev: Record<string, unknown>,
-  type: string | undefined,
-  hasProject?: boolean,
-): Record<string, unknown> {
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(prev)) {
-    if (key === 'thread' || key === 'message' || key === 'project') continue;
-    if (key === 'tab' && type) continue;
-    next[key] = value;
-  }
-  if (type) Object.assign(next, messengerTabSearch(type, hasProject));
-  return next;
-}
-
-/** Search перехода к беседе внутренней навигацией (пересланное, цитата):
- *  вкладка по типу цели, тред цели; тип ещё не разрешён — `?tab=` снимается,
- *  и страница добавит его сама по разрешённой беседе (#1062). */
-function targetSearch(
-  prev: Record<string, unknown>,
-  type: string | undefined,
-  hasProject?: boolean,
-): Record<string, unknown> {
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(prev)) {
-    if (key === 'thread' || key === 'tab' || key === 'message' || key === 'project') continue;
-    next[key] = value;
-  }
-  if (type) Object.assign(next, messengerTabSearch(type, hasProject));
-  return next;
-}
+import {
+  cleanChatLayerState,
+  currentChatHistoryState,
+  popWithProjectDrill,
+  selectSearch,
+  targetSearch,
+} from './chat-page-nav.js';
 
 /**
  * Мессенджер — маршрутная обёртка над ЕДИНЫМ телом `MessengerBody` (то же
@@ -135,49 +100,13 @@ export function ChatPage() {
     ? ui.desktop.chatTabTitle.replace('{name}', conversationTitle(conversation, meId))
     : undefined;
   useEffect(() => {
-    if (!isDesktopShell() || !tabTitle) return;
-    setPortalTabTitle(tabId, tabTitle);
-  }, [tabId, tabTitle]);
-
-  /** Очищает унаследованные флаги прошлых слоёв мессенджера перед пушем новой записи. */
-  const cleanChatLayerState = <T extends object>(prev: T | undefined | null) => {
-    const base = { ...stripExitGuardFlags(prev) } as Record<string, unknown>;
-    delete base.nodusMobileChat;
-    delete base.nodusMobileThread;
-    delete base.nodusMobileProject;
-    delete base.nodusProjectDrill;
-    delete base.nodusProjectDrillDepth;
-    return base;
-  };
-
-  /** Откатывает `1 + drillDepth` шагов истории (саму запись чата/проекта и вложенные слои `ProjectSpace`). */
-  const popWithProjectDrill = (state: {
-    nodusProjectDrill?: boolean;
-    nodusProjectDrillDepth?: number;
-  }) => {
-    const drillDepth =
-      typeof state.nodusProjectDrillDepth === 'number'
-        ? Math.max(0, state.nodusProjectDrillDepth)
-        : state.nodusProjectDrill
-          ? 1
-          : 0;
-    const steps = 1 + drillDepth;
-    if (steps > 1 && typeof window.history.go === 'function') {
-      window.history.go(-steps);
-    } else {
-      window.history.back();
+    if (!isDesktopShell()) return;
+    if (tabTitle) {
+      setPortalTabTitle(tabId, tabTitle);
+    } else if (!conversationId) {
+      setPortalTabTitle(tabId, undefined);
     }
-  };
-
-  const currentHistoryState = () =>
-    (getActiveMobileHistory()?.location.state ?? window.history.state) as {
-      nodusMobileProject?: boolean;
-      nodusProjectDrill?: boolean;
-      nodusProjectDrillDepth?: number;
-      nodusMobileChat?: boolean;
-      nodusMobileThread?: boolean;
-      nodusOverlay?: boolean;
-    } | null;
+  }, [conversationId, tabId, tabTitle]);
 
   const goToListReplace = () =>
     void navigate({
@@ -191,6 +120,28 @@ export function ChatPage() {
       tab={tab}
       conversationId={conversationId}
       selectedProjectId={isMobile ? (search.project ?? null) : undefined}
+      initialProjectId={!isMobile ? (search.project ?? null) : undefined}
+      onDesktopSelectProject={
+        !isMobile
+          ? (projectId) => {
+              // Снимаем устаревший `conversationId` из URL, чтобы при переключении
+              // проекта в списке «Проекты» не залипал заголовок вкладки и повторная
+              // пересылка в прежнюю задачу не попадала в тот же URL (#2052).
+              if (!conversationId && !search.project) return;
+              void navigate({
+                to: '/chat',
+                search: (prev) => ({
+                  ...prev,
+                  tab: 'projects',
+                  project: projectId,
+                  thread: undefined,
+                  message: undefined,
+                }),
+                replace: true,
+              });
+            }
+          : undefined
+      }
       onClearStaleProjectId={
         isMobile
           ? () =>
@@ -218,7 +169,7 @@ export function ChatPage() {
                 });
                 return;
               }
-              const state = currentHistoryState();
+              const state = currentChatHistoryState();
               if (state?.nodusMobileProject && !state.nodusOverlay) {
                 popWithProjectDrill(state);
                 return;
@@ -284,7 +235,7 @@ export function ChatPage() {
       }}
       onBackToList={() => {
         if (isMobileViewport()) {
-          const state = currentHistoryState();
+          const state = currentChatHistoryState();
           if (state?.nodusMobileChat && !state.nodusMobileThread && !state.nodusOverlay) {
             popWithProjectDrill(state);
             return;
@@ -331,7 +282,7 @@ export function ChatPage() {
       }}
       onCloseThread={() => {
         if (isMobileViewport()) {
-          const state = currentHistoryState();
+          const state = currentChatHistoryState();
           if (state?.nodusMobileThread && !state.nodusOverlay) {
             window.history.back();
             return;

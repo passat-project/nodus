@@ -5,12 +5,14 @@ import {
   chatMessageUrl,
   messengerTabForType,
   messengerTabSearch,
+  notifyMessengerTargetOpen,
   resolveChatTab,
   stageMessengerConversation,
   stageMessengerNavigation,
   stageMessengerThread,
   subscribeMessengerConversation,
   subscribeMessengerNavigation,
+  subscribeMessengerTargetOpen,
   subscribeMessengerThread,
   takeMessengerConversation,
   takeMessengerNavigation,
@@ -148,5 +150,21 @@ describe('messenger-nav', () => {
     expect(resolveChatTab(undefined, 'letter')).toBe('projects');
     expect(resolveChatTab(undefined, 'direct')).toBe('chats');
     expect(resolveChatTab(undefined, undefined)).toBe('chats');
+  });
+
+  it('notifyMessengerTargetOpen / subscribeMessengerTargetOpen изолированы по tabId (#2052)', () => {
+    const tab1Events: Array<{ conversationId: string; threadRootId: string | null }> = [];
+    const tab2Events: Array<{ conversationId: string; threadRootId: string | null }> = [];
+    const unsub1 = subscribeMessengerTargetOpen((t) => tab1Events.push(t), 'tab-1');
+    const unsub2 = subscribeMessengerTargetOpen((t) => tab2Events.push(t), 'tab-2');
+
+    notifyMessengerTargetOpen('c-task-1', null, 'tab-1');
+    expect(tab1Events).toEqual([{ conversationId: 'c-task-1', threadRootId: null }]);
+    expect(tab2Events).toEqual([]);
+
+    unsub1();
+    notifyMessengerTargetOpen('c-task-2', 'root-1', 'tab-1');
+    expect(tab1Events).toHaveLength(1);
+    unsub2();
   });
 });

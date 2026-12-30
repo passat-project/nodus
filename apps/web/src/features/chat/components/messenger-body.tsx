@@ -21,7 +21,12 @@ import {
 import { useRemovedConversationRedirect } from '../../../shared/chat/use-removed-conversation-redirect.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
 import { ConversationOpenResponder } from '../../../shared/chat/conversation-open-responder.js';
-import type { MessengerTabId, MessengerWorkTabId } from '../../../shared/chat/messenger-nav.js';
+import {
+  subscribeMessengerTargetOpen,
+  type MessengerTabId,
+  type MessengerWorkTabId,
+} from '../../../shared/chat/messenger-nav.js';
+import { useTabId } from '../../../shared/lib/tab-context.js';
 import { useMessengerProjects } from '../../../shared/chat/project-space-queries.js';
 import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
 import { withFrozenUnreadRow } from '../../../shared/chat/unread-filter-freeze.js';
@@ -62,6 +67,8 @@ export function MessengerBody({
   onCloseThread,
   onTabChange,
   selectedProjectId,
+  initialProjectId,
+  onDesktopSelectProject,
   onSelectProjectId,
   onClearStaleProjectId,
   dormant = false,
@@ -79,6 +86,10 @@ export function MessengerBody({
   onTabChange?: (tab: ChatTab) => void;
   /** Управляемый id открытого проекта (на мобильном живёт в URL `?project=` для кнопки «Назад», #1619). */
   selectedProjectId?: string | null;
+  /** Начальный id выбранного проекта на десктопе (сохраняется при снятии `conversationId` из URL, #2052). */
+  initialProjectId?: string | null;
+  /** Коллбэк ручного выбора проекта на десктопе — очищает устаревший `conversationId` в URL (#2052). */
+  onDesktopSelectProject?: (projectId: string) => void;
   /** Смена открытого проекта на мобильном (`string` — открыть, `null` — вернуться в список). */
   onSelectProjectId?: (projectId: string | null) => void;
   /** Очистка осиротевшего `?project=` через `replace: true`, если проект не найден после перезагрузки. */
@@ -87,6 +98,15 @@ export function MessengerBody({
   dormant?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const tabId = useTabId();
+  // Счётчик явных внешних переходов (пересылка в уже открытую в URL беседу, #2052).
+  const [targetNavNonce, setTargetNavNonce] = useState(0);
+  useEffect(() => {
+    if (dormant) return;
+    return subscribeMessengerTargetOpen(() => {
+      setTargetNavNonce((n) => n + 1);
+    }, tabId);
+  }, [dormant, tabId]);
   const { data: officeConfig } = useOfficeConfig();
   const openGlobalViewer = useViewerStore((s) => s.open);
   // В мессенджере обычный клик открывает привычный быстрый слайдер поверх чата,
@@ -236,11 +256,14 @@ export function MessengerBody({
       tab,
       conversationId,
       threadRootId,
+      targetNavNonce,
       active,
       projectItems,
       projectsLoading: projectsQuery.isLoading,
       isFiltered: Boolean(search) || activeUnreadOnly,
       isMobile,
+      initialProjectId: isMobile ? undefined : initialProjectId,
+      onDesktopSelectProject: isMobile ? undefined : onDesktopSelectProject,
       controlledProjectId: isMobile ? selectedProjectId : undefined,
       onControlledProjectChange: isMobile ? onSelectProjectId : undefined,
     });
@@ -360,6 +383,7 @@ export function MessengerBody({
                       targetConversationId={targetMatchesActiveSpace ? conversationId : undefined}
                       targetConversation={targetMatchesActiveSpace ? active : null}
                       targetThreadRootId={targetMatchesActiveSpace ? threadRootId : null}
+                      targetNavNonce={targetMatchesActiveSpace ? targetNavNonce : 0}
                       onBackToList={
                         isMobile
                           ? () => {
