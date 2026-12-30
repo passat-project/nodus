@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
+  CALENDAR_EVENTS,
   CUSTOM_FIELD_EVENTS,
   PROJECT_EVENTS,
   REGISTRY_EVENTS,
@@ -87,6 +88,15 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       return;
     }
 
+    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
+      if (this.queue?.isReady()) {
+        await this.queue.enqueue(event);
+        return;
+      }
+      await this.recalcWorkCalendarRegistries();
+      return;
+    }
+
     if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
       if (this.queue?.isReady()) {
         await this.queue.enqueue(event);
@@ -132,6 +142,10 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       const registryId =
         typeof event.payload.registryId === 'string' ? event.payload.registryId : undefined;
       if (registryId) await this.recalcByRegistrySource(registryId);
+      return;
+    }
+    if (event.type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
+      await this.recalcWorkCalendarRegistries();
       return;
     }
     if (event.type === CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED) {
@@ -183,6 +197,18 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     const targets = await this.formulaCells.bindingTargetsForChange({
       targetKind: 'registry_kind',
       registryId: sourceRegistryId,
+    });
+    for (const target of targets) {
+      await this.recalcRegistryRows(target.targetId, {});
+    }
+  }
+
+  /** Пересчитывает реестры с формулами, использующими `ВЫХОДНОЙ(...)` (#2061). */
+  private async recalcWorkCalendarRegistries(): Promise<void> {
+    if (!this.formulaCells.bindingTargetsForChange) return;
+    const targets = await this.formulaCells.bindingTargetsForChange({
+      targetKind: 'registry_kind',
+      sourceKind: 'work_calendar',
     });
     for (const target of targets) {
       await this.recalcRegistryRows(target.targetId, {});

@@ -23,8 +23,11 @@ const CALENDAR_MEETINGS_LAYERS =
   'опциональные слои календаря: задачи фильтруются visibleTasksWhere(mine), дни рождения — проверка directory.read и без года рождения в сервисе (#471)';
 const CALENDAR_COUNTERS_AND_QUEUES =
   'личные счётчики, неотвеченные приглашения пользователя и очередь заявок на ресурсы строго по canDecide/ownerUserId/manageResources в сервисе (#1495)';
+const CALENDAR_WORK_CALENDAR_READ =
+  'производственный календарь компании (праздники и переносы) виден всем авторизованным для подсветки выходных в календаре и дейтпикерах (#2061)';
 
 export const CALENDAR_WITHOUT_PERMISSION: Record<string, string> = {
+  'GET /calendar/work-calendar': CALENDAR_WORK_CALENDAR_READ,
   'GET /calendar/counters': CALENDAR_COUNTERS_AND_QUEUES,
   'GET /calendar/invitations': CALENDAR_COUNTERS_AND_QUEUES,
   'GET /calendar/events': CALENDAR_MEETINGS_READ,

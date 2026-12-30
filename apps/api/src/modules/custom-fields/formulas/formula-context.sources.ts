@@ -3,6 +3,10 @@ import { FORMULA_LIMITS } from '@nodus/contracts';
 import type { FormulaDependency, FormulaRecord } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import {
+  isSnapshotDayOff,
+  type WorkCalendarSnapshot,
+} from '../../calendar/ports/work-calendar-reader.port.js';
 import type { EmployeeFormulaRecord } from '../../directory/ports/employee-formula-values.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
@@ -169,6 +173,7 @@ export async function assembleFormulaContext(params: {
   refCache: ReadonlyMap<number, FormulaRecordData | null>;
   company: Pick<FormulaRecordData, 'values' | 'system'>;
   employees: LoadedEmployeeSources;
+  workCalendarSnapshot?: WorkCalendarSnapshot | null;
   asts: readonly FormulaNode[];
   deps: readonly FormulaDependency[];
   snapshot: FormulaRegistrySnapshot;
@@ -189,6 +194,7 @@ export async function assembleFormulaContext(params: {
     refCache,
     company,
     employees,
+    workCalendarSnapshot,
     asts,
     deps,
     snapshot,
@@ -229,6 +235,9 @@ export async function assembleFormulaContext(params: {
     registryLookupCache,
     toRecord,
     toEmployeeRecord,
+    ...(workCalendarSnapshot
+      ? { isDayOff: (isoDate: string) => isSnapshotDayOff(isoDate, workCalendarSnapshot) }
+      : {}),
   });
   return {
     resolver,

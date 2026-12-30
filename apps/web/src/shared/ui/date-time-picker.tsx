@@ -1,10 +1,11 @@
 /* eslint-disable nodus-internal/max-lines-warn -- пикер даты и времени: календарь, годовой блок и время одним примитивом (#1100) */
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { isValidElement, useMemo, useState, type ReactNode } from 'react';
-import { ui } from '@nodus/contracts';
+import { formatWorkCalendarDayLabel, resolveWorkCalendarDay, ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useWorkCalendarYear } from '../calendar/work-calendar-api.js';
 import { zonedFormatterFactory } from '../lib/format.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import {
@@ -134,6 +135,7 @@ export function DateTimePicker({
   }
 
   const cells = useMemo(() => monthGridCells(view.year, view.month), [view]);
+  const workCalendar = useWorkCalendarYear(view.year, { enabled: open });
   // Блок из 16 лет (4×4, во всю высоту сетки месяца): клик по году в шапке;
   // стрелки листают блок целиком — до 1980-х два клика с пустой даты.
   const yearBlockStart = Math.floor(view.year / 16) * 16;
@@ -342,10 +344,13 @@ export function DateTimePicker({
               </div>
             ) : (
               <div className="grid grid-cols-7 gap-0.5">
-                {ui.common.weekdaysShort.map((d) => (
+                {ui.common.weekdaysShort.map((d, idx) => (
                   <span
                     key={d}
-                    className="flex h-7 items-center justify-center text-label-sm font-semibold tracking-wide text-muted-foreground uppercase"
+                    className={cn(
+                      'flex h-7 items-center justify-center text-label-sm font-semibold tracking-wide uppercase',
+                      idx >= 5 ? 'text-danger' : 'text-muted-foreground',
+                    )}
                   >
                     {d}
                   </span>
@@ -353,8 +358,9 @@ export function DateTimePicker({
                 {cells.map((cell) => {
                   const selected = validValue !== null && sameDay(cell.date, validValue);
                   const today = sameDay(cell.date, now);
-                  const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
                   const iso = localDayIso(cell.date);
+                  const resolved = resolveWorkCalendarDay(iso, workCalendar.map);
+                  const dayNote = formatWorkCalendarDayLabel(resolved.override);
                   const disabledDay =
                     (minDate !== undefined && iso < minDate) ||
                     (maxDate !== undefined && iso > maxDate);
@@ -363,6 +369,7 @@ export function DateTimePicker({
                       key={cell.date.toISOString()}
                       type="button"
                       disabled={disabledDay}
+                      title={dayNote ?? undefined}
                       aria-current={selected ? 'date' : undefined}
                       onClick={() => {
                         if (!disabledDay) commit(cell.date);
@@ -372,12 +379,21 @@ export function DateTimePicker({
                         disabledDay
                           ? 'cursor-not-allowed text-muted-foreground/30 line-through'
                           : 'hover:bg-accent',
-                        !disabledDay && !cell.inMonth && 'text-muted-foreground/50',
+                        !disabledDay &&
+                          !cell.inMonth &&
+                          (resolved.isDayOff ? 'text-danger/45' : 'text-muted-foreground/50'),
                         !disabledDay &&
                           cell.inMonth &&
-                          weekend &&
+                          resolved.isDayOff &&
                           !selected &&
-                          'text-muted-foreground',
+                          (resolved.isHolidayOverride
+                            ? 'bg-danger/12 font-medium text-danger'
+                            : 'text-danger'),
+                        !disabledDay &&
+                          cell.inMonth &&
+                          resolved.isWorkdayOverride &&
+                          !selected &&
+                          'bg-primary/10 font-medium text-primary',
                         !disabledDay && today && !selected && 'font-semibold text-primary',
                         selected && 'bg-primary text-primary-foreground hover:bg-primary',
                       )}

@@ -183,5 +183,17 @@ export function evaluateCall(
           return fail('type_mismatch', 'РАЗНДАТ expects days, months or years');
       }
     }
+    case 'is_day_off': {
+      // Проверка выходного дня с учётом производственного календаря компании (#2061).
+      const value = args[0] ? evaluateNode(args[0], resolver) : null;
+      if (value === null) return null;
+      const date = asDate(value);
+      const iso = `${String(date.getUTCFullYear()).padStart(4, '0')}-${String(
+        date.getUTCMonth() + 1,
+      ).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+      if (resolver.isDayOff) return resolver.isDayOff(iso);
+      const dow = date.getUTCDay();
+      return dow === 0 || dow === 6;
+    }
   }
 }

@@ -200,6 +200,11 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
         }
         break;
       }
+      case 'work_calendar': {
+        // Глобальный ключ производственного календаря компании (#2061).
+        add('work_calendar', null);
+        break;
+      }
       default:
         break;
     }

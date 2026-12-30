@@ -244,4 +244,24 @@ describe('buildDepKeys: выборки и системные поля в фил�
       { key: 'parent:task:task1', attrNumber: null },
     ]);
   });
+
+  it('work_calendar: ВЫХОДНОЙ(...) регистрирует глобальный ключ work_calendar (#2061)', () => {
+    const deps = extractDeps({
+      kind: 'call',
+      fn: 'is_day_off',
+      args: [{ kind: 'literal', value: '2026-04-20' }],
+    });
+    const keys = buildDepKeys({
+      host: record({ id: 'task1' }),
+      hostKind: 'task',
+      project: null,
+      nodes: new Map(),
+      parent: null,
+      related: new Map(),
+      asts: [],
+      deps,
+      snapshot: snapshot([]),
+    });
+    expect(keys).toEqual([{ key: 'work_calendar', attrNumber: null }]);
+  });
 });

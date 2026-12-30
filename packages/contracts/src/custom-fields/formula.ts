@@ -154,6 +154,7 @@ export const formulaFunctionIdSchema = z.enum([
   'month',
   'day',
   'datedif',
+  'is_day_off',
 ]);
 export type FormulaFunctionId = z.infer<typeof formulaFunctionIdSchema>;
 

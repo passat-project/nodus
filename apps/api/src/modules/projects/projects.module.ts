@@ -60,6 +60,7 @@ import { NodeKindsService } from './node-kinds.service.js';
 import { NodeFormPolicy } from './node-form.policy.js';
 import { ProjectFieldValuesCleanupHandler } from './events/project-field-values-cleanup.handler.js';
 import { ProjectFormulaDefinitionHandler } from './events/formula-definition.handler.js';
+import { ProjectWorkCalendarFormulaHandler } from './events/project-work-calendar-formula.handler.js';
 import {
   ProjectFormulaRecalcHandler,
   ProjectNodeCreatedFormulaHandler,
@@ -233,6 +234,7 @@ import {
     ProjectNodeKindFormulaHandler,
     ProjectTypeFormulaHandler,
     ProjectFormulaDefinitionHandler,
+    ProjectWorkCalendarFormulaHandler,
     // Пересчёт формул проектов/папок по событиям задач (#632): задачи —
     // источник через ссылку (`v:task:*`) и состав выборки папки (I3).
     TaskUpdatedProjectFormulaHandler,

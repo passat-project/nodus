@@ -3,6 +3,11 @@ import type { FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import type { FormulaResolver } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import {
+  WORK_CALENDAR_READER,
+  type WorkCalendarReader,
+  type WorkCalendarSnapshot,
+} from '../../calendar/ports/work-calendar-reader.port.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';
 import {
   EMPLOYEE_FORMULA_VALUES,
@@ -87,6 +92,8 @@ export interface FormulaContextCache {
   activeUsers?: Map<string, boolean>;
   /** Кэш профилей сотрудников на время операции (1 батч-запрос без N+1, #1808 Р4). */
   employees?: Map<string, EmployeeFormulaRecord | null>;
+  /** Снимок производственного календаря компании на время операции (1 запрос на батч, #2061). */
+  workCalendarSnapshot?: Promise<WorkCalendarSnapshot | null>;
 }
 
 export function createFormulaCache(): FormulaContextCache {
@@ -141,6 +148,9 @@ export class FormulaContextService {
     @Optional()
     @Inject(forwardRef(() => EMPLOYEE_FORMULA_VALUES))
     private readonly employeeValues?: EmployeeFormulaValues,
+    @Optional()
+    @Inject(forwardRef(() => WORK_CALENDAR_READER))
+    private readonly workCalendarReader?: WorkCalendarReader,
   ) {}
 
   /** Контекст хоста; null — записи нет или она не видна актору (404). */
@@ -265,6 +275,13 @@ export class FormulaContextService {
     // справочные значения не попадали в общий `cache.items` (Р7 + SEC-08).
     const visibleParentRow = filterVisibleParent(parent, host, Boolean(visibilityActor));
 
+    // Снимок производственного календаря читаем один раз на всю батч-операцию (#2061).
+    let workCalendarSnapshot: WorkCalendarSnapshot | null = null;
+    if (needed.workCalendar && this.workCalendarReader) {
+      cache.workCalendarSnapshot ??= this.workCalendarReader.snapshot(tx);
+      workCalendarSnapshot = await cache.workCalendarSnapshot;
+    }
+
     return assembleFormulaContext({
       values: this.values,
       hostKind,
@@ -277,6 +294,7 @@ export class FormulaContextService {
       refCache,
       company,
       employees,
+      workCalendarSnapshot,
       asts,
       deps,
       snapshot,

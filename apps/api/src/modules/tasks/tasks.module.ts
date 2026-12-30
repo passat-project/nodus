@@ -53,6 +53,7 @@ import {
   TaskFormulaDefinitionHandler,
   TaskFormulaRecalcHandler,
 } from './events/formula-recalc.handler.js';
+import { TaskWorkCalendarFormulaHandler } from './events/formula-work-calendar.handler.js';
 import { TaskFormulaRecalcQueue } from './events/task-formula-recalc.queue.js';
 import { TaskFormulaRecalcWorker } from './events/task-formula-recalc.worker.js';
 import {
@@ -245,6 +246,7 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     TaskFormulaRecalcHandler,
     TaskFormulaRecalcQueue,
     TaskFormulaDefinitionHandler,
+    TaskWorkCalendarFormulaHandler,
     TaskFormulaRecalcWorker,
     // Пересчёт формул задач по событиям-источникам чужих модулей (#632):
     // значения и структура проектов/папок — пишутся только ячейки задач (I3).

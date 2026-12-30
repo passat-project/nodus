@@ -80,15 +80,19 @@ export function TimelineHeader({
             : timeline.days.map((day) => (
                 <div
                   key={day.date}
+                  title={day.calendarNote ?? undefined}
                   style={{ width: `${dayWidth}%` }}
                   className={cn(
                     'flex min-w-0 flex-col items-center justify-center border-l border-border font-mono text-label-sm leading-tight tabular-nums first:border-l-0',
-                    day.weekend && 'bg-foreground/[0.04]',
+                    day.weekend && 'bg-danger/[0.06]',
+                    day.workdayOverride && 'bg-primary/[0.07]',
                     day.date === today
                       ? 'bg-primary/10 font-semibold text-primary'
                       : day.weekend
-                        ? 'text-muted-foreground/70'
-                        : 'text-muted-foreground',
+                        ? 'text-danger'
+                        : day.workdayOverride
+                          ? 'font-medium text-primary'
+                          : 'text-muted-foreground',
                   )}
                 >
                   {scale === 'month' ? (

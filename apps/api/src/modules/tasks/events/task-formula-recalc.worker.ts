@@ -1,5 +1,6 @@
 import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
+  CALENDAR_EVENTS,
   CUSTOM_FIELD_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
@@ -19,6 +20,7 @@ import {
   TaskTypeFormulaHandler,
 } from './formula-lifecycle.handler.js';
 import { TaskFormulaDefinitionHandler } from './formula-recalc.handler.js';
+import { TaskWorkCalendarFormulaHandler } from './formula-work-calendar.handler.js';
 import { TaskFormulaRegistryRunner } from './formula-registry-source.handler.js';
 import {
   TaskFormulaNodeDeletedSourceHandler,
@@ -56,6 +58,7 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly deletedSource?: TaskDeletedFormulaSourceHandler,
     @Optional() private readonly systemFieldRunner?: TaskSystemFieldRunner,
     @Optional() private readonly typeHandler?: TaskTypeFormulaHandler,
+    @Optional() private readonly workCalendarHandler?: TaskWorkCalendarFormulaHandler,
   ) {
     this.logger.setContext(TaskFormulaRecalcWorker.name);
   }
@@ -93,6 +96,9 @@ export class TaskFormulaRecalcWorker implements OnModuleInit, OnModuleDestroy {
     switch (event.type) {
       case CUSTOM_FIELD_EVENTS.DEFINITION_CHANGED:
         await this.handler.processEvent(event);
+        return;
+      case CALENDAR_EVENTS.WORK_CALENDAR_CHANGED:
+        await this.workCalendarHandler?.processEvent(event);
         return;
       case PROJECT_EVENTS.UPDATED:
         if (this.projectSource) {

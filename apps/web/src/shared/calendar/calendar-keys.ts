@@ -36,4 +36,8 @@ export const calendarKeys = {
   bookings: (filter: ListResourceBookingsQuery) => ['calendar', 'bookings', filter] as const,
   bookingDetailRoot: () => ['calendar', 'booking'] as const,
   booking: (id: string) => ['calendar', 'booking', id] as const,
+  workCalendarRoot: () => ['calendar', 'work-calendar'] as const,
+  workCalendarYear: (year: number) => ['calendar', 'work-calendar', 'year', year] as const,
+  workCalendarRange: (from: string, to: string) =>
+    ['calendar', 'work-calendar', 'range', from, to] as const,
 };

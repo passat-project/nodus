@@ -55,6 +55,8 @@ export interface FormulaResolver {
     registryId: string,
     scope: 'all' | 'project' | 'folder',
   ): readonly FormulaRecord[];
+  /** Признак выходного дня по производственному календарю компании (`YYYY-MM-DD`, #2061). */
+  isDayOff?(isoDate: string): boolean;
 }
 
 /** Ошибка ячейки (runtime): ячейка показывает пусто и бейдж, работа идёт. */
@@ -154,7 +156,8 @@ export interface FormulaDependency {
     | 'selection'
     | 'registry_lookup'
     | 'current_user'
-    | 'record_user';
+    | 'record_user'
+    | 'work_calendar';
   number?: number;
   /** Роль сотрудника записи для источника `record_user` (#1808 Р2). */
   userRole?: RecordUserRole;

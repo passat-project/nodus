@@ -1,5 +1,6 @@
 import { resourceRequestStrings } from './ru-calendar-requests.js';
 import { meetingStrings } from './ru-meetings.js';
+import { workCalendarStrings } from './ru-work-calendar.js';
 
 /**
  * Русские UI-строки раздела «Календарь → Ресурсы» и вкладки «Автоматизация → Ресурсы» (#470, I15).
@@ -8,6 +9,7 @@ import { meetingStrings } from './ru-meetings.js';
 export const calendarStrings = {
   meetings: meetingStrings,
   requests: resourceRequestStrings,
+  workCalendar: workCalendarStrings,
   /** Вкладки раздела «Календарь». */
   tabs: {
     calendar: 'Календарь',

@@ -24,6 +24,7 @@ import {
   resourcesHandlers,
 } from '../features/calendar/api/mocks/resources-handlers.js';
 import { meetingHandlers } from '../features/calendar/api/mocks/meetings-handlers.js';
+import { workCalendarHandlers } from '../features/calendar/api/mocks/work-calendar-handlers.js';
 import {
   mockCalendarToday,
   seedMeetings,
@@ -70,8 +71,8 @@ const domainHandlers: Record<ApiMockDomain, HttpHandler[]> = {
   kb: kbHandlers,
   // Платформа отчётов и BI-дашбордов (#1466): дерево, CRUD, Query Builder, Drill-down, медиа.
   reports: reportsHandlers,
-  // Календарь и ресурсы компании (#470): типы, каталог и бронирования.
-  calendar: [...resourcesHandlers, ...meetingHandlers],
+  // Календарь и ресурсы компании (#470, #2061): типы, каталог, бронирования и производственный календарь.
+  calendar: [...resourcesHandlers, ...meetingHandlers, ...workCalendarHandlers],
 };
 
 /** Хендлеры мокаемых доменов (#48): 'all' — все (демо-сборка nodus.by),

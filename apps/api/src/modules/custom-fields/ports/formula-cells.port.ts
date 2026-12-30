@@ -111,7 +111,8 @@ export interface BindingTargetsChangeQuery {
   definitionId?: string;
   attrNumber?: number;
   registryId?: string;
-  sourceKind?: 'project' | 'folder' | 'parent' | 'ref' | 'system' | 'registry_lookup';
+  sourceKind?:
+    'project' | 'folder' | 'parent' | 'ref' | 'system' | 'registry_lookup' | 'work_calendar';
 }
 
 export interface FormulaCells {

@@ -25,6 +25,8 @@ export interface NeededSources {
   currentUser: boolean;
   /** Нужны профили сотрудников ролей записи (`record_user`, #1808). */
   recordUserRoles: Set<RecordUserRole>;
+  /** Нужен снимок производственного календаря компании (`ВЫХОДНОЙ(...)`, #2061). */
+  workCalendar: boolean;
 }
 
 export { resolveRefSource } from './formula-ref.js';
@@ -41,6 +43,7 @@ export function neededSources(deps: readonly FormulaDependency[]): NeededSources
     refs: false,
     currentUser: false,
     recordUserRoles: new Set(),
+    workCalendar: false,
   };
   for (const dep of deps) {
     switch (dep.kind) {
@@ -72,6 +75,9 @@ export function neededSources(deps: readonly FormulaDependency[]): NeededSources
         break;
       case 'record_user':
         if (dep.userRole) needed.recordUserRoles.add(dep.userRole);
+        break;
+      case 'work_calendar':
+        needed.workCalendar = true;
         break;
       case 'system':
         // Системное поле может стоять на любом источнике (родитель, папка,
@@ -150,6 +156,7 @@ export function createFormulaResolver(params: {
   registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
   toRecord: (data: FormulaRecordData | null) => FormulaRecord | null;
   toEmployeeRecord?: (data: EmployeeFormulaRecord | null) => FormulaRecord | null;
+  isDayOff?: (isoDate: string) => boolean;
 }): FormulaResolver {
   const { toRecord, toEmployeeRecord } = params;
   const mapList = (rows: readonly FormulaRecordData[]): FormulaRecord[] =>
@@ -197,6 +204,7 @@ export function createFormulaResolver(params: {
     },
     selectRegistry: (registryId: string, scope) =>
       mapList(params.registryLookupCache.get(`${registryId}:${scope}`) ?? []),
+    ...(params.isDayOff ? { isDayOff: params.isDayOff } : {}),
   };
 }
 

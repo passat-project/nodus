@@ -49,6 +49,10 @@ export function pushCalendarKeys(
   queryClient?: QueryClient,
   actorId?: string | null,
 ) {
+  if (type === CALENDAR_EVENTS.WORK_CALENDAR_CHANGED) {
+    batcher.push(calendarKeys.workCalendarRoot(), 'list');
+    return true;
+  }
   if (type === CALENDAR_EVENTS.EVENT_CHANGED) {
     batcher.push(calendarKeys.eventsRoot(), 'list');
     batcher.push(calendarKeys.availabilityRoot(), 'list');

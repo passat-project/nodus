@@ -172,7 +172,7 @@ export function TimeGrid({
                 key={day.date}
                 className={cn(
                   'relative min-w-0 border-l border-border/75',
-                  day.weekend && 'bg-muted/30',
+                  day.weekend && 'bg-danger/[0.035]',
                   day.date === calendar.today && 'bg-primary/[0.025]',
                 )}
                 data-meeting-track={day.date}

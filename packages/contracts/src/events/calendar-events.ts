@@ -11,6 +11,8 @@ export const CALENDAR_EVENTS = {
   REMINDER_TRIGGERED: 'calendar.reminder_triggered',
   RESOURCE_DETACHED: 'calendar.resource_detached',
   ACCESS_REVOKED: 'calendar.access_revoked',
+  /** Изменён производственный календарь компании (год праздников и переносов, #2061). */
+  WORK_CALENDAR_CHANGED: 'calendar.work_calendar_changed',
 } as const;
 export type CalendarEventType = (typeof CALENDAR_EVENTS)[keyof typeof CALENDAR_EVENTS];
 
@@ -63,3 +65,12 @@ export const calendarNotificationPayloadSchema = z
   })
   .strict();
 export type CalendarNotificationPayload = z.infer<typeof calendarNotificationPayloadSchema>;
+
+/** Payload события обновления производственного календаря за год (#2061). */
+export const workCalendarChangedPayloadSchema = z
+  .object({
+    year: z.number().int().min(2020).max(2100),
+    actorId: z.uuid().optional(),
+  })
+  .strict();
+export type WorkCalendarChangedPayload = z.infer<typeof workCalendarChangedPayloadSchema>;

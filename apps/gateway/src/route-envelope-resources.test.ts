@@ -302,6 +302,25 @@ describe('routeEnvelope — calendar.* (#471)', () => {
     expect(out.actorId).toBe('u-actor-secret');
   });
 
+  it('calendar.work_calendar_changed рассылается в PRESENCE_ROOM с { year } без actorId и лишних полей', async () => {
+    const { io, emitted } = makeIo();
+    await routeEnvelope(
+      io,
+      store,
+      makeEnvelope(CALENDAR_EVENTS.WORK_CALENDAR_CHANGED, {
+        year: 2026,
+        actorId: 'u-secret',
+        extra: 'ignore',
+      }),
+    );
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.room).toBe(PRESENCE_ROOM);
+    expect(emitted[0]!.event).toBe(CALENDAR_EVENTS.WORK_CALENDAR_CHANGED);
+    const out = emitted[0]!.data as RealtimeEnvelope;
+    expect(out.actorId).toBeUndefined();
+    expect(out.payload).toEqual({ year: 2026 });
+  });
+
   it('остальные calendar.* события gateway игнорирует', async () => {
     const { io, emitted } = makeIo();
     for (const type of [

@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { canCreateConfirmedAbsence, canManageAbsencesOf, ui } from '@nodus/contracts';
 
 import { useAbsenceCounters } from '../../../shared/api/absence-counters.js';
+import { useWorkCalendarRange } from '../../../shared/calendar/calendar-api.js';
 import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
@@ -26,6 +27,7 @@ import {
 import {
   buildTimeline,
   periodLabel,
+  periodOf,
   shiftPeriod,
 } from '../../../shared/ui/timeline/timeline-scale.js';
 import { useAbsenceBoard } from '../lib/use-absence-board.js';
@@ -68,7 +70,12 @@ export function AbsencesPage() {
     [navigate, today, view],
   );
 
-  const timeline = useMemo(() => buildTimeline(view.scale, view.anchor), [view.scale, view.anchor]);
+  const periodBounds = useMemo(() => periodOf(view.scale, view.anchor), [view.scale, view.anchor]);
+  const workCalendar = useWorkCalendarRange(periodBounds.from, periodBounds.to);
+  const timeline = useMemo(
+    () => buildTimeline(view.scale, view.anchor, workCalendar.map),
+    [view.scale, view.anchor, workCalendar.map],
+  );
   const board = useAbsenceBoard(view, timeline, today);
   const { scope, absenceById } = board;
   const { data: counters } = useAbsenceCounters();
