@@ -24,6 +24,13 @@ const IDLE_BACKOFF_TICKS = 3;
 export const OCR_SWEEP_LOW_WATERMARK = 200;
 /** Размер одной пачки авто-добора OCR. */
 export const OCR_SWEEP_BATCH_SIZE = 100;
+/** Предохранитель общей глубины очереди `file-ocr` для защиты Redis от OOM (#1861, #1941). */
+export const OCR_SWEEP_MAX_TOTAL_QUEUE = 150_000;
+
+/** Приоритетные деловые источники, которые не должны голодать за хвостом картинок чатов (#1941). */
+const PRIORITY_DOC_SOURCES: readonly string[] = ['letter', 'kb', 'task', 'project'];
+/** Источники вложений чатов (обрабатываются только когда общая глубина очереди < 200). */
+const CHAT_SOURCES: readonly string[] = ['direct_chat', 'group_chat', 'letter_chat'];
 
 /** Определяет `OcrSourceKind` по источнику и категории из `file_usage_index`. */
 export function mapUsageToOcrSourceKind(source: string, category: string): OcrSourceKind {
@@ -88,23 +95,45 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
     this.intervalTimer = null;
   }
 
-  /** Один идемпотентный цикл добора хвоста OCR с fail-closed backpressure по глубине очереди. */
+  /** Один идемпотентный цикл добора хвоста OCR с fail-closed backpressure и анти-голоданием рабочих документов (#1899, #1941). */
   async sweepOnce(): Promise<number> {
     if (this.running || (this.ocr && !this.ocr.isAvailable())) return 0;
     this.running = true;
     try {
-      const pending = await this.queue.getPendingCount();
-      if (pending === null || pending >= OCR_SWEEP_LOW_WATERMARK) return 0;
+      const totalPending = await this.queue.getPendingCount();
+      if (totalPending === null || totalPending >= OCR_SWEEP_MAX_TOTAL_QUEUE) return 0;
 
-      const allowedSources = this.config.chatEnabled
-        ? ['letter', 'kb', 'task', 'project', 'direct_chat', 'group_chat', 'letter_chat']
-        : ['letter', 'kb', 'task', 'project'];
+      let allowedSources: readonly string[];
+      let effectivePending: number;
+      if (totalPending < OCR_SWEEP_LOW_WATERMARK) {
+        allowedSources = this.config.chatEnabled
+          ? [...PRIORITY_DOC_SOURCES, ...CHAT_SOURCES]
+          : PRIORITY_DOC_SOURCES;
+        effectivePending = totalPending;
+      } else {
+        // Даже при длинном хвосте картинок чата (priority=20) добираем приоритетные документы
+        // писем, БЗ, задач и проектов (priority=1..5), если в их полосе < 200 задач (#1941).
+        const highPrioTargets = [
+          this.config.priorities?.letter ?? 1,
+          this.config.priorities?.document ?? 5,
+        ];
+        const highPrioPending =
+          typeof this.queue.getPendingCountForPriorities === 'function'
+            ? await this.queue.getPendingCountForPriorities(highPrioTargets)
+            : null;
+        if (highPrioPending === null || highPrioPending >= OCR_SWEEP_LOW_WATERMARK) return 0;
+        allowedSources = PRIORITY_DOC_SOURCES;
+        effectivePending = highPrioPending;
+      }
+
+      const batchLimit = Math.min(OCR_SWEEP_BATCH_SIZE, OCR_SWEEP_LOW_WATERMARK - effectivePending);
+      if (batchLimit <= 0) return 0;
 
       const rows = await this.repository.findCandidates({
         maxFileBytes: this.config.maxFileBytes,
         maxInMemoryFileBytes: this.config.maxInMemoryFileBytes,
         allowedSources,
-        limit: OCR_SWEEP_BATCH_SIZE,
+        limit: batchLimit,
       });
 
       if (rows.length === 0) {
@@ -121,7 +150,11 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
       }
       if (enqueued > 0) {
         this.logger.info(
-          { enqueued, pendingBefore: pending },
+          {
+            enqueued,
+            pendingBefore: totalPending,
+            priorityOnly: totalPending >= OCR_SWEEP_LOW_WATERMARK,
+          },
           'Авто-добор OCR поставил пачку файлов',
         );
       }
