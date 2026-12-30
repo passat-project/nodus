@@ -141,7 +141,9 @@ describe('message-clipboard (#1699)', () => {
     expect(write).toHaveBeenCalledTimes(1);
     expect(writeText).not.toHaveBeenCalled();
     expect(await readBlobText(captured[0]!.data['text/plain']!)).toBe('Важно');
-    expect(await readBlobText(captured[0]!.data['text/html']!)).toBe('<strong>Важно</strong>');
+    expect(await readBlobText(captured[0]!.data['text/html']!)).toBe(
+      '<span data-nodus-rich="1"><strong>Важно</strong></span>',
+    );
 
     // При отказе navigator.clipboard.write должен сработать откат на writeText.
     write.mockRejectedValueOnce(new Error('not allowed'));

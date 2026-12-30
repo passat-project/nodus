@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { ErrorCode, errorMessages, KB_LIMITS, ui, type KbPageAttachment } from '@nodus/contracts';
 import { toast } from 'sonner';
+
+import {
+  handleSmartRichPaste,
+  RichTextPasteBar,
+  useRichTextPasteControlRef,
+  useRichTextPasteOffer,
+} from '../../../shared/rich-text/rich-text-extensions.js';
 
 import { KbBubbleMenu } from './kb-bubble-menu.js';
 import { createKbEditorExtensions } from './kb-editor-extensions.js';
@@ -67,6 +74,8 @@ export function KbEditor({
   const [uploadingImage, setUploadingImage] = useState(false);
   const [slashState, setSlashState] = useState<SlashMenuState | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<Editor | null>(null);
+  const pasteControlRef = useRichTextPasteControlRef();
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const uploadedAttachmentsRef = useRef<KbPageAttachment[]>([]);
@@ -141,7 +150,19 @@ export function KbEditor({
       attributes: {
         class: 'kb-prosemirror',
       },
-      handlePaste: (_view, event) => uploadDroppedImages(event.clipboardData?.files, event),
+      handlePaste: (_view, event) => {
+        if (uploadDroppedImages(event.clipboardData?.files, event)) return true;
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const html = event.clipboardData?.getData('text/html') ?? '';
+        return handleSmartRichPaste(editorRef.current, event, plain, html, {
+          plainOnly: pasteControlRef.current.consumePlainPasteIntent(),
+          onOffer: pasteControlRef.current.showOffer,
+        });
+      },
+      handleKeyDown: (_view, event) => {
+        pasteControlRef.current.markPlainPasteIntent(event);
+        return false;
+      },
       handleDrop: (_view, event) => uploadDroppedImages(event.dataTransfer?.files, event),
     },
     onUpdate: ({ editor: current, transaction }) => {
@@ -155,6 +176,9 @@ export function KbEditor({
       setSlashState(detectKbSlashState(current));
     },
   });
+
+  editorRef.current = editor;
+  const pasteOffer = useRichTextPasteOffer(editor, pasteControlRef);
 
   // Защита от потери правок в `<Activity>` (#1992, `puckeditor/puck#1865`): когда Tiptap v3
   // пересоздаёт `editor` после `scheduleDestroy()`, возвращаем актуальный `latestMarkdownRef`.
@@ -179,6 +203,7 @@ export function KbEditor({
   const handleModeChange = (nextMode: 'visual' | 'markdown') => {
     if (nextMode === mode || !editor || editor.isDestroyed) return;
     setSlashState(null);
+    pasteOffer.dismissOffer();
     if (nextMode === 'markdown') {
       const md = normalizeKbEditorMarkdown(editor.getMarkdown(), allAttachments);
       latestMarkdownRef.current = md;
@@ -268,6 +293,10 @@ export function KbEditor({
           {mode === 'visual' ? (
             <div className="min-h-[22rem]">
               <EditorContent editor={editor} />
+              <RichTextPasteBar
+                {...pasteOffer.barProps}
+                className="mt-2 rounded-lg border border-border/70"
+              />
               {editor ? (
                 <>
                   <KbBubbleMenu editor={editor} />

@@ -7,6 +7,9 @@ import { RichTextBubbleMenu } from '../rich-text/rich-text-bubble-menu.js';
 import {
   createRichTextExtensions,
   escapeRichTextMarkers,
+  RichTextPasteBar,
+  useRichTextPasteControlRef,
+  useRichTextPasteOffer,
 } from '../rich-text/rich-text-extensions.js';
 import '../rich-text/rich-text.css';
 import { emitTyping } from '../socket/typing-emitter.js';
@@ -99,6 +102,7 @@ export function RichChatField({
 
   const pickMentionRef = useRef<(index: number) => void>(() => {});
   const mentionRef = useRef<RichChatMentionState>(EMPTY_RICH_CHAT_MENTION_STATE);
+  const pasteControlRef = useRichTextPasteControlRef();
 
   const extensions = useMemo(
     () => createRichTextExtensions({ profile: 'chat', placeholder }),
@@ -121,7 +125,10 @@ export function RichChatField({
         ),
       },
       handlePaste: (_view, event) =>
-        handleRichChatPaste(editorRef.current, event, callbacksRef.current.onPasteFiles),
+        handleRichChatPaste(editorRef.current, event, callbacksRef.current.onPasteFiles, {
+          plainOnly: pasteControlRef.current.consumePlainPasteIntent(),
+          onOffer: pasteControlRef.current.showOffer,
+        }),
       handleClick: (view, pos, event) => {
         const target = resolveMentionClickTarget(view, pos, event);
         if (!target) return false;
@@ -130,6 +137,7 @@ export function RichChatField({
         return true;
       },
       handleKeyDown: (view, event) => {
+        pasteControlRef.current.markPlainPasteIntent(event);
         const cb = callbacksRef.current;
         const m = mentionRef.current;
         return handleRichChatKeyDown(view, event, {
@@ -189,6 +197,7 @@ export function RichChatField({
   });
   const editorRef = useRef<Editor | null>(null);
   editorRef.current = editor;
+  const pasteOffer = useRichTextPasteOffer(editor, pasteControlRef);
 
   const entity = useRichChatEntityMentions({ editor, focusId, projectId });
   setEntityHitRef.current = entity.setEntityHit;
@@ -291,6 +300,7 @@ export function RichChatField({
         />
       ) : null}
 
+      <RichTextPasteBar {...pasteOffer.barProps} anchorRef={containerRef} />
       <EditorContent editor={editor} />
       {showBubbleMenu ? <RichTextBubbleMenu editor={editor} /> : null}
 

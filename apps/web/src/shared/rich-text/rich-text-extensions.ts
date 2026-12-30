@@ -14,12 +14,18 @@ import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-mark
 
 export { NodusEntityLink } from './nodus-entity-link.js';
 export {
-  isExternalHtmlListPaste,
   plainTextToParagraphNodes,
   toggleSmartList,
-  tryHandleListPaste,
   type SmartListKind,
 } from './rich-text-list-commands.js';
+export { handleSmartRichPaste } from './rich-text-paste-bridge.js';
+export type { PasteOffer, PasteOfferAction, SmartRichPasteOptions } from './rich-text-paste.js';
+export {
+  RichTextPasteBar,
+  useRichTextPasteControlRef,
+  useRichTextPasteOffer,
+  type RichTextPasteControl,
+} from './rich-text-paste-bar.js';
 export {
   escapeLeadingHeadingLines,
   escapeLeadingPlusListLines,

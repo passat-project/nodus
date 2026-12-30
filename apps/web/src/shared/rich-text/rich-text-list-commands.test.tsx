@@ -4,10 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createRichTextExtensions,
-  isExternalHtmlListPaste,
   plainTextToParagraphNodes,
   toggleSmartList,
 } from './rich-text-extensions.js';
+import { isExternalHtmlListPaste } from './rich-text-paste.js';
 
 /** Создаёт живой экземпляр Tiptap-редактора с профилем чата или документа для тестов команд списка. */
 function mountEditor(content: unknown, profile: 'chat' | 'document' = 'chat') {

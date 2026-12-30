@@ -15,21 +15,6 @@ interface LineSegment {
   nodes: PMNode[];
 }
 
-/** Признак внешнего HTML-списка (`<ol>` / `<ul>`) без служебного маркера ProseMirror и без `<table>`. */
-const HTML_LIST_TAG_RE = /<(?:ol|ul)[\s>]/iu;
-const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
-const PROSEMIRROR_SLICE_RE = /data-pm-slice/iu;
-
-/**
- * Определяет, что в буфере обмена пришёл внешний HTML-список (Word, Excel, браузер),
- * а не копирование из собственного редактора ProseMirror и не HTML-таблица (#2005).
- */
-export function isExternalHtmlListPaste(html: string, plain: string): boolean {
-  if (!html || !plain || !plain.trim()) return false;
-  if (PROSEMIRROR_SLICE_RE.test(html) || HTML_TABLE_TAG_RE.test(html)) return false;
-  return HTML_LIST_TAG_RE.test(html);
-}
-
 /**
  * Преобразует plain-text в набор обычных абзацев Tiptap (`\n\n` — новый абзац,
  * одиночный `\n` — `hardBreak`) без автопреобразования в списки (#2005).
@@ -49,19 +34,16 @@ export function plainTextToParagraphNodes(plain: string): JSONContent[] {
 }
 
 /**
- * Перехватывает `Ctrl+V` внешнего HTML-списка (`<ol>`/`<ul>` без `data-pm-slice`)
- * и вставляет `plain` как обычные строки без автопреобразования в список (#2005).
+ * Преобразует plain-text для вставки в редактор без разрыва текущего абзаца (#2042):
+ * одноабзацный текст (без `\n\n`) возвращается инлайн-узлами (`text` + `hardBreak`),
+ * многоабзацный — массивом `paragraph`.
  */
-export function tryHandleListPaste(
-  editor: Editor | null | undefined,
-  event: Pick<ClipboardEvent, 'preventDefault'>,
-  plain: string,
-  html: string,
-): boolean {
-  if (!editor || !isExternalHtmlListPaste(html, plain)) return false;
-  event.preventDefault();
-  editor.chain().focus().insertContent(plainTextToParagraphNodes(plain)).run();
-  return true;
+export function plainTextToPasteContent(plain: string): JSONContent[] {
+  const paragraphs = plainTextToParagraphNodes(plain);
+  if (paragraphs.length === 1 && paragraphs[0]?.content && paragraphs[0].content.length > 0) {
+    return paragraphs[0].content;
+  }
+  return paragraphs;
 }
 
 /** Разбивает содержимое абзаца на логические строки по узлам `hardBreak`. */

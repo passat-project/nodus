@@ -214,7 +214,7 @@ describe('FavoriteMenu: копирование выделенной части �
         typeof blob.text === 'function' ? blob.text() : new Response(blob).text();
       expect(await readBlob(items[0]!.data['text/plain']!)).toBe('Важно: - 150 мм');
       expect(await readBlob(items[0]!.data['text/html']!)).toBe(
-        '<p><strong>Важно</strong>: - 150 мм</p>',
+        '<div data-nodus-rich="1"><p><strong>Важно</strong>: - 150 мм</p></div>',
       );
     } finally {
       vi.unstubAllGlobals();
