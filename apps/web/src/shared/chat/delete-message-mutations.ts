@@ -23,6 +23,7 @@ import {
   snapshotMessages,
   upsertMessage,
 } from './message-cache.js';
+import { prunePinsInCache } from './pin-cache.js';
 
 /** Удаление: conversationId — В ПЕРЕМЕННЫХ мутации, не в замыкании хука.
  *  Хост диалога закрывается сразу после mutate() (request → null), и TanStack
@@ -42,7 +43,13 @@ export function useDeleteMessage() {
       // Отмена текущих запросов без `await`, чтобы оптимистичное удаление и выход
       // из режима выделения попали в один React-коммит без промежуточного скачка (#1525).
       void qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
+      void qc.cancelQueries({ queryKey: chatKeys.pins(vars.conversationId) });
       const snapshot = snapshotMessages(qc, vars.conversationId);
+      const { previous: pinsSnapshot, removed: pinsRemoved } = prunePinsInCache(
+        qc,
+        vars.conversationId,
+        new Set([vars.messageId]),
+      );
       const willBeTombstone = cachedHasLiveReplies(qc, vars.conversationId, vars.messageId);
       addPendingDeletes([vars.messageId]);
       if (!willBeTombstone) markMessagesDeleted([vars.messageId]);
@@ -52,7 +59,7 @@ export function useDeleteMessage() {
       const rollbackLastMessage = !willBeTombstone
         ? patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set([vars.messageId]))
         : undefined;
-      return { snapshot, rollbackLastMessage };
+      return { snapshot, rollbackLastMessage, pinsSnapshot, pinsRemoved };
     },
 
     onError: (_error, vars, context) => {
@@ -60,6 +67,9 @@ export function useDeleteMessage() {
       unmarkMessagesDeleted([vars.messageId]);
       if (context) {
         restoreSnapshot(qc, context.snapshot);
+        if (context.pinsRemoved) {
+          qc.setQueryData(chatKeys.pins(vars.conversationId), context.pinsSnapshot);
+        }
         context.rollbackLastMessage?.();
       }
       toast.error(ui.common.saveError);
@@ -104,8 +114,14 @@ export function useBatchDeleteMessages() {
       // Синхронное пакетное удаление одним проходом кэша (#1525): без 20–30
       // каскадных обновлений и без промежуточных WS-рефечей посреди серверного цикла.
       void qc.cancelQueries({ queryKey: chatKeys.messages(vars.conversationId) });
+      void qc.cancelQueries({ queryKey: chatKeys.pins(vars.conversationId) });
       const snapshot = snapshotMessages(qc, vars.conversationId);
       const idSet = new Set(vars.messageIds);
+      const { previous: pinsSnapshot, removed: pinsRemoved } = prunePinsInCache(
+        qc,
+        vars.conversationId,
+        idSet,
+      );
       const repliedTargets = collectLiveReplyTargetIds(qc, vars.conversationId);
       const removedIds = vars.messageIds.filter((id) => !repliedTargets.has(id));
       addPendingDeletes(vars.messageIds);
@@ -117,7 +133,7 @@ export function useBatchDeleteMessages() {
         removedIds.length > 0
           ? patchConversationLastMessageOnDelete(qc, vars.conversationId, new Set(removedIds))
           : undefined;
-      return { snapshot, rollbackLastMessage };
+      return { snapshot, rollbackLastMessage, pinsSnapshot, pinsRemoved };
     },
 
     onError: (_error, vars, context) => {
@@ -125,6 +141,9 @@ export function useBatchDeleteMessages() {
       unmarkMessagesDeleted(vars.messageIds);
       if (context) {
         restoreSnapshot(qc, context.snapshot);
+        if (context.pinsRemoved) {
+          qc.setQueryData(chatKeys.pins(vars.conversationId), context.pinsSnapshot);
+        }
         context.rollbackLastMessage?.();
       }
       toast.error(ui.common.saveError);

@@ -7,17 +7,20 @@ import {
   ChevronRight,
   CircleHelp,
   Download,
+  KeyRound,
   LogOut,
   Moon,
   RefreshCw,
   Users,
 } from 'lucide-react';
+import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { ui } from '@nodus/contracts';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { LazyAccountSecurityDialog } from '../../features/auth/components/lazy-account-security-dialog.js';
 import { LATEST_RELEASE_VERSION } from '../../features/whats-new/model/latest-release-version.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { useAbsenceCounters } from '../../shared/api/absence-counters.js';
@@ -52,6 +55,7 @@ export function MobileMenuPage() {
   const logout = useAuthStore((s) => s.logout);
   const theme = useShellStore((s) => s.theme);
   const toggleTheme = useShellStore((s) => s.toggleTheme);
+  const [securityDialogOpen, setSecurityDialogOpen] = useState(false);
 
   const crmEnabled = useModuleEnabled('crm', 'crm');
   const kbEnabled = kbAvailable();
@@ -230,6 +234,19 @@ export function MobileMenuPage() {
             {/* Push-уведомления на этом устройстве (скрыт, если WEB_PUSH_ENABLED=false, #1283) */}
             <WebPushToggle variant="menuRow" />
 
+            {/* Безопасность: активные сессии и смена пароля (#2060) */}
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setSecurityDialogOpen(true)}
+                className="flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
+              >
+                <KeyRound className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <span className="min-w-0 flex-1">{ui.auth.securityMenuLabel}</span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
+              </button>
+            ) : null}
+
             {/* Что нового */}
             {latestWhatsNewVersion ? (
               <button
@@ -304,6 +321,7 @@ export function MobileMenuPage() {
           </div>
         </section>
       </div>
+      <LazyAccountSecurityDialog open={securityDialogOpen} onOpenChange={setSecurityDialogOpen} />
     </section>
   );
 }

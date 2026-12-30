@@ -157,7 +157,10 @@ export interface AdminModeStoreBridge {
     status: string;
     accessToken: string | null;
     user: AuthUser | null;
-    tryRefresh: (options?: { suppressAdminModeToast?: boolean }) => Promise<boolean>;
+    tryRefresh: (options?: {
+      suppressAdminModeToast?: boolean;
+      skipAdminModeSideEffects?: boolean;
+    }) => Promise<boolean>;
     refreshMe: () => Promise<void>;
   };
   setState: (patch: { status?: 'authenticated'; accessToken?: string; user?: AuthUser }) => void;
@@ -269,7 +272,7 @@ export function runHandleAdminModeExpired(bridge: AdminModeStoreBridge): Promise
       ) {
         return true;
       }
-      const refreshed = await initial.tryRefresh({ suppressAdminModeToast: true });
+      const refreshed = await initial.tryRefresh({ skipAdminModeSideEffects: true });
       const after = bridge.getState();
       if (!refreshed || after.status !== 'authenticated' || after.user?.id !== actorId) {
         return false;

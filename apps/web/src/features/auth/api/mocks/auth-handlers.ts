@@ -1,11 +1,13 @@
 import { http, HttpResponse } from 'msw';
 import {
   ADMIN_MODE_TTL_SECONDS,
+  changePasswordSchema,
   enableAdminModeSchema,
   ErrorCode,
   loginSchema,
   Permission,
   updateUserPreferencesBodySchema,
+  type SessionInfo,
   type UiPreferences,
 } from '@nodus/contracts';
 
@@ -34,9 +36,37 @@ let mockPreferencesUpdatedAt = new Date(0).toISOString();
 /** Срок активного демо-режима администратора (#2018); сбрасывается при logout. */
 let mockAdminModeUntil: string | null = null;
 
-/** Сброс демо-состояния режима администратора для изоляции unit-тестов (#2018). */
+/** Демо-список активных сессий для окна «Безопасность» (#2060). */
+function defaultMockSessions(): SessionInfo[] {
+  const now = Date.now();
+  const expiresAt = new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
+  return [
+    {
+      id: '00000000-0000-4000-8000-000000000101',
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+      ip: '10.0.10.24',
+      createdAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+      expiresAt,
+      current: true,
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000102',
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0',
+      ip: '10.0.10.55',
+      createdAt: new Date(now - 24 * 60 * 60 * 1000).toISOString(),
+      expiresAt,
+      current: false,
+    },
+  ];
+}
+
+let mockSessions: SessionInfo[] = defaultMockSessions();
+
+/** Сброс демо-состояния режима администратора и сессий для изоляции unit-тестов (#2018, #2060). */
 export function resetMockAdminMode(): void {
   mockAdminModeUntil = null;
+  mockSessions = defaultMockSessions();
 }
 
 function isDead(request: Request): boolean {
@@ -166,9 +196,70 @@ export const authHandlers = [
     });
   }),
 
+  http.get('/api/v1/auth/sessions', ({ request }) => {
+    if (isDead(request)) {
+      return HttpResponse.json(
+        { code: ErrorCode.UNAUTHENTICATED, message: 'Unauthenticated' },
+        { status: 401 },
+      );
+    }
+    return HttpResponse.json(mockSessions);
+  }),
+
+  http.delete('/api/v1/auth/sessions/:id', ({ request, params }) => {
+    if (isDead(request)) {
+      return HttpResponse.json(
+        { code: ErrorCode.UNAUTHENTICATED, message: 'Unauthenticated' },
+        { status: 401 },
+      );
+    }
+    const id = String(params.id);
+    const target = mockSessions.find((session) => session.id === id);
+    if (!target) {
+      return HttpResponse.json(
+        { code: ErrorCode.NOT_FOUND, message: 'Session not found' },
+        { status: 404 },
+      );
+    }
+    if (target.current) {
+      return HttpResponse.json(
+        { code: ErrorCode.CONFLICT, message: 'Use logout to end the current session' },
+        { status: 409 },
+      );
+    }
+    mockSessions = mockSessions.filter((session) => session.id !== id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.post('/api/v1/auth/change-password', async ({ request }) => {
+    if (isDead(request)) {
+      return HttpResponse.json(
+        { code: ErrorCode.UNAUTHENTICATED, message: 'Unauthenticated' },
+        { status: 401 },
+      );
+    }
+    const parsed = changePasswordSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return HttpResponse.json(
+        { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid password payload' },
+        { status: 400 },
+      );
+    }
+    if (parsed.data.oldPassword === 'wrong') {
+      return HttpResponse.json(
+        { code: ErrorCode.AUTH_INVALID_CREDENTIALS, message: 'Invalid password' },
+        { status: 401 },
+      );
+    }
+    mockAdminModeUntil = null;
+    mockSessions = mockSessions.filter((session) => session.current);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.post('/api/v1/auth/logout', () => {
     resetMockLogin();
     mockAdminModeUntil = null;
+    mockSessions = defaultMockSessions();
     mockPreferences = {};
     mockPreferencesUpdatedAt = new Date(0).toISOString();
     return new HttpResponse(null, {

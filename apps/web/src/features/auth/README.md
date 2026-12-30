@@ -13,8 +13,14 @@
 - `pages/forgot-password-page.tsx` — самостоятельный сброс пароля по почте
   (`/forgot-password`, #1486): общий `PublicAuthShell`, нейтральный экран
   подтверждения и таймер повтора 120 с.
+- `components/account-security-dialog.tsx` (+ `lazy-account-security-dialog.tsx`,
+  `security-sessions-tab.tsx`, `security-password-tab.tsx`, `api/auth-security-api.ts`,
+  `lib/session-device.ts`) — ленивое окно «Безопасность» из меню профиля и мобильного
+  меню (#2060): список активных сессий (`GET`/`DELETE /auth/sessions`) с мгновенным
+  отзывом других устройств и форма самостоятельной смены пароля (`POST /auth/change-password`).
 - `api/mocks/auth-handlers.ts` — MSW: capabilities, login (zod `loginSchema`),
-  refresh, me, logout; демо-сессия любыми валидными по форме данными, logout
+  refresh, me, sessions (`GET`/`DELETE`), change-password (`changePasswordSchema`),
+  admin-mode, logout; демо-сессия любыми валидными по форме данными, logout
   ставит cookie-метку `dead` (экран входа в демо работает честно).
 
 ## Контракты (packages/contracts/auth)
@@ -48,4 +54,3 @@ Logout → 204 + cookie `dead`, стор чистится.
 ## Лимиты
 
 - Запоминания «остаться в системе» нет — сессия ровно refresh-cookie (MVP).
-- Смена пароля и «Мои сессии» — контракты готовы, UI — с бэкендом auth.

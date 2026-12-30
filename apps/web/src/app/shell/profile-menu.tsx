@@ -1,4 +1,4 @@
-import { CircleHelp, LogOut, Shield, ShieldOff, UserRound } from 'lucide-react';
+import { CircleHelp, KeyRound, LogOut, Shield, ShieldOff, UserRound } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import {
 
 import { useAuthStore } from '../../shared/auth-store.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
+import { LazyAccountSecurityDialog } from '../../features/auth/components/lazy-account-security-dialog.js';
 import { LATEST_RELEASE_VERSION } from '../../features/whats-new/model/latest-release-version.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { useOpenCard } from './use-card-stack.js';
@@ -51,6 +52,7 @@ export function ProfileMenu() {
   const disableAdminMode = useAuthStore((s) => s.disableAdminMode);
   const openCard = useOpenCard();
   const [adminDialogOpen, setAdminDialogOpen] = useState(false);
+  const [securityDialogOpen, setSecurityDialogOpen] = useState(false);
   // Локальная константа: narrowing импорта не живёт в замыкании onClick.
   const latestWhatsNewVersion = LATEST_RELEASE_VERSION;
   const unseenWhatsNew = useWhatsNewStore((s) => isUnseen(s.seen, user?.id, latestWhatsNewVersion));
@@ -83,6 +85,12 @@ export function ProfileMenu() {
               <DropdownMenuItem onClick={() => openCard({ kind: 'employee', id: user.id })}>
                 <UserRound data-icon="inline-start" />
                 {ui.topbar.profile}
+              </DropdownMenuItem>
+            ) : null}
+            {user ? (
+              <DropdownMenuItem onClick={() => setSecurityDialogOpen(true)}>
+                <KeyRound data-icon="inline-start" />
+                {ui.auth.securityMenuLabel}
               </DropdownMenuItem>
             ) : null}
             {latestWhatsNewVersion ? (
@@ -132,6 +140,7 @@ export function ProfileMenu() {
           <AdminModeEnableDialog open={adminDialogOpen} onOpenChange={setAdminDialogOpen} />
         </Suspense>
       ) : null}
+      <LazyAccountSecurityDialog open={securityDialogOpen} onOpenChange={setSecurityDialogOpen} />
     </>
   );
 }

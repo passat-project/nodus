@@ -38,7 +38,12 @@ interface AuthState {
   forceLogout: () => void;
   /** Прозрачное обновление access по refresh-cookie; false — обновить не
    *  удалось (сессия мертва ИЛИ сервер недоступен — см. isSessionDead). */
-  tryRefresh: (options?: { suppressAdminModeToast?: boolean }) => Promise<boolean>;
+  tryRefresh: (options?: {
+    /** Подавить только тост «Режим администратора завершён» (кэш и WS всё равно сбрасываются, #2060). */
+    suppressAdminModeToast?: boolean;
+    /** Подавить локальные побочные эффекты понижения режима, когда вызывающий (`runHandleAdminModeExpired`) выполняет их сам (#2018, #2060). */
+    skipAdminModeSideEffects?: boolean;
+  }) => Promise<boolean>;
   /** Перечитать карточку `/auth/me` (актуальные права и модули после `auth:reauth`, #1639). */
   refreshMe: () => Promise<void>;
   /** Включает «Режим администратора» на 60 минут по текущему паролю (#2018). */
@@ -144,7 +149,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     broadcastAuthTabMessage({ type: 'logout', userId });
   },
 
-  async tryRefresh(options?: { suppressAdminModeToast?: boolean }) {
+  async tryRefresh(options?: {
+    suppressAdminModeToast?: boolean;
+    skipAdminModeSideEffects?: boolean;
+  }) {
     refreshInFlight ??= (async () => {
       const actorId = get().user?.id ?? null;
       const tokenBeforeLock = get().accessToken;
@@ -199,7 +207,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             accessToken: tokens.accessToken,
             ...(nextUser ? { user: nextUser } : {}),
           });
-          // Отправляем broadcast ВНУТРИ Web Lock до его освобождения (даже при suppressAdminModeToast),
+          // Отправляем broadcast ВНУТРИ Web Lock до его освобождения (даже при skipAdminModeSideEffects),
           // чтобы остальные вкладки мгновенно получили свежий токен без N лишних POST /auth/refresh (#2018).
           if (adminModeChanged) {
             broadcastAuthTabMessage({
@@ -207,14 +215,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               userId: tokens.userId,
               accessToken: tokens.accessToken,
             });
-            if (!options?.suppressAdminModeToast) {
+            if (!options?.skipAdminModeSideEffects) {
               markAdminModeTokenSynced(tokens.accessToken);
               notifyAdminModeChanged();
               const lostSupervision =
                 Boolean(current.user?.adminSupervision) && !nextUser?.adminSupervision;
               if ((wasAdmin && !isNowAdmin) || lostSupervision) {
                 clearSensitiveAdminCache();
-                if (wasAdmin && !isNowAdmin) {
+                if (wasAdmin && !isNowAdmin && !options?.suppressAdminModeToast) {
                   toast.info(ui.auth.adminModeExpiredToast);
                 }
               } else {
@@ -222,7 +230,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               }
               void get().refreshMe();
             }
-          } else if (!options?.suppressAdminModeToast) {
+          } else if (!options?.skipAdminModeSideEffects) {
             broadcastAuthTabMessage({
               type: 'refreshed',
               userId: tokens.userId,

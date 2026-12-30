@@ -17,6 +17,7 @@ import {
 } from '../chat/conversation-rows.js';
 import { applyWsMessageDeleted, handleWsMessageDeleted } from '../chat/deleted-messages-state.js';
 import { favoriteKeys } from '../chat/favorites-api.js';
+import { shouldInvalidatePinsOnMessageEvent } from '../chat/pin-cache.js';
 import { bumpCommentsOnce } from '../tasks/comments-live.js';
 import { pushTaskUnreadInvalidations } from '../tasks/task-unread-cache.js';
 import type { EchoAwareBatcher } from './echo-batcher.js';
@@ -135,6 +136,11 @@ export function pushMessageBodyInvalidation(
   payload: Record<string, unknown>,
   deleted: boolean,
 ): void {
+  // Вычисляем до локального патча `applyWsMessageDeleted`, чтобы узнать,
+  // входило ли сообщение в текущий кэш закрепов до его удаления (#2060).
+  const invalidatePins =
+    conversationId !== null &&
+    shouldInvalidatePinsOnMessageEvent(queryClient, conversationId, payload);
   let skipFeed = false;
   if (deleted) {
     const messageId = typeof payload.messageId === 'string' ? payload.messageId : '';
@@ -149,8 +155,8 @@ export function pushMessageBodyInvalidation(
       pushTaskUnreadInvalidations(queryClient, batcher, { refetchTaskIdIfUnread: taskId });
     }
     skipFeed = handleWsMessageDeleted(payload.messageId);
-    // Локальный патч кэша ленты/тредов/цитат по WS (#1956): выполняется и при `skipFeed`
-    // (эхо своей мутации), чтобы цитаты глубже последних 100 сообщений и надгробие
+    // Локальный патч кэша ленты/тредов/цитат/закрепов по WS (#1956, #2060): выполняется и при `skipFeed`
+    // (эхо своей мутации), чтобы цитаты глубже последних 100 сообщений, панель закрепов и надгробие
     // `lastMessage` обновлялись сразу, пока `skipFeed` подавляет только HTTP-рефетч (#1525).
     if (conversationId && messageId && typeof payload.obliterated === 'boolean') {
       applyWsMessageDeleted(queryClient, conversationId, messageId, payload.obliterated);
@@ -160,6 +166,9 @@ export function pushMessageBodyInvalidation(
     batcher.push(chatKeys.messages(conversationId), 'feed');
     batcher.push(chatKeys.conversations(), 'list');
     batcher.push(chatKeys.channelThreads(conversationId), 'list');
+    if (invalidatePins) {
+      batcher.push(chatKeys.pins(conversationId), 'feed');
+    }
   }
   pushVaultInvalidation(batcher, queryClient, conversationId, true, true);
   batcher.push(favoriteKeys.all, 'feed');
