@@ -77,9 +77,13 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
     (`file-text.normalize.ts`), дедупликацией по SHA-256 и проверкой приватности
     `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
   - Автономный фоновый добор хвостов OCR (`FileOcrAutonomySweeper` + `FileOcrAutonomyRepository`,
-    #1899): раз в 15 мин (первый запуск через 2 мин; отключается `OCR_AUTO_BACKFILL_ENABLED=false`)
-    при глубине очереди `< 200` добирает до 100 неконфиденциальных файлов без готового
-    `file_text_extracts` или зависших в `pending`/`partial` > 30 мин строго по таблицам `files` (I3).
+    #1899, #1941): раз в 15 мин (первый запуск через 2 мин; отключается `OCR_AUTO_BACKFILL_ENABLED=false`)
+    при общей глубине очереди `< 200` добирает до 100 неконфиденциальных файлов без готового
+    `file_text_extracts` или зависших в `pending`/`partial` > 30 мин строго по таблицам `files` (I3);
+    при длинном хвосте картинок чата (`>= 200` и `< 150 000`) проверяет полосу приоритетов `letter`/`document`/`tail`
+    через `Queue.getCountsPerPriority` и продолжает добирать рабочие документы (`letter`, `kb`, `task`, `project`)
+    поверх хвоста чатов без голодания хвостовых чанков PDF. Воркер `FileOcrWorker` при временной недоступности `nodus_ocr` (`ECONNREFUSED`/`HTTP 503`)
+    ставит локальную паузу с backoff `5 → 30 с` и переносит задачу в `delayed` через `DelayedError` без сжигания `attemptsMade`.
   - Новые маршруты: `GET /api/v1/files/:id/text/search` и `GET /api/v1/files/:id/text/pages`
     (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`), а также
     авторизованный `GET /api/v1/files/:id/view` (`FileViewResponse`, #1833) для открытия

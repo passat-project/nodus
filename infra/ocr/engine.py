@@ -10,8 +10,10 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import logging
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -55,19 +57,63 @@ def _is_cuda_runtime_exception(exc: BaseException) -> bool:
 
 
 _ort_patch_lock = threading.Lock()
-_ort_runtime_settings: dict[str, object] = {"omp_threads": 4, "allow_spinning": False}
+_ort_runtime_settings: dict[str, object] = {
+    "omp_threads": 4,
+    "allow_spinning": False,
+    "device": "cpu",
+}
+_libc_lock = threading.Lock()
+_libc_handle: object | None = None
+_libc_loaded = False
 
 
-def _configure_ort_session_defaults(omp_threads: int, allow_spinning: bool) -> None:
-    """Настраивает дефолты ONNX Runtime для всех сессий процесса (RapidOCR и RapidOrientation, #1899).
+def trim_process_memory() -> bool:
+    """Запускает сборку мусора Python и просит glibc (`malloc_trim(0)`) вернуть свободную кучу ОС (#1941).
+
+    Критично для контейнера с `memswap_limit == memory` (без swap, #1773) при обработке
+    десятков тысяч изображений переменного размера. На не-Linux платформах возвращает `False`.
+    """
+    gc.collect()
+    if not sys.platform.startswith("linux"):
+        return False
+    global _libc_handle, _libc_loaded
+    with _libc_lock:
+        if not _libc_loaded:
+            _libc_loaded = True
+            try:
+                lib = ctypes.CDLL("libc.so.6")
+                lib.malloc_trim.argtypes = [ctypes.c_size_t]
+                lib.malloc_trim.restype = ctypes.c_int
+                _libc_handle = lib
+            except (OSError, AttributeError):
+                _libc_handle = None
+        lib = _libc_handle
+    if lib is None:
+        return False
+    try:
+        return bool(lib.malloc_trim(0))  # type: ignore[attr-defined]
+    except Exception:
+        return False
+
+
+def _configure_ort_session_defaults(
+    omp_threads: int,
+    allow_spinning: bool,
+    *,
+    device: str = "cpu",
+) -> None:
+    """Настраивает дефолты ONNX Runtime для всех сессий процесса (RapidOCR и RapidOrientation, #1899, #1941).
 
     Патчит `ort.InferenceSession.__init__` на месте (а не атрибут модуля), поэтому действует
     даже для модулей, уже выполнивших `from onnxruntime import InferenceSession` до старта
-    (например, `rapid_orientation`). Исключает `pthread_setaffinity_np failed` и отключает
-    busy-spin пула потоков (`session.intra_op/inter_op.allow_spinning = 0`).
+    (например, `rapid_orientation`). Исключает `pthread_setaffinity_np failed`, отключает
+    busy-spin пула потоков (`session.intra_op/inter_op.allow_spinning = 0`), фиксирует
+    `enable_cpu_mem_arena = False` и для CPU-режима отключает `enable_mem_pattern`
+    (защита от раздувания RSS на изображениях переменного размера).
     """
     _ort_runtime_settings["omp_threads"] = max(1, int(omp_threads))
     _ort_runtime_settings["allow_spinning"] = bool(allow_spinning)
+    _ort_runtime_settings["device"] = str(device).strip().lower() or "cpu"
     try:
         import onnxruntime as ort
     except ImportError:
@@ -82,10 +128,15 @@ def _configure_ort_session_defaults(omp_threads: int, allow_spinning: bool) -> N
             so = sess_options if sess_options is not None else ort.SessionOptions()
             threads = int(_ort_runtime_settings["omp_threads"])  # type: ignore[arg-type]
             spin = "1" if _ort_runtime_settings["allow_spinning"] else "0"
+            is_cpu = _ort_runtime_settings.get("device") != "cuda"
             if getattr(so, "intra_op_num_threads", 0) <= 0:
                 so.intra_op_num_threads = threads
             if getattr(so, "inter_op_num_threads", 0) <= 0:
                 so.inter_op_num_threads = 1
+            if hasattr(so, "enable_cpu_mem_arena"):
+                so.enable_cpu_mem_arena = False
+            if is_cpu and hasattr(so, "enable_mem_pattern"):
+                so.enable_mem_pattern = False
             for entry_key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
                 try:
                     so.add_session_config_entry(entry_key, spin)
@@ -234,6 +285,7 @@ class OcrEngine:
             _configure_ort_session_defaults(
                 self.config.omp_threads,
                 getattr(self.config, "allow_spinning", False),
+                device=self.config.device,
             )
             det_type = ModelType.SERVER if self.config.det_model == "server" else ModelType.MOBILE
             rec_lang = LangRec.CYRILLIC if self.config.rec_lang == "cyrillic" else LangRec.ESLAV
@@ -241,14 +293,22 @@ class OcrEngine:
 
             params: dict[str, object] = {
                 "Global.use_cls": self.config.use_line_cls,
+                # Синхронизируем потолок Global-препроцессора с Det.limit_side_len, чтобы сканы A4/чертежи
+                # не сжимались до дефолтных 2000 px до детектора (#1941).
+                "Global.max_side_len": max(self.config.limit_side_len, 2000),
                 "EngineConfig.onnxruntime.intra_op_num_threads": self.config.omp_threads,
                 "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                "EngineConfig.onnxruntime.enable_cpu_mem_arena": False,
                 "EngineConfig.onnxruntime.use_cuda": use_cuda,
                 "Det.engine_type": EngineType.ONNXRUNTIME,
                 "Det.ocr_version": OCRVersion.PPOCRV5,
                 "Det.lang_type": LangDet.CH,
                 "Det.model_type": det_type,
                 "Det.limit_side_len": self.config.limit_side_len,
+                # Обязательно `max` (#1941): дефолт `min` в rapidocr==3.10.0 апскейлит короткую сторону
+                # любого изображения < 2048 px до 2048 px без потолка на длинную (узкий скриншот 1200×180
+                # превращается в 13664×2048 → OOM kill exit=137, а 640px префильтр — в 3648×2048).
+                "Det.limit_type": "max",
                 "Det.unclip_ratio": self.config.unclip_ratio,
                 "Det.box_thresh": self.config.box_thresh,
                 "Rec.engine_type": EngineType.ONNXRUNTIME,

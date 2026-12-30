@@ -32,7 +32,7 @@ from PIL import Image
 from pydantic import BaseModel
 
 from config import OcrServiceConfig, load_config
-from engine import OcrCancelledError, OcrEngine, OcrPageResult
+from engine import OcrCancelledError, OcrEngine, OcrPageResult, trim_process_memory
 from http_helpers import (
     MULTIPART_OVERHEAD_BYTES,
     ClientDisconnectedError,
@@ -380,42 +380,45 @@ async def ocr_image(request: Request) -> OcrResponse | Response:
         def _process() -> list[OcrPageResult]:
             assert tmp_path is not None
             results: list[OcrPageResult] = []
-            with closing(
-                iter_image_pages(
-                    tmp_path,
-                    max_pages=config.max_pages_per_request,
-                    max_side=config.max_render_side,
-                    max_pixels=config.max_image_pixels,
-                    cancel_event=cancel_event,
-                )
-            ) as image_iter:
-                for prepared in image_iter:
-                    if cancel_event.is_set():
-                        break
-                    try:
-                        results.append(
-                            engine.recognize_page(
-                                prepared,
-                                prefilter=prefilter,
-                                text_presence_only=text_presence_only,
-                                cancel_event=cancel_event,
+            try:
+                with closing(
+                    iter_image_pages(
+                        tmp_path,
+                        max_pages=config.max_pages_per_request,
+                        max_side=config.max_render_side,
+                        max_pixels=config.max_image_pixels,
+                        cancel_event=cancel_event,
+                    )
+                ) as image_iter:
+                    for prepared in image_iter:
+                        if cancel_event.is_set():
+                            break
+                        try:
+                            results.append(
+                                engine.recognize_page(
+                                    prepared,
+                                    prefilter=prefilter,
+                                    text_presence_only=text_presence_only,
+                                    cancel_event=cancel_event,
+                                )
                             )
-                        )
-                    except OcrCancelledError:
-                        break
-                    except Exception as exc:
-                        if is_system_error(exc):
-                            raise
-                        results.append(
-                            OcrPageResult(
-                                page=prepared.page,
-                                text="",
-                                confidence=0.0,
-                                rotation=0,
-                                error=f"Ошибка OCR: {type(exc).__name__}",
+                        except OcrCancelledError:
+                            break
+                        except Exception as exc:
+                            if is_system_error(exc):
+                                raise
+                            results.append(
+                                OcrPageResult(
+                                    page=prepared.page,
+                                    text="",
+                                    confidence=0.0,
+                                    rotation=0,
+                                    error=f"Ошибка OCR: {type(exc).__name__}",
+                                )
                             )
-                        )
-            return results
+                return results
+            finally:
+                trim_process_memory()
 
         results = await _run_with_client_guard(
             request,
@@ -486,46 +489,49 @@ async def ocr_pdf_pages(request: Request) -> OcrResponse | Response:
             assert tmp_path is not None
             if cancel_event.is_set():
                 return 0, []
-            total_pages, page_iter = iter_pdf_pages(
-                tmp_path,
-                page_numbers=page_numbers,
-                dpi=effective_dpi,
-                max_render_side=config.max_render_side,
-                cancel_event=cancel_event,
-            )
-            results: list[OcrPageResult] = []
-            with closing(page_iter):
-                for page_num, prepared, render_err in page_iter:
-                    if cancel_event.is_set():
-                        break
-                    if render_err or prepared is None:
-                        results.append(
-                            OcrPageResult(
-                                page=page_num,
-                                text="",
-                                confidence=0.0,
-                                rotation=0,
-                                error=render_err or "Пустая страница",
+            try:
+                total_pages, page_iter = iter_pdf_pages(
+                    tmp_path,
+                    page_numbers=page_numbers,
+                    dpi=effective_dpi,
+                    max_render_side=config.max_render_side,
+                    cancel_event=cancel_event,
+                )
+                results: list[OcrPageResult] = []
+                with closing(page_iter):
+                    for page_num, prepared, render_err in page_iter:
+                        if cancel_event.is_set():
+                            break
+                        if render_err or prepared is None:
+                            results.append(
+                                OcrPageResult(
+                                    page=page_num,
+                                    text="",
+                                    confidence=0.0,
+                                    rotation=0,
+                                    error=render_err or "Пустая страница",
+                                )
                             )
-                        )
-                        continue
-                    try:
-                        results.append(engine.recognize_page(prepared, cancel_event=cancel_event))
-                    except OcrCancelledError:
-                        break
-                    except Exception as exc:
-                        if is_system_error(exc):
-                            raise
-                        results.append(
-                            OcrPageResult(
-                                page=page_num,
-                                text="",
-                                confidence=0.0,
-                                rotation=0,
-                                error=f"Ошибка OCR: {type(exc).__name__}",
+                            continue
+                        try:
+                            results.append(engine.recognize_page(prepared, cancel_event=cancel_event))
+                        except OcrCancelledError:
+                            break
+                        except Exception as exc:
+                            if is_system_error(exc):
+                                raise
+                            results.append(
+                                OcrPageResult(
+                                    page=page_num,
+                                    text="",
+                                    confidence=0.0,
+                                    rotation=0,
+                                    error=f"Ошибка OCR: {type(exc).__name__}",
+                                )
                             )
-                        )
-            return total_pages, results
+                return total_pages, results
+            finally:
+                trim_process_memory()
 
         total_pages, results = await _run_with_client_guard(
             request,
