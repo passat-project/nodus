@@ -228,7 +228,10 @@ describe('useDashboardLiveSync (#2065)', () => {
     queryWidget.mockClear();
 
     setVisibility('hidden');
-    await act(async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS * 2)));
+    // Сдвигаем на некратное минуте время (t = 210_000), чтобы следующий тик setInterval пришёлся на t = 240_000.
+    await act(
+      async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS * 2 + 30_000)),
+    );
     expect(queryWidget).not.toHaveBeenCalled();
 
     setVisibility('visible');
@@ -240,13 +243,19 @@ describe('useDashboardLiveSync (#2065)', () => {
     expect(queryWidget).toHaveBeenCalledTimes(1);
     queryWidget.mockClear();
 
-    // Повторный focus и минутный тик раньше порога LIVE_LABOR_POLL_STALE_MS не дублируют свежий запрос.
+    // Повторный focus (t = 230_000, возраст 20 с < 30 с) и минутный тик setInterval (t = 240_000, возраст 30 с < 45 с)
+    // не дублируют свежий запрос; следующий тик (t = 300_000, возраст 90 с ≥ 45 с) срабатывает.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(LIVE_LABOR_FOCUS_STALE_MS - 10_000);
       window.dispatchEvent(new Event('focus'));
-      await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_STALE_MS - 25_000);
+      await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(queryWidget).not.toHaveBeenCalled();
+    expect(LIVE_LABOR_POLL_STALE_MS).toBeGreaterThan(30_000);
+
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS)));
+    expect(queryWidget).toHaveBeenCalledTimes(1);
+    queryWidget.mockClear();
 
     await act(async () => {
       qc.setQueryData(tasksKeys.timer(), null);
