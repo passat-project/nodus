@@ -2,6 +2,13 @@ import type { BiBuilderQuery, DashboardCrossFilters, WidgetQueryResult } from '@
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
+import {
+  currencyAggColumnSql,
+  extractCurrencyIds,
+  isMoneyAggregation,
+  resolveBiCurrencySummary,
+  type BiCurrencySummary,
+} from './bi-query-currency.js';
 import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
 import { BI_EMPTY_LABEL, buildDimSql, buildUnnestSql, roundBi2 } from './bi-query-drilldown.js';
 import { buildMeasureSql, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
@@ -63,6 +70,8 @@ export function buildBiChart2dResult(
   limit: number,
   maxSeries: number,
   generatedAt: string,
+  currency?: BiCurrencySummary,
+  defaultUnit?: string,
 ): WidgetQueryResult {
   const cellMap = accumulateBiCellMap(
     rows,
@@ -112,7 +121,19 @@ export function buildBiChart2dResult(
     label: cat.label,
     value: roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
   }));
-  return { status: 'ok', generatedAt, data: { kind: 'chart', points, categories, series } };
+  const unit = currency?.warning ? undefined : (currency?.unit ?? defaultUnit);
+  return {
+    status: 'ok',
+    generatedAt,
+    data: {
+      kind: 'chart',
+      ...(unit ? { unit } : {}),
+      ...(currency?.warning ? { warning: currency.warning } : {}),
+      points,
+      categories,
+      series,
+    },
+  };
 }
 
 /** Выполняет KPI-запрос BI-конструктора (с контролем смешения валют и делением `SUM` по множественным фильтрам). */
@@ -127,26 +148,41 @@ export async function executeBiKpi(
   const m0 = bq.measures[0] ?? { fn: 'count' as const };
   const sumDivisorSql = buildMultiSumDivisorSql(undefined, filters, spec, bq);
   const { sql: mSql, resolvedField } = buildMeasureSql(m0, spec, sumDivisorSql);
-  const currencyCheck = resolvedField?.currencyExpr
-    ? Prisma.sql`COUNT(DISTINCT ${resolvedField.currencyExpr})::int`
+  const moneyAgg = isMoneyAggregation(m0.fn, resolvedField?.currencyExpr);
+  const currencyCheck = moneyAgg
+    ? Prisma.sql`COUNT(DISTINCT ${resolvedField!.currencyExpr!})::int`
     : Prisma.sql`0::int`;
-  const rows = await tx.$queryRaw<{ val: number | null; currencies: number }[]>`
-    SELECT ${mSql} AS val, ${currencyCheck} AS currencies
+  const singleCurrencySql = moneyAgg
+    ? Prisma.sql`MIN(${resolvedField!.currencyExpr!})::text`
+    : Prisma.sql`NULL::text`;
+  const rows = await tx.$queryRaw<
+    { val: number | null; currencies: number; single_curr?: string | null }[]
+  >`
+    SELECT ${mSql} AS val, ${currencyCheck} AS currencies, ${singleCurrencySql} AS single_curr
     FROM ${spec.fromSql}
     WHERE ${whereSql}
   `;
   const row = rows[0];
   const value = roundBi2(Number(row?.val ?? 0));
   const mixedCurrencies = (row?.currencies ?? 0) > 1;
+  const currencySummary: BiCurrencySummary = mixedCurrencies
+    ? { warning: 'mixed_currencies' }
+    : row?.currencies === 1 && row.single_curr
+      ? await resolveBiCurrencySummary(tx, [row.single_curr])
+      : {};
+  const defaultUnit = resolvedField?.scaleDivisor === 60 ? 'ч' : undefined;
+  const unit = currencySummary.warning ? undefined : (currencySummary.unit ?? defaultUnit);
   return {
     status: 'ok',
     generatedAt,
     data: {
       kind: 'kpi',
       value,
+      ...(unit ? { unit } : {}),
       previousValue: null,
       deltaPercent: null,
       hint: mixedCurrencies ? 'Обнаружены разные валюты' : undefined,
+      ...(currencySummary.warning ? { warning: currencySummary.warning } : {}),
     },
   };
 }
@@ -177,7 +213,12 @@ export async function executeBiPivot(
     spec,
     bq,
   );
-  const { sql: mSql } = buildMeasureSql(m0, spec, sumDivisorSql);
+  const { sql: mSql, resolvedField } = buildMeasureSql(m0, spec, sumDivisorSql);
+  const moneyAgg = isMoneyAggregation(m0.fn, resolvedField?.currencyExpr);
+  const innerCurrSql = moneyAgg
+    ? Prisma.sql`, ${currencyAggColumnSql(resolvedField!.currencyExpr!)}`
+    : Prisma.empty;
+  const outerCurrSql = moneyAgg ? Prisma.sql`, agg."_currencies"` : Prisma.empty;
   const rowDeferred = Boolean(rowField.labelForKeyExpr && !bq.groupBy.dateBucket);
   const colDeferred = Boolean(colField?.labelForKeyExpr && !bq.seriesBy?.dateBucket);
   const innerRowExpr = rowDeferred
@@ -196,11 +237,11 @@ export async function executeBiPivot(
     : Prisma.sql`agg.c_key`;
 
   const rawRows = await tx.$queryRaw<
-    { r_label: string; c_label: string; val: number; cnt?: number }[]
+    { r_label: string; c_label: string; val: number; cnt?: number; _currencies?: unknown }[]
   >`
-    SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val, agg.cnt
+    SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val, agg.cnt${outerCurrSql}
     FROM (
-      SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val, COUNT(*)::int AS cnt
+      SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val, COUNT(*)::int AS cnt${innerCurrSql}
       FROM ${spec.fromSql} ${lateralSql}
       WHERE ${whereSql}
       GROUP BY 1, 2
@@ -210,6 +251,12 @@ export async function executeBiPivot(
   `;
 
   if (rawRows.length === 0) return { status: 'empty', generatedAt, data: null };
+
+  const currencySummary = moneyAgg
+    ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rawRows))
+    : {};
+  const defaultUnit = resolvedField?.scaleDivisor === 60 ? 'ч' : undefined;
+  const unit = currencySummary.warning ? undefined : (currencySummary.unit ?? defaultUnit);
 
   const rowOrder = [...new Set(rawRows.map((r) => r.r_label))].slice(0, MAX_BUCKETS);
   const colOrder = [...new Set(rawRows.map((r) => r.c_label))].slice(0, MAX_SERIES);
@@ -235,6 +282,8 @@ export async function executeBiPivot(
     generatedAt,
     data: {
       kind: 'pivot',
+      ...(unit ? { unit } : {}),
+      ...(currencySummary.warning ? { warning: currencySummary.warning } : {}),
       rowLabels: rowOrder,
       colLabels: colOrder,
       cells: values,

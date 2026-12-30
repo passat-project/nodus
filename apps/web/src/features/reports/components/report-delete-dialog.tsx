@@ -34,6 +34,8 @@ export function DeleteReportDialog({
   const usageQuery = useReportUsage(isTemplate && report ? report.id : null);
   const usedTypes = usageQuery.data?.projectTypes ?? [];
   const waitingForUsage = Boolean(isTemplate && usageQuery.isPending);
+  // Fail-closed: без подтверждения привязок шаблона к типам проектов удаление блокируется (#2040).
+  const usageLoadError = Boolean(isTemplate && usageQuery.isError);
 
   return (
     <Dialog open={report !== null} onOpenChange={(v) => !v && onClose()}>
@@ -84,7 +86,7 @@ export function DeleteReportDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={pending || !report || waitingForUsage}
+            disabled={pending || !report || waitingForUsage || usageLoadError}
             onClick={() => report && onConfirm(report)}
           >
             {ui.reports.tree.delete}

@@ -24,7 +24,9 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {data.warning === 'mixed_currencies' ? (
-        <p className="mb-1 text-[11px] text-warning">{ui.reports.builder.mixedCurrenciesWarning}</p>
+        <p role="status" className="mb-1 shrink-0 text-[11px] leading-tight text-warning">
+          {ui.reports.builder.mixedCurrenciesWarning}
+        </p>
       ) : null}
       <div className="min-h-0 flex-1 overflow-auto border-t border-border/70 pt-1">
         <table className="w-full border-collapse text-xs">
