@@ -6,8 +6,7 @@ export const workCalendarStrings = {
   settingsButton: 'Настройки календаря',
   /** Заголовок окна настроек. */
   dialogTitle: 'Настройки календаря',
-  dialogSubtitle: 'Общие правила календаря компании — применяются ко всем сотрудникам и формулам',
-  dialogSubtitleReadOnly: 'Только просмотр — редактировать может администратор календаря',
+  dialogSubtitleReadOnly: 'Только просмотр',
   sectionsLabel: 'Разделы',
   sectionWorkCalendar: 'Рабочий календарь',
 
@@ -26,8 +25,6 @@ export const workCalendarStrings = {
 
   /** Секция 1: Праздничные и дополнительные выходные. */
   holidaysTitle: 'Праздничные и дополнительные выходные',
-  holidaysHint:
-    'Отметьте «Каждый год» для постоянных праздников — они автоматически перенесутся на следующие годы',
   addHoliday: 'Добавить выходной',
   holidaysEmpty: 'Праздничных дней на этот год пока нет',
   datePlaceholder: 'Выберите дату',
@@ -36,7 +33,6 @@ export const workCalendarStrings = {
 
   /** Секция 2: Переносы рабочих дней. */
   transfersTitle: 'Переносы рабочих дней',
-  transfersHint: 'Пара «нерабочий будний день ⇄ рабочая суббота» по постановлению о переносах',
   addTransfer: 'Добавить перенос',
   transfersEmpty: 'Переносов рабочих дней на этот год нет',
   transferOffLabel: 'Выходной (будний)',
@@ -47,7 +43,6 @@ export const workCalendarStrings = {
   legendWeekend: 'Выходной (сб, вс)',
   legendHoliday: 'Праздник / перенесённый выходной',
   legendWorkday: 'Рабочая суббота (перенос)',
-  gridClickHint: 'Наведите на отмеченный день, чтобы увидеть название праздника или переноса',
 
   /** Сохранение и валидация. */
   save: 'Сохранить',

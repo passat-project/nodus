@@ -47,16 +47,18 @@ function formatRuDateWithWeekday(iso: string): string {
 }
 
 /**
- * Правая панель раздела «Производственный календарь» в окне настроек календаря (#2061):
- * - в шапке переключатель года, сводка, кнопка заполнения 9 госпраздников РБ и переключатель «Список | Сетка года»;
- * - в режиме «Список» — два понятных блока: «Праздничные и доп. выходные» и «Переносы рабочих дней» парами;
+ * Правая панель раздела «Рабочий календарь» в окне настроек календаря (#2061):
+ * - в шапке переключатель года, сводка и переключатель «Список | Сетка года»;
+ * - в режиме «Список» — переносы рабочих дней парами и список праздничных/дополнительных выходных;
  * - в режиме «Сетка года» — визуальный контроль всех 12 месяцев с красными выходными и рабочими субботами.
  */
 export function WorkCalendarPanel({
   year,
+  gridYear = year,
   canEdit,
   viewMode,
   loading,
+  switching = false,
   error,
   holidays,
   transfers,
@@ -73,9 +75,13 @@ export function WorkCalendarPanel({
   onRetry,
 }: {
   year: number;
+  /** Год, которому соответствуют `mergedDays` (исключает пустое мигание сетки до прихода ответа). */
+  gridYear?: number;
   canEdit: boolean;
   viewMode: WorkCalendarViewMode;
   loading: boolean;
+  /** Мягкий переход при быстрой смене года без кэша (без прыжков и скелетонов). */
+  switching?: boolean;
   error: boolean;
   holidays: readonly WorkCalendarHolidayDraft[];
   transfers: readonly WorkCalendarTransferDraft[];
@@ -190,16 +196,20 @@ export function WorkCalendarPanel({
           <Skeleton className="h-9 w-full rounded-lg" />
         </div>
       ) : viewMode === 'grid' ? (
-        <WorkCalendarYearGrid year={year} days={mergedDays} />
+        <div className={cn('transition-opacity duration-150', switching && 'opacity-70')}>
+          <WorkCalendarYearGrid year={gridYear} days={mergedDays} />
+        </div>
       ) : (
-        <div className="flex flex-col gap-5">
-          {/* Блок 1: Переносы рабочих дней парами (компактный, всегда виден сразу на первом экране) */}
+        <div
+          className={cn(
+            'flex flex-col gap-5 transition-opacity duration-150',
+            switching && 'opacity-70',
+          )}
+        >
+          {/* Блок 1: Переносы рабочих дней парами */}
           <section className="flex flex-col gap-2.5" data-wc-transfers-section>
             <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-col gap-0.5">
-                <NodeLabel label={t.transfersTitle} />
-                <p className="text-xs text-muted-foreground">{t.transfersHint}</p>
-              </div>
+              <NodeLabel label={t.transfersTitle} />
               {canEdit ? (
                 <Button type="button" variant="ghost" onClick={onAddTransfer} data-wc-add-transfer>
                   <Plus data-icon="inline-start" />
@@ -306,10 +316,7 @@ export function WorkCalendarPanel({
           {/* Блок 2: Праздничные и дополнительные выходные */}
           <section className="flex flex-col gap-2.5" data-wc-holidays-section>
             <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-col gap-0.5">
-                <NodeLabel label={t.holidaysTitle} />
-                <p className="text-xs text-muted-foreground">{t.holidaysHint}</p>
-              </div>
+              <NodeLabel label={t.holidaysTitle} />
               {canEdit ? (
                 <Button type="button" variant="ghost" onClick={onAddHoliday} data-wc-add-holiday>
                   <Plus data-icon="inline-start" />

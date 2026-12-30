@@ -16,6 +16,10 @@ vi.mock('../../../../shared/calendar/calendar-api.js', async () => {
     ...actual,
     useWorkCalendarYear: vi.fn(),
     useSaveWorkCalendarYear: vi.fn(),
+    workCalendarYearOptions: vi.fn((y: number) => ({
+      queryKey: ['calendar', 'work-calendar', 'year', y],
+      queryFn: async () => buildBelarusPresetYear(y),
+    })),
   };
 });
 
@@ -86,5 +90,60 @@ describe('CalendarSettingsDialog (#2061)', () => {
     expect(document.querySelector('[data-work-calendar-year-grid]')).toBeTruthy();
     expect(document.querySelector('[data-wc-save-btn]')).toBeNull();
     expect(document.querySelector('[data-wc-add-holiday]')).toBeNull();
+  });
+
+  it('при переключении года не показывает ложную ошибку валидации и надпись «Есть несохранённые изменения» даже при placeholderData прошлого года', () => {
+    useAuthStore.setState({
+      user: {
+        id: 'u-1',
+        email: 'admin@nodus.by',
+        displayName: 'Админ',
+        roles: [],
+        permissions: [Permission.CALENDAR_MANAGE_ALL],
+        featureFlags: { calendar: true },
+      } as never,
+    });
+    const days2026 = buildBelarusPresetYear(2026);
+    const days2027 = buildBelarusPresetYear(2027);
+    let placeholder2027 = true;
+    vi.mocked(calendarApi.useWorkCalendarYear).mockImplementation((y: number) => {
+      const data = y === 2026 ? days2026 : placeholder2027 ? days2026 : days2027;
+      return {
+        data,
+        days: data,
+        map: new Map(data.map((d) => [d.date, d])),
+        isPending: false,
+        isError: false,
+        isPlaceholderData: y === 2027 && placeholder2027,
+        dataUpdatedAt: y === 2026 ? 1 : placeholder2027 ? 1 : 2,
+        refetch: vi.fn(),
+      } as never;
+    });
+    vi.mocked(calendarApi.useSaveWorkCalendarYear).mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <CalendarSettingsDialog open initialYear={2026} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    // Перещёлкиваем 2026 → 2027 пока в query ещё placeholder от 2026 года.
+    fireEvent.click(screen.getByRole('button', { name: ui.calendar.workCalendar.nextYear }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(ui.calendar.workCalendar.unsavedHint)).toBeNull();
+
+    // Пришли свежие данные 2027 года — тоже без ложных ошибок и без isDirty.
+    placeholder2027 = false;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CalendarSettingsDialog open initialYear={2026} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(ui.calendar.workCalendar.unsavedHint)).toBeNull();
   });
 });

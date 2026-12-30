@@ -126,8 +126,6 @@ export function WorkCalendarYearGrid({
           );
         })}
       </div>
-
-      <p className="text-xs text-muted-foreground">{t.gridClickHint}</p>
     </div>
   );
 }
