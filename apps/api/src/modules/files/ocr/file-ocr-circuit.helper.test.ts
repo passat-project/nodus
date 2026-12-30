@@ -112,12 +112,27 @@ describe('file-ocr-circuit и защита FileOcrWorker от шторма ECONN
     const socketClosed = new TypeError('fetch failed', {
       cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
     });
+    const dualStackUnavailable = new TypeError('fetch failed', {
+      cause: new AggregateError([
+        Object.assign(new Error('connect ENETUNREACH ::1'), { code: 'ENETUNREACH' }),
+        Object.assign(new Error('connect ECONNREFUSED 172.19.0.3'), { code: 'ECONNREFUSED' }),
+      ]),
+    });
+    const mixedAggregate = new TypeError('fetch failed', {
+      cause: new AggregateError([
+        Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+        Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+      ]),
+    });
     const cyclic: { cause?: unknown } = {};
     cyclic.cause = cyclic;
 
     expect(extractErrorCode(connRefused)).toBe('ECONNREFUSED');
+    expect(extractErrorCode(dualStackUnavailable)).toBe('ENETUNREACH');
     expect(extractErrorCode(cyclic)).toBeNull();
     expect(isOcrTransientUnavailableError(connRefused)).toBe(true);
+    expect(isOcrTransientUnavailableError(dualStackUnavailable)).toBe(true);
+    expect(isOcrTransientUnavailableError(mixedAggregate)).toBe(false);
     expect(isOcrTransientUnavailableError(new OcrHttpError(503))).toBe(true);
     expect(isOcrTransientUnavailableError(new OcrHttpError(500))).toBe(false);
     expect(isOcrTransientUnavailableError(new OcrHttpError(504))).toBe(false);

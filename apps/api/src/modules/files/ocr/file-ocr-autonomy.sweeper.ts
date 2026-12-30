@@ -112,10 +112,13 @@ export class FileOcrAutonomySweeper implements OnModuleInit, OnModuleDestroy {
         effectivePending = totalPending;
       } else {
         // Даже при длинном хвосте картинок чата (priority=20) добираем приоритетные документы
-        // писем, БЗ, задач и проектов (priority=1..5), если в их полосе < 200 задач (#1941).
+        // писем, БЗ, задач и проектов (priority=1..5), учитывая и их производные хвостовые чанки
+        // многостраничных PDF (`tail`, priority=10): иначе хвост `priority=10` копится без backpressure
+        // и старше 30 мин вызывает повторный triage тех же `partial`-файлов (#1941).
         const highPrioTargets = [
           this.config.priorities?.letter ?? 1,
           this.config.priorities?.document ?? 5,
+          this.config.priorities?.tail ?? 10,
         ];
         const highPrioPending =
           typeof this.queue.getPendingCountForPriorities === 'function'

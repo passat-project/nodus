@@ -287,7 +287,7 @@ describe('FileOcrQueue и FileOcrWorker', () => {
       delayed: 50,
     });
     const queue = new FileOcrQueue(getFileOcrConfig({}), mockLogger as never);
-    expect(await queue.getPendingCountForPriorities([1, 5, 5])).toBe(20);
+    expect(await queue.getPendingCountForPriorities([0, 1, 5, 5])).toBe(20);
     expect(bullMocks.queueGetCountsPerPriority).toHaveBeenCalledWith([1, 5]);
 
     expect(await queue.getPendingCountForPriorities([])).toBe(0);

@@ -97,7 +97,9 @@ export class FileOcrQueue implements OnModuleDestroy {
   async getPendingCountForPriorities(priorities: readonly number[]): Promise<number | null> {
     if (this.connection.status && this.connection.status !== 'ready') return null;
     if (typeof this.queue.getCountsPerPriority !== 'function') return null;
-    const unique = [...new Set(priorities.filter((p) => Number.isInteger(p) && p >= 0))];
+    // Приоритет 0 в BullMQ (`getCountsPerPriority-2.lua`) возвращает `LLEN wait`, который уже
+    // суммируется через `baseCounts.wait`, поэтому в `getCountsPerPriority` передаём строго `p > 0` (#1941).
+    const unique = [...new Set(priorities.filter((p) => Number.isInteger(p) && p > 0))];
     if (unique.length === 0) return 0;
     try {
       const [perPriority, baseCounts] = await Promise.all([

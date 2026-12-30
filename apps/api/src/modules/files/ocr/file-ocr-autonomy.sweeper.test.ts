@@ -100,8 +100,9 @@ describe('FileOcrAutonomySweeper и потоковая ветка FileOcrService
     );
 
     // Высокоприоритетных 150 < 200 → добирает до 50 (200 - 150) строго из деловых источников.
+    // В полосу backpressure включён и `tail` (10), чтобы хвостовые чанки PDF не голодали и не копились.
     expect(await sweeper.sweepOnce()).toBe(2);
-    expect(queue.getPendingCountForPriorities).toHaveBeenCalledWith([1, 5]);
+    expect(queue.getPendingCountForPriorities).toHaveBeenCalledWith([1, 5, 10]);
     expect(repository.findCandidates).toHaveBeenCalledWith(
       expect.objectContaining({
         allowedSources: ['letter', 'kb', 'task', 'project'],
