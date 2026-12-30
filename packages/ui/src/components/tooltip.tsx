@@ -19,15 +19,11 @@ export function mergeTooltipTopPadding(
   topInset: number,
 ): TooltipCollisionPadding {
   if (topInset <= 0) return padding;
-  if (typeof padding === 'number') {
-    return {
-      top: Math.max(padding, topInset),
-      right: padding,
-      bottom: padding,
-      left: padding,
-    };
-  }
-  return { ...padding, top: Math.max(padding?.top ?? 0, topInset) };
+  const sides =
+    typeof padding === 'number'
+      ? { top: padding, right: padding, bottom: padding, left: padding }
+      : padding;
+  return { ...sides, top: Math.max(sides?.top ?? 0, topInset) };
 }
 
 function TooltipProvider({

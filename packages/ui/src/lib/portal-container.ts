@@ -35,14 +35,7 @@ export function usePortalContainer(): HTMLElement | undefined {
  * переменная не задана — 0.
  */
 export function portalTopInset(container: HTMLElement | undefined): number {
-  if (!container) return 0;
-  const raw =
-    container.style.getPropertyValue('--tab-portal-top') ||
-    (typeof window === 'undefined'
-      ? ''
-      : window.getComputedStyle(container).getPropertyValue('--tab-portal-top'));
-  const value = Number.parseFloat(raw);
-  return Number.isFinite(value) && value > 0 ? value : 0;
+  return (container && parseFloat(container.style.getPropertyValue('--tab-portal-top'))) || 0;
 }
 
 /**
