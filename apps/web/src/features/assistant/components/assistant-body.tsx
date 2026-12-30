@@ -7,6 +7,7 @@ import { ApiError } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { ChatComposer } from '../../../shared/chat/chat-composer.js';
 import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
+import { focusComposerWhenFree } from '../../../shared/chat/composer-focus.js';
 import { useScrollEndStore } from '../../../shared/chat/scroll-end-store.js';
 import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 import {
@@ -22,7 +23,7 @@ import {
   useIsRunActive,
   useSendAssistantMessage,
 } from '../api/assistant-api.js';
-import { useAssistantStore } from '../model/assistant-store.js';
+import { assistantDraftKey, useAssistantStore } from '../model/assistant-store.js';
 import { companyDayKey, isSameCompanyDay } from '../model/assistant-day.js';
 import { useAssistantContext } from '../model/use-assistant-context.js';
 import { AssistantBatchStrip } from './assistant-batch-strip.js';
@@ -113,6 +114,20 @@ export function AssistantBody() {
     if (initialized.current && checkedDayRef.current === today) return;
     initialized.current = true;
     checkedDayRef.current = today;
+    const transferBridgeDraft = (nextId: string | null) => {
+      const { bridgeDraft, setBridgeDraft } = useAssistantStore.getState();
+      if (!bridgeDraft) return;
+      setBridgeDraft(null);
+      const nextKey = assistantDraftKey(nextId);
+      if (bridgeDraft.key !== nextKey) {
+        const drafts = useChatDrafts.getState();
+        if (drafts.drafts[bridgeDraft.key]?.text === bridgeDraft.text) {
+          drafts.setText(bridgeDraft.key, '');
+          drafts.setText(nextKey, bridgeDraft.text);
+        }
+        focusComposerWhenFree(nextKey);
+      }
+    };
     if (activeId) {
       const activeSession = sessions?.find((item) => item.id === activeId);
       if (
@@ -120,13 +135,19 @@ export function AssistantBody() {
         !isSameCompanyDay(activeSession.lastMessageAt ?? activeSession.createdAt, now)
       ) {
         setActive(null);
+        transferBridgeDraft(null);
+        return;
       }
+      useAssistantStore.getState().setBridgeDraft(null);
       return;
     }
     const latest = sessions?.[0];
     if (latest && isSameCompanyDay(latest.lastMessageAt ?? latest.createdAt, now)) {
       setActive(latest.id);
+      transferBridgeDraft(latest.id);
+      return;
     }
+    useAssistantStore.getState().setBridgeDraft(null);
   }, [open, sessionsQuery.isPending, sessions, activeId, setActive]);
 
   // Закрытие окна не бросает прогон в фоне: поток закрывается, сервер
@@ -185,8 +206,11 @@ export function AssistantBody() {
 
   const lastUserText =
     [...messages].reverse().find((message) => message.role === 'user')?.text ?? '';
+  // Изолируем черновики по сессии (`assistant:<id>` / `assistant:new`),
+  // чтобы при переключении диалогов и «Новом диалоге» текст не перетекал (#2039).
+  const draftKey = assistantDraftKey(activeId);
 
-  async function ask(text: string, onFail?: () => void) {
+  async function ask(text: string, onFail?: (targetSessionId: string | null) => void) {
     const prompt = text.trim();
     if (!prompt || compacting) return;
     const epoch = currentSessionEpoch();
@@ -215,7 +239,7 @@ export function AssistantBody() {
       } catch {
         if (currentSessionEpoch() !== epoch) return;
         setPending(null);
-        onFail?.();
+        onFail?.(null);
         return;
       }
       // НЕ сбрасываем pending здесь: между созданием сессии и стартом живого
@@ -252,7 +276,7 @@ export function AssistantBody() {
           // После смены пользователя/выхода черновик прошлой сессии не возвращаем.
           if (currentSessionEpoch() !== epoch) return;
           setPending(null);
-          onFail?.();
+          onFail?.(sessionId);
         },
       },
     );
@@ -302,7 +326,7 @@ export function AssistantBody() {
         {open ? (
           <ChatComposer
             placeholder={strings.composerPlaceholder}
-            focusId="assistant"
+            focusId={draftKey}
             attachmentsEnabled={false}
             stickersEnabled={false}
             urgentEnabled={false}
@@ -336,9 +360,14 @@ export function AssistantBody() {
             onSubmit={(submit) => {
               const text = submit.text.trim();
               if (!text || compacting) return;
-              useChatDrafts.getState().setText('assistant', '');
-              void ask(text, () => {
-                useChatDrafts.getState().restoreFailedSend('assistant', {
+              const submitDraftKey = draftKey;
+              useChatDrafts.getState().setText(submitDraftKey, '');
+              void ask(text, (targetSessionId) => {
+                const restoreKey =
+                  targetSessionId && useAssistantStore.getState().activeId === targetSessionId
+                    ? assistantDraftKey(targetSessionId)
+                    : submitDraftKey;
+                useChatDrafts.getState().restoreFailedSend(restoreKey, {
                   wireText: text,
                   reply: null,
                   urgent: false,

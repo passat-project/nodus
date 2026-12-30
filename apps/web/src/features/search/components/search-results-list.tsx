@@ -18,6 +18,8 @@ interface SearchResultsListProps {
   trimmedQuery: string;
   canSearch: boolean;
   isError: boolean;
+  /** Ошибка догрузки следующей страницы «Показать ещё» при сохранении уже найденных строк (#2039). */
+  isFetchNextPageError?: boolean;
   timeout: boolean;
   showSemanticSkeleton: boolean;
   showEmptyState: boolean;
@@ -52,6 +54,7 @@ export function SearchResultsList({
   trimmedQuery,
   canSearch,
   isError,
+  isFetchNextPageError = false,
   timeout,
   showSemanticSkeleton,
   showEmptyState,
@@ -159,7 +162,28 @@ export function SearchResultsList({
               .map((hit, idx) => renderOption(hit, showTopHit ? idx + 1 : idx, false))}
           </div>
 
-          {hasNextPage ? (
+          {isFetchNextPageError ? (
+            <div
+              role="alert"
+              data-testid="search-next-page-error"
+              className="mt-2 mb-1 flex items-center justify-between gap-2 rounded-lg border border-warning/35 bg-warning-soft/70 px-3 py-2 text-[13px] text-foreground"
+            >
+              <span>{timeout ? ui.search.timeoutTitle : ui.search.errorTitle}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="shrink-0 gap-1.5 text-[13px]"
+                disabled={isFetchingNextPage}
+                onClick={onFetchNextPage}
+              >
+                {isFetchingNextPage ? (
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+                ) : null}
+                <span>{ui.search.retry}</span>
+              </Button>
+            </div>
+          ) : hasNextPage ? (
             <div className="pt-2 pb-1">
               <Button
                 type="button"

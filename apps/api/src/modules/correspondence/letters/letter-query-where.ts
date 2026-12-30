@@ -178,7 +178,9 @@ export function registrationValuesOf(row: LetterDetailRow): RegistrationValues {
     subject: row.subject ?? '',
     receiptMethodId: row.receiptMethodId ?? '',
     projectId: row.projectId,
-    addresseeId: row.addresseeId ?? '',
+    // Сохраняем `null` для незаполненного адресата (а не `""`), чтобы в
+    // `LETTER_UPDATED.changes.from` не уходила пустая строка вместо UUID (#2039).
+    addresseeId: row.addresseeId,
     responseDeadline: row.responseDeadline ? row.responseDeadline.toISOString().slice(0, 10) : null,
     replyToLetterId: null,
   };

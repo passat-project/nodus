@@ -53,6 +53,23 @@ describe('pushKbKeys и догон кэша БЗ по WS (#1709)', () => {
     const moveBatcher = makeBatcher();
     pushKbKeys(moveBatcher as never, KB_EVENTS.PAGE_MOVED, { spaceId: 's-1', pageId: 'folder-1' });
     expect(moveBatcher.pushed).toContainEqual({ key: kbKeys.pages(), tier: 'list' });
+
+    const restoreBatcher = makeBatcher();
+    pushKbKeys(restoreBatcher as never, KB_EVENTS.PAGE_RESTORED, {
+      spaceId: 's-1',
+      pageId: 'folder-1',
+    });
+    expect(restoreBatcher.pushed).toContainEqual({ key: kbKeys.pages(), tier: 'list' });
+
+    // Переименование папки или откат ревизии с дочерними статьями (`affectsSubtree: true`)
+    // обновляет кэш всех открытых статей (хлебные крошки без F5, #2039).
+    const subtreeBatcher = makeBatcher();
+    pushKbKeys(subtreeBatcher as never, KB_EVENTS.PAGE_UPDATED, {
+      spaceId: 's-1',
+      pageId: 'folder-1',
+      affectsSubtree: true,
+    });
+    expect(subtreeBatcher.pushed).toContainEqual({ key: kbKeys.pages(), tier: 'list' });
   });
 
   it('инвалидирует доступ, дерево и страницы при смене прав/архивации пространства узким ключом spacesLists', () => {

@@ -29,6 +29,14 @@ const LETTER_ROSTER_FIELDS = new Set(['addresseeId', 'executorId', 'resolverId',
 /** Размер параллельного батча проверок прав пользователей. */
 const VISIBILITY_CHECK_BATCH = 20;
 
+/** Регулярка UUID: защищает SQL-запросы прав от пустых строк и невалидных идентификаторов (#2039). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Проверяет, что значение — непустая строка формата UUID. */
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
+}
+
 /**
  * Очистка уведомлений `source_type = 'letter'` при потере доступа к письму:
  * включение режима конфиденциальности, смена ролевых полей, возврат исходящего
@@ -47,7 +55,7 @@ export class LetterAccessLostWriter {
   /** Очистка при обновлении карточки письма (конфиденциальность или смена ролевых UUID-полей). */
   async handleLetterUpdated(event: DomainEvent<LetterUpdatedPayload>): Promise<void> {
     const { letterId, changes, confidential } = event.payload;
-    if (typeof letterId !== 'string') return;
+    if (!isUuid(letterId)) return;
     // `changes` может хранить строковое представление `'true'` (из `LettersMutationService`).
     const turnedConfidential =
       confidential === true ||
@@ -60,12 +68,10 @@ export class LetterAccessLostWriter {
 
     let candidates: string[];
     if (turnedConfidential) {
-      candidates = await this.accessRepo.findUserIdsBySource('letter', letterId);
+      candidates = (await this.accessRepo.findUserIdsBySource('letter', letterId)).filter(isUuid);
     } else {
       const removedFromChanges = changes
-        .filter(
-          (change) => LETTER_ROSTER_FIELDS.has(change.field) && typeof change.from === 'string',
-        )
+        .filter((change) => LETTER_ROSTER_FIELDS.has(change.field) && isUuid(change.from))
         .map((change) => change.from as string);
       candidates = [...new Set(removedFromChanges)];
     }
@@ -80,10 +86,12 @@ export class LetterAccessLostWriter {
   /** Очистка при возврате исходящего письма в черновик (`active → backlog`). */
   async handleStageChanged(event: DomainEvent<LetterStageChangedPayload>): Promise<void> {
     const { letterId, fromState, toState } = event.payload;
-    if (typeof letterId !== 'string' || fromState === 'backlog' || toState !== 'backlog') return;
+    if (!isUuid(letterId) || fromState === 'backlog' || toState !== 'backlog') return;
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
 
-    const candidates = await this.accessRepo.findUserIdsBySource('letter', letterId);
+    const candidates = (await this.accessRepo.findUserIdsBySource('letter', letterId)).filter(
+      isUuid,
+    );
     if (candidates.length === 0) return;
 
     const lost = await this.filterLostUsersForLetter(letterId, candidates);
@@ -97,10 +105,10 @@ export class LetterAccessLostWriter {
     event: DomainEvent<LetterParticipantsChangedPayload>,
   ): Promise<void> {
     const { letterId, removed } = event.payload;
-    if (typeof letterId !== 'string' || !Array.isArray(removed) || removed.length === 0) return;
+    if (!isUuid(letterId) || !Array.isArray(removed) || removed.length === 0) return;
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
 
-    const candidates = [...new Set(removed.filter((id): id is string => typeof id === 'string'))];
+    const candidates = [...new Set(removed.filter(isUuid))];
     if (candidates.length === 0) return;
 
     const lost = await this.filterLostUsersForLetter(letterId, candidates);
@@ -111,11 +119,7 @@ export class LetterAccessLostWriter {
 
   /** Очистка при отзыве ролевых прав или изменении состава ролей (батчем по пользователю). */
   async handleRoleAccessChanged(event: DomainEvent<RoleAccessChangedPayload>): Promise<void> {
-    const userIds = [
-      ...new Set(
-        (event.payload.userIds ?? []).filter((id): id is string => typeof id === 'string'),
-      ),
-    ];
+    const userIds = [...new Set((event.payload.userIds ?? []).filter(isUuid))];
     if (userIds.length === 0) return;
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
 

@@ -32,7 +32,7 @@ function Banner({
   return (
     <div
       className={cn(
-        'absolute left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-sm',
+        'absolute left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-sm',
         placement === 'bottom' ? 'bottom-3' : 'top-3',
         tone === 'warning'
           ? 'border-warning/45 bg-warning-soft/95 text-warning'
@@ -86,7 +86,7 @@ export function CatalogLockBanner({
   return (
     <div
       className={cn(
-        'absolute left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur-sm',
+        'absolute left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur-sm',
         placement === 'bottom' ? 'bottom-3' : 'top-3',
       )}
     >
@@ -121,7 +121,7 @@ export function RemoteVersionConflictBanner({
     <div
       role="alert"
       className={cn(
-        'absolute left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-warning/45 bg-warning-soft/95 px-3 py-1 text-xs text-warning shadow-sm backdrop-blur-sm',
+        'absolute left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-warning/45 bg-warning-soft/95 px-3 py-1 text-xs text-warning shadow-sm backdrop-blur-sm',
         placement === 'bottom' ? 'bottom-3' : 'top-3',
       )}
     >

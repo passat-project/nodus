@@ -113,15 +113,23 @@ export function SearchCommand({
     userId,
     searchCycle,
   });
-  const { data, isFetching, isPlaceholderData, isError } = result;
+  const { data, isFetching, isPlaceholderData, isError, isFetchNextPageError } = result;
+  // Ошибка догрузки «Показать ещё» не должна стирать уже загруженную первую страницу (#2039).
+  const isNextPageError = Boolean(isFetchNextPageError) && hits.length > 0;
+  const isPrimaryError = isError && !isNextPageError;
 
   // Кешируем доступность умного поиска на время сессии: при очистке поля или сетевой ошибке
   // кнопка «Умный поиск» не мигает (#1264).
   useEffect(() => {
-    if (canSearch && !isError && !isPlaceholderData && meta.semanticAvailable !== undefined) {
+    if (
+      canSearch &&
+      !isPrimaryError &&
+      !isPlaceholderData &&
+      meta.semanticAvailable !== undefined
+    ) {
       setSemanticAvailable(meta.semanticAvailable);
     }
-  }, [canSearch, isError, isPlaceholderData, meta.semanticAvailable, setSemanticAvailable]);
+  }, [canSearch, isPrimaryError, isPlaceholderData, meta.semanticAvailable, setSemanticAvailable]);
 
   const {
     semanticAvailable,
@@ -136,7 +144,7 @@ export function SearchCommand({
   } = deriveSearchCommandFlags(
     { canSearch, trimmedQuery, effectiveQuery, isSmartForCurrent, hasProjects },
     { semanticAvailable: cachedSemanticAvailable, sort, projectId, types, period },
-    result,
+    { ...result, isError: isPrimaryError },
     hits,
     hint,
     meta,
@@ -147,12 +155,12 @@ export function SearchCommand({
   const smartButtonActive = showScore || smartLoading;
   const showEmptyState =
     canSearch &&
-    !isError &&
+    !isPrimaryError &&
     !showSmartSpinner &&
     hits.length === 0 &&
     (data !== undefined || !isFetching);
 
-  const hasVisibleHits = !isError && !showSmartSpinner && hits.length > 0;
+  const hasVisibleHits = !isPrimaryError && !showSmartSpinner && hits.length > 0;
   const safeIndex = hasVisibleHits ? Math.min(activeIndex, hits.length - 1) : -1;
   const activeHit = hasVisibleHits && safeIndex >= 0 ? (hits[safeIndex] ?? null) : null;
   const activeOptionId = activeHit ? `search-opt-${activeHit.type}-${activeHit.id}` : undefined;
@@ -217,7 +225,7 @@ export function SearchCommand({
     inputRef.current?.focus();
   };
   const correctedQuery =
-    canSearch && isFreshResult && !isError && !showSmartSpinner && hits.length > 0
+    canSearch && isFreshResult && !isPrimaryError && !showSmartSpinner && hits.length > 0
       ? meta.correctedQuery
       : null;
   const mobileLinksQuery =
@@ -300,7 +308,8 @@ export function SearchCommand({
             mobileLinksQuery={mobileLinksQuery}
             trimmedQuery={trimmedQuery}
             canSearch={canSearch}
-            isError={isError}
+            isError={isPrimaryError}
+            isFetchNextPageError={isNextPageError}
             timeout={timeout}
             showSemanticSkeleton={showSmartSpinner}
             showEmptyState={showEmptyState}
@@ -334,7 +343,7 @@ export function SearchCommand({
             total={meta.total}
             totalCapped={meta.totalCapped}
             tookMs={meta.tookMs}
-            hasQuery={canSearch && !isError}
+            hasQuery={canSearch && !isPrimaryError}
           />
         </div>
       </DialogContent>

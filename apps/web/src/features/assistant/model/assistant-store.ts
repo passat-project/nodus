@@ -18,6 +18,11 @@ export const ASSISTANT_W_MIN = uiPx(340);
 export const ASSISTANT_W_MAX = uiPx(680);
 export const ASSISTANT_W_KEY = 'nodus-assistant-w-v1';
 
+/** Ключ черновика и фокуса композера ассистента для конкретной сессии (или нового диалога, #2039). */
+export function assistantDraftKey(sessionId: string | null): string {
+  return sessionId ? `assistant:${sessionId}` : 'assistant:new';
+}
+
 /** Состояние живого прогона: буфер до прихода серверной истории. */
 export interface AssistantLiveRun {
   runId: string;
@@ -72,6 +77,8 @@ interface AssistantState {
   /** Байпас подтверждений (ADR-0048): включён долгим нажатием в композере.
    *  Сбрасывается при смене диалога и закрытии окна — решение владельца. */
   bypass: boolean;
+  /** Одноразовый черновик, переданный через мост `assistant-bridge` до авто-выбора сессии дня (#2039). */
+  bridgeDraft: { key: string; text: string } | null;
   setOpen: (open: boolean) => void;
   setDragging: (dragging: boolean) => void;
   setWidth: (width: number) => void;
@@ -79,6 +86,7 @@ interface AssistantState {
   setPending: (text: string | null) => void;
   setBypass: (value: boolean) => void;
   resetBypass: () => void;
+  setBridgeDraft: (draft: { key: string; text: string } | null) => void;
   startLive: (run: {
     runId: string;
     sessionId: string;
@@ -129,6 +137,7 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
   pending: null,
   live: null,
   bypass: false,
+  bridgeDraft: null,
   setOpen: (open) =>
     set({
       open,
@@ -142,6 +151,7 @@ export const useAssistantStore = create<AssistantState>()((set) => ({
   setPending: (text) => set({ pending: text ? { text, at: Date.now() } : null }),
   setBypass: (bypass) => set({ bypass }),
   resetBypass: () => set({ bypass: false }),
+  setBridgeDraft: (bridgeDraft) => set({ bridgeDraft }),
   startLive: ({ runId, sessionId, userText, userMessageId }) =>
     set({
       // Живой буфер с вопросом заменил временный пузырь — он больше не нужен.
@@ -267,5 +277,6 @@ registerSessionReset(() => {
     pending: null,
     live: null,
     bypass: false,
+    bridgeDraft: null,
   });
 });

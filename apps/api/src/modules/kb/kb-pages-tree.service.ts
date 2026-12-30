@@ -266,11 +266,12 @@ export class KbPagesTreeService {
         },
       );
 
-      // При смене заголовка пересчитываем `pathLabel` всех потомков в поисковом индексе (#1709).
-      const affectedPageIds =
-        revision.title !== current.title
-          ? (await this.repository.subtreeWithDepth(tx, row.id)).map((item) => item.id)
-          : [row.id];
+      // При смене заголовка пересчитываем `pathLabel` всех потомков в поисковом индексе (#1709)
+      // и передаём `affectsSubtree: true` независимо от наличия скрытых потомков (#2039).
+      const affectsSubtree = revision.title !== current.title;
+      const affectedPageIds = affectsSubtree
+        ? (await this.repository.subtreeWithDepth(tx, row.id)).map((item) => item.id)
+        : [row.id];
       const chain = this.audience ? await this.repository.ancestorChain(row.id, tx) : [];
       const routing =
         (await this.audience?.forPage(row.space, row, actor.id, tx, {
@@ -280,7 +281,13 @@ export class KbPagesTreeService {
       await this.eventBus.emit(
         tx,
         KB_EVENTS.PAGE_UPDATED,
-        { pageId: row.id, spaceId: row.spaceId, affectedPageIds, ...routing },
+        {
+          pageId: row.id,
+          spaceId: row.spaceId,
+          affectedPageIds,
+          ...(affectsSubtree ? { affectsSubtree: true } : {}),
+          ...routing,
+        },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: row.id },
       );
       return row;

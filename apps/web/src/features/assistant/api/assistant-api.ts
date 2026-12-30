@@ -116,9 +116,10 @@ export function useSendAssistantMessage() {
     },
     onSuccess: (response, input) => {
       // Вопрос и строка прогона уже в БД (POST их создал) — история
-      // подтягивается сразу, а не после ответа модели: живой пузырь вопроса и
-      // серверная строка совпадают по id и не перемонтируются.
+      // и список сессий (автозаголовок, `lastMessageAt`) подтягиваются сразу,
+      // не дожидаясь конца SSE (иначе при «Стоп» заголовок оставался «Новый диалог», #2039).
       void queryClient.invalidateQueries({ queryKey: assistantKeys.messages(input.sessionId) });
+      void queryClient.invalidateQueries({ queryKey: assistantKeys.sessions() });
       // Если пользователь уже ушёл в другой диалог или в «Новый диалог» (activeId === null),
       // не перехватываем live-буфер и не открываем фоновый SSE-поток.
       const activeId = useAssistantStore.getState().activeId;
@@ -139,14 +140,17 @@ export function useSendAssistantMessage() {
   });
 }
 
-/** Остановить текущий прогон: «Стоп» в шапке окна. */
+/** Остановить текущий прогон: «Стоп» в шапке или композере окна. */
 export function useCancelAssistantRun() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (runId: string) => api(`/assistant/runs/${runId}/cancel`, { method: 'POST' }),
     onSuccess: () => {
       // Сервер вместе с текущим прогоном отменяет зарезервированное
-      // продолжение — подписываться на него уже незачем.
+      // продолжение — подписываться на него уже незачем; заодно синхронизируем
+      // список сессий после прерванного прогона (#2039).
       clearPendingAttach();
+      void qc.invalidateQueries({ queryKey: assistantKeys.sessions() });
     },
   });
 }

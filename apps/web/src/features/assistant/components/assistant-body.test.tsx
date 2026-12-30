@@ -291,10 +291,21 @@ describe('AssistantBody: пустое состояние и композер', (
     await submitText('Не потеряй меня');
 
     await waitFor(() =>
-      expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Не потеряй меня'),
+      expect(useChatDrafts.getState().drafts['assistant:new']?.text).toBe('Не потеряй меня'),
     );
     expect(h.sendMutate).not.toHaveBeenCalled();
     expect(useAssistantStore.getState().pending).toBeNull();
+  });
+
+  it('черновики изолированы по сессиям и в «Новом диалоге» (focusId = assistant:<id> / assistant:new, #2039)', () => {
+    renderBody();
+    expect(h.composerProps.current?.focusId).toBe('assistant:s-1');
+
+    act(() => useAssistantStore.getState().setActive('s-2'));
+    expect(h.composerProps.current?.focusId).toBe('assistant:s-2');
+
+    fireEvent.click(screen.getByRole('button', { name: ui.assistant.newChat }));
+    expect(h.composerProps.current?.focusId).toBe('assistant:new');
   });
 
   it('повторный сабмит при летящей отправке молча отбрасывается', async () => {

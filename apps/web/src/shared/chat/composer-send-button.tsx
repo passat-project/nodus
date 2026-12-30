@@ -78,6 +78,7 @@ export function ComposerSendButton({
   if (running) {
     return (
       <Button
+        key="stop"
         type="button"
         variant="ghost"
         size="icon"
@@ -89,7 +90,14 @@ export function ComposerSendButton({
         )}
         aria-label={stopLabel}
         title={stopLabel}
-        onClick={onStop}
+        onClick={(event) => {
+          // Явно блокируем всплытие и нативный submit формы: без `key="stop"`
+          // и `preventDefault` синхронная смена `running → false` могла превратить
+          // этот же DOM-элемент в `type="submit"` до завершения клика (#2039).
+          event.preventDefault();
+          event.stopPropagation();
+          onStop?.();
+        }}
       >
         <Square className="size-3.5 fill-current" strokeWidth={0} />
       </Button>
@@ -97,6 +105,7 @@ export function ComposerSendButton({
   }
   return showSend ? (
     <Button
+      key="send"
       type="submit"
       variant="ghost"
       size="icon"
@@ -135,6 +144,7 @@ export function ComposerSendButton({
     </Button>
   ) : (
     <VoiceMicButton
+      key="voice"
       align={align}
       disabled={!voiceEnabled || !onStartVoice}
       hold={voiceHold}
