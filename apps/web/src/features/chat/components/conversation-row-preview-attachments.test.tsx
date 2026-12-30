@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage, ConversationListItem, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { ConversationRowPreview } from './conversation-row-preview.js';
+import { ConversationRowPreview, shortenFileNameForPreview } from './conversation-row-preview.js';
 
 /** Превью вложений в списке чатов (#2034): файл без подписи — «Файл: имя.расширение». */
 
@@ -133,6 +133,46 @@ describe('ConversationRowPreview — вложения (#2034)', () => {
     const { container } = render(<ConversationRowPreview conversation={makeConversation(msg)} />);
     expect(container.textContent).toContain('Во вложении смета');
     expect(container.textContent).not.toContain('Смета.xlsx');
+  });
+
+  it('длинное имя файла сокращается с сохранением расширения в конце', () => {
+    const longName =
+      'Очень-длинное-название-файла-итоговой-сметы-на-согласование-итоговый-вариант-2026.docx';
+    const shortened = shortenFileNameForPreview(longName, 56);
+    expect(shortened.length).toBeLessThanOrEqual(56);
+    expect(shortened).toContain('…');
+    expect(shortened.endsWith('.docx')).toBe(true);
+
+    const { container, rerender } = render(
+      <ConversationRowPreview
+        conversation={makeConversation(
+          makeMessage({ attachments: [makeAttachment('file', longName)] }),
+        )}
+      />,
+    );
+    expect(container.textContent).toMatch(/^Файл: .+\.docx$/);
+    expect(container.textContent).toContain('…');
+
+    // Однострочный режим — свой, более короткий бюджет, расширение тоже на месте.
+    rerender(
+      <ConversationRowPreview
+        singleLine
+        conversation={makeConversation(
+          makeMessage({ attachments: [makeAttachment('file', longName)] }),
+        )}
+      />,
+    );
+    expect(container.textContent).toMatch(/^Файл: .+\.docx$/);
+    expect(container.textContent!.length).toBeLessThanOrEqual('Файл: '.length + 22);
+  });
+
+  it('shortenFileNameForPreview: короткое имя не трогает, файл без расширения сокращает в середине', () => {
+    expect(shortenFileNameForPreview('Смета.pdf', 56)).toBe('Смета.pdf');
+    expect(shortenFileNameForPreview('Очень-длинное-имя-без-расширения-2026', 20)).toBe(
+      'Очень-длин…ения-2026',
+    );
+    // Скрытый файл (точка в начале) — точка не считается расширением.
+    expect(shortenFileNameForPreview('.env-очень-длинное-имя', 12)).toBe('.env-о…е-имя');
   });
 
   it('фото, видео, голосовые и стикеры сохраняют прежние подписи', () => {
