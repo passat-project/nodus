@@ -1,7 +1,6 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 
-import { StructureTab } from '../structure/components/structure-tab.js';
 import type { ProjectTabId } from '../lib/project-tabs.js';
 import { ProjectAboutPanel } from './project-about-panel.js';
 import { ProjectChannelTab } from './project-channel-tab.js';
@@ -9,6 +8,11 @@ import { ProjectGeneralChatTab } from './project-general-chat-tab.js';
 import { ProjectHistoryTab } from './project-history-tab.js';
 import { ProjectMembersTab } from './project-members-tab.js';
 import { ProjectTasksTab } from './project-tasks-tab.js';
+
+/** Ленивый чанк вкладки «Структура» (#2053): тяжёлое дерево, DnD и диалоги не раздувают стартовый бандл. */
+const LazyStructureTab = lazy(() =>
+  import('../structure/components/structure-tab.js').then((m) => ({ default: m.StructureTab })),
+);
 
 /** Встроенная вкладка карточки проекта — общая для десктопных областей и телефона. */
 export function ProjectBuiltinTab({
@@ -31,11 +35,13 @@ export function ProjectBuiltinTab({
   switch (tabId as ProjectTabId) {
     case 'structure':
       return (
-        <StructureTab
-          projectId={project.id}
-          canManage={project.access.canManage}
-          readOnly={project.archivedAt !== null}
-        />
+        <Suspense fallback={null}>
+          <LazyStructureTab
+            projectId={project.id}
+            canManage={project.access.canManage}
+            readOnly={project.archivedAt !== null}
+          />
+        </Suspense>
       );
     case 'tasks':
       return <ProjectTasksTab projectId={project.id} />;

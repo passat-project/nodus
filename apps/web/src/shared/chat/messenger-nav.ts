@@ -29,6 +29,11 @@ const stagingByTab = new Map<string, TabMessengerStaging>();
 const listeners = new Set<() => void>();
 const navigationListeners = new Set<() => void>();
 const conversationListeners = new Set<() => void>();
+const targetOpenListenersByTab = new Map<
+  string,
+  Set<(target: MessengerNavigationTarget) => void>
+>();
+const targetOpenDisposeByTab = new Map<string, () => void>();
 
 function resolveTabKey(tabId?: string): string {
   return tabId ?? getActiveTabIdForStores() ?? BROWSER_TAB_ID;
@@ -50,6 +55,9 @@ function getStaging(tabKey: string): TabMessengerStaging {
 
 registerSessionReset(() => {
   stagingByTab.clear();
+  for (const unsub of targetOpenDisposeByTab.values()) unsub();
+  targetOpenDisposeByTab.clear();
+  targetOpenListenersByTab.clear();
 });
 
 export function stageMessengerThread(
@@ -119,6 +127,60 @@ export function takeMessengerConversation(conversationId: string, tabId?: string
 export function subscribeMessengerConversation(fn: () => void): () => void {
   conversationListeners.add(fn);
   return () => conversationListeners.delete(fn);
+}
+
+/**
+ * Явный сигнал принудительного перехода к целевой беседе в активной вкладке
+ * (#2052): нужен, когда URL `/chat/<id>?tab=projects` уже указывает на эту же
+ * беседу, но пользователь переключился внутри «Проектов» на другой проект или
+ * подвкладку и повторно пересылает сообщение в тот же чат.
+ */
+export function notifyMessengerTargetOpen(
+  conversationId: string,
+  threadRootId: string | null,
+  tabId?: string,
+): void {
+  const key = resolveTabKey(tabId);
+  const tabListeners = targetOpenListenersByTab.get(key);
+  if (!tabListeners) return;
+  const target: MessengerNavigationTarget = { conversationId, threadRootId };
+  for (const fn of tabListeners) fn(target);
+}
+
+/** Подписка активного `MessengerBody` на явный повторный переход к целевой беседе (#2052). */
+export function subscribeMessengerTargetOpen(
+  fn: (target: MessengerNavigationTarget) => void,
+  tabId?: string,
+): () => void {
+  const key = resolveTabKey(tabId);
+  let set = targetOpenListenersByTab.get(key);
+  if (!set) {
+    set = new Set();
+    targetOpenListenersByTab.set(key, set);
+    if (key !== BROWSER_TAB_ID && !targetOpenDisposeByTab.has(key)) {
+      // Сохраняем отписку от `onTabDispose`, чтобы при повторных `<Activity>` hide/show
+      // и смене `dormant` не накапливались мёртвые коллбэки очистки (#2052).
+      const unsubDispose = onTabDispose(key, () => {
+        targetOpenListenersByTab.delete(key);
+        targetOpenDisposeByTab.delete(key);
+      });
+      targetOpenDisposeByTab.set(key, unsubDispose);
+    }
+  }
+  set.add(fn);
+  return () => {
+    const current = targetOpenListenersByTab.get(key);
+    if (!current) return;
+    current.delete(fn);
+    if (current.size === 0) {
+      targetOpenListenersByTab.delete(key);
+      const unsubDispose = targetOpenDisposeByTab.get(key);
+      if (unsubDispose) {
+        targetOpenDisposeByTab.delete(key);
+        unsubDispose();
+      }
+    }
+  };
 }
 
 export type MessengerWorkTabId = 'chats' | 'projects';

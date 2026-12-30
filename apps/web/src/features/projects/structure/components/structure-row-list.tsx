@@ -1,3 +1,4 @@
+import { useMemo, type RefObject } from 'react';
 import type {
   CustomFieldRef,
   FolderAvailableAction,
@@ -13,14 +14,27 @@ import {
   StructureTaskRowView,
 } from './structure-rows.js';
 import { nodeMenuItems, taskMenuItems, type StructureMenuActions } from './structure-menus.js';
-import type { StructureRow, StructureTaskRow } from '../lib/structure-tree.js';
+import type { StructureNoNodeRow, StructureRow, StructureTaskRow } from '../lib/structure-tree.js';
 import type { StructureDnd } from '../lib/use-structure-dnd.js';
+import {
+  readRootFontSizePx,
+  useStructureVirtualWindow,
+  type VirtualWindowItem,
+} from '../lib/use-structure-virtual-window.js';
 
-/** Рендер строк дерева структуры: узлы, задачи-листья и секция «Без узла».
- *  Вложенность — отступами (как в проводнике), без линий и точек. Вынесен
- *  из вкладки (I5); состояние и мутации остаются у вкладки — здесь вид.
- *  Атрибутные колонки (#632): определения по id поля и ссылки папок — из
- *  модели вида; ссылки задачи строка берёт у самой задачи. */
+/** Единый элемент плоского списка строк дерева для виртуализации (#2053). */
+type FlatStructureEntry =
+  | { key: string; kind: 'node'; row: Extract<StructureRow, { kind: 'node' }> }
+  | { key: string; kind: 'task'; row: StructureTaskRow; inStructure: boolean }
+  | { key: string; kind: 'noNode'; row: StructureNoNodeRow };
+
+/**
+ * Рендер строк дерева структуры: узлы, задачи-листья и секция «Без узла».
+ * При больших проектах (> 80 строк) список виртуализируется на спейсерах
+ * (`useStructureVirtualWindow`, #2053): в DOM монтируется только видимое окно
+ * + буфер `overscan`, сохраняя нативные `sticky`-колонки, горизонтальный скролл
+ * и активный перенос DnD.
+ */
 export function StructureRowList({
   treeRows,
   noNodeRow,
@@ -48,9 +62,11 @@ export function StructureRowList({
   stickyLayout,
   projectId,
   onRunFolderAction,
+  scrollRef,
+  loadingMoreTasks = false,
 }: {
   treeRows: StructureRow[];
-  noNodeRow: Extract<StructureRow, { kind: 'noNode' }> | null;
+  noNodeRow: StructureNoNodeRow | null;
   noNodeTasks: StructureRow[];
   kindById: Map<string, NodeKind>;
   collapsed: ReadonlySet<string>;
@@ -77,12 +93,76 @@ export function StructureRowList({
   stickyLayout?: StickyColumnsLayout;
   projectId?: string;
   onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
+  /** Контейнер прокрутки таблицы для виртуализации крупных деревьев (#2053). */
+  scrollRef?: RefObject<HTMLElement | null>;
+  /** Идёт фоновая догрузка следующих страниц задач проекта (#2053). */
+  loadingMoreTasks?: boolean;
 }) {
   const zoneOf = (id: string) =>
     target && target.overId === `node:${id}` && !target.invalid ? target.zone : null;
-  const selectedTaskIds = [...selection.selected]
-    .filter((key) => key.startsWith('t:'))
-    .map((key) => key.slice(2));
+
+  const selectedTaskIds = useMemo(
+    () => [...selection.selected].filter((key) => key.startsWith('t:')).map((key) => key.slice(2)),
+    [selection.selected],
+  );
+
+  // Плоский список всех отображаемых строк дерева: папки/задачи → «Без папки» → задачи вне структуры.
+  const flatEntries = useMemo<FlatStructureEntry[]>(() => {
+    const list: FlatStructureEntry[] = [];
+    for (const row of treeRows) {
+      if (row.kind === 'node') {
+        list.push({ key: `n:${row.node.id}`, kind: 'node', row });
+      } else if (row.kind === 'task') {
+        list.push({
+          key: `t:${row.task.id}`,
+          kind: 'task',
+          row,
+          inStructure: row.task.nodeId !== null,
+        });
+      }
+    }
+    if (noNodeRow) {
+      list.push({ key: 'no-node', kind: 'noNode', row: noNodeRow });
+    }
+    for (const row of noNodeTasks) {
+      if (row.kind === 'task') {
+        list.push({ key: `t:${row.task.id}`, kind: 'task', row, inStructure: false });
+      }
+    }
+    return list;
+  }, [treeRows, noNodeRow, noNodeTasks]);
+
+  // Оценка высот строк (`h-12` = 3rem, `h-10` = 2.5rem) с учётом текущего `--ui-scale`.
+  const virtualItems = useMemo<VirtualWindowItem[]>(() => {
+    const rem = readRootFontSizePx();
+    const rowHeightPx = 3 * rem;
+    const noNodeHeightPx = 2.5 * rem;
+    return flatEntries.map((entry) => ({
+      key: entry.key,
+      estimateHeight: entry.kind === 'noNode' ? noNodeHeightPx : rowHeightPx,
+    }));
+  }, [flatEntries]);
+
+  // Удерживаем в DOM именно фактически схваченную строку DnD (включая любую строку мультивыбора, #2053).
+  const pinnedKeys = useMemo<ReadonlySet<string> | undefined>(() => {
+    if (dnd.activeId) {
+      if (dnd.activeId.startsWith('node:')) return new Set([`n:${dnd.activeId.slice(5)}`]);
+      if (dnd.activeId.startsWith('task:')) return new Set([`t:${dnd.activeId.slice(5)}`]);
+    }
+    if (!dnd.active) return undefined;
+    if (dnd.active.kind === 'node') return new Set([`n:${dnd.active.nodeId}`]);
+    const firstId = dnd.active.taskIds[0];
+    return firstId ? new Set([`t:${firstId}`]) : undefined;
+  }, [dnd.active, dnd.activeId]);
+
+  const { startIndex, endIndex, topSpacerPx, bottomSpacerPx, pinnedIndices, getRowRef } =
+    useStructureVirtualWindow({
+      scrollRef,
+      items: virtualItems,
+      enabled: Boolean(scrollRef),
+      pinnedKeys,
+      measureVariableHeights: wrapText,
+    });
 
   const renderTask = (row: StructureTaskRow, inStructure: boolean) => (
     <StructureTaskRowView
@@ -118,52 +198,71 @@ export function StructureRowList({
     />
   );
 
-  return (
-    <>
-      <div>
-        {treeRows.map((row) => {
-          if (row.kind === 'noNode') return null;
-          if (row.kind === 'node') {
-            return (
-              <StructureNodeRowView
-                key={row.node.id}
-                row={row}
-                kind={kindById.get(row.node.kindId)}
-                collapsed={collapsed.has(row.node.id)}
-                onToggle={() => onToggleBranch(row.node.id)}
-                selected={selection.selected.has(`n:${row.node.id}`)}
-                active={row.node.id === activeNodeId}
-                onToggleSelected={() => selection.toggle(`n:${row.node.id}`)}
-                onSelect={() => onSelectNode(row.node.id)}
-                items={nodeMenuItems(row.node, actions, canEdit)}
-                zone={zoneOf(row.node.id)}
-                invalid={target?.overId === `node:${row.node.id}` && target.invalid}
-                isDragging={dnd.active?.kind === 'node' && dnd.active.nodeId === row.node.id}
-                fields={fields}
-                attributes={attributes}
-                refs={refs}
-                grid={grid}
-                showSelection={canEdit}
-                readOnly={!canEdit}
-                wrapText={wrapText}
-                stickyLayout={stickyLayout}
-                projectId={projectId}
-                onRunFolderAction={onRunFolderAction}
-              />
-            );
-          }
-          return renderTask(row, row.task.nodeId !== null);
-        })}
-      </div>
-      {noNodeRow ? (
+  const renderEntry = (entry: FlatStructureEntry, measure = true) => {
+    const content =
+      entry.kind === 'noNode' ? (
         <StructureNoNodeRowView
-          count={noNodeRow.count}
+          key="no-node"
+          count={entry.row.count}
           dropActive={target?.overId === 'no-node' && !target.invalid}
           collapsed={noNodeCollapsed}
+          loadingMore={loadingMoreTasks}
           onToggle={onToggleNoNode}
         />
+      ) : entry.kind === 'node' ? (
+        <StructureNodeRowView
+          key={entry.row.node.id}
+          row={entry.row}
+          kind={kindById.get(entry.row.node.kindId)}
+          collapsed={collapsed.has(entry.row.node.id)}
+          onToggle={() => onToggleBranch(entry.row.node.id)}
+          selected={selection.selected.has(`n:${entry.row.node.id}`)}
+          active={entry.row.node.id === activeNodeId}
+          onToggleSelected={() => selection.toggle(`n:${entry.row.node.id}`)}
+          onSelect={() => onSelectNode(entry.row.node.id)}
+          items={nodeMenuItems(entry.row.node, actions, canEdit)}
+          zone={zoneOf(entry.row.node.id)}
+          invalid={target?.overId === `node:${entry.row.node.id}` && target.invalid}
+          isDragging={dnd.active?.kind === 'node' && dnd.active.nodeId === entry.row.node.id}
+          fields={fields}
+          attributes={attributes}
+          refs={refs}
+          grid={grid}
+          showSelection={canEdit}
+          readOnly={!canEdit}
+          wrapText={wrapText}
+          stickyLayout={stickyLayout}
+          projectId={projectId}
+          onRunFolderAction={onRunFolderAction}
+        />
+      ) : (
+        renderTask(entry.row, entry.inStructure)
+      );
+
+    if (!measure || !getRowRef) return content;
+    return (
+      <div key={entry.key} ref={getRowRef(entry.key)}>
+        {content}
+      </div>
+    );
+  };
+
+  const visibleSlice = flatEntries.slice(startIndex, endIndex);
+
+  return (
+    <>
+      {topSpacerPx > 0 ? (
+        <div aria-hidden data-structure-spacer="top" style={{ height: topSpacerPx }} />
       ) : null}
-      {noNodeTasks.map((row) => (row.kind === 'task' ? renderTask(row, false) : null))}
+      {visibleSlice.map((entry) => renderEntry(entry, true))}
+      {bottomSpacerPx > 0 ? (
+        <div aria-hidden data-structure-spacer="bottom" style={{ height: bottomSpacerPx }} />
+      ) : null}
+      {pinnedIndices.length > 0 ? (
+        <div aria-hidden className="pointer-events-none fixed -top-[9999px] left-0 opacity-0">
+          {pinnedIndices.map((idx) => renderEntry(flatEntries[idx]!, false))}
+        </div>
+      ) : null}
     </>
   );
 }

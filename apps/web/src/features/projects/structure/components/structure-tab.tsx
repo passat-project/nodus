@@ -54,16 +54,7 @@ import { StructureRowList } from './structure-row-list.js';
 import type { StructureMenuActions } from './structure-menus.js';
 import { StructureEmpty, StructureSearchEmpty, StructureToolbar } from './structure-toolbar.js';
 
-/**
- * Вкладка «Структура» карточки проекта (#467, ADR-0030): дерево папок с
- * задачами-листьями и агрегатами поддерева (часы план/факт, сроки, прогресс),
- * секция «Без папки». Каркас — единый список портала: тулбар `ListToolbar`,
- * шапка `DataTableHeader`, горизонтальный скролл с подводом к краю, ведущая
- * колонка «чекбокс + шашка» как в «Задачах». DnD: зоны четверти, линия
- * вставки, подсветка папки, авто-раскрытие; строки статичны. Справа —
- * вталкивающая панель «Свойства папки» (#556): открывается пунктом меню и
- * следует за кликом по папке.
- */
+/** Вкладка «Структура» карточки проекта (#467, ADR-0030): дерево папок и задач с виртуализацией (#2053), DnD и панелью свойств. */
 /** Проверяет соответствие папки клиентскому условию фильтра (поддерживает и плоские значения, и `FilterConditionValue` #1319). */
 function matchNodeFilter(
   def: FilterFieldDef<ProjectNode>,
@@ -344,6 +335,7 @@ export function StructureTab({
                 noNodeCollapsed={model.noNodeCollapsed}
                 canEdit={canEdit}
                 actions={actions}
+                loadingMoreTasks={model.isLoadingMoreTasks}
                 onToggleBranch={toggleBranch}
                 onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
                 onSelectNode={(id) => {
@@ -430,6 +422,8 @@ export function StructureTab({
                       wrapText={model.tablePrefs.wrapText}
                       stickyLayout={stickyLayout}
                       projectId={projectId}
+                      scrollRef={containerRef}
+                      loadingMoreTasks={model.isLoadingMoreTasks}
                       onRunFolderAction={folderActionRunner.run}
                     />
                   </div>

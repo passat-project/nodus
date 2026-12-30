@@ -257,4 +257,39 @@ describe('StructureTaskRowView: атрибуты задачи (#632)', () => {
     renderTaskRow(taskRow({ customFields: { [NOTE_ID]: 'Фасад — навесной' } }), [`cf.${NOTE_ID}`]);
     expect(screen.queryByText('Фасад — навесной')).toBeNull();
   });
+
+  it('завершённая задача зачёркнута, отклонённая и активная — нет (#2053)', () => {
+    renderTaskRow(
+      taskRow({
+        title: 'Готовая задача',
+        stage: {
+          id: '32000000-0000-4000-8000-000000000002',
+          name: 'Завершена',
+          order: 1,
+          systemState: 'closed',
+          color: 'success',
+          outcome: 'success',
+        },
+      }),
+      [],
+    );
+    expect(screen.getByText('Готовая задача').className).toContain('line-through');
+
+    cleanup();
+    renderTaskRow(
+      taskRow({
+        title: 'Отклонённая задача',
+        stage: {
+          id: '32000000-0000-4000-8000-000000000003',
+          name: 'Отменена',
+          order: 2,
+          systemState: 'closed',
+          color: 'danger',
+          outcome: 'cancelled',
+        },
+      }),
+      [],
+    );
+    expect(screen.getByText('Отклонённая задача').className).not.toContain('line-through');
+  });
 });

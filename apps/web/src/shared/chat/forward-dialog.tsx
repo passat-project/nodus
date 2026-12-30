@@ -16,7 +16,11 @@ import {
   useConversationMessages,
   useConversationSearch,
 } from './chat-queries.js';
-import { focusComposer, hasVisibleComposer } from './composer-focus.js';
+import {
+  focusComposer,
+  focusConversationComposerWhenFree,
+  hasVisibleComposer,
+} from './composer-focus.js';
 import { ConversationAvatar } from './conversation-avatar.js';
 import {
   conversationSubtitle,
@@ -38,7 +42,11 @@ import {
   resolveForwardRoute,
   topCardIsMessengerInSearch,
 } from './forward-navigation.js';
-import { messengerTabSearch, stageMessengerThread } from './messenger-nav.js';
+import {
+  messengerTabSearch,
+  notifyMessengerTargetOpen,
+  stageMessengerThread,
+} from './messenger-nav.js';
 import { ThreadLevel } from './forward-thread-picker.js';
 import { useSelectionStore } from './selection-store.js';
 
@@ -157,12 +165,15 @@ function ForwardBody({ request, onDone }: { request: ForwardRequest; onDone: () 
       if (route === 'replace-messenger') {
         stageMessengerThread(conversation.id, threadRootId);
         replaceTopMessengerCard({ conversationId: conversation.id, threadRootId });
+        notifyMessengerTargetOpen(conversation.id, threadRootId);
+        focusConversationComposerWhenFree(conversation.id);
         return;
       }
       if (route === 'navigate-chat') {
         // Вкладка — по типу получателя и привязке к проекту (#1062, #456): проектные каналы
         // живут в «Проектах», ручные каналы и личка — в «Чатах», задачи/письма — в своих вкладках.
         const tabSearch = messengerTabSearch(conversation.type, Boolean(conversation.project));
+        notifyMessengerTargetOpen(conversation.id, threadRootId);
         void navigate({
           to: '/chat/$conversationId',
           params: { conversationId: conversation.id },
@@ -172,9 +183,11 @@ function ForwardBody({ request, onDone }: { request: ForwardRequest; onDone: () 
               thread: threadRootId ?? undefined,
             };
             delete next.tab;
+            delete next.project;
             return { ...next, ...tabSearch };
           },
         });
+        focusConversationComposerWhenFree(conversation.id);
         return;
       }
       if (route === 'focus-composer') {
