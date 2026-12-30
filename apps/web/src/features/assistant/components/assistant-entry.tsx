@@ -4,7 +4,7 @@ import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
 import { focusComposerWhenFree } from '../../../shared/chat/composer-focus.js';
 import { registerAssistantBridge } from '../../../shared/lib/assistant-bridge.js';
 import { hasOpenPopperLayer } from '../../../shared/lib/overlay-layers.js';
-import { useAssistantStore } from '../model/assistant-store.js';
+import { assistantDraftKey, useAssistantStore } from '../model/assistant-store.js';
 import { useAssistantEnabled } from '../model/use-assistant-enabled.js';
 
 /**
@@ -35,11 +35,12 @@ export function useAssistantHotkey() {
     if (!enabled) return;
     return registerAssistantBridge((prompt) => {
       const text = prompt.trim();
+      const draftKey = assistantDraftKey(useAssistantStore.getState().activeId);
       if (text !== '') {
-        useChatDrafts.getState().setText('assistant', text);
+        useChatDrafts.getState().setText(draftKey, text);
       }
       useAssistantStore.getState().setOpen(true);
-      focusComposerWhenFree('assistant');
+      focusComposerWhenFree(draftKey);
     });
   }, [enabled]);
 }

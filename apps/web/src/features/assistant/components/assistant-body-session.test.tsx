@@ -130,7 +130,7 @@ describe('AssistantBody: защита эпохи сессии при отпра�
 
     expect(useAssistantStore.getState().activeId).toBeNull();
     expect(h.sendMutate).not.toHaveBeenCalled();
-    expect(useChatDrafts.getState().drafts.assistant).toBeUndefined();
+    expect(useChatDrafts.getState().drafts['assistant:new']).toBeUndefined();
 
     h.createAsync.mockReturnValueOnce(
       new Promise((_, reject) => {
@@ -144,7 +144,7 @@ describe('AssistantBody: защита эпохи сессии при отпра�
       rejectCreate(new Error('network'));
     });
 
-    expect(useChatDrafts.getState().drafts.assistant).toBeUndefined();
+    expect(useChatDrafts.getState().drafts['assistant:new']).toBeUndefined();
   });
 
   it('сброс сессии до ошибки отправки сообщения не возвращает чужой черновик', async () => {
@@ -163,7 +163,7 @@ describe('AssistantBody: защита эпохи сессии при отпра�
     act(() => resetSessionState('user-2'));
     act(() => savedOnError?.());
 
-    expect(useChatDrafts.getState().drafts.assistant).toBeUndefined();
+    expect(useChatDrafts.getState().drafts['assistant:s-new-user']).toBeUndefined();
   });
 
   it('ручное переключение activeId во время создания сессии не перезаписывается', async () => {
@@ -196,7 +196,9 @@ describe('AssistantBody: защита эпохи сессии при отпра�
 
     await submitText('Верни меня');
 
-    await waitFor(() => expect(useChatDrafts.getState().drafts.assistant?.text).toBe('Верни меня'));
+    await waitFor(() =>
+      expect(useChatDrafts.getState().drafts['assistant:s-1']?.text).toBe('Верни меня'),
+    );
   });
 
   it('возврат на исходный диалог повторно подхватывает recoverAssistantRun', async () => {

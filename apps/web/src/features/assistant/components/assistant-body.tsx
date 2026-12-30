@@ -22,7 +22,7 @@ import {
   useIsRunActive,
   useSendAssistantMessage,
 } from '../api/assistant-api.js';
-import { useAssistantStore } from '../model/assistant-store.js';
+import { assistantDraftKey, useAssistantStore } from '../model/assistant-store.js';
 import { companyDayKey, isSameCompanyDay } from '../model/assistant-day.js';
 import { useAssistantContext } from '../model/use-assistant-context.js';
 import { AssistantBatchStrip } from './assistant-batch-strip.js';
@@ -185,8 +185,11 @@ export function AssistantBody() {
 
   const lastUserText =
     [...messages].reverse().find((message) => message.role === 'user')?.text ?? '';
+  // Изолируем черновики по сессии (`assistant:<id>` / `assistant:new`),
+  // чтобы при переключении диалогов и «Новом диалоге» текст не перетекал (#2039).
+  const draftKey = assistantDraftKey(activeId);
 
-  async function ask(text: string, onFail?: () => void) {
+  async function ask(text: string, onFail?: (targetSessionId: string | null) => void) {
     const prompt = text.trim();
     if (!prompt || compacting) return;
     const epoch = currentSessionEpoch();
@@ -215,7 +218,7 @@ export function AssistantBody() {
       } catch {
         if (currentSessionEpoch() !== epoch) return;
         setPending(null);
-        onFail?.();
+        onFail?.(null);
         return;
       }
       // НЕ сбрасываем pending здесь: между созданием сессии и стартом живого
@@ -252,7 +255,7 @@ export function AssistantBody() {
           // После смены пользователя/выхода черновик прошлой сессии не возвращаем.
           if (currentSessionEpoch() !== epoch) return;
           setPending(null);
-          onFail?.();
+          onFail?.(sessionId);
         },
       },
     );
@@ -302,7 +305,7 @@ export function AssistantBody() {
         {open ? (
           <ChatComposer
             placeholder={strings.composerPlaceholder}
-            focusId="assistant"
+            focusId={draftKey}
             attachmentsEnabled={false}
             stickersEnabled={false}
             urgentEnabled={false}
@@ -336,9 +339,14 @@ export function AssistantBody() {
             onSubmit={(submit) => {
               const text = submit.text.trim();
               if (!text || compacting) return;
-              useChatDrafts.getState().setText('assistant', '');
-              void ask(text, () => {
-                useChatDrafts.getState().restoreFailedSend('assistant', {
+              const submitDraftKey = draftKey;
+              useChatDrafts.getState().setText(submitDraftKey, '');
+              void ask(text, (targetSessionId) => {
+                const restoreKey =
+                  targetSessionId && useAssistantStore.getState().activeId === targetSessionId
+                    ? assistantDraftKey(targetSessionId)
+                    : submitDraftKey;
+                useChatDrafts.getState().restoreFailedSend(restoreKey, {
                   wireText: text,
                   reply: null,
                   urgent: false,

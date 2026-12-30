@@ -47,7 +47,33 @@ describe('routeKbEvent (gateway, #1709)', () => {
     expect(emitted[0]?.event).toBe(KB_EVENTS.PAGE_UPDATED);
     const data = emitted[0]?.data as RealtimeEnvelope;
     expect(data.actorId).toBeUndefined();
-    expect(data.payload).toEqual({ spaceId: 's-1', pageId: 'p-1', projectId: 'proj-1' });
+    expect(data.payload).toEqual({
+      spaceId: 's-1',
+      pageId: 'p-1',
+      projectId: 'proj-1',
+      affectsSubtree: true,
+    });
+  });
+
+  it('при одном элементе в affectedPageIds не ставит affectsSubtree и не передаёт массив UUID (#2039)', async () => {
+    const { io, emitted } = makeIoMock();
+    const incoming: RealtimeEnvelope = {
+      type: KB_EVENTS.PAGE_UPDATED,
+      seq: 13,
+      ts: '2026-12-21T10:03:00.000Z',
+      actorId: 'u-editor',
+      payload: {
+        spaceId: 's-1',
+        pageId: 'p-1',
+        affectedPageIds: ['p-1'],
+        realtimeBroadcast: true,
+      },
+    };
+
+    await routeEnvelope(io as never, emptyStore as never, incoming);
+
+    const data = emitted[0]?.data as RealtimeEnvelope;
+    expect(data.payload).toEqual({ spaceId: 's-1', pageId: 'p-1' });
   });
 
   it('без realtimeBroadcast доставляет строго адресно в user-комнаты audience и вырезает audience', async () => {

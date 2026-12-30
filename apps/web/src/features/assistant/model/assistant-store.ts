@@ -18,6 +18,11 @@ export const ASSISTANT_W_MIN = uiPx(340);
 export const ASSISTANT_W_MAX = uiPx(680);
 export const ASSISTANT_W_KEY = 'nodus-assistant-w-v1';
 
+/** Ключ черновика и фокуса композера ассистента для конкретной сессии (или нового диалога, #2039). */
+export function assistantDraftKey(sessionId: string | null): string {
+  return sessionId ? `assistant:${sessionId}` : 'assistant:new';
+}
+
 /** Состояние живого прогона: буфер до прихода серверной истории. */
 export interface AssistantLiveRun {
   runId: string;

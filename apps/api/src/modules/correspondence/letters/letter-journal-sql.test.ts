@@ -264,6 +264,7 @@ describe('letter-query-where хелперы (#465)', () => {
     } as never;
 
     expect(registrationValuesOf(row).subject).toBe('Черновик');
+    expect(registrationValuesOf(row).addresseeId).toBeNull();
     expect(canEditLetterRow(userOf(U2), row, [])).toBe(true);
     expect(canEditLetterRow(reg, row, [])).toBe(false);
     expect(hasIncomingOnlyFields({ theirNumber: '123' })).toBe(true);

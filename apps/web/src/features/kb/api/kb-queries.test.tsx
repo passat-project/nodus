@@ -210,7 +210,8 @@ describe('Хуки API, оптимистичные мутации и утили�
   });
 
   it('полный жизненный цикл пространств, проектов, статей, ревизий и вложений через хуки', async () => {
-    const { wrapper } = makeWrapper();
+    const { qc, wrapper } = makeWrapper();
+    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
     const projectId = demoProjectRows.find(
       (p) => p.visibility === 'open' && p.status !== 'archived',
     )!.id;
@@ -289,7 +290,15 @@ describe('Хуки API, оптимистичные мутации и утили�
     await result.current.lifecycle.archive.mutateAsync(createdPage.id);
     await result.current.lifecycle.restore.mutateAsync(createdPage.id);
     await result.current.lifecycle.remove.mutateAsync(createdPage.id);
+    invalidateSpy.mockClear();
     await result.current.restoreRev.mutateAsync(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: kbKeys.pages() });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: kbKeys.tree(MOCK_KB_GUIDE_SPACE_ID, false),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: kbKeys.tree(MOCK_KB_GUIDE_SPACE_ID, true),
+    });
 
     server.use(
       http.post(`/api/v1/kb/pages/${pageId}/files`, () =>

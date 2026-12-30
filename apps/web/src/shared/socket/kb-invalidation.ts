@@ -22,8 +22,12 @@ const PAGE_COUNT_EVENTS = new Set<string>([
   KB_EVENTS.PAGE_DELETED,
 ]);
 
-/** События дерева, способные изменить статус или крошки дочерних статей под папкой. */
-const SUBTREE_AFFECTING_EVENTS = new Set<string>([KB_EVENTS.PAGE_ARCHIVED, KB_EVENTS.PAGE_MOVED]);
+/** События дерева, способные изменить статус или крошки дочерних статей под папкой (#1709, #2039). */
+const SUBTREE_AFFECTING_EVENTS = new Set<string>([
+  KB_EVENTS.PAGE_ARCHIVED,
+  KB_EVENTS.PAGE_MOVED,
+  KB_EVENTS.PAGE_RESTORED,
+]);
 
 /**
  * Точечная инвалидация кэша модуля «База знаний» по WS-событиям (I4, #1709).
@@ -68,7 +72,7 @@ export function pushKbKeys(
     batcher.push(kbKeys.tree(spaceId, false), 'list');
     batcher.push(kbKeys.tree(spaceId, true), 'list');
   }
-  if (SUBTREE_AFFECTING_EVENTS.has(type)) {
+  if (SUBTREE_AFFECTING_EVENTS.has(type) || payload.affectsSubtree === true) {
     batcher.push(kbKeys.pages(), 'list');
   }
   if (pageId) {
