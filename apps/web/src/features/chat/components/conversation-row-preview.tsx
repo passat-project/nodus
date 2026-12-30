@@ -24,21 +24,38 @@ const ATTACH_PREVIEW: Record<string, string> = {
 const FILE_NAME_LIMIT_MULTILINE = 56;
 const FILE_NAME_LIMIT_SINGLE_LINE = 22;
 
+/** Сегментатор графем с кэшем (как в `composer-sticker-suggest.ts`); без Intl — по кодовым точкам. */
+let cachedGraphemeSegmenter: Intl.Segmenter | null | undefined;
+
+function splitGraphemes(text: string): string[] {
+  if (cachedGraphemeSegmenter === undefined) {
+    cachedGraphemeSegmenter =
+      typeof Intl !== 'undefined' && 'Segmenter' in Intl
+        ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        : null;
+  }
+  if (cachedGraphemeSegmenter) {
+    return [...cachedGraphemeSegmenter.segment(text)].map((item) => item.segment);
+  }
+  return [...text];
+}
+
 /**
  * Сокращение длинного имени файла для превью списка (#2034): середина имени
  * сворачивается в «…», расширение в конце остаётся видимым — иначе CSS-обрезка
- * прячет именно расширение.
+ * прячет именно расширение. Режем по графемам, чтобы не рвать эмодзи/комбайны.
  */
 export function shortenFileNameForPreview(name: string, maxLength: number): string {
-  if (name.length <= maxLength) return name;
+  if (splitGraphemes(name).length <= maxLength) return name;
   const dot = name.lastIndexOf('.');
   const ext = dot > 0 ? name.slice(dot) : '';
   const base = dot > 0 ? name.slice(0, dot) : name;
-  const budget = maxLength - ext.length - 1; // -1 символ на «…»
+  const budget = maxLength - splitGraphemes(ext).length - 1; // -1 графема на «…»
   if (budget < 2) return name;
+  const baseUnits = splitGraphemes(base);
   const head = Math.ceil(budget / 2);
   const tail = budget - head;
-  return `${base.slice(0, head)}…${tail > 0 ? base.slice(-tail) : ''}${ext}`;
+  return `${baseUnits.slice(0, head).join('')}…${tail > 0 ? baseUnits.slice(-tail).join('') : ''}${ext}`;
 }
 
 /** Превью вложения без подписи: для обычного файла — «Файл: имя.расширение» (#2034). */

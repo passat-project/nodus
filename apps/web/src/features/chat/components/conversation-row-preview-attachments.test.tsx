@@ -173,6 +173,16 @@ describe('ConversationRowPreview — вложения (#2034)', () => {
     );
     // Скрытый файл (точка в начале) — точка не считается расширением.
     expect(shortenFileNameForPreview('.env-очень-длинное-имя', 12)).toBe('.env-о…е-имя');
+    // Эмодзи и variation selector не рвутся посередине (без «�»/одиноких суррогатов).
+    const emojiName = `${'a'.repeat(24)}😀${'b'.repeat(30)}.docx`;
+    const emojiShort = shortenFileNameForPreview(emojiName, 56);
+    expect(emojiShort.endsWith('.docx')).toBe(true);
+    expect(() => encodeURIComponent(emojiShort)).not.toThrow();
+    expect([...emojiShort]).not.toContain('\uFFFD');
+    const emojiCompound = `${'a'.repeat(18)}🏗️${'b'.repeat(20)}.xlsx`;
+    const compoundShort = shortenFileNameForPreview(emojiCompound, 22);
+    expect(compoundShort.endsWith('.xlsx')).toBe(true);
+    expect(() => encodeURIComponent(compoundShort)).not.toThrow();
   });
 
   it('фото, видео, голосовые и стикеры сохраняют прежние подписи', () => {
