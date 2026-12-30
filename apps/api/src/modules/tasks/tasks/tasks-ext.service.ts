@@ -158,6 +158,17 @@ export class TasksExtService {
       );
       if (!visibleParents.has(q.parentId)) whereParts.push(Prisma.sql`FALSE`);
     }
+    // Коррелированный EXISTS / NOT EXISTS по индексу `tasks_parent_id_idx` с алиасом `c`
+    // (1:1 паритет с Prisma `TasksQueryService` без оракула скрытых/конфиденциальных, #1855).
+    if (q.hasSubtasks === true) {
+      whereParts.push(
+        Prisma.sql`EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND (${visibleTasksSql(viewer, 'all', 'c')}))`,
+      );
+    } else if (q.hasSubtasks === false) {
+      whereParts.push(
+        Prisma.sql`NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND (${visibleTasksSql(viewer, 'all', 'c')}))`,
+      );
+    }
     const afterFeedParts: Prisma.Sql[] = [];
     if (ext.filter.length > 0) afterFeedParts.push(filterSql(ext.filter, ctx, stages));
     if (q.viewId || q.filterTree) {

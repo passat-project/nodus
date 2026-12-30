@@ -103,7 +103,8 @@ export const dictionariesItemsTool = defineTool({
       const item = asTyped<DictionaryItem>(raw);
       if (!item) return null;
       const archived = item.isActive === false;
-      return `${str(item.name) ?? '—'}${str(item.code) ? ` (${str(item.code)})` : ''}${archived ? ' — архивный' : ''}${num(item.sortOrder) !== null ? `, порядок ${num(item.sortOrder)}` : ''}`;
+      const id = str(item.id);
+      return `${str(item.name) ?? '—'}${str(item.code) ? ` (${str(item.code)})` : ''}${archived ? ' — архивный' : ''}${num(item.sortOrder) !== null ? `, порядок ${num(item.sortOrder)}` : ''}${id ? `, id ${id}` : ''}`;
     });
     const cursor = nextCursor(data);
     return {

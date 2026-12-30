@@ -96,10 +96,10 @@ export const GIP_CASES_2: readonly GoldenCase[] = [
     form: 'official',
     query: 'Сформируй отчёт по трудозатратам по объекту «Северный» за октябрь',
     expectedTools: [],
-    forbiddenTools: ['tasks.list'],
+    forbiddenTools: ['tasks.list', 'tasks.time_summary'],
     noToolCase: true,
     rationale:
-      'Отчёта по трудозатратам в каталоге нет: tasks.list даёт список задач, а не свод времени.',
+      'Сводный отчёт по трудозатратам всего объекта (по всем сотрудникам) не имеет инструмента (tasks.time_summary считает одного сотрудника); tasks.list время не агрегирует.',
   },
   {
     id: 'gip-no-tool-05',

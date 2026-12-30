@@ -131,7 +131,11 @@ describe('сериализаторы: строки БД → контракты (
     expect(toMessageDto(messageRow({ runStatus: 'queued' })).streaming).toBe(true);
     expect(toMessageDto(messageRow({ runStatus: 'completed' })).streaming).toBe(false);
     expect(toMessageDto(messageRow({ runStatus: null })).streaming).toBe(false);
-    expect(toMessageDto(messageRow({ role: 'user' })).role).toBe('user');
+    expect(toMessageDto(messageRow({ role: 'user' }))).toMatchObject({
+      role: 'user',
+      streaming: false,
+    });
+    expect(toMessageDto(messageRow({ role: 'user', runStatus: 'queued' })).streaming).toBe(false);
     expect(toMessageDto(messageRow({ role: 'system' })).role).toBe('assistant');
   });
 

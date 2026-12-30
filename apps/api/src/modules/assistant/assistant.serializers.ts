@@ -79,8 +79,10 @@ export function toMessageDto(row: MessageRow): AssistantMessage {
     reasoning: row.reasoning,
     createdAt: row.createdAt.toISOString(),
     runId: row.runId,
-    // «Печатает» — только пока прогон жив: чужая сессия не показывает курсор.
-    streaming: row.runStatus === 'running' || row.runStatus === 'queued',
+    // «Печатает» — только для ответа ассистента и только пока прогон жив (#2056):
+    // вопрос сотрудника не стримится, иначе при гонке GET /messages до создания
+    // строки ответа клиент ломает восстановление после закрытия панели.
+    streaming: row.role !== 'user' && (row.runStatus === 'running' || row.runStatus === 'queued'),
     errorCode: row.errorCode,
     toolCalls: row.toolCalls.map(toToolCallDto),
     notes: row.notes,

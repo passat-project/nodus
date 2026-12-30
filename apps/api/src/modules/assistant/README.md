@@ -194,25 +194,25 @@ ADR-0051: рабочий диапазон 18–30, ниже порога дег�
 на песочнице `live-stack`, фикстурные id из живых данных, отчёт «проверено /
 пустых / пропущено / сбоев»; запуск ручной (ночное расписание — зона владельца).
 
-| Домен         | Инструменты                                                                                                                                                                                                                              |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| tasks         | `list`, `get`, `search`, `stages`, `history`, `transitions`, `transition`, `relations`, `actions`, `checklist_add`, `checklist_update`, `add_participant`, `add_relation`, `add_result`, `add_subtask`, `log_time`, `press_action`       |
-| projects      | `list`, `get`, `structure`, `members`, `types`, `groups`, `node_kinds`, `create`, `create_group`, `set_status`, `join`, `leave`, `update_group`, `update_node`, `move_node`                                                              |
-| letters       | `list`, `get`, `transitions`, `relations`, `attachments`, `actions`, `history`, `update`, `set_main_document`, `add_participant`, `join`, `add_relation`, `press_action`                                                                 |
-| chat          | `conversations`, `messages`, `task_conversation`, `send`, `direct_message`, `members`, `create_conversation`, `add_members`, `set_member_role`, `save_draft`, `edit_message`, `pin_message`, `unpin_message`, `react`, `forward_message` |
-| files         | `extract_text`, `search_in_file`, `read_pages` (PDF/DOCX/OCR, ADR-0050)                                                                                                                                                                  |
-| search        | `query` (единый поиск с авто-fallback `instant → semantic` и фильтром `spaceIds`; #1277, #1209)                                                                                                                                          |
-| kb            | `list_spaces`, `get_tree`, `get_page` (Agentic RAG по Базе знаний: список баз, оглавление, чтение статьи/главы целиком; #1209)                                                                                                           |
-| directory     | `find_users` (по умолчанию `status: 'active'`, опционально `deactivated`/`invited`/`all`; #1873), `get_user`, `departments`                                                                                                              |
-| me            | `get` (профиль, руководитель, отдел, подчинённые)                                                                                                                                                                                        |
-| crm           | `list`, `get`, `create`, `update` (контрагенты)                                                                                                                                                                                          |
-| dictionaries  | `list`, `items`, `item_create`, `item_update`                                                                                                                                                                                            |
-| notifications | `settings`, `update_settings` (DND, пауза концентрации, звук и матрица категорий колокольчик/пуши)                                                                                                                                       |
-| workflows     | `process_types`                                                                                                                                                                                                                          |
-| служебные     | `context.get`, `tools.search`, `tools.call`, `ui.open_entity`                                                                                                                                                                            |
-| ext (Ф3)      | `exa.web_search_exa`, `exa.web_fetch_exa`                                                                                                                                                                                                |
+| Домен         | Инструменты                                                                                                                                                                                                                                                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tasks         | `list` (в т.ч. `parentId`, `hasSubtasks`), `get` (родитель, подзадачи, чек-лист с id), `search`, `stages`, `history`, `time_summary` (#1855), `transitions`, `transition`, `relations`, `actions`, `checklist_add`, `checklist_update`, `add_participant`, `add_relation`, `add_result`, `add_subtask`, `log_time`, `press_action` |
+| projects      | `list`, `get`, `structure` (с `id` узлов), `members`, `types`, `groups`, `node_kinds`, `create`, `create_group`, `set_status`, `join`, `leave`, `update_group`, `update_node`, `move_node`                                                                                                                                         |
+| letters       | `list`, `get`, `transitions` (с `id`, окном и гейтами), `relations`, `attachments` (`attachmentId` + `fileId`), `actions`, `history`, `transition` (`form` + `override`), `update`, `set_main_document`, `add_participant`, `join`, `add_relation`, `press_action`                                                                 |
+| chat          | `conversations`, `messages` (`messageId` + реакции), `task_conversation`, `send`, `direct_message`, `members`, `create_conversation`, `add_members`, `set_member_role`, `save_draft`, `edit_message`, `pin_message`, `unpin_message`, `react`, `forward_message`                                                                   |
+| files         | `extract_text`, `search_in_file`, `read_pages` (PDF/DOCX/OCR, ADR-0050)                                                                                                                                                                                                                                                            |
+| search        | `query` (единый поиск с авто-fallback `instant → semantic` и фильтром `spaceIds`; #1277, #1209)                                                                                                                                                                                                                                    |
+| kb            | `list_spaces`, `get_tree`, `get_page` (Agentic RAG по Базе знаний: список баз, оглавление, чтение статьи/главы целиком; #1209)                                                                                                                                                                                                     |
+| directory     | `find_users` (по умолчанию `status: 'active'`, опционально `deactivated`/`invited`/`all`; #1873), `get_user` (с днём рождения без года), `birthdays` (#1855), `departments`                                                                                                                                                        |
+| me            | `get` (профиль, руководитель, отдел, подчинённые)                                                                                                                                                                                                                                                                                  |
+| crm           | `list`, `get`, `create`, `update` (контрагенты)                                                                                                                                                                                                                                                                                    |
+| dictionaries  | `list`, `items`, `item_create`, `item_update`                                                                                                                                                                                                                                                                                      |
+| notifications | `settings`, `update_settings` (DND, пауза концентрации, звук и матрица категорий колокольчик/пуши)                                                                                                                                                                                                                                 |
+| workflows     | `process_types`                                                                                                                                                                                                                                                                                                                    |
+| служебные     | `context.get`, `tools.search`, `tools.call`, `ui.open_entity`                                                                                                                                                                                                                                                                      |
+| ext (Ф3)      | `exa.web_search_exa`, `exa.web_fetch_exa`                                                                                                                                                                                                                                                                                          |
 
-Всего 96 инструментов (партии #927–#932, #1277, #1209, #1386; 24 read-only на горячей полке + `tools.search` и `tools.call`). Опасные и необратимые операции —
+Всего 98 инструментов (партии #927–#932, #1277, #1209, #1386, #1855; 24 read-only на горячей полке + `tools.search` и `tools.call`). Опасные и необратимые операции —
 удаление сущностей, массовые действия, **роли и права портала**, публикация/архив
 процессов, формулы, смена типа — в каталог **не входят**: только отдельное
 решение владельца. Роли участника беседы (`chat.set_member_role`) — действие
@@ -284,16 +284,20 @@ PDF/DOCX читается инструментом `files.extract_text` чере
 
 Решение владельца: квот запросов нет — только техническая защита от зацикливания
 (`@nodus/contracts` `ASSISTANT_LIMITS`): `maxSteps` 30, `maxRunSeconds` 240,
-`maxToolResultChars` 16 000, параллельные вызовы — 8; история append-only до
+`maxInputTokensPerRun` 400 000 (переопределяется env `ASSISTANT_MAX_INPUT_TOKENS_PER_RUN`, #1855),
+`maxToolResultChars` 16 000 (с сохранением хвостового `cursor`), параллельные вызовы — 8; история append-only до
 динамического порога автосжатия `min(100_000, window - reserve)` (см. «Cache-safe
 сжатие контекста»).
-Внутри прогона работает `RunLoopGuard` (`agent/loop-guard.ts`, #1562): одинаковые
+Внутри прогона работает `RunLoopGuard` (`agent/loop-guard.ts`, #1562, #1855): одинаковые
 успешные `read`-вызовы (пока прошлый результат не очищен из контекста) в API не
-повторяются — модель получает подсказку со ссылкой на шаг, `cursor` и фильтры;
-два шага без прогресса или упорный повтор одного вызова переводят прогон в
+повторяются — модель получает подсказку со ссылкой на шаг, конкретным `cursor` и фильтрами;
+ограничены серии из 3 подряд `tools.search` без нового инструмента, 2 подряд `SEARCH_TIMEOUT`
+и 3 пустых `projects.structure`; при `UNAUTHENTICATED` / `AUTH_ADMIN_MODE_EXPIRED` прогон
+мгновенно садится (`auth_expired`), а клиент проактивно обновляет access-токен перед стартом
+прогона при остатке TTL < 5 мин; два шага без прогресса или упорный повтор одного вызова переводят прогон в
 **«мягкую посадку»** — вместо ошибки `max_steps` делается финальный шаг с
 инструкцией подвести итог по уже собранным фактам (то же при упоре в потолок
-шагов или за 25 с до жёсткого таймаута). При сбое или отмене сохраняется
+шагов, бюджета input-токенов или за 25 с до жёсткого таймаута). При сбое или отмене сохраняется
 содержательный `bestText`.
 Действия (Ф2): до 5 карточек на прогон, захват карточки атомарный, зависший
 `executing` перезахватывается через 60 с. Поля карточки — предпросмотр до 600

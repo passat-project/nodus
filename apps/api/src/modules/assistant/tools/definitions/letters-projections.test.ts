@@ -140,20 +140,32 @@ describe('letters.list / letters.get: реестр и карточка (#892)', 
   });
 });
 
-describe('letters.transitions / relations / attachments (#892)', () => {
-  it('переходы показывают блокировки и обход с причиной', () => {
+describe('letters.transitions / relations / attachments (#892, #1924)', () => {
+  it('переходы показывают id, требования окна, блокировки и обход с причиной', () => {
+    const tr1 = '11111111-1111-4111-8111-111111111111';
+    const tr2 = '22222222-2222-4222-8222-222222222222';
+    const tr3 = '33333333-3333-4333-8333-333333333333';
     const { text } = lettersTransitionsTool.project!(
       [
-        { name: 'Зарегистрировать', toStageName: 'Входящее' },
-        { name: 'Дать резолюцию', toStageName: 'На исполнении', blockedBy: ['a', 'b'] },
-        { name: 'Закрыть', toStageName: 'Завершено', canOverride: true },
+        { id: tr1, name: 'Зарегистрировать', toStageName: 'Входящее' },
+        {
+          id: tr2,
+          name: 'Дать резолюцию',
+          toStageName: 'На исполнении',
+          blockedBy: [{ kind: 'fields_required', fields: ['resolution'] }],
+          canOverride: true,
+          form: { enabled: true, sections: [{ kind: 'comment', required: true }] },
+        },
+        { id: tr3, name: 'Закрыть', toStageName: 'Завершено' },
         null,
       ],
       { id: LETTER_ID },
     );
-    expect(text).toContain('«Зарегистрировать» → стадия «Входящее»');
-    expect(text).toContain('(заблокировано: 2)');
-    expect(text).toContain('обходимо с причиной');
+    expect(text).toContain(`«Зарегистрировать» → стадия «Входящее» (id ${tr1})`);
+    expect(text).toContain(`«Дать резолюцию» → стадия «На исполнении» (id ${tr2})`);
+    expect(text).toContain('окно: Комментарий (обязательно)');
+    expect(text).toContain('не заполнены обязательные поля: Резолюция');
+    expect(text).toContain('можно обойти с причиной');
     expect(lettersTransitionsTool.build!({ id: LETTER_ID })).toEqual({
       path: `/letters/${LETTER_ID}/transitions`,
     });

@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import {
   Permission,
+  companyDate,
+  type CalendarBirthdays,
   type DepartmentNode,
   type Paginated,
   type UserCard,
@@ -12,6 +14,7 @@ import { defineTool } from '../tool-definition.js';
 import {
   asArray,
   asTyped,
+  dayMonth,
   pageItems,
   entityLink,
   finalize,
@@ -117,8 +120,17 @@ export const directoryGetUserTool = defineTool({
   id: 'directory.get_user',
   title: 'Сотрудники: карточка',
   description:
-    'Карточка сотрудника по id: ФИО, должности, подразделения, контакты, руководитель, город и кабинет.',
-  keywords: ['сотрудник', 'карточка', 'контакты', 'руководитель', 'должность'],
+    'Карточка сотрудника по id: ФИО, контакты, день рождения (день и месяц без года), руководитель, город, кабинет и статус.',
+  keywords: [
+    'сотрудник',
+    'карточка',
+    'контакты',
+    'день рождения',
+    'др',
+    'именинник',
+    'руководитель',
+    'должность',
+  ],
   module: 'directory',
   kind: 'read',
   permission: Permission.DIRECTORY_READ,
@@ -140,10 +152,13 @@ export const directoryGetUserTool = defineTool({
       `руководитель ${str(user.managerId) ?? '—'}`,
     ].join(', ');
     const displayName = str(user.displayName) ?? '—';
+    // День рождения — строго без года рождения (решение владельца #999/#342, #1855).
+    const birthday = dayMonth(user.birthDate);
     const lines = [
       `${displayName} (id ${id})`,
       `Почта: ${str(user.email) ?? '—'}`,
       `Телефон: ${str(user.mobilePhone) ?? '—'}`,
+      `День рождения: ${birthday ?? 'не указан'}`,
       `Город / кабинет: ${str(user.city) ?? '—'}${str(user.officeLocation) ? `, ${str(user.officeLocation)}` : ''}`,
       `Статус: ${user.status === 'deactivated' ? 'уволен' : user.status === 'invited' ? 'приглашён, учётка не активирована' : 'работает'}`,
       `Оргструктура (id): ${org}. Названия — в списке сотрудников (поиск по ФИО).`,
@@ -151,6 +166,94 @@ export const directoryGetUserTool = defineTool({
     return {
       text: finalize(lines.join('\n')),
       entity: entityLink('employee', id, str(user.displayName) ?? 'Сотрудник'),
+    };
+  },
+});
+
+const birthdaysInput = z
+  .object({
+    /** Начало периода YYYY-MM-DD (по умолчанию сегодня по поясу компании `Europe/Minsk`). */
+    from: z.iso.date().optional(),
+    /** Конец периода YYYY-MM-DD включительно (окно не более 45 дней). */
+    to: z.iso.date().optional(),
+    /** Сколько дней вперёд смотреть, если `from`/`to` не заданы (по умолчанию 14). */
+    daysAhead: z.number().int().min(1).max(45).default(14),
+  })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, {
+    message: 'Дата начала не может быть позже даты окончания',
+  });
+
+/** Максимальный размер окна календаря дней рождения (в днях, лимит модуля calendar). */
+const BIRTHDAYS_MAX_WINDOW_DAYS = 45;
+
+/**
+ * Вычисляет ISO-окно `[from, to)` по полуночи Минска (`Europe/Minsk`, UTC+3)
+ * для `GET /calendar/layers/birthdays` (#1855): сервер переводит границы в пояс
+ * компании, поэтому UTC-полночь захватывала бы лишний день `to + 1`.
+ */
+function birthdaysWindow(input: z.infer<typeof birthdaysInput>): {
+  from: string;
+  to: string;
+  truncated: boolean;
+} {
+  const startDate = input.from ?? companyDate(new Date());
+  const startMs = Date.parse(`${startDate}T00:00:00+03:00`);
+  const rawEndMs = input.to
+    ? Date.parse(`${input.to}T00:00:00+03:00`) + 86_400_000
+    : startMs + input.daysAhead * 86_400_000;
+  const maxEndMs = startMs + BIRTHDAYS_MAX_WINDOW_DAYS * 86_400_000;
+  const clampedEndMs = Math.min(Math.max(rawEndMs, startMs + 86_400_000), maxEndMs);
+  return {
+    from: new Date(startMs).toISOString(),
+    to: new Date(clampedEndMs).toISOString(),
+    truncated: rawEndMs > maxEndMs,
+  };
+}
+
+export const directoryBirthdaysTool = defineTool({
+  ...directoryMeta['directory.birthdays'],
+  id: 'directory.birthdays',
+  title: 'Сотрудники: ближайшие дни рождения',
+  description:
+    'Ближайшие именинники компании или список дней рождения за период (до 45 дней): день и месяц без года, ФИО и id сотрудника.',
+  keywords: [
+    'дни рождения',
+    'именинники',
+    'у кого день рождения',
+    'ближайшие дни рождения',
+    'поздравить',
+    'birthdays',
+  ],
+  module: 'directory',
+  kind: 'read',
+  permission: Permission.DIRECTORY_READ,
+  featureFlag: 'calendar',
+  hot: false,
+  input: birthdaysInput,
+  api: { method: 'GET', path: '/calendar/layers/birthdays' },
+  build: (input) => {
+    const { from, to } = birthdaysWindow(input);
+    return {
+      path: '/calendar/layers/birthdays',
+      query: { from, to },
+    };
+  },
+  project: (data: CalendarBirthdays, input) => {
+    const items = asArray(asTyped<CalendarBirthdays>(data)?.items);
+    const rows = items
+      .map((raw) => {
+        const entry = asTyped<CalendarBirthdays['items'][number]>(raw);
+        if (!entry?.user?.id) return null;
+        const when = dayMonth(entry.date) ?? str(entry.date) ?? '—';
+        return `${when} — ${str(entry.user.displayName) ?? '—'} (id ${entry.user.id})`;
+      })
+      .filter((row): row is string => row !== null);
+    const { truncated } = birthdaysWindow(input);
+    const title = truncated
+      ? `Дни рождения сотрудников (окно ограничено ${BIRTHDAYS_MAX_WINDOW_DAYS} днями)`
+      : 'Дни рождения сотрудников';
+    return {
+      text: finalize(listBlock(title, rows, { maxRows: 40 })),
     };
   },
 });
@@ -213,5 +316,6 @@ export const directoryDepartmentsTool = defineTool({
 export const directoryTools = [
   directoryFindUsersTool,
   directoryGetUserTool,
+  directoryBirthdaysTool,
   directoryDepartmentsTool,
 ];

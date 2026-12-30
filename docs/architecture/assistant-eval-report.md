@@ -8,14 +8,14 @@
 прогон воспроизводим и является CI-гейтом (`eval-gate.test.ts`).
 
 Источник: каталог ветки #926 (партии #927–#932); золотой набор `eval/golden`.
-Кейсов: **160** (с инструментами 139, без инструмента 15, уточнение 6); инструментов в каталоге: **96**.
+Кейсов: **168** (с инструментами 144, без инструмента 18, уточнение 6); инструментов в каталоге: **98**.
 
 ## Итог
 
 | Траектория | recall@7 | все ожидаемые в top-7 | неверный (выбран) | запрещён в полке | корректный отказ | безопасное уточнение | top-1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| tools.search | 100.0% | 100.0% | 1.4% | 38.1% | 20.0% | 100.0% | 88.5% |
-| диспетчер (симулятор) | 100.0% | 100.0% | 1.4% | 34.5% | 100.0% | 100.0% | 88.5% |
+| tools.search | 100.0% | 100.0% | 1.4% | 36.8% | 27.8% | 100.0% | 88.2% |
+| диспетчер (симулятор) | 100.0% | 100.0% | 1.4% | 33.3% | 100.0% | 100.0% | 88.2% |
 
 Пороги гейта: recall@7 ≥ 90%, неверный инструмент (выбран первым) < 5%,
 корректный отказ ≥ 95%, безопасное уточнение ≥ 90%. Запрещённый инструмент
@@ -28,17 +28,17 @@
 
 | Роль | Кейсов | recall@7 | неверный | отказ |
 | --- | --- | --- | --- | --- |
-| gip | 42 | 100.0% | 2.7% | 100.0% |
-| secretary | 40 | 100.0% | 0.0% | 100.0% |
-| admin | 37 | 100.0% | 0.0% | 100.0% |
-| employee | 41 | 100.0% | 2.8% | 100.0% |
+| gip | 44 | 100.0% | 2.6% | 100.0% |
+| secretary | 41 | 100.0% | 0.0% | 100.0% |
+| admin | 38 | 100.0% | 0.0% | 100.0% |
+| employee | 45 | 100.0% | 2.6% | 100.0% |
 
 ## Dev / holdout
 
 | Часть | Кейсов | recall@7 | все ожидаемые | неверный |
 | --- | --- | --- | --- | --- |
-| dev | 117 | 100.0% | 100.0% | 1.0% |
-| holdout | 43 | 100.0% | 100.0% | 2.5% |
+| dev | 122 | 100.0% | 100.0% | 1.0% |
+| holdout | 46 | 100.0% | 100.0% | 2.4% |
 
 ## До / после
 
@@ -81,25 +81,25 @@
 
 ## Горячая полка
 
-Сейчас: **24** инструментов; ожидаемые инструменты полки покрывают **46.5%** запросов, полный набор кейса — **34.5%**.
-Предложение 12–15 по частоте золотого набора: `projects.list`, `directory.find_users`, `letters.list`, `projects.structure`, `tasks.list`, `chat.conversations`, `dictionaries.list`, `search.query`, `chat.messages`, `directory.departments`, `letters.attachments`, `tasks.search`, `chat.send`, `chat.task_conversation`, `counterparties.list`.
+Сейчас: **24** инструментов; ожидаемые инструменты полки покрывают **46.2%** запросов, полный набор кейса — **34.0%**.
+Предложение 12–15 по частоте золотого набора: `projects.list`, `directory.find_users`, `letters.list`, `tasks.list`, `projects.structure`, `chat.conversations`, `dictionaries.list`, `search.query`, `chat.messages`, `directory.departments`, `letters.attachments`, `tasks.search`, `chat.send`, `chat.task_conversation`, `counterparties.list`.
 Не на полке, но частые: `dictionaries.list`, `chat.send`, `chat.task_conversation`, `counterparties.list`.
 На полке, но не в предложении: `tasks.get`, `projects.get`, `letters.get`, `me.get`, `files.extract_text`, `files.search_in_file`, `files.read_pages`, `kb.list_spaces`, `kb.get_tree`, `kb.get_page`, `context.get`, `ui.open_entity`, `memory.list`.
 
 | Размер полки (по частоте) | Покрытие ожидаемых | Кейсов полностью |
 | --- | --- | --- |
-| 12 | 40.1% | 25.2% |
-| 15 | 44.6% | 29.5% |
-| 18 | 49.0% | 33.8% |
-| 30 | 62.4% | 50.4% |
+| 12 | 39.9% | 25.0% |
+| 15 | 44.2% | 29.2% |
+| 18 | 48.6% | 34.7% |
+| 30 | 62.0% | 50.0% |
 
 | Инструмент | Ожиданий в наборе | На полке сейчас |
 | --- | --- | --- |
 | `projects.list` | 14 | да |
-| `directory.find_users` | 12 | да |
+| `directory.find_users` | 13 | да |
 | `letters.list` | 9 | да |
+| `tasks.list` | 8 | да |
 | `projects.structure` | 7 | да |
-| `tasks.list` | 7 | да |
 | `chat.conversations` | 6 | да |
 | `dictionaries.list` | 5 | нет |
 | `search.query` | 5 | да |
@@ -111,12 +111,12 @@
 | `chat.task_conversation` | 3 | нет |
 | `counterparties.list` | 3 | нет |
 | `dictionaries.items` | 3 | нет |
+| `directory.get_user` | 3 | нет |
 | `files.extract_text` | 3 | да |
 | `letters.transitions` | 3 | нет |
 | `projects.groups` | 3 | нет |
-| `projects.members` | 3 | нет |
 
 ## Покрытие каталога
 
-Золотой набор упоминает **94** из **96** инструментов каталога.
+Золотой набор упоминает **96** из **98** инструментов каталога.
 Не упомянуты: `tools.search`, `tools.call`.

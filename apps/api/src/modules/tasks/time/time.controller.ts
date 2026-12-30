@@ -24,6 +24,8 @@ import {
   paginatedSchema,
   runningTimerSchema,
   timeEntryCreateBodySchema,
+  timeEntriesSummaryQuerySchema,
+  timeEntriesSummarySchema,
   timeEntryHistoryItemSchema,
   timeEntryHistoryQuerySchema,
   timeEntrySchema,
@@ -32,6 +34,8 @@ import {
   type CursorQuery,
   type Paginated,
   type RunningTimer,
+  type TimeEntriesSummary,
+  type TimeEntriesSummaryQuery,
   type TimeEntry,
   type TimeEntryCreateBody,
   type TimeEntryHistoryItem,
@@ -67,6 +71,23 @@ export class TimeController {
   @ApiErrors(401)
   current(@GetUser() user: AuthUser): Promise<RunningTimer | null> {
     return this.time.current(user);
+  }
+
+  @Get('time-entries/summary')
+  @ApiOperation({
+    summary: 'Сводка трудозатрат сотрудника за период с разбивкой по задачам (#1855)',
+  })
+  @ApiOkResponse({ standardSchema: timeEntriesSummarySchema })
+  @ApiErrors(400, 401, 403)
+  summary(
+    @GetUser() user: AuthUser,
+    @Query({
+      schema: timeEntriesSummaryQuerySchema,
+      pipes: [new ZodValidationPipe(timeEntriesSummaryQuerySchema)],
+    })
+    q: TimeEntriesSummaryQuery,
+  ): Promise<TimeEntriesSummary> {
+    return this.time.summary(user, q);
   }
 
   @Post('timer/stop')

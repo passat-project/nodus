@@ -123,19 +123,19 @@ describe('тела мутаций: ровно переданные поля', ()
     });
   });
 
-  it('letters.transition → форма окна из полей резолюции', () => {
+  it('letters.transition → форма окна из писемных полей резолюции (#1924 W2-06-1)', () => {
     const tool = card('letters.transition');
     const parsed = parseToolInput(tool, {
       letterId: L,
       transitionId: TR,
-      assigneeId: U,
-      description: 'Разобраться',
+      executorId: U,
+      resolution: 'Разобраться',
     });
     expect(parsed.ok).toBe(true);
     expect(tool.build!(parsed.ok ? parsed.input : {})).toMatchObject({
       method: 'POST',
       path: `/letters/${L}/transitions/${TR}`,
-      body: { form: { fields: { description: 'Разобраться', assigneeId: U } } },
+      body: { form: { fields: { resolution: 'Разобраться', executorId: U } } },
     });
   });
 

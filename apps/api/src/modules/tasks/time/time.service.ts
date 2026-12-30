@@ -8,6 +8,8 @@ import {
   type AuthUser,
   type Paginated,
   type RunningTimer,
+  type TimeEntriesSummary,
+  type TimeEntriesSummaryQuery,
   type TimeEntry,
   type TimeEntryCreateBody,
 } from '@nodus/contracts';
@@ -49,6 +51,7 @@ import {
   type TimeEntryRow,
 } from './timer-math.js';
 import { assertTimerStageAllowed } from './timer-stage-policy.js';
+import { buildTimeEntriesSummary } from './time-summary.helper.js';
 
 export { elapsedSecondsOf, isRunningTimer, segmentSeconds, timerMinutesOf };
 
@@ -76,6 +79,12 @@ export class TimeService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
+
+  /** Сводка трудозатрат сотрудника за период по видимым задачам (#1855). */
+  async summary(user: AuthUser, q: TimeEntriesSummaryQuery): Promise<TimeEntriesSummary> {
+    const viewer = await this.query.viewer(user);
+    return buildTimeEntriesSummary(user, viewer, q, this.repo, this.projects);
+  }
 
   async list(
     user: AuthUser,

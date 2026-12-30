@@ -42,7 +42,11 @@ export const workflowsProcessTypesTool = defineTool({
   build: (query) => ({
     path: '/workflows/types',
     query: {
-      archived: query.archived,
+      // В контракте `GET /workflows/types` enum `archived` допускает только `include` | `only`;
+      // исключение архивных задаётся отсутствием параметра (#1855).
+      ...(query.archived === 'include' || query.archived === 'only'
+        ? { archived: query.archived }
+        : {}),
       ...(query.category ? { category: query.category } : {}),
     },
   }),
@@ -54,7 +58,8 @@ export const workflowsProcessTypesTool = defineTool({
       // Архивирование в контракте — `archivedAt` (processTypeSchema), не
       // булев `archived`: иначе модель считает архивный тип действующим.
       const archivedLabel = str(type.archivedAt) ? ' — архивный' : '';
-      return `${str(type.name) ?? '—'} — категория ${category}${type.isSystem ? ', системный' : ''}${archivedLabel}`;
+      const id = str(type.id);
+      return `${str(type.name) ?? '—'} — категория ${category}${type.isSystem ? ', системный' : ''}${archivedLabel}${id ? `, id ${id}` : ''}`;
     });
     return {
       text: finalize(

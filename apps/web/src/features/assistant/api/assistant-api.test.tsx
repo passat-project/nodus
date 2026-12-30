@@ -163,11 +163,17 @@ describe('мутации сессий (#893)', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.sessions() });
   });
 
-  it('отмена прогона — POST на cancel и инвалидация списка сессий (#2039)', async () => {
+  it('отмена прогона — POST на cancel и инвалидация списка сессий и сообщений (#2039, #2056)', async () => {
     const fetchMock = vi.fn(async () => json({}));
     vi.stubGlobal('fetch', fetchMock);
     const queryClient = client();
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    useAssistantStore.getState().startLive({
+      runId: RUN_ID,
+      sessionId: SESSION_ID,
+      userText: 'вопрос',
+      userMessageId: MESSAGE_ID,
+    });
     const { result } = renderHook(() => useCancelAssistantRun(), { wrapper: wrapper(queryClient) });
     act(() => result.current.mutate(RUN_ID));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -175,6 +181,29 @@ describe('мутации сессий (#893)', () => {
     expect(url).toBe(`/api/v1/assistant/runs/${RUN_ID}/cancel`);
     expect(init.method).toBe('POST');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.sessions() });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.messages(SESSION_ID) });
+  });
+
+  it('отмена уже завершённого прогона (409 ASSISTANT_RUN_ALREADY_FINISHED) снимает live-буфер и перечитывает историю (#2056)', async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ code: 'ASSISTANT_RUN_ALREADY_FINISHED', message: 'Прогон уже завершён' }, 409),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const queryClient = client();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    useAssistantStore.getState().startLive({
+      runId: RUN_ID,
+      sessionId: SESSION_ID,
+      userText: 'вопрос',
+      userMessageId: MESSAGE_ID,
+    });
+    useAssistantStore.getState().finishLive('cancelled', undefined, RUN_ID);
+    const { result } = renderHook(() => useCancelAssistantRun(), { wrapper: wrapper(queryClient) });
+    act(() => result.current.mutate(RUN_ID));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(useAssistantStore.getState().live).toBeNull();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.sessions() });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: assistantKeys.messages(SESSION_ID) });
   });
 });
 
@@ -228,6 +257,41 @@ describe('useSendAssistantMessage: вопрос без фантомных пуз
     const merged = mergeLiveMessage([], useAssistantStore.getState().live, SESSION_ID);
     expect(merged.find((message) => message.role === 'user')?.id).toBe(MESSAGE_ID);
     await waitFor(() => expect(useAssistantStore.getState().live?.status).toBe('done'));
+  });
+
+  it('проактивно обновляет истекающий access-токен перед стартом длинного прогона (#1855)', async () => {
+    const expSoon = Math.floor(Date.now() / 1000) + 60;
+    const payload = btoa(JSON.stringify({ exp: expSoon }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    const expiringJwt = `eyJhbGciOiJIUzI1NiJ9.${payload}.sig`;
+    const { useAuthStore } = await import('../../../shared/auth-store.js');
+    const tryRefresh = vi.fn().mockResolvedValue(true);
+    const prevAuth = useAuthStore.getState();
+    useAuthStore.setState({ accessToken: expiringJwt, tryRefresh });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/stream')) {
+        return sse([frame(1, 'run.completed', { inputTokens: 1, outputTokens: 2 })]);
+      }
+      return json({ runId: RUN_ID, messageId: MESSAGE_ID });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const queryClient = client();
+    useAssistantStore.setState({ activeId: SESSION_ID });
+    const { result } = renderHook(() => useSendAssistantMessage(), {
+      wrapper: wrapper(queryClient),
+    });
+
+    try {
+      act(() => result.current.mutate({ sessionId: SESSION_ID, text: 'Долгий вопрос' }));
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(tryRefresh).toHaveBeenCalledWith();
+    } finally {
+      useAuthStore.setState({ accessToken: prevAuth.accessToken, tryRefresh: prevAuth.tryRefresh });
+    }
   });
 
   it('ошибка отправки откатывает ленту к снимку', async () => {

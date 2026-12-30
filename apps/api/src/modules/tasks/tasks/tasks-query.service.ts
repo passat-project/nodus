@@ -210,6 +210,12 @@ export class TasksQueryService {
       );
       if (!parentVisible) return { items: [], nextCursor: null };
     }
+    // Фильтр по наличию подзадач учитывает видимость дочерних задач (без оракула скрытых, #1855).
+    if (q.hasSubtasks === true) {
+      modeWhere.push({ children: { some: visibleTasksWhere(viewer, 'all') } });
+    } else if (q.hasSubtasks === false) {
+      modeWhere.push({ children: { none: visibleTasksWhere(viewer, 'all') } });
+    }
     // Выборка страницы задач с опциональной строкой поиска для fallback по раскладке (#1807).
     const baseOrder = this.order({ ...q, cursor: undefined });
     const fetchTasksPage = (search: string | undefined, rowOrder: TaskOrder, limit: number) =>

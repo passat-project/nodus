@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import type {
   Paginated,
-  TaskDetail,
   TaskHistoryItem,
   TaskListItem,
   TaskStageWithCount,
@@ -16,7 +15,6 @@ import {
   clip,
   date,
   dateTime,
-  entityLink,
   finalize,
   isOverdue,
   listBlock,
@@ -25,6 +23,7 @@ import {
   str,
 } from '../projections.js';
 import { tasksMeta } from './meta/tasks.meta.js';
+import { projectTaskDetail } from './tasks-detail-projection.js';
 
 /**
  * Инструменты задач (#892): журнал, карточка, поиск, стадии, история.
@@ -42,6 +41,10 @@ const listInput = z.object({
   stageId: z.uuid().optional(),
   projectId: z.uuid().optional(),
   assigneeId: z.uuid().optional(),
+  /** Фильтр по родительской задаче (показать её подзадачи, #1855). */
+  parentId: z.uuid().optional(),
+  /** Фильтр по наличию видимых подзадач (`true` — только задачи с подзадачами, #1855). */
+  hasSubtasks: z.boolean().optional(),
   /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
   cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(20),
@@ -65,6 +68,7 @@ function taskRow(task: TaskListItem): string | null {
   ];
   if (task.project) parts.push(`проект «${task.project.name ?? '—'}»`);
   if (task.type) parts.push(`тип «${task.type.name ?? '—'}»`);
+  if (task.parentId) parts.push(`подзадача к №${task.parentNumber ?? '—'}`);
   parts.push(`id ${task.id}`);
   return parts.join(', ');
 }
@@ -84,12 +88,13 @@ export const tasksListTool = defineTool({
   id: 'tasks.list',
   title: 'Задачи: список',
   description:
-    'Список видимых задач с фильтрами: мои/все, просроченные, по стадии, проекту, исполнителю, поиск по названию. Отдаёт номер, название, стадию, срок, исполнителя и id для tasks.get. ' +
+    'Список видимых задач с фильтрами: мои/все, просроченные, по стадии, проекту, исполнителю, родителю (parentId), наличию подзадач (hasSubtasks), поиск по названию. Отдаёт номер, название, стадию, срок, исполнителя и id для tasks.get. ' +
     'Если в ответе «… есть следующая страница; cursor: …» — вызови инструмент снова с этим cursor, чтобы получить следующую страницу.',
   keywords: [
     'задачи',
     'задача',
     'поручения',
+    'подзадачи',
     'журнал',
     'просрочено',
     'дедлайн',
@@ -115,6 +120,8 @@ export const tasksListTool = defineTool({
       ...(input.stageId ? { stageId: input.stageId } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}),
       ...(input.assigneeId ? { assigneeId: input.assigneeId } : {}),
+      ...(input.parentId ? { parentId: input.parentId } : {}),
+      ...(input.hasSubtasks !== undefined ? { hasSubtasks: String(input.hasSubtasks) } : {}),
       ...(input.cursor ? { cursor: input.cursor } : {}),
     },
   }),
@@ -137,8 +144,17 @@ export const tasksGetTool = defineTool({
   id: 'tasks.get',
   title: 'Задачи: карточка',
   description:
-    'Карточка задачи по id: описание, стадия, срок, исполнитель, участники, трудозатраты, чек-лист, связи. Нужен id из tasks.list или tasks.search.',
-  keywords: ['задача', 'карточка', 'детали', 'описание', 'трудозатраты', 'что там по задаче'],
+    'Карточка задачи по id: описание, стадия, срок, исполнитель, участники, родитель, подзадачи, трудозатраты, пункты чек-листа с id, связи. Нужен id из tasks.list или tasks.search.',
+  keywords: [
+    'задача',
+    'карточка',
+    'детали',
+    'описание',
+    'подзадачи',
+    'чек-лист',
+    'трудозатраты',
+    'что там по задаче',
+  ],
   module: 'tasks',
   kind: 'read',
   featureFlag: 'tasks',
@@ -146,36 +162,7 @@ export const tasksGetTool = defineTool({
   input: getInput,
   api: { method: 'GET', path: '/tasks/:id' },
   build: (input) => ({ path: `/tasks/${input.id}` }),
-  project: (data: TaskDetail) => {
-    const task = asTyped<TaskDetail>(data);
-    if (!task || !task.id || !task.title) return { text: 'Задача не найдена или недоступна' };
-    const stage = task.stage;
-    const checklist = asArray(task.checklist).filter(
-      (item) => typeof item === 'object' && item !== null,
-    );
-    const done = checklist.filter((item) => Boolean(asRecord(item)?.done)).length;
-    const lines = [
-      `№${task.number ?? '—'} «${task.title}» (id ${task.id})`,
-      `Стадия: «${stage?.name ?? '—'}»${stage?.outcome ? ' — завершена' : ''}`,
-      `Срок: ${task.deadline ? `${date(task.deadline)}${isOverdue(task.deadline) && !stage?.outcome ? ' (просрочено)' : ''}` : 'не задан'}`,
-      `Исполнитель: ${task.assignee?.displayName ?? 'не назначен'}`,
-      `Постановщик: ${task.creator?.displayName ?? '—'}`,
-      `Участники: ${
-        asArray(task.participants)
-          .map((raw) => nameOf(asRecord(raw)))
-          .filter(Boolean)
-          .join(', ') || 'нет'
-      }`,
-      `Трудозатраты: ${task.spentMinutes ?? 0} мин${task.plannedMinutes ? ` из ${task.plannedMinutes} план` : ''}`,
-      checklist.length > 0 ? `Чек-лист: ${done} из ${checklist.length}` : 'Чек-лист: нет',
-      `Создана: ${dateTime(task.createdAt) ?? '—'}`,
-      task.description ? `Описание: ${clip(task.description, 600)}` : 'Описание: пусто',
-    ];
-    return {
-      text: finalize(lines.join('\n')),
-      entity: entityLink('task', task.id, `№${task.number ?? ''} ${task.title}`.trim()),
-    };
-  },
+  project: projectTaskDetail,
 });
 
 const searchInput = z.object({

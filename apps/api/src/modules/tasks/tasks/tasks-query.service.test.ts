@@ -142,4 +142,19 @@ describe('TasksQueryService.list — fallback раскладки (#1807)', () =>
     expect(fallbackNext.items).toEqual([expect.objectContaining({ id: TASK_1.id })]);
     expect(reads.list).toHaveBeenCalledTimes(3);
   });
+
+  it('фильтр hasSubtasks добавляет children.some / children.none по visibleTasksWhere (#1855)', async () => {
+    const { service, reads } = makeService();
+    await service.list(USER, { scope: 'mine', view: 'list', limit: 20, hasSubtasks: true });
+    await service.list(USER, { scope: 'mine', view: 'list', limit: 20, hasSubtasks: false });
+
+    const whereTrue = reads.list.mock.calls[0]?.[0] as { AND?: Record<string, unknown>[] };
+    const whereFalse = reads.list.mock.calls[1]?.[0] as { AND?: Record<string, unknown>[] };
+    expect(whereTrue.AND).toEqual(
+      expect.arrayContaining([expect.objectContaining({ children: { some: expect.any(Object) } })]),
+    );
+    expect(whereFalse.AND).toEqual(
+      expect.arrayContaining([expect.objectContaining({ children: { none: expect.any(Object) } })]),
+    );
+  });
 });

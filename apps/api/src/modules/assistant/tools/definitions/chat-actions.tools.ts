@@ -25,7 +25,8 @@ export const chatMembersTool = defineTool({
   id: 'chat.members',
   title: 'Мессенджер: участники беседы',
   description:
-    'Участники беседы с ролями и id сотрудников: нужны, чтобы выбрать адресата добавления или смены роли, а не угадывать.',
+    'Участники беседы с ролями и id сотрудников: нужны, чтобы выбрать адресата добавления или смены роли, а не угадывать. ' +
+    'Если в ответе «… есть следующая страница; cursor: …» — передавай этот токен целиком без изменений.',
   keywords: ['участники беседы', 'кто в чате', 'состав группы', 'members'],
   module: 'chat',
   kind: 'read',
@@ -35,7 +36,7 @@ export const chatMembersTool = defineTool({
     id: z.uuid(),
     /** Токен следующей страницы из предыдущего ответа («… есть следующая страница; cursor: …»). */
     cursor: z.string().trim().min(1).max(512).optional(),
-    limit: z.number().int().min(1).max(100).default(50),
+    limit: z.number().int().min(1).max(50).default(30),
   }),
   api: { method: 'GET', path: '/chat/conversations/:id/members' },
   build: (input) => ({
@@ -49,6 +50,8 @@ export const chatMembersTool = defineTool({
     kind: 'list',
     heading: 'Участники беседы',
     more: true,
+    // Совпадает с потолком `limit: 50`, чтобы между страницами не выпадали участники (#1855).
+    maxRows: 50,
     fields: [
       { path: 'user.displayName', label: 'Сотрудник' },
       { path: 'user.id', label: 'id' },

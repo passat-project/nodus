@@ -100,6 +100,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /notifications/push/vapid-key': SELF,
   'GET /notifications/push/subscriptions': SELF,
   'GET /tasks/timer': SELF,
+  'GET /tasks/time-entries/summary':
+    'сводка трудозатрат сотрудника за период (#1855): свои, подчинённые по оргструктуре или task.view_all + фильтр видимости задач (visibleTasksWhere) в сервисе',
   'GET /workflows/:id':
     'схема маршрута без персональных данных — решение владельца: типы и схемы видят все (#378, #428)',
   'GET /chat/conversations': CHAT_MEMBERSHIP,

@@ -45,7 +45,7 @@
    `UPDATE_ASSISTANT_STANDARD=1 … manifest.test.ts` — документация в том же
    коммите; README модуля обновляется вручную.
 
-## Каталог (96 инструментов)
+## Каталог (98 инструментов)
 
 | Инструмент | Название | Модуль | Вид | Эффект | Класс | Объект | API | Право | Флаг | Полка |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,6 +73,7 @@
 | `dictionaries.item_update` | Справочники: изменить вариант | dictionaries | запись | irreversible | update | элемент | PATCH /dictionaries/:code/items/:id | dictionary.manage | — | нет |
 | `dictionaries.items` | Справочники: элементы | dictionaries | чтение | read | get | элемент | GET /dictionaries/:code/items | — | — | нет |
 | `dictionaries.list` | Справочники: список | dictionaries | чтение | read | list | справочник | GET /dictionaries | — | — | нет |
+| `directory.birthdays` | Сотрудники: ближайшие дни рождения | directory | чтение | read | list | именинник | GET /calendar/layers/birthdays | directory.read | calendar | нет |
 | `directory.departments` | Сотрудники: оргструктура | directory | чтение | read | structure | подразделение | GET /directory/departments/tree | directory.read | — | да |
 | `directory.find_users` | Сотрудники: поиск | directory | чтение | read | search | сотрудник | GET /directory/users | directory.read | — | да |
 | `directory.get_user` | Сотрудники: карточка | directory | чтение | read | get | сотрудник | GET /directory/users/:id | directory.read | — | нет |
@@ -138,6 +139,7 @@
 | `tasks.relations` | Задачи: связи | tasks | чтение | read | relations | связь | GET /tasks/:id/relations | — | tasks | нет |
 | `tasks.search` | Задачи: поиск | tasks | чтение | read | search | задача | GET /tasks | — | tasks | да |
 | `tasks.stages` | Задачи: стадии | tasks | чтение | read | stages | стадия | GET /tasks/stages | — | tasks | нет |
+| `tasks.time_summary` | Задачи: сводка трудозатрат | tasks | чтение | read | list | трудозатраты | GET /tasks/time-entries/summary | — | tasks | нет |
 | `tasks.transition` | Задачи: выполнить переход | tasks | запись | irreversible | transition | задача | POST /tasks/:id/transitions/:transitionId | — | tasks | нет |
 | `tasks.transitions` | Задачи: доступные переходы | tasks | чтение | read | transitions | задача | GET /tasks/:id/transitions | — | tasks | нет |
 | `tasks.update` | Задачи: изменить | tasks | запись | irreversible | update | задача | PATCH /tasks/:id | — | tasks | нет |

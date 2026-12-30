@@ -46,6 +46,8 @@ export interface ExecuteToolCallsBatchParams {
 /** Итог исполнения пачки вызовов: флаг принудительного перехода к финальному ответу. */
 export interface ExecuteToolCallsBatchResult {
   shouldStopForLoop: boolean;
+  /** Истёк/отозван access-токен прогона — нужен мгновенный стоп (#1855). */
+  authExpired?: boolean;
 }
 
 /**
@@ -216,7 +218,7 @@ export async function executeToolCallsBatch(
               context.markTainted?.();
             }
           }
-          const resultText = execution.ok
+          let resultText = execution.ok
             ? execution.text
             : `Ошибка (${execution.errorCode}): ${execution.message}`;
           if (loopGuard) {
@@ -232,6 +234,7 @@ export async function executeToolCallsBatch(
               },
             );
             if (outcome.progressed) progressedCalls += 1;
+            if (outcome.hint) resultText = `${resultText}\n\n[Стоп-кран]: ${outcome.hint}`;
           } else {
             progressedCalls += 1;
           }
@@ -285,7 +288,7 @@ export async function executeToolCallsBatch(
         maxDuplicateRepeat,
       }) ?? false;
 
-    return { shouldStopForLoop };
+    return { shouldStopForLoop, authExpired: loopGuard?.isAuthExpired() ?? false };
   } finally {
     // Гарантируем, что при прерывании/исключении в журнале не останутся зависшие `running`-вызовы.
     for (const [toolCallId, meta] of unfinishedToolCalls.entries()) {

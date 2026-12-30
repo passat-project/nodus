@@ -56,7 +56,7 @@ export const counterpartiesListTool = defineTool({
       if (!item) return null;
       const counters = `писем ${item.lettersCount}, проектов ${item.projectsCount}, контактов ${item.contactsCount}`;
       const archived = item.archivedAt ? ' — архивный' : '';
-      return `${item.shortName}${item.unp ? ` · УНП ${item.unp}` : ''} · ${counters}${archived}`;
+      return `${item.shortName}${item.unp ? ` · УНП ${item.unp}` : ''} · ${counters}${archived}, id ${item.id}`;
     });
     const cursor = nextCursor(data);
     return {

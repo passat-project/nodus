@@ -27,8 +27,9 @@ export const chatMeta = {
       input: { conversationId: '8b9c0d1e-2f3a-4b5c-9d6e-7f8a9b0c1d2e', limit: 20 },
       note: 'последние сообщения беседы',
     },
-    returns: 'Сообщения: время, автор, текст, вложения с fileId.',
-    nextStep: 'Для ответа — chat.send; для чтения вложения — files.extract_text.',
+    returns: 'Сообщения: время, автор, текст, реакции, вложения с fileId и messageId.',
+    nextStep:
+      'Для ответа — chat.send; для реакции/закрепа/правки — chat.react/pin_message/edit_message по messageId; для чтения вложения — files.extract_text.',
     intent: 'list',
   },
   'chat.task_conversation': {

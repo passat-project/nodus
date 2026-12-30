@@ -26,6 +26,7 @@ import { tasksTools } from './definitions/tasks.tools.js';
 import { tasksPartsReadTools } from './definitions/tasks-parts.tools.js';
 import { tasksPartsWriteTools } from './definitions/tasks-parts-write.tools.js';
 import { tasksTimeResultTools } from './definitions/tasks-time-result.tools.js';
+import { tasksTimeSummaryTools } from './definitions/tasks-time-summary.tools.js';
 import { tasksTransitionTools } from './definitions/tasks-transition.tools.js';
 import { tasksWriteTools } from './definitions/tasks-write.tools.js';
 import { workflowsTools } from './definitions/workflows.tools.js';
@@ -48,6 +49,7 @@ export const ALL_TOOLS: readonly AssistantToolDefinition[] = [
   ...tasksPartsReadTools,
   ...tasksPartsWriteTools,
   ...tasksTimeResultTools,
+  ...tasksTimeSummaryTools,
   ...tasksTransitionTools,
   ...tasksWriteTools,
   ...projectsTools,

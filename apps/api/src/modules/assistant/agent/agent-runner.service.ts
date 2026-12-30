@@ -23,7 +23,7 @@ import {
   estimateMessagesTokens,
   estimateTokens,
 } from './context-budget.js';
-import { addTokens } from './agent-runner.utils.js';
+import { addTokens, resolveStepLandingReason } from './agent-runner.utils.js';
 import { RunCompletionNotifier } from './run-completion.js';
 import { finalNotes, isNavigationOnlyStep } from './run-notes.js';
 import { RunLoopGuard, type LandingReason } from './loop-guard.js';
@@ -439,18 +439,15 @@ export class AgentRunnerService implements OnModuleInit, OnModuleDestroy {
           }
         }
 
-        if (batchResult.shouldStopForLoop) {
-          landingReason = 'loop';
-          break;
-        }
-        if (step >= ASSISTANT_LIMITS.maxSteps) {
-          landingReason = 'max_steps';
-          break;
-        }
-        if (Date.now() >= softDeadlineMs) {
-          landingReason = 'time_budget';
-          break;
-        }
+        landingReason = resolveStepLandingReason({
+          authExpired: batchResult.authExpired,
+          shouldStopForLoop: batchResult.shouldStopForLoop,
+          inputTokens,
+          step,
+          nowMs: Date.now(),
+          softDeadlineMs,
+        });
+        if (landingReason !== null) break;
       }
 
       let landedWithSummary = false;
