@@ -24,6 +24,7 @@ describe('WorkflowEngine — замки окна (#496)', () => {
     expect(adapter.applyLocks).toHaveBeenCalledWith(TX, 't1', 'bob', [lock], {
       transitionId: 'tr',
       transitionName: 'Завершить',
+      targetSystemState: 'closed',
     });
     // Замки — сразу после окна, до гейтов/смены стадии (та же транзакция).
     expect(order).toEqual(['lock', 'subject', 'applyLocks', 'applyStage', 'journal']);
@@ -87,7 +88,7 @@ describe('WorkflowEngine — замки окна (#496)', () => {
       't1',
       { id: 'bob', permissions: [] },
       { fields: { description: 'текст' } },
-      { writableKeys: new Set(['description', 'deadline']) },
+      { writableKeys: new Set(['description', 'deadline']), targetSystemState: 'closed' },
     );
   });
 });

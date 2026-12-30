@@ -341,6 +341,12 @@ export class KbAccessService {
       };
     }
 
+    // Закрытая корпоративная БЗ (`readMode = 'restricted'`) исключается для облачного ИИ (#2038):
+    // закрытые данные компании не должны отправляться в облачную LLM даже при наличии прав у актора.
+    if (AiPrivacyContext.shouldExcludeConfidential() && space.readMode === 'restricted') {
+      return NO_ACCESS;
+    }
+
     const matchesRule = (level: 'read' | 'edit'): boolean =>
       space.accessRules.some((rule) => {
         if (rule.level !== level) return false;

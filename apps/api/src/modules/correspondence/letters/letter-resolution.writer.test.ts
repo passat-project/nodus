@@ -47,7 +47,10 @@ function setup(overrides: Partial<LetterDetailRow> = {}) {
     assertProjectAttachable: vi.fn(async () => void 0),
     assertTaskProjectVisible: vi.fn(async () => void 0),
   };
-  const validator = { assertProjectAllowsType: vi.fn(async () => void 0) };
+  const validator = {
+    assertProjectAllowsType: vi.fn(async () => void 0),
+    isSecretProject: vi.fn(async () => false),
+  };
   // Открытый раунд сбора письма (#434): снятие при сборе — 409, добавление —
   // отметка «ждём».
   const press = {

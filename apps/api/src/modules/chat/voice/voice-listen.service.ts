@@ -4,9 +4,14 @@ import { CHAT_EVENTS, type VoiceListenedResult } from '@nodus/contracts';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -30,6 +35,8 @@ export class VoiceListenService {
     private readonly eventBus: EventBus,
     // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    // #2038: синхронная проверка видимости проекта для проектных бесед до транзакции.
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {}
 
   /** Пометить голосовое сообщение беседы прослушанным текущим пользователем. */
@@ -44,8 +51,14 @@ export class VoiceListenService {
     if (!member) {
       throw DomainException.notFound('Conversation not found');
     }
-    // Строго ДО транзакции: синхронная проверка видимости задачи (#1714).
+    // Строго ДО транзакции: синхронная проверка видимости задачи (#1714) и проекта (#2038).
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
 
     const message = await this.messages.findByIdInConversation(conversationId, messageId);
     if (!message || message.deletedAt !== null || message.obliterated) {

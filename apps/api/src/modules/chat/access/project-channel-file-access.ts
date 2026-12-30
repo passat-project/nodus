@@ -52,8 +52,13 @@ export class ProjectChannelFileAccess implements FileAccessContributor {
     }
 
     const permissions = await this.roles.effectivePermissions(userId, undefined, { fresh: true });
+    const actor = { id: userId, permissions };
     for (const ch of channels) {
-      if (!(await this.projectChat.canPost(ch.projectId, { id: userId, permissions }))) {
+      // Синхронно проверяем актуальную видимость проекта (закрывает окно outbox для `project.channel.post`, #2038).
+      if (
+        !(await this.projectChat.canView(ch.projectId, actor)) ||
+        !(await this.projectChat.canPost(ch.projectId, actor))
+      ) {
         return { canView: false, canEdit: false, immutable: true };
       }
     }

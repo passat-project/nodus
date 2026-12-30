@@ -8,7 +8,12 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
-import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { assertConversationVisibleForAi } from '../conversations/conversation-ai-privacy.js';
 import {
@@ -18,6 +23,7 @@ import {
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -44,6 +50,7 @@ export class MessageReactionsService {
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {}
 
   // ===== Реакции =====
@@ -58,6 +65,12 @@ export class MessageReactionsService {
     const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     return this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');

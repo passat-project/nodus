@@ -4,6 +4,7 @@ import type { FastifyMultipartOptions } from '@fastify/multipart';
 import type { FastifyPluginCallback } from 'fastify';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 
+import { AI_PRIVACY_INJECT_HEADER, AiPrivacyContext } from '../privacy/ai-privacy-context.js';
 import { createEmptySecuritySlot, RequestSecurityContext } from './request-security-context.js';
 
 /**
@@ -12,13 +13,25 @@ import { createEmptySecuritySlot, RequestSecurityContext } from './request-secur
  * #57 — вложения падали 415 без multipart).
  */
 export async function registerCoreFastifyPlugins(app: NestFastifyApplication): Promise<void> {
-  // Изолированный слот режима безопасности на каждый HTTP-запрос через `als.run` (#2018):
-  // без `enterWith()`, единая точка для prod (`main.ts`) и интеграционных фикстур.
+  // Изолированные ALS-слоты на каждый HTTP-запрос через `als.run` (#2018, #2038):
+  // - `RequestSecurityContext` хранит режим безопасности и IP клиента;
+  // - `AiPrivacyContext` восстанавливается по одноразовому внутреннему токену из
+  //   `ToolExecutorService.inject()` (поскольку `light-my-request` лениво запускает
+  //   `doInject` вне вызывающего ALS); внешний заголовок всегда удаляется и игнорируется.
   app
     .getHttpAdapter()
     .getInstance()
     .addHook('onRequest', (request, _reply, done) => {
-      RequestSecurityContext.run(createEmptySecuritySlot(request.ip ?? null), () => done());
+      const rawPrivacyToken = request.headers[AI_PRIVACY_INJECT_HEADER];
+      delete request.headers[AI_PRIVACY_INJECT_HEADER];
+      const excludeConfidential = AiPrivacyContext.consumeInjectToken(rawPrivacyToken);
+      const runWithSecurity = () =>
+        RequestSecurityContext.run(createEmptySecuritySlot(request.ip ?? null), () => done());
+      if (excludeConfidential !== undefined) {
+        AiPrivacyContext.run(excludeConfidential, runWithSecurity);
+        return;
+      }
+      runWithSecurity();
     });
 
   // Refresh-токен — в httpOnly-cookie (auth.controller).

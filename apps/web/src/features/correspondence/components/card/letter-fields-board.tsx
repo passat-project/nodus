@@ -5,7 +5,6 @@ import {
   FolderKanban,
   Hash,
   Inbox,
-  Lock,
   Reply,
   UserCheck,
   UserRound,
@@ -13,7 +12,6 @@ import {
 import { memo } from 'react';
 import type { LetterDetail, UpdateLetterBody } from '@nodus/contracts';
 import { LETTER_LIMITS, ui } from '@nodus/contracts';
-import { Switch } from '@nodus/ui/components/switch';
 import { toast } from 'sonner';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
@@ -35,7 +33,7 @@ import {
 } from './letter-entity-values.js';
 import { DateFieldValue, ReceiptMethodValue, TextFieldValue } from './letter-field-editors.js';
 import { LetterFieldAlerts, LetterReadOnlyHint } from './letter-fields-alerts.js';
-import { infoFieldDefs } from './letter-fields-info.js';
+import { confidentialFieldDef, infoFieldDefs } from './letter-fields-info.js';
 import { mono, notSet } from './letter-value-bits.js';
 
 const VISIBILITY_KEY = 'nodus-letter-fields-v1';
@@ -213,26 +211,16 @@ export const LetterFieldsBoard = memo(function LetterFieldsBoard({
     // строка-подсказка объясняет последствие, пока флаг включён — В СТРОКЕ
     // рядом с переключателем (канон форм: текст под контролом ломает
     // горизонталь «метка — поле»).
-    {
-      key: 'confidential',
-      icon: <Lock className="size-3.5" />,
-      label: ui.letters.confidential.label,
-      render: () => (
-        <div className="flex min-h-8 min-w-0 items-center gap-2.5">
-          <Switch
-            checked={letter.confidential}
-            disabled={!editable}
-            aria-label={ui.letters.confidential.label}
-            onCheckedChange={(confidential) => save({ confidential }, { confidential })}
-          />
-          {letter.confidential ? (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">
-              {ui.letters.confidential.hint}
-            </span>
-          ) : null}
-        </div>
-      ),
-    },
+    confidentialFieldDef({
+      letter,
+      editable,
+      // Приоритет у свежего справочника проектов (при переводе `secret → open` по WS
+      // старый кэш карточки не должен удерживать тумблер заблокированным, #2038).
+      isSecretProject:
+        (projects?.items.find((p) => p.id === letter.project?.id)?.visibility ??
+          letter.project?.visibility) === 'secret',
+      onChange: (confidential) => save({ confidential }, { confidential }),
+    }),
     ...(!isOutgoing
       ? [
           {
@@ -291,6 +279,7 @@ export const LetterFieldsBoard = memo(function LetterFieldsBoard({
                 editable={editable && projectsAvailable('letters')}
                 onCommit={(projectId) => {
                   const picked = projects?.items.find((p) => p.id === projectId);
+                  const autoConfidential = picked?.visibility === 'secret';
                   save(
                     { projectId },
                     {
@@ -300,8 +289,10 @@ export const LetterFieldsBoard = memo(function LetterFieldsBoard({
                             code: picked.code,
                             name: picked.name,
                             color: picked.color,
+                            visibility: picked.visibility,
                           }
                         : null,
+                      ...(autoConfidential ? { confidential: true } : {}),
                     },
                   );
                 }}

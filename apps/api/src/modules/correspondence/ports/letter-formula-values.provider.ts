@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { CustomFieldValues } from '@nodus/contracts';
 import type { FormulaValue } from '@nodus/formula-engine';
 
@@ -8,8 +8,16 @@ import type {
   FormulaRecordData,
   RecordReadOptions,
 } from '../../custom-fields/ports/record-values.port.js';
-import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  PROJECT_READER,
+  type ProjectActor,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import {
+  hiddenProjectIdsForLetterViewer,
+  isLetterHiddenBySecretProject,
+} from '../access/letter-secret-project-access.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LetterRelationsRepository } from '../letters/letter-relations.repository.js';
 import { LettersRepository } from '../letters/letters.repository.js';
@@ -54,6 +62,7 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
   constructor(
     private readonly letters: LettersRepository,
     private readonly relations: LetterRelationsRepository,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async conditionReplies(letterId: string, tx?: TransactionClient): Promise<ConditionRecordData[]> {
@@ -91,10 +100,12 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
     actor: ProjectActor,
     tx?: TransactionClient,
   ): Promise<ReadonlySet<string>> {
+    const hiddenProjects = await hiddenProjectIdsForLetterViewer(actor, this.projects, tx);
     const visible = new Set<string>();
     for (const id of ids) {
       const row = await this.letters.findDetailById(id, tx);
       if (!row || row.deletedAt !== null) continue;
+      if (row.projectId && hiddenProjects.has(row.projectId)) continue;
       const needMembers =
         row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
       const members = needMembers
@@ -113,6 +124,9 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
     const row = await this.letters.findDetailById(id, tx);
     if (!row || row.deletedAt !== null) return null;
     if (opts.actor) {
+      if (await isLetterHiddenBySecretProject(opts.actor, row.projectId, this.projects, tx)) {
+        return null;
+      }
       // Состав обсуждения читается для конфиденциальных и незарегистрированных
       // исходящих — как в реестре и карточке (#464).
       const needMembers =

@@ -266,6 +266,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       // Перевод шагом/правилом (#634): окно пишется от имени системы.
       opts.automation !== undefined,
       opts.lastPressedUserId,
+      exec.resolveFormTargetSystemState(workflow.stages, picked),
     );
     // Гейты видят факты после окна; условия «кто» и вакансии — по состоянию до окна (#1440).
     const subject1 = exec.hasApplied(applied)
@@ -346,23 +347,18 @@ export class WorkflowEngine implements WorkflowEnginePort {
     // гейты прошли. Окно уже применено для picked; запасная кнопка с
     // обязательным окном не исполняется без формы (жест её не открывает).
     if (pick.t.id !== picked.id) exec.assertFallbackWindow(pick.t);
-    // Замки исполняемой кнопки (#496, Р4): «Закрепить после нажатия» — в той
-    // же транзакции, что и переход; откат перехода откатывает и замок. Замки
-    // выключенного окна не действуют (В13) — как и в проверке документа.
-    if (pick.t.form?.enabled && pick.t.form.locks?.length) {
-      await adapter.applyLocks?.(tx, entityId, actor.id, pick.t.form.locks, {
-        transitionId: pick.t.id,
-        transitionName: pick.t.name,
-      });
-    }
-    const targetFacts = {
-      ...subject1.facts,
-      creatorIsAssignee: subject0.facts.creatorIsAssignee,
-    };
+    const targetFacts = { ...subject1.facts, creatorIsAssignee: subject0.facts.creatorIsAssignee };
     const target = this.stage(
       workflow,
       effectiveTargetId(pick.t, targetFacts, workflow.stages, targetCtx1),
     );
+    if (pick.t.form?.enabled && pick.t.form.locks?.length) {
+      await adapter.applyLocks?.(tx, entityId, actor.id, pick.t.form.locks, {
+        transitionId: pick.t.id,
+        transitionName: pick.t.name,
+        targetSystemState: target.systemState,
+      });
+    }
     // Пост-действие «Присвоить номер» (#55, Р1, #1706 W17-04): номер выдаётся
     // в этой же транзакции ДО смены стадии с фиксацией host в `number_assignments`.
     const numbering = await exec.assignNumber(this.numbers, tx, subject1, pick.t, {
@@ -381,6 +377,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       pick.t,
       opts,
       actor,
+      target.systemState,
     );
     const recordId = randomUUID();
     const fromStage =

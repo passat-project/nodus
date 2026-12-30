@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- пересчёт своих/чужих формул и материализация формул типа под SAVEPOINT (#632, BIZ-08, #2038) */
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { CustomFieldValue, FormulaHostKind } from '@nodus/contracts';
 import { CUSTOM_FIELD_EVENTS, FORMULA_LIMITS } from '@nodus/contracts';
@@ -47,7 +48,7 @@ export class TaskFormulaRecalcService {
       fieldId: string;
     }[],
     depth: number,
-    opts: { includeActor?: boolean } = {},
+    opts: { includeActor?: boolean; effectiveSystemState?: string } = {},
   ): Promise<void> {
     const row0 = await this.liveRowOrNull(tx, taskId);
     if (!row0) return;
@@ -83,12 +84,17 @@ export class TaskFormulaRecalcService {
       taskId,
       patch,
       changedCells,
-      { formulaWrite: true, foreignWrite: opts.includeActor !== true },
+      {
+        formulaWrite: true,
+        foreignWrite: opts.includeActor !== true,
+        ...(opts.effectiveSystemState ? { effectiveSystemState: opts.effectiveSystemState } : {}),
+      },
     );
     for (const change of errorChanges) {
       if (failedFields.has(change.fieldId)) continue;
       await this.emitChanged(tx, actorId, taskId, change.fieldId, change.hasError, {
         includeActor: opts.includeActor === true,
+        ...(opts.effectiveSystemState ? { effectiveSystemState: opts.effectiveSystemState } : {}),
       });
     }
   }
@@ -172,7 +178,7 @@ export class TaskFormulaRecalcService {
     taskId: string,
     patch: Record<string, CustomFieldValue | null>,
     changedCells: readonly { fieldId: string; value: CustomFieldValue | null }[],
-    writeOpts: { formulaWrite: boolean; foreignWrite: boolean },
+    writeOpts: { formulaWrite: boolean; foreignWrite: boolean; effectiveSystemState?: string },
   ): Promise<Set<string>> {
     const failed = new Set<string>();
     if (changedCells.length === 0) return failed;
@@ -228,7 +234,12 @@ export class TaskFormulaRecalcService {
     tx: TransactionClient,
     actorId: string | null,
     taskId: string,
-    opts: { placeId?: string | null; includeActor?: boolean; depth?: number } = {},
+    opts: {
+      placeId?: string | null;
+      includeActor?: boolean;
+      depth?: number;
+      effectiveSystemState?: string;
+    } = {},
   ): Promise<void> {
     if (!this.cells.computeBindingValues) return;
     const depth = opts.depth ?? 1;
@@ -266,6 +277,7 @@ export class TaskFormulaRecalcService {
           formulaWrite: true,
           formulaDepth: depth,
           foreignWrite: opts.includeActor !== true,
+          ...(opts.effectiveSystemState ? { effectiveSystemState: opts.effectiveSystemState } : {}),
         }),
       );
     } catch (error) {
@@ -325,7 +337,7 @@ export class TaskFormulaRecalcService {
     taskId: string,
     fieldId: string,
     hasError: boolean,
-    opts: { includeActor?: boolean } = {},
+    opts: { includeActor?: boolean; effectiveSystemState?: string } = {},
   ): Promise<void> {
     const after = await this.liveRowOrNull(tx, taskId);
     // Задачу удалили, пока шёл пересчёт: адресата у события больше нет.
@@ -334,7 +346,10 @@ export class TaskFormulaRecalcService {
       after,
       opts.includeActor === false || actorId === null ? [] : [actorId],
     );
-    const audience = await filterActiveTaskAudience(this.projects, after, rawAudience, tx);
+    const audienceTask = opts.effectiveSystemState
+      ? { ...after, systemState: opts.effectiveSystemState }
+      : after;
+    const audience = await filterActiveTaskAudience(this.projects, audienceTask, rawAudience, tx);
     await this.eventBus.emit(
       tx,
       CUSTOM_FIELD_EVENTS.FORMULA_CHANGED,

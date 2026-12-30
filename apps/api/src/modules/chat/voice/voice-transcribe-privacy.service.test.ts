@@ -41,6 +41,7 @@ describe('VoiceTranscribeService — приватность и батчевая 
       undefined,
       undefined,
       projectReader as never,
+      { canView: vi.fn().mockResolvedValue(true) } as never,
     );
     return { service, transcriber, repo, conversations, tx, eventBus };
   }

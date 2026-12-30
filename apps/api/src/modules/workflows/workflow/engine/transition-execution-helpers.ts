@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- помощники выполнения перехода движка (окно, нумерация, гейты, #2038) */
 import { ErrorCode, lockFieldFilled, windowWritableKeys } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
@@ -176,6 +177,21 @@ export function pickTransition(
   return picked;
 }
 
+/** Вычисляет целевое `systemState = 'closed'` для окна перехода (fail-closed по `toStageId` и `route_if`, #2038). */
+export function resolveFormTargetSystemState(
+  stages: readonly { id: string; systemState: string }[],
+  t: TransitionDef,
+): string | undefined {
+  const closed = new Set(stages.filter((s) => s.systemState === 'closed').map((s) => s.id));
+  if (
+    closed.has(t.toStageId) ||
+    t.rules.steps.some((s) => s.kind === 'route_if' && closed.has(s.toStageId))
+  ) {
+    return 'closed';
+  }
+  return undefined;
+}
+
 /** Окно перехода (#380): одна граница у перехода и действия — состав ввода
  *  сверяет вызывающий (`assertFormAllowed`), здесь запись значений адаптером
  *  с ключами мимо замка записи (#496, Р4, В10). */
@@ -190,9 +206,17 @@ export async function applyWindowForm(
   pressCompletion = false,
   automation = false,
   lastPressedUserId?: string,
+  targetSystemState?: string,
 ): Promise<WorkflowFormApplied> {
   if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
-  const meta = formMetaOf(t, facts, pressCompletion, automation, lastPressedUserId);
+  const meta = formMetaOf(
+    t,
+    facts,
+    pressCompletion,
+    automation,
+    lastPressedUserId,
+    targetSystemState,
+  );
   // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по уже
   // прочитанным под lock фактам `facts`, без лишнего повторного чтения (#1440).
   if (form.time && t.form?.enabled) {
@@ -216,6 +240,7 @@ export function formMetaOf(
   pressCompletion = false,
   automation = false,
   lastPressedUserId?: string,
+  targetSystemState?: string,
 ): WorkflowFormMeta {
   const { sections } = windowOf(t.form, t.rules);
   return {
@@ -223,6 +248,7 @@ export function formMetaOf(
     ...(pressCompletion ? { pressCompletion: true } : {}),
     ...(lastPressedUserId ? { lastPressedUserId } : {}),
     ...(automation ? { automation: true } : {}),
+    ...(targetSystemState ? { targetSystemState } : {}),
   };
 }
 
@@ -329,11 +355,13 @@ export async function issueButtonNumbers(
   t: TransitionDef,
   opts: { confirmEmptyNumberParts?: boolean },
   actor: WorkflowActor,
+  targetSystemState?: string,
 ): Promise<Record<string, string>> {
   const plan = await planTransitionNumbers(tx, numberIssue, adapter, entityId, t, opts, actor);
   const assigned = plan.ok ? await plan.issue(tx, entityId) : {};
   if (plan.ok && Object.keys(assigned).length > 0) {
-    await adapter.applyNumbers?.(tx, entityId, actor.id, assigned);
+    const meta = targetSystemState ? { targetSystemState } : undefined;
+    await adapter.applyNumbers?.(tx, entityId, actor.id, assigned, meta);
   }
   return assigned;
 }

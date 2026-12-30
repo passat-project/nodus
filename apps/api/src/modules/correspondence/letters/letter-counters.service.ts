@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   addUnreadBuckets,
   companyDate,
@@ -10,11 +10,13 @@ import {
 } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
+import { hiddenProjectIdsForLetterViewer } from '../access/letter-secret-project-access.js';
 import { LetterCountersRepository } from './letter-counters.repository.js';
 import {
   extractJournalStages,
@@ -41,13 +43,22 @@ export class LetterCountersService {
     private readonly countersRepo: LetterCountersRepository,
     private readonly ext: LettersExtRepository,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** `GET /api/v1/letters/counters` — счётчики для текущего пользователя одним SQL. */
   async counters(user: AuthUser): Promise<LetterCounters> {
     const canRegister = canRegisterLetters(user);
     const viewConf = canViewConfidential(user);
-    const stageFlags = await this.catalog.liveStageFlags('letter');
+    const [stageFlags, hiddenSet] = await Promise.all([
+      this.catalog.liveStageFlags('letter'),
+      hiddenProjectIdsForLetterViewer(user, this.projects),
+    ]);
+    const hiddenIds = [...hiddenSet];
+    const secretProjectGate =
+      hiddenIds.length > 0
+        ? [Prisma.sql`(l.project_id IS NULL OR l.project_id <> ALL(${uuidArraySql(hiddenIds)}))`]
+        : [];
     const { registrarStageIds, readyToSendStageIds } = extractJournalStages(stageFlags);
 
     const now = new Date();
@@ -59,17 +70,29 @@ export class LetterCountersService {
     const staleCutoff = staleThresholdCutoff(now, COUNTER_THRESHOLDS.LETTER_NEW_STALE_HOURS);
 
     const incomingVisible = Prisma.join(
-      this.ext.frameSql({ box: 'incoming' }, user.id, viewConf, canRegister),
+      [
+        ...this.ext.frameSql({ box: 'incoming' }, user.id, viewConf, canRegister),
+        ...secretProjectGate,
+      ],
       ' AND ',
     );
     const outgoingVisible = Prisma.join(
-      this.ext.frameSql({ box: 'outgoing' }, user.id, viewConf, canRegister),
+      [
+        ...this.ext.frameSql({ box: 'outgoing' }, user.id, viewConf, canRegister),
+        ...secretProjectGate,
+      ],
       ' AND ',
     );
     const actionSql = requiresMyActionSql(user.id, canRegister, registrarStageIds);
 
     const newCond = canRegister
-      ? Prisma.sql`l.deleted_at IS NULL AND l.direction = 'incoming' AND l.registered_at IS NULL AND l.system_state <> 'closed'`
+      ? Prisma.join(
+          [
+            Prisma.sql`l.deleted_at IS NULL AND l.direction = 'incoming' AND l.registered_at IS NULL AND l.system_state <> 'closed'`,
+            ...secretProjectGate,
+          ],
+          ' AND ',
+        )
       : Prisma.sql`FALSE`;
     const newImportantCond = canRegister
       ? Prisma.sql`(${newCond}) AND l.received_at <= ${staleCutoff}`

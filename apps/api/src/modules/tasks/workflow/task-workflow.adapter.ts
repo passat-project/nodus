@@ -57,7 +57,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import { numberTaskTarget } from './task-numbering.js';
+import { applyTaskNumbers, numberTaskTarget } from './task-numbering.js';
 
 /** Пачка переноса/пересчёта задач публикации (своя транзакция на задачу). */
 const BATCH = 100;
@@ -534,31 +534,20 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     );
   }
 
-  async applyNumbers(
+  applyNumbers(
     tx: TransactionClient,
     taskId: string,
     actorId: string,
     numbers: Readonly<Record<string, string>>,
+    meta?: { targetSystemState?: string },
   ): Promise<void> {
-    const task = await this.tasks.findWithParticipants(taskId, tx);
-    const next = { ...(task.customFields as Record<string, unknown>), ...numbers };
-    await this.tasks.updateFields(tx, taskId, { customFields: next as never });
-    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
-    await this.events.emit(
+    return applyTaskNumbers(
+      { tasks: this.tasks, projects: this.projects, events: this.events },
       tx,
-      TASK_EVENTS.UPDATED,
-      {
-        taskId: task.id,
-        number: task.number,
-        audience,
-        fields: Object.keys(numbers).map((fieldId) => `cf.${fieldId}`),
-        customFieldChanges: Object.entries(numbers).map(([fieldId, display]) => ({
-          fieldId,
-          from: null,
-          to: display,
-        })),
-      },
-      { actorId, aggregateType: 'task', aggregateId: task.id },
+      taskId,
+      actorId,
+      numbers,
+      meta,
     );
   }
 }

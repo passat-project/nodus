@@ -53,31 +53,10 @@ function deadlineDay(deadline: string | null | undefined): string | null | undef
 }
 
 /**
- * Единый писатель реквизитов резолюции письма (#463): текст резолюции,
- * исполнитель письма, расписавший, адресат, срок ответа, проект и состав
- * наблюдателей/получателей ознакомления. Один путь для окна «На исполнение»,
- * шага «Изменить поля» и «Расписать сразу» — правила данных и события
- * одинаковы (как `LetterFieldsWriter` у атрибутов).
- *
- * Правила:
- * - люди — только действующие сотрудники (порт профилей), иначе 422
- *   `VALIDATION_FAILED` с `details.userIds`;
- * - адресат обязателен всегда: `null` — 422 (адресат меняется только до
- *   регистрации, этот инвариант держит вызывающий);
- * - проект после появления поручений — только чтение (422
- *   `VALIDATION_FAILED` с `details.field = 'project'`); до этого — та же
- *   проверка привязки, что у регистрации и PATCH (#52 Р5, #665);
- * - наблюдатели/получатели — производные строки `letter_participants`,
- *   пересобираются набором (`replaceParticipants`); с открытым раундом сбора
- *   согласуются как у задач (#434): добавленный входит отметкой «ждём»,
- *   снятие при открытом сборе — 409;
- * - `resolvedAt` — подпись резолюции: момент назначается при появлении
- *   расписавшего и при каждой новой редакции текста, снимается вместе с ним.
- *
- * Запись — `LettersRepository` в транзакции вызывающего (переход движка, шаг;
- * строка письма там залочена). Событий два: одно `letter_updated` на
- * скалярные реквизиты и одно `letter_participants_changed` на смену состава;
- * без изменений — ни записи, ни событий.
+ * Единый писатель реквизитов резолюции письма (#463): текст, исполнитель,
+ * расписавший, адресат, срок ответа, проект и наблюдатели/получатели.
+ * Один путь для окна «На исполнение», шага «Изменить поля» и «Расписать сразу».
+ * При привязке к закрытому проекту автоматически включает `confidential: true` (#2038).
  */
 @Injectable()
 export class LetterResolutionWriter {
@@ -88,8 +67,6 @@ export class LetterResolutionWriter {
     @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly validator: LetterFieldsValidator,
-    // Открытый раунд сбора письма (#434, #463): снятый участник не должен
-    // сохранить доступ через отметку — как у задач, снятие при сборе ждёт.
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     @Optional() private readonly audience?: LetterAudienceService,
   ) {}
@@ -101,7 +78,7 @@ export class LetterResolutionWriter {
     actorId: string | null,
     actor?: { id: string; permissions: readonly string[] },
     opts?: { skipPressAutoComplete?: boolean },
-  ): Promise<void> {
+  ): Promise<{ confidentialChanged: boolean }> {
     await this.assertPeople(tx, change);
     await this.assertProject(tx, letter, change, actor);
     // BIZ-06.1 (решение A1): в секретном проекте все роли и участники письма обязаны входить в проект.
@@ -176,6 +153,17 @@ export class LetterResolutionWriter {
     set('projectId', letter.projectId, change.projectId, () => {
       data.projectId = change.projectId ?? null;
     });
+    // При привязке письма к закрытому проекту автоматически включаем `confidential: true` (#2038).
+    let confidentialChanged = false;
+    if (
+      effectiveProjectId &&
+      !letter.confidential &&
+      (await this.validator.isSecretProject(effectiveProjectId, tx))
+    ) {
+      data.confidential = true;
+      changes.push({ field: 'confidential', from: 'false', to: 'true' });
+      confidentialChanged = true;
+    }
     // Срок письма один — `response_deadline`; сравнение по дню компании.
     set('responseDeadline', isoDate(letter.responseDeadline), deadlineDay(change.deadline), () => {
       data.responseDeadline = asDate(deadlineDay(change.deadline) ?? null);
@@ -208,6 +196,14 @@ export class LetterResolutionWriter {
         await this.press.syncRemoved(tx, 'letter', letter.id, removed, syncActor);
       }
     }
+    const updatedForRouting: LetterDetailRow = {
+      ...letter,
+      projectId: effectiveProjectId,
+      confidential: confidentialChanged ? true : letter.confidential,
+      addresseeId: change.addresseeId !== undefined ? change.addresseeId : letter.addresseeId,
+      executorId: change.executorId !== undefined ? change.executorId : letter.executorId,
+      resolverId: change.resolverId !== undefined ? change.resolverId : letter.resolverId,
+    };
     if (Object.keys(data).length > 0) {
       await this.letters.update(tx, letter.id, data);
       const affectedPeople = [
@@ -219,12 +215,12 @@ export class LetterResolutionWriter {
         change.resolverId,
       ].filter((id): id is string => typeof id === 'string');
       const routing = this.audience
-        ? await this.audience.routingFor(letter, tx, affectedPeople)
+        ? await this.audience.routingFor(updatedForRouting, tx, affectedPeople)
         : {};
-      // Передаём fileIds при смене проекта, чтобы поиск и индекс хранилища обновили приватность вложений.
-      const projectChanged = changes.some((item) => item.field === 'projectId');
+      // Передаём fileIds при смене проекта или включении конфиденциальности для индекса и хранилища.
+      const needFileIds = confidentialChanged || changes.some((item) => item.field === 'projectId');
       const letterFileIds =
-        projectChanged && typeof this.letters.fileIds === 'function'
+        needFileIds && typeof this.letters.fileIds === 'function'
           ? await this.letters.fileIds(letter.id, tx)
           : undefined;
       await this.events.emit(
@@ -233,6 +229,7 @@ export class LetterResolutionWriter {
         {
           letterId: letter.id,
           changes,
+          ...(confidentialChanged ? { confidential: true } : {}),
           ...(letterFileIds !== undefined ? { fileIds: letterFileIds } : {}),
           ...routing,
         },
@@ -241,7 +238,7 @@ export class LetterResolutionWriter {
     }
     if (added.length > 0 || removed.length > 0) {
       const routing = this.audience
-        ? await this.audience.routingFor(letter, tx, [...added, ...removed])
+        ? await this.audience.routingFor(updatedForRouting, tx, [...added, ...removed])
         : {};
       await this.events.emit(
         tx,
@@ -250,6 +247,7 @@ export class LetterResolutionWriter {
         { actorId: actorId ?? undefined, aggregateType: 'letter', aggregateId: letter.id },
       );
     }
+    return { confidentialChanged };
   }
 
   /** Люди резолюции — только действующие сотрудники; адресат не пустеет. */

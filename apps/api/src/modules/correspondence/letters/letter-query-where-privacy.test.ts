@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { filterCloudLetterRows, secretProjectsExclusionWhere } from './letter-query-where.js';
+import {
+  filterCloudLetterRows,
+  filterHiddenProjectLetterRows,
+  hiddenProjectsExclusionWhere,
+  secretProjectsExclusionWhere,
+} from './letter-query-where.js';
 
 /** Тесты облачной фильтрации писем и исключения секретных проектов в корреспонденции. */
 describe('letter-query-where (cloud privacy)', () => {
@@ -25,5 +30,28 @@ describe('letter-query-where (cloud privacy)', () => {
     expect(await secretProjectsExclusionWhere(async () => ['p-1'])).toEqual([
       { OR: [{ projectId: null }, { projectId: { notIn: ['p-1'] } }] },
     ]);
+  });
+
+  it('hiddenProjectsExclusionWhere и filterHiddenProjectLetterRows отсекают скрытые проекты (#2038)', async () => {
+    const actor = { id: 'u-1', permissions: [] } as never;
+    const emptyScope = async () => ({ hiddenProjectIds: [] as string[] });
+    const secretScope = async () => ({ hiddenProjectIds: ['p-secret'] });
+
+    expect(await hiddenProjectsExclusionWhere(actor, emptyScope)).toEqual([]);
+    expect(await hiddenProjectsExclusionWhere(actor, secretScope)).toEqual([
+      { OR: [{ projectId: null }, { projectId: { notIn: ['p-secret'] } }] },
+    ]);
+
+    const rows = [
+      { id: 'l-no-proj', projectId: null },
+      { id: 'l-open', projectId: 'p-open' },
+      { id: 'l-secret', projectId: 'p-secret' },
+    ];
+    expect((await filterHiddenProjectLetterRows(actor, rows, emptyScope)).map((r) => r.id)).toEqual(
+      ['l-no-proj', 'l-open', 'l-secret'],
+    );
+    expect(
+      (await filterHiddenProjectLetterRows(actor, rows, secretScope)).map((r) => r.id),
+    ).toEqual(['l-no-proj', 'l-open']);
   });
 });

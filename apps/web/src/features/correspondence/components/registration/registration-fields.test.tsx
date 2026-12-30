@@ -29,6 +29,15 @@ const projectsOn = { current: true };
 vi.mock('../../../../shared/api/projects-available.js', () => ({
   projectsAvailable: () => projectsOn.current,
 }));
+const projectsList = {
+  current: [
+    { id: 'proj-open', visibility: 'open' },
+    { id: 'proj-secret', visibility: 'secret' },
+  ],
+};
+vi.mock('../../../../shared/api/projects-list.js', () => ({
+  useProjectsList: () => ({ data: { items: projectsList.current } }),
+}));
 
 /** Дети-тяжеловесы — заглушки: форма проверяется в своих решениях. */
 vi.mock('./reply-suggestion.js', () => ({
@@ -206,5 +215,14 @@ describe('RegistrationFields', () => {
     expect(screen.getByText('Выберите контрагента')).toBeTruthy();
     // Необязательное поле — без звёздочки.
     expect(screen.getByText(ui.letters.fields.signer).textContent).not.toContain('*');
+  });
+
+  it('закрытый проект автоматически включает и блокирует тумблер «Конфиденциально» (#2038)', () => {
+    renderForm({ value: { ...initialDraft(LETTER, []), projectId: 'proj-secret' } });
+
+    const toggle = screen.getByRole('switch') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(toggle.disabled).toBe(true);
+    expect(screen.getByText(ui.letters.confidential.secretProjectConfidentialHint)).toBeTruthy();
   });
 });

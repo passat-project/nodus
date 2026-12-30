@@ -72,7 +72,11 @@ export async function applyTaskFormResult(
       ...(fileIds.length > 0 ? { fileIds } : {}),
     },
     snaps,
-    { fromTransition: true, ...(filesMeta.length > 0 ? { filesMeta } : {}) },
+    {
+      fromTransition: true,
+      ...(filesMeta.length > 0 ? { filesMeta } : {}),
+      ...(meta?.targetSystemState ? { effectiveSystemState: meta.targetSystemState } : {}),
+    },
   );
   return {
     resultId: created.result.id,

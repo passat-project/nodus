@@ -291,5 +291,22 @@ describe('LetterNotificationWriter (#464)', () => {
       { kind: 'step_notice', letterId: 'l-1', preview: 'Текст' },
     );
     expect(repo.createFromEvent).toHaveBeenCalledTimes(1);
+
+    // С `letterVisibility` исключённые из закрытого проекта получатели отсекаются до записи (#2038).
+    const gatedWriter = new LetterNotificationWriter(
+      repo as never,
+      txRunner as never,
+      eventBus as never,
+      featureFlags as never,
+      { ...membership, effectivePermissions: vi.fn().mockResolvedValue([]) } as never,
+      notifications as never,
+      { visibleViewerIdsForLetter: vi.fn().mockResolvedValue(new Set<string>()) } as never,
+    );
+    await gatedWriter.writeToUsers(
+      makeEvent('ev-12', CORRESPONDENCE_EVENTS.LETTER_SENT, 'u-1', 'l-1', {}),
+      ['u-outsider'],
+      { kind: 'step_notice', letterId: 'l-1', preview: 'Секрет' },
+    );
+    expect(repo.createFromEvent).toHaveBeenCalledTimes(1);
   });
 });
