@@ -20,7 +20,8 @@ import { RevokedUsersStore } from '../revoked-users.store.js';
  *   чужие сессии до момента `eventAt` (`revokeOtherSessionsBefore`), эмитит
  *   `USER_SESSIONS_REVOKED` строго когда `newlyRevokedIds.length > 0` (идемпотентность
  *   на ретраях Redis без дублей в `events`), гасит все `allRevokedIds` и ставит
- *   `revoked-before` с `marginSeconds: 0` (без 1-секундного окна для старого JWT).
+ *   `revoked-before` с `marginSeconds: -1` (в паре с отзывом чужих сессий по `sid`,
+ *   чтобы немедленный `tryRefresh()` текущей сессии в ту же секунду не отклонялся).
  */
 @Injectable()
 export class UserEmailChangedHandler implements DomainEventHandler<UserEmailChangedPayload> {

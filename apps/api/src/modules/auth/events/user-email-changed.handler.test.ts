@@ -67,7 +67,7 @@ describe('UserEmailChangedHandler (#2043)', () => {
     expect(revokedUsers.revoke).not.toHaveBeenCalled();
   });
 
-  it('при keepSessionId (смена себе) отзывает только чужие сессии до eventAt, ставит marginSeconds=0 и не дублирует событие на ретрае', async () => {
+  it('при keepSessionId (смена себе) отзывает только чужие сессии до eventAt, ставит marginSeconds=-1 и не дублирует событие на ретрае', async () => {
     const keepSid = '33333333-3333-4333-8333-333333333333';
     const authRepository = {
       revokeOtherSessionsBefore: vi

@@ -132,26 +132,24 @@ describe('routeEnvelope: парольные события (#101)', () => {
     });
     expect(onUserRevoked).toHaveBeenCalledWith(USER);
 
-    // Смена собственного логина с keepSessionId шлёт auth:reauth в текущую сессию без жёсткого auth:revoked.
+    // Смена собственного логина с keepSessionId шлёт auth:reauth в текущую сессию без жёсткого auth:revoked
+    // и выставляет локальный watermark на eventSec - 1, чтобы свежий JWT той же секунды не само-отзывался.
     inRoom.mockClear();
     disconnectSockets.mockClear();
     emitted.length = 0;
     onUserRevoked.mockClear();
     const keepSid = '33333333-3333-4333-8333-333333333333';
-    await routeEnvelope(
-      io,
-      store,
-      envelope(USER_EMAIL_CHANGED_EVENT, {
-        userId: USER,
-        oldEmail: 'old@passatproekt.by',
-        newEmail: 'new@passatproekt.by',
-        status: 'active',
-        revokeSessions: true,
-        keepSessionId: keepSid,
-      }),
-      localRevocations,
-      onUserRevoked,
-    );
+    const keepSessionRevocations = new LocalRevocationCache();
+    const selfEvent = envelope(USER_EMAIL_CHANGED_EVENT, {
+      userId: USER,
+      oldEmail: 'old@passatproekt.by',
+      newEmail: 'new@passatproekt.by',
+      status: 'active',
+      revokeSessions: true,
+      keepSessionId: keepSid,
+    });
+    const eventSec = Math.floor(Date.parse(selfEvent.ts) / 1000);
+    await routeEnvelope(io, store, selfEvent, keepSessionRevocations, onUserRevoked);
     expect(inRoom).toHaveBeenCalledWith(`session:${keepSid}`);
     expect(disconnectSockets).toHaveBeenCalledWith(true);
     expect(emitted).toEqual([
@@ -162,5 +160,7 @@ describe('routeEnvelope: парольные события (#101)', () => {
       },
     ]);
     expect(onUserRevoked).not.toHaveBeenCalled();
+    expect(keepSessionRevocations.isRevoked(USER, eventSec, keepSid)).toBe(false);
+    expect(keepSessionRevocations.isRevoked(USER, eventSec - 1, keepSid)).toBe(true);
   });
 });
