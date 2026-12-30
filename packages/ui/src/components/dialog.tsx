@@ -85,8 +85,14 @@ function DialogContent({
   const mobile = isMobileViewport && mobileSheet;
   const portalContainer = usePortalContainer();
   const tabScoped = isTabScopedPortalContainer(portalContainer);
-  const { onOpenAutoFocus, onPointerDownOutside, onInteractOutside, onFocusOutside, ...restProps } =
-    props;
+  const {
+    onOpenAutoFocus,
+    onPointerDownOutside,
+    onInteractOutside,
+    onFocusOutside,
+    onWheel,
+    ...restProps
+  } = props;
   return (
     <DialogPortal>
       {overlay ? <DialogOverlay /> : null}
@@ -99,9 +105,16 @@ function DialogContent({
           // Окна с собственной сеткой задают max-h/overflow локально — merge
           // оставляет их классы (tailwind-merge: последний побеждает).
           'pointer-events-auto fixed top-1/2 left-1/2 z-[70] grid max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          !overlay && 'overscroll-contain',
           animateOpen && 'data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95',
           className,
         )}
+        onWheel={(event) => {
+          // Вложенный Dialog без DialogOverlay не монтирует свой RemoveScroll, поэтому
+          // родительский react-remove-scroll на document блокирует wheel вне своего дерева (#2072).
+          if (!overlay) event.stopPropagation();
+          onWheel?.(event);
+        }}
         onPointerDownOutside={(event) => {
           // Вкладочный диалог не закрывается при клике по полосе вкладок или глобальному оверлею (#1992).
           if (tabScoped && isShellOrGlobalOverlayTarget(event.detail.originalEvent.target)) {

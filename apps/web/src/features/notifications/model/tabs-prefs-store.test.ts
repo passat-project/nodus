@@ -22,7 +22,7 @@ const USER_B = {
 describe('tabs-prefs-store: изоляция по пользователю и сброс сессии (W14-13)', () => {
   beforeEach(() => {
     localStorage.clear();
-    useNotificationTabsStore.setState({ custom: [], hiddenSystem: [] });
+    useNotificationTabsStore.setState({ custom: [], hiddenSystem: [], order: [] });
     useAuthStore.setState({ status: 'anonymous', accessToken: null, user: null });
   });
 
@@ -38,12 +38,14 @@ describe('tabs-prefs-store: изоляция по пользователю и с
     act(() => {
       useNotificationTabsStore.getState().addTab('Посты', ['chat.channel_post'], []);
       useNotificationTabsStore.getState().hideSystemTab('urgent');
+      useNotificationTabsStore.getState().setOrder(['mentions', 'tasks']);
     });
 
     const raw = localStorage.getItem(notificationTabsStorageKey(USER_A.id));
     expect(raw).not.toBeNull();
     expect(JSON.parse(raw!).state.hiddenSystem).toEqual(['urgent']);
     expect(JSON.parse(raw!).state.custom).toHaveLength(1);
+    expect(JSON.parse(raw!).state.order).toEqual(['mentions', 'tasks']);
   });
 
   it('смена пользователя перечитывает свои вкладки, а resetSession сбрасывает память и удаляет legacy-ключ', () => {
@@ -57,20 +59,23 @@ describe('tabs-prefs-store: изоляция по пользователю и с
     });
     act(() => {
       useNotificationTabsStore.getState().hideSystemTab('mentions');
+      useNotificationTabsStore.getState().setOrder(['urgent', 'tasks']);
     });
 
-    // Пользователь B не видит скрытых вкладок пользователя A.
+    // Пользователь B не видит скрытых вкладок и порядка пользователя A.
     act(() => {
       useAuthStore.setState({ status: 'authenticated', accessToken: 't2', user: USER_B });
     });
     expect(useNotificationTabsStore.getState().hiddenSystem).toEqual([]);
     expect(useNotificationTabsStore.getState().custom).toEqual([]);
+    expect(useNotificationTabsStore.getState().order).toEqual([]);
 
-    // Повторный вход A возвращает его сохранённые вкладки.
+    // Повторный вход A возвращает его сохранённые вкладки и порядок.
     act(() => {
       useAuthStore.setState({ status: 'authenticated', accessToken: 't3', user: USER_A });
     });
     expect(useNotificationTabsStore.getState().hiddenSystem).toEqual(['mentions']);
+    expect(useNotificationTabsStore.getState().order).toEqual(['urgent', 'tasks']);
 
     act(() => {
       resetSessionState(USER_A.id);
@@ -78,6 +83,7 @@ describe('tabs-prefs-store: изоляция по пользователю и с
     expect(localStorage.getItem('nodus-notification-tabs-v1')).toBeNull();
     expect(useNotificationTabsStore.getState().hiddenSystem).toEqual([]);
     expect(useNotificationTabsStore.getState().custom).toEqual([]);
+    expect(useNotificationTabsStore.getState().order).toEqual([]);
   });
 
   it('resetSessionState при всё ещё активном USER_A не затирает его localStorage', () => {

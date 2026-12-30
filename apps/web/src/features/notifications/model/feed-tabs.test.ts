@@ -7,6 +7,7 @@ import {
   isSystemTabId,
   isValidTabName,
   matchesCustomTab,
+  resolveOrderedTabEntries,
   resolveTabs,
   type CustomFeedTab,
 } from './feed-tabs.js';
@@ -92,9 +93,42 @@ describe('feed-tabs: правила защиты и резолв', () => {
     expect(taskChatsTab.match(notif('chat.group_message', 'medium'))).toBe(false);
   });
 
-  it('скрытые системные исчезают; кастомные идут после системных', () => {
+  it('скрытые системные исчезают; кастомные идут после системных по умолчанию', () => {
     const tabs = resolveTabs([TAB_POSTS], ['mentions', 'tasks', 'task_chats']);
     expect(tabs.map((t) => t.id)).toEqual(['all', 'urgent', 'high', 't1']);
+  });
+
+  it('resolveTabs и resolveOrderedTabEntries уважают пользовательский порядок и держат «Все» первой (#2072)', () => {
+    const entries = resolveOrderedTabEntries(
+      [TAB_POSTS, TAB_IMPORTANT],
+      ['high'],
+      ['all', 't2', 'urgent', 'unknown-id', 't2', 'tasks'],
+    );
+    expect(entries.map((e) => e.id)).toEqual([
+      't2',
+      'urgent',
+      'tasks',
+      'task_chats',
+      'mentions',
+      'high',
+      't1',
+    ]);
+    expect(entries.find((e) => e.id === 'high')?.visible).toBe(false);
+
+    const visible = resolveTabs(
+      [TAB_POSTS, TAB_IMPORTANT],
+      ['high'],
+      ['all', 't2', 'urgent', 'tasks'],
+    );
+    expect(visible.map((t) => t.id)).toEqual([
+      'all',
+      't2',
+      'urgent',
+      'tasks',
+      'task_chats',
+      'mentions',
+      't1',
+    ]);
   });
 
   it('ensureActiveTab: удалённая/скрытая активная → «Все»', () => {
@@ -115,22 +149,40 @@ describe('feed-tabs: правила защиты и резолв', () => {
 
 describe('tabs-prefs-store: CRUD + persist-валидация', () => {
   beforeEach(() => {
-    useNotificationTabsStore.setState({ custom: [], hiddenSystem: [] });
+    useNotificationTabsStore.setState({ custom: [], hiddenSystem: [], order: [] });
     vi.clearAllMocks();
   });
 
-  it('add/update/remove кастомной вкладки', () => {
+  it('add/update/remove кастомной вкладки и синхронизация order (#2072)', () => {
     const s = useNotificationTabsStore.getState();
-    s.addTab('Посты', ['chat.channel_post'], []);
+    s.setOrder(['urgent', 'tasks']);
+    const id = s.addTab('Посты', ['chat.channel_post'], []);
     let state = useNotificationTabsStore.getState();
     expect(state.custom).toHaveLength(1);
+    expect(state.custom[0]!.id).toBe(id);
     expect(state.custom[0]!.name).toBe('Посты');
-    s.updateTab(state.custom[0]!.id, { name: 'Посты каналов', kinds: [], priorities: ['low'] });
+    expect(state.order).toEqual(['urgent', 'tasks', id]);
+    s.updateTab(id, { name: 'Посты каналов', kinds: [], priorities: ['low'] });
     state = useNotificationTabsStore.getState();
     expect(state.custom[0]!.name).toBe('Посты каналов');
     expect(state.custom[0]!.priorities).toEqual(['low']);
-    s.removeTab(state.custom[0]!.id);
+    s.removeTab(id);
     expect(useNotificationTabsStore.getState().custom).toHaveLength(0);
+    expect(useNotificationTabsStore.getState().order).toEqual(['urgent', 'tasks']);
+  });
+
+  it('setOrder отсекает «all» и дубли, resetTabLayout сбрасывает скрытые и порядок', () => {
+    const s = useNotificationTabsStore.getState();
+    const id = s.addTab('Письма', ['letter.arrived'], []);
+    s.hideSystemTab('all');
+    expect(useNotificationTabsStore.getState().hiddenSystem).toEqual([]);
+    s.hideSystemTab('mentions');
+    s.setOrder(['all', id, 'urgent', id, '']);
+    expect(useNotificationTabsStore.getState().order).toEqual([id, 'urgent']);
+    s.resetTabLayout();
+    expect(useNotificationTabsStore.getState().hiddenSystem).toEqual([]);
+    expect(useNotificationTabsStore.getState().order).toEqual([]);
+    expect(useNotificationTabsStore.getState().custom).toHaveLength(1);
   });
 
   it('hide/show системной; повторное скрытие — no-op', () => {

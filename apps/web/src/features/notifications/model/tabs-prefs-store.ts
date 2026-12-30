@@ -8,7 +8,7 @@ import {
   zodPersistMerge,
 } from '../../../shared/lib/persist-zod.js';
 import { registerSessionReset } from '../../../shared/session-reset.js';
-import type { CustomFeedTab, SystemTabId } from './feed-tabs.js';
+import { PROTECTED_TAB, type CustomFeedTab, type SystemTabId } from './feed-tabs.js';
 
 const STORE_NAME = 'nodus-notification-tabs-v1';
 
@@ -51,25 +51,24 @@ export function clearLegacyNotificationTabsStorage(): void {
   }
 }
 
+/** Персистируемый срез настроек вкладок уведомлений (свои вкладки, скрытые системные, порядок). */
+type PersistedNotificationTabs = Pick<NotificationTabsState, 'custom' | 'hiddenSystem' | 'order'>;
+
 /** Читает сохранённые вкладки конкретного пользователя; для анонима возвращает пустой набор. */
-function readScopedNotificationTabs(
-  userId: string | null,
-): Pick<NotificationTabsState, 'custom' | 'hiddenSystem'> {
-  if (!userId) return { custom: [], hiddenSystem: [] };
+function readScopedNotificationTabs(userId: string | null): PersistedNotificationTabs {
+  if (!userId) return { custom: [], hiddenSystem: [], order: [] };
   try {
     const raw = localStorageSafe()?.getItem(notificationTabsStorageKey(userId));
-    if (!raw) return { custom: [], hiddenSystem: [] };
+    if (!raw) return { custom: [], hiddenSystem: [], order: [] };
     const parsed = JSON.parse(raw) as { state?: unknown };
     const envelope = notificationTabsEnvelopeSchema.safeParse(parsed.state);
-    return envelope.success ? envelope.data : { custom: [], hiddenSystem: [] };
+    return envelope.success ? envelope.data : { custom: [], hiddenSystem: [], order: [] };
   } catch {
-    return { custom: [], hiddenSystem: [] };
+    return { custom: [], hiddenSystem: [], order: [] };
   }
 }
 
-const userScopedTabsStorage = createJSONStorage<
-  Pick<NotificationTabsState, 'custom' | 'hiddenSystem'>
->(() => ({
+const userScopedTabsStorage = createJSONStorage<PersistedNotificationTabs>(() => ({
   getItem: () => {
     const userId = activeUserId();
     return userId
@@ -90,19 +89,20 @@ const userScopedTabsStorage = createJSONStorage<
 }));
 
 /**
- * Персональные вкладки-фильтры ленты уведомлений (#189): кастомные вкладки и
- * скрытые системные — ЛИЧНАЯ настройка браузера (persist `zodPersistMerge`,
- * канон persist-сторов); переезд на API-персонализацию затронет только этот
- * стор (I13). Активная вкладка — сессионное состояние ленты, не персистится.
+ * Персональные вкладки-фильтры ленты уведомлений (#189, #2072): кастомные вкладки,
+ * скрытые системные и порядок отображения — ЛИЧНАЯ настройка браузера (persist
+ * `zodPersistMerge`, канон persist-сторов); переезд на API-персонализацию затронет
+ * только этот стор (I13). Активная вкладка — сессионное состояние ленты, не персистится.
  */
 interface NotificationTabsState {
   custom: CustomFeedTab[];
   hiddenSystem: SystemTabId[];
+  order: string[];
   addTab: (
     name: string,
     kinds: CustomFeedTab['kinds'],
     priorities: CustomFeedTab['priorities'],
-  ) => void;
+  ) => string;
   updateTab: (
     id: string,
     patch: { name: string; kinds: CustomFeedTab['kinds']; priorities: CustomFeedTab['priorities'] },
@@ -110,6 +110,20 @@ interface NotificationTabsState {
   removeTab: (id: string) => void;
   hideSystemTab: (id: SystemTabId) => void;
   showSystemTab: (id: SystemTabId) => void;
+  setOrder: (order: string[]) => void;
+  resetTabLayout: () => void;
+}
+
+/** Нормализует массив порядка вкладок: удаляет защищённую «Все» и дубликаты. */
+function normalizeOrder(order: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of order) {
+    if (!id || id === PROTECTED_TAB || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
 }
 
 export const useNotificationTabsStore = create<NotificationTabsState>()(
@@ -117,10 +131,15 @@ export const useNotificationTabsStore = create<NotificationTabsState>()(
     (set) => ({
       custom: [],
       hiddenSystem: [],
-      addTab: (name, kinds, priorities) =>
+      order: [],
+      addTab: (name, kinds, priorities) => {
+        const id = crypto.randomUUID();
         set((s) => ({
-          custom: [...s.custom, { id: crypto.randomUUID(), name: name.trim(), kinds, priorities }],
-        })),
+          custom: [...s.custom, { id, name: name.trim(), kinds, priorities }],
+          order: s.order.length > 0 ? [...s.order, id] : s.order,
+        }));
+        return id;
+      },
       updateTab: (id, patch) =>
         set((s) => ({
           custom: s.custom.map((t) =>
@@ -129,16 +148,26 @@ export const useNotificationTabsStore = create<NotificationTabsState>()(
               : t,
           ),
         })),
-      removeTab: (id) => set((s) => ({ custom: s.custom.filter((t) => t.id !== id) })),
+      removeTab: (id) =>
+        set((s) => ({
+          custom: s.custom.filter((t) => t.id !== id),
+          order: s.order.filter((entryId) => entryId !== id),
+        })),
       hideSystemTab: (id) =>
-        set((s) => (s.hiddenSystem.includes(id) ? s : { hiddenSystem: [...s.hiddenSystem, id] })),
+        set((s) =>
+          id === PROTECTED_TAB || s.hiddenSystem.includes(id)
+            ? s
+            : { hiddenSystem: [...s.hiddenSystem, id] },
+        ),
       showSystemTab: (id) => set((s) => ({ hiddenSystem: s.hiddenSystem.filter((h) => h !== id) })),
+      setOrder: (order) => set({ order: normalizeOrder(order) }),
+      resetTabLayout: () => set({ hiddenSystem: [], order: [] }),
     }),
     {
       name: STORE_NAME,
       version: 1,
       storage: userScopedTabsStorage,
-      partialize: (s) => ({ custom: s.custom, hiddenSystem: s.hiddenSystem }),
+      partialize: (s) => ({ custom: s.custom, hiddenSystem: s.hiddenSystem, order: s.order }),
       merge: zodPersistMerge<NotificationTabsState>(notificationTabsEnvelopeSchema),
     },
   ),
@@ -159,6 +188,6 @@ useAuthStore.subscribe?.((state) => {
 registerSessionReset(() => {
   clearLegacyNotificationTabsStorage();
   withSuppressedPersist(() => {
-    useNotificationTabsStore.setState({ custom: [], hiddenSystem: [] });
+    useNotificationTabsStore.setState({ custom: [], hiddenSystem: [], order: [] });
   });
 });
