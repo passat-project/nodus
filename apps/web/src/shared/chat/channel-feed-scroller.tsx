@@ -36,6 +36,7 @@ export function ChannelFeedScroller({
   firstUnreadId,
   windowApi,
   unreadThreadNav,
+  onOpenThread,
 }: {
   conversationId: string;
   conversation: ConversationListItem | null;
@@ -53,6 +54,7 @@ export function ChannelFeedScroller({
   firstUnreadId: string | null;
   windowApi: FeedWindowApi;
   unreadThreadNav: ComponentProps<typeof FeedScrollerButton>['threadUnread'];
+  onOpenThread?: (rootId: string) => void;
 }) {
   return (
     <MessageScroller className="@container min-h-0 flex-1">
@@ -89,10 +91,15 @@ export function ChannelFeedScroller({
       </MessageScrollerViewport>
       <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
       <FeedScrollerButton
+        conversationId={conversationId}
         firstUnreadId={firstUnreadId}
         viewportRef={viewportRef}
         unreadCount={conversation?.unreadCount ?? 0}
         unread={conversation?.unread ?? null}
+        unreadReactionsCount={conversation?.unreadReactionsCount ?? 0}
+        unreadMentionsCount={conversation?.unreadMentionsCount ?? 0}
+        readOnly={Boolean(conversation?.readOnly)}
+        onOpenThread={onOpenThread}
         feedWindow={windowApi}
         threadUnread={unreadThreadNav}
       />

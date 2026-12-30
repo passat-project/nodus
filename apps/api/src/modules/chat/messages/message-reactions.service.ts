@@ -1,5 +1,10 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { CHAT_EVENTS, ErrorCode, type MessageReactionToggleBody } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  ErrorCode,
+  stripRichTextToPlain,
+  type MessageReactionToggleBody,
+} from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -23,6 +28,7 @@ import {
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesReactionsRepository } from './messages-reactions.repository.js';
+import { UnreadAnchorsRepository } from './unread-anchors.repository.js';
 import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
@@ -51,6 +57,8 @@ export class MessageReactionsService {
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    // #1845: запись/удаление непросмотренных реакций (в конце списка для совместимости позиционных тестов).
+    @Optional() private readonly unreadAnchors?: UnreadAnchorsRepository,
   ) {}
 
   // ===== Реакции =====
@@ -123,11 +131,88 @@ export class MessageReactionsService {
       const changed = body.remove
         ? await this.reactionsRepo.removeReaction(messageId, userId, body.emoji, tx)
         : await this.reactionsRepo.addReaction(messageId, userId, body.emoji, tx);
+      const members = await this.conversations.listMembers([conversationId], tx);
       if (changed) {
+        const isAuthorMember =
+          message.authorId !== userId && members.some((m) => m.userId === message.authorId);
+        let unreadReactionsCount: number | undefined;
+        if (this.unreadAnchors) {
+          if (body.remove) {
+            // При снятии реакции всегда чистим строку якоря (даже если автор временно исключён),
+            // чтобы при повторном возвращении в беседу снятая реакция не воскресала (#1845).
+            const count = await this.unreadAnchors.removeUnreadReaction(
+              conversationId,
+              messageId,
+              userId,
+              body.emoji,
+              message.authorId,
+              tx,
+            );
+            if (isAuthorMember) unreadReactionsCount = count;
+          } else if (isAuthorMember) {
+            unreadReactionsCount = await this.unreadAnchors.recordUnreadReaction(
+              {
+                conversationId,
+                messageId,
+                threadRootId: message.threadRootId ?? null,
+                recipientId: message.authorId,
+                reactorId: userId,
+                emoji: body.emoji,
+                messageSeq: BigInt(message.seq),
+              },
+              tx,
+            );
+          }
+        }
+        let messagePreview: string | null = null;
+        let conversationTitle: string | null | undefined;
+        let conversationType: string | undefined;
+        if (!body.remove) {
+          const plainText = stripRichTextToPlain(message.text ?? '').trim();
+          if (plainText) {
+            messagePreview = plainText.slice(0, 120);
+          } else if (message.kind === 'poll') {
+            messagePreview = 'Опрос';
+          } else if (typeof this.messages.attachmentsFor === 'function') {
+            const atts = await this.messages.attachmentsFor([messageId], tx);
+            const first = atts[0];
+            if (first) {
+              messagePreview =
+                first.kind === 'sticker'
+                  ? 'Стикер'
+                  : first.kind === 'voice' || first.mime.startsWith('audio/')
+                    ? 'Голосовое сообщение'
+                    : first.kind === 'image'
+                      ? 'Фото'
+                      : first.mime.startsWith('video/')
+                        ? 'Видео'
+                        : 'Файл';
+            }
+          }
+          if (typeof this.conversations.findTypeAndPermissions === 'function') {
+            const meta = await this.conversations.findTypeAndPermissions(conversationId, tx);
+            if (meta) {
+              conversationType = meta.type;
+              conversationTitle = meta.title;
+            }
+          }
+        }
         await this.eventBus.emit(
           tx,
           body.remove ? CHAT_EVENTS.REACTION_REMOVED : CHAT_EVENTS.REACTION_ADDED,
-          { conversationId, messageId, emoji: body.emoji, userId },
+          {
+            conversationId,
+            messageId,
+            emoji: body.emoji,
+            userId,
+            messageAuthorId: message.authorId,
+            messageSeq: Number(message.seq),
+            threadRootId: message.threadRootId ?? null,
+            ...(!body.remove ? { messagePreview } : {}),
+            ...(conversationType ? { conversationType } : {}),
+            ...(conversationTitle !== undefined ? { conversationTitle } : {}),
+            ...(unreadReactionsCount !== undefined ? { unreadReactionsCount } : {}),
+          },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
@@ -135,7 +220,7 @@ export class MessageReactionsService {
         (await this.messages.findByIdInConversation(conversationId, messageId, tx)) ?? message;
       return {
         message: fresh,
-        members: await this.conversations.listMembers([conversationId], tx),
+        members,
       };
     });
   }

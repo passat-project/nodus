@@ -27,6 +27,7 @@ import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { routeKbEvent } from './route-kb-event.ts';
 import { routeCrmAndSettingsBroadcast } from './route-envelope-broadcast.ts';
 import { routeChatMessageRead } from './route-chat-read.ts';
+import { routeChatReaction } from './route-chat-reactions.ts';
 import { routeCalendarEvent, routeResourceEvent } from './route-resource-event.ts';
 import {
   emitToUserRooms as emitToUsers,
@@ -353,7 +354,9 @@ export async function routeEnvelope(
     envelope.type === 'chat.favorite_removed' ||
     envelope.type === 'chat.favorite_updated' ||
     envelope.type === 'chat.voice_listened' ||
-    envelope.type === CHAT_EVENTS.USER_STATE_CHANGED
+    envelope.type === CHAT_EVENTS.USER_STATE_CHANGED ||
+    envelope.type === CHAT_EVENTS.REACTIONS_READ ||
+    envelope.type === CHAT_EVENTS.MENTIONS_READ
   ) {
     if (typeof payload.userId === 'string') {
       io.to(userRoom(payload.userId)).emit(envelope.type, envelope);
@@ -364,6 +367,13 @@ export async function routeEnvelope(
     return; // message_*/reaction/pin/thread_created без беседы — некуда маршрутизировать
   }
   const cRoom = convRoom(conversationId);
+  if (
+    envelope.type === CHAT_EVENTS.REACTION_ADDED ||
+    envelope.type === CHAT_EVENTS.REACTION_REMOVED
+  ) {
+    await routeChatReaction(io, store, envelope, payload, conversationId);
+    return;
+  }
   io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
     // PERF-14 + #1431: исключаем `conv:<id>` и шлём одним батчевым io.to(rooms);

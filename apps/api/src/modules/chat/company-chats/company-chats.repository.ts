@@ -173,6 +173,11 @@ export class CompanyChatsRepository {
           SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
         )
     `);
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM unread_message_reactions
+      WHERE conversation_id = ${conversationId}::uuid
+        AND recipient_id = ${userId}::uuid
+    `);
     return true;
   }
 

@@ -2,10 +2,11 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { isQuietUnreadSystemBlock, type RealtimeEnvelope } from '@nodus/contracts';
 
-import { lettersKeys } from '../api/letters-keys.js';
 import { useAuthStore } from '../auth-store.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { patchConversationUnreadAnchorsCount } from '../chat/unread-anchors-api.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { pruneRemovedReader } from '../chat/ws-apply-conversations.js';
@@ -234,6 +235,22 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
+          // Входящее `@упоминание`/`@all` или прямой `reply` обновляет очередь якорей кнопки `@` (#1845).
+          if (!own && conversationId && msgDto) {
+            const meId = useAuthStore.getState().user?.id ?? null;
+            const mentions = Array.isArray(msgDto.mentionedUserIds) ? msgDto.mentionedUserIds : [];
+            const convType = cachedConversation(queryClient, conversationId)?.type;
+            const isMentionOrReply =
+              meId !== null &&
+              (mentions.includes(meId) ||
+                mentions.includes('all') ||
+                (convType !== 'direct' &&
+                  msgDto.replyToId != null &&
+                  msgDto.reply?.author?.id === meId));
+            if (isMentionOrReply) {
+              batcher.push(chatKeys.unreadAnchors(conversationId), 'feed');
+            }
+          }
           // Живой счётчик непрочитанных задачи и очередь «Требует внимания» (#2028, #2068):
           // обновляем и общее число, и бакет важности (`urgent`/`important`/`normal`) без F5.
           if (!own && isRegularMessage && eventTaskId) {
@@ -344,6 +361,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         case 'chat.reaction_added':
         case 'chat.reaction_removed': {
+          if (!conversationId) return;
           // Локальный патч реакций (ws-apply, #124): чипы обновляются без
           // рефеча; нет сообщения в кэше — коалесцированный рефеч ленты.
           const applied = applyReactionEvent(
@@ -352,6 +370,54 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             envelope.type === 'chat.reaction_added',
           );
           if (!applied) push(batcher, conversationId, 'messages');
+          // Обновление сердечка и кнопки `♥` автора исходного сообщения без F5 (#1845).
+          const meId = useAuthStore.getState().user?.id;
+          const reactionPayload = payload as {
+            messageAuthorId?: string;
+            userId?: string;
+            threadRootId?: string | null;
+            unreadReactionsCount?: number;
+          };
+          if (meId && reactionPayload.messageAuthorId === meId && reactionPayload.userId !== meId) {
+            if (typeof reactionPayload.unreadReactionsCount === 'number') {
+              patchConversationUnreadAnchorsCount(queryClient, conversationId, {
+                unreadReactionsCount: reactionPayload.unreadReactionsCount,
+              });
+            }
+            batcher.push(chatKeys.unreadAnchors(conversationId), 'feed');
+            if (reactionPayload.threadRootId != null) {
+              batcher.push(chatKeys.threadStates(conversationId), 'feed');
+            }
+          }
+          return;
+        }
+        case 'chat.reactions_read': {
+          if (!conversationId) return;
+          const readPayload = payload as {
+            unreadReactionsCount?: number;
+            threadRootId?: string | null;
+            all?: boolean;
+          };
+          if (typeof readPayload.unreadReactionsCount === 'number') {
+            patchConversationUnreadAnchorsCount(queryClient, conversationId, {
+              unreadReactionsCount: readPayload.unreadReactionsCount,
+            });
+          }
+          batcher.push(chatKeys.unreadAnchors(conversationId), 'feed');
+          if (readPayload.threadRootId != null || readPayload.all === true) {
+            batcher.push(chatKeys.threadStates(conversationId), 'feed');
+          }
+          return;
+        }
+        case 'chat.mentions_read': {
+          if (!conversationId) return;
+          const readPayload = payload as { unreadMentionsCount?: number };
+          if (typeof readPayload.unreadMentionsCount === 'number') {
+            patchConversationUnreadAnchorsCount(queryClient, conversationId, {
+              unreadMentionsCount: readPayload.unreadMentionsCount,
+            });
+          }
+          batcher.push(chatKeys.unreadAnchors(conversationId), 'feed');
           return;
         }
         case 'chat.poll_vote':

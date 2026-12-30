@@ -214,6 +214,8 @@ export class ConversationItemMapper {
           normal: row.unread_normal ?? 0,
           quiet: row.unread_quiet ?? 0,
         },
+        unreadReactionsCount: row.unread_reactions_count ?? 0,
+        unreadMentionsCount: row.unread_mentions ?? 0,
         following: row.following ?? true,
         entityClosed: row.entity_closed ?? false,
         // Watermark текущего пользователя: якорь «первое непрочитанное» при

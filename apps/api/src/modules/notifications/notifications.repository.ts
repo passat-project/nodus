@@ -297,6 +297,7 @@ export class NotificationsRepository {
     return client.$executeRaw(Prisma.sql`
       UPDATE notifications SET read_at = now()
       WHERE user_id = ${userId}::uuid AND source_id = ${sourceId}::uuid
+        AND kind <> 'chat.reaction'
         AND source_seq <= ${BigInt(upToSeq)}::bigint ${threadFilter} AND read_at IS NULL
     `);
   }

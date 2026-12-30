@@ -44,6 +44,11 @@ import { MessageReadHandler } from './events/message-read.handler.js';
 import { MessageSentHandler } from './events/message-sent.handler.js';
 import { ReactionAddedHandler } from './events/reaction-added.handler.js';
 import {
+  MentionsReadHandler,
+  ReactionRemovedHandler,
+  ReactionsReadHandler,
+} from './events/reaction-lifecycle.handlers.js';
+import {
   LetterLifecycleNotifyHandler,
   LetterNotificationWriter,
 } from './events/letter-events.handler.js';
@@ -78,6 +83,7 @@ import { CustomSoundService } from './custom-sound.service.js';
 import { NotificationsAccessRepository } from './notifications-access.repository.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsDeactivationRepository } from './notifications-deactivation.repository.js';
+import { NotificationsReactionsRepository } from './notifications-reactions.repository.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
 import { BackgroundRetentionJob } from './retention.job.js';
@@ -128,6 +134,7 @@ import { WebPushWorker } from './web-push.worker.js';
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     NotificationsRepository,
+    NotificationsReactionsRepository,
     NotificationsDeactivationRepository,
     NotificationsAccessRepository,
     CustomSoundService,
@@ -166,6 +173,9 @@ import { WebPushWorker } from './web-push.worker.js';
     TaskDeletedNotifyHandler,
     MessageReadHandler,
     ReactionAddedHandler,
+    ReactionRemovedHandler,
+    ReactionsReadHandler,
+    MentionsReadHandler,
     DispatchHandler,
     DispatchBatchWebPushHandler,
     // Задачи (#37): назначение/выполнение/возврат/просрочка — по событиям task.*.

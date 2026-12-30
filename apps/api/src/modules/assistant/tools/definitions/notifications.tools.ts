@@ -130,6 +130,8 @@ export const notificationsUpdateSettingsTool = defineTool({
     'пауза уведомлений',
     'режим концентрации',
     'категории уведомлений',
+    'пуши на реакции',
+    'реакции уведомления',
     'dnd настройка',
     'update notification settings',
   ],

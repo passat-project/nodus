@@ -31,7 +31,7 @@ import { selectionComposerProps, useFeedSelection } from './use-feed-selection.j
 import { useBoxSelection } from './use-box-selection.js';
 import {
   cachedConversation,
-  useConversations,
+  useConversationById,
   useConversationMessages,
   useThreadStates,
 } from './chat-queries.js';
@@ -109,11 +109,9 @@ export function ChannelFeed({
   // Право публикации в ленту (I8 на клиенте — только UX; сервер проверяет
   // матрицу сам): без post композер ленты гасится, обсуждение — в тредах.
   const queryClient = useQueryClient();
-  const { data: conversationsData } = useConversations();
+  // Реактивная подписка на беседу (в т.ч. для проектных каналов вне первой страницы, #1845).
   const conversation =
-    conversationsData?.items.find((c) => c.id === conversationId) ??
-    cachedConversation(queryClient, conversationId) ??
-    null;
+    useConversationById(conversationId) ?? cachedConversation(queryClient, conversationId) ?? null;
   // Доменный гейт (канал проекта) действует сразу, не дожидаясь списка
   // бесед: иначе композер «объявления» на миг доступен наблюдателю.
   const canPostNow = canPost ?? (conversation !== null ? canPostFeed(conversation) : true);
@@ -356,6 +354,7 @@ export function ChannelFeed({
                   firstUnreadId={firstUnreadId}
                   windowApi={windowApi}
                   unreadThreadNav={unreadThreadNav}
+                  onOpenThread={onOpenThread}
                 />
               </MessageScrollerProvider>
             </FeedDropzone>

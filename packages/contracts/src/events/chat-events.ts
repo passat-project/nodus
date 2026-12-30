@@ -28,6 +28,10 @@ export const CHAT_EVENTS = {
   MESSAGE_UNPINNED: 'chat.message_unpinned',
   REACTION_ADDED: 'chat.reaction_added',
   REACTION_REMOVED: 'chat.reaction_removed',
+  // Непросмотренные реакции/упоминания погашены текущим пользователем (#1845):
+  // личное состояние — gateway доставляет строго в user-комнату зрителя для синхронизации устройств.
+  REACTIONS_READ: 'chat.reactions_read',
+  MENTIONS_READ: 'chat.mentions_read',
   // Опросы (#1121): голос/закрытие/правка — без нового сообщения и без
   // сдвига непрочитанного; клиенты рефечат ленту (коалесцированно).
   POLL_VOTE: 'chat.poll_vote',
@@ -283,6 +287,9 @@ export const chatMessageReadPayloadSchema = z.object({
   /** Раскладка остатка непрочитанного по уровням важности (#456); доставляется
    *  только в user-комнату читателя (gateway вырезает из `conv:{id}`). */
   unread: unreadBucketsSchema.optional(),
+  /** Остаток непрочитанных упоминаний/прямых ответов после квитанции (#1845);
+   *  доставляется только в user-комнату читателя (gateway вырезает из `conv:{id}`). */
+  unreadMentionsCount: z.number().int().min(0).optional(),
   /** Последний seq беседы на момент расчёта `unreadCount` (#771): позволяет
    *  применять остаток при частичном прочтении (`upToSeq < lastSeq`), если кэш
    *  не знает сообщений новее `lastSeq`. */
@@ -308,13 +315,14 @@ export const chatMessageUnpinnedPayloadSchema = z.object({
 });
 export type ChatMessageUnpinnedPayload = z.infer<typeof chatMessageUnpinnedPayloadSchema>;
 
-export const chatReactionPayloadSchema = z.object({
-  conversationId: z.uuid(),
-  messageId: z.uuid(),
-  emoji: z.string().min(1),
-  userId: z.uuid(),
-});
-export type ChatReactionPayload = z.infer<typeof chatReactionPayloadSchema>;
+export {
+  chatMentionsReadPayloadSchema,
+  chatReactionPayloadSchema,
+  chatReactionsReadPayloadSchema,
+  type ChatMentionsReadPayload,
+  type ChatReactionPayload,
+  type ChatReactionsReadPayload,
+} from './chat-reaction-events.js';
 
 /** Опрос (#1121): минимальный payload без выбора и имён — даже для открытого
  *  опроса клиенты рефечат DTO (иначе анонимность утекала бы через события).

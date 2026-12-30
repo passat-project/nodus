@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { formatTime, plural } from '../lib/format.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { messageSurface } from './message-surface.js';
+import { UnreadReactionBadge } from './unread-reaction-badge.js';
 
 /** «N ответов» — полоса поста (ед./мн. по правилам ru). */
 export function repliesLabel(count: number): string {
@@ -30,6 +31,7 @@ export function ThreadStrip({
   lastReplyAt,
   threadUnread,
   unreadCount,
+  unreadReactionsCount = 0,
 }: {
   surface: ReturnType<typeof messageSurface>;
   participants: ChatMessage['author'][];
@@ -38,8 +40,11 @@ export function ThreadStrip({
   threadUnread: boolean;
   /** Точное число непрочитанных сообщений (включая `quiet` у muted-наблюдателей Ленты). */
   unreadCount?: number;
+  /** Число непросмотренных реакций на мои сообщения внутри этого треда (#1845). */
+  unreadReactionsCount?: number;
 }) {
   const showCount = typeof unreadCount === 'number' && unreadCount > 0;
+  const hasUnreadReactions = unreadReactionsCount > 0;
   return (
     <>
       {participants.length > 0 ? (
@@ -58,7 +63,7 @@ export function ThreadStrip({
       {/* Счётчик — ТОЛЬКО при ответах (баг-вердикт 30.09: «0 ответов» в пустой
           полосе — мусор; при непрочитанном корневом посте Ленты без ответов
           показываем пилюлю `+N новых` без подписи «0 ответов», #1761). */}
-      {repliesCount > 0 || showCount ? (
+      {repliesCount > 0 || showCount || hasUnreadReactions ? (
         <span
           className={cn(
             'flex min-w-0 items-center gap-1.5 font-mono text-label-sm tabular-nums',
@@ -94,6 +99,11 @@ export function ThreadStrip({
               <span className="optical-center">{newRepliesLabel(unreadCount)}</span>
             </span>
           ) : null}
+          <UnreadReactionBadge
+            variant="thread"
+            count={unreadReactionsCount}
+            onFilled={surface.onFilled}
+          />
         </span>
       ) : null}
     </>

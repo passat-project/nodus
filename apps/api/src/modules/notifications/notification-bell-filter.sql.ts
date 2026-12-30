@@ -81,6 +81,7 @@ export function buildBellVisibilityWhere(
 
   if (!categories.direct.bell) excludedKinds.push('chat.direct_message');
   if (!categories.mentions.bell) excludedKinds.push(...MENTION_KINDS);
+  if (!categories.reactions.bell) excludedKinds.push('chat.reaction');
   if (!categories.tasks.bell) excludedKinds.push(...PURE_TASK_KINDS);
   if (!categories.work_other.bell) excludedKinds.push(...PURE_WORK_OTHER_KINDS);
 

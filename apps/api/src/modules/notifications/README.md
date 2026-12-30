@@ -39,12 +39,13 @@ NotificationPriority>` не даст собрать код без строки.
   `notificationSummarySchema` (число+точка + `mentions`/`tasks`/`taskChats` для точных счётчиков вкладок Центра, #1967, #2021), `listNotificationsQuerySchema`
   (фильтры пилюль + q + afterSeq-дельта), `urgentPolicySchema` (остаток
   дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND,
-  режим концентрации `pauseUntil`, матрица 6 настраиваемых категорий `categories`
+  режим концентрации `pauseUntil`, матрица 7 настраиваемых категорий `categories`
   - системная `urgent`, звук `#2017`).
-- Матрица 7 фиксированных категорий (`notification-categories.ts` +
-  `notification-bell-filter.sql.ts`, #2021): `urgent` (всегда вкл.), `direct`,
-  `mentions`, `groups`, `entity_chats`, `tasks`, `work_other`. По умолчанию
-  `direct` и `groups` имеют `{ bell: false, push: true }`, остальные `{ bell: true, push: true }`.
+- Матрица 8 фиксированных категорий (`notification-categories.ts` +
+  `notification-bell-filter.sql.ts`, #2021, #1845): `urgent` (всегда вкл.), `direct`,
+  `mentions`, `reactions`, `groups`, `entity_chats`, `tasks`, `work_other`. По умолчанию
+  `direct` и `groups` имеют `{ bell: false, push: true }`, `reactions` — `{ bell: false, push: false }`
+  (opt-in как в Telegram), остальные `{ bell: true, push: true }`.
   Фильтр `buildBellVisibilityWhere` применяется в `list` (для `filter !== 'all'`) и
   `summary`, не удаляя строки из истории (`filter = 'all'`). При смене категорий
   `updateSettings` в одной транзакции с `upsertSettings` эмитит `notification.read`
@@ -142,6 +143,21 @@ NotificationPriority>` не даст собрать код без строки.
   треда (`threadReadCursors`), а не общий курсор ленты. «Открытый чат» — подавление
   клиента (контекст вкладки); отметка «Посмотреть позже» (`snoozed`) уведомления не
   подавляет (#1960); журнал честен.
+- **Реакции на сообщения (`chat.reaction`, #1845):** `ReactionAddedHandler` помимо
+  остановки повторов срочных (C3) проверяет кэшированные настройки (`settingsForDelivery`)
+  и точечное состояние участника (`memberState`) и создаёт `chat.reaction`
+  (`priority = 'medium'`, `source_seq = 0n`), если у автора включён колокольчик или пуши
+  категории `reactions`, беседа не заглушена (`isMemberEffectivelyMuted` = false) и
+  `following !== false`. Антиспам-дедуп в Redis (`nodus:notify:reaction-dedup:*`, TTL 10 мин,
+  с ограниченным in-memory фолбэком) подавляет повторные уведомления при «мигании» реакцией
+  на то же сообщение даже после снятия реакции. `NotificationsRepository.markReadBySource`
+  исключает `kind <> 'chat.reaction'`, поэтому обычный `POST /read` их не гасит;
+  `ReactionRemovedHandler` удаляет непрочитанное `chat.reaction` при снятии реакции
+  (`starts_with` без LIKE-масок), а `ReactionsReadHandler`/`MentionsReadHandler` гасят
+  соответствующие записи в журнале при `chat.reactions_read`/`chat.mentions_read`.
+  В `WebPushWorker` для `chat.reaction` пропущена проверка `areaReadSeq >= source_seq`
+  (реакции часто ставят на старые прочитанные сообщения), а `buildNotificationPath`
+  добавляет `?message=<id>` для прямого прыжка.
 - **Уведомления задач (`task-notifications.ts`, #1616)**: при `task.created` помимо `action.assignment` (ответственному) и `task.assigned` (соисполнителям) внешним решающим начального статуса (`payload.deciderIds`) уходит `action.decision` (с более высоким приоритетом при дедупе), а держателям ролевых кнопок (`payload.roleActionUserIds`) — `task.stage_action`.
 - **Прочитано на любом устройстве (#771, #1624)**: `ChatMembershipReader.conversationState`
   отдаёт `lastReadSeq`/`lastReadAt`; получатель с `lastReadSeq >= seq` строку

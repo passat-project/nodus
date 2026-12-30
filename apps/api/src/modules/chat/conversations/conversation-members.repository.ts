@@ -202,6 +202,13 @@ export class ConversationMembersRepository {
           SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
         )
     `);
+    // Чистим непросмотренные реакции выбывшего участника в этой беседе (#1845),
+    // чтобы не копить сиротские строки и не возвращать старые сердечки при повторном входе.
+    await client.$executeRaw(Prisma.sql`
+      DELETE FROM unread_message_reactions
+      WHERE conversation_id = ${conversationId}::uuid
+        AND recipient_id = ${userId}::uuid
+    `);
     return true;
   }
 

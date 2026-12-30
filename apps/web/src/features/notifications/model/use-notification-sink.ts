@@ -64,7 +64,10 @@ export function useNotificationSink(): void {
         const updatedMs = snapshot.sourceUpdatedAt
           ? Date.parse(snapshot.sourceUpdatedAt)
           : Number.NaN;
+        // Реакции (`chat.reaction`) часто ставят на старые уже прочитанные сообщения —
+        // курсор чтения ленты `myLastReadSeq` не должен их отбрасывать (#1845).
         const alreadyRead =
+          snapshot.kind !== 'chat.reaction' &&
           readUpTo !== null &&
           snapshot.messageSeq !== undefined &&
           snapshot.messageSeq > 0 &&

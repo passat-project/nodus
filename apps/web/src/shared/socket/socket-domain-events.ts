@@ -35,6 +35,9 @@ export const DOMAIN_EVENTS = [
   'chat.message_unpinned',
   'chat.reaction_added',
   'chat.reaction_removed',
+  // Личная синхронизация прочтения реакций и сброса упоминаний между устройствами (#1845).
+  CHAT_EVENTS.REACTIONS_READ,
+  CHAT_EVENTS.MENTIONS_READ,
   CHAT_EVENTS.POLL_VOTE,
   CHAT_EVENTS.POLL_CLOSED,
   CHAT_EVENTS.POLL_EDITED,

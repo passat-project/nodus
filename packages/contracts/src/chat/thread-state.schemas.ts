@@ -20,6 +20,10 @@ export const threadStateSchema = z.object({
   watched: z.boolean(),
   /** Непрочитанные чужие ответы с моего watermark трэда (0 у не-наблюдателей). */
   unreadCount: z.number().int().min(0),
+  /** Число непросмотренных реакций на мои сообщения внутри этого треда (#1845). */
+  unreadReactionsCount: z.number().int().min(0).optional(),
+  /** Число непрочитанных упоминаний внутри этого треда (#1845). */
+  unreadMentionsCount: z.number().int().min(0).optional(),
 });
 export type ThreadState = z.infer<typeof threadStateSchema>;
 

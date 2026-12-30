@@ -117,12 +117,16 @@ export function buildNotificationPath(
   row: Pick<NotificationRow, 'source_type' | 'source_id' | 'conversation_id' | 'thread_root_id'> & {
     rule_id?: string | null;
     kind?: string;
+    message_id?: string | null;
   },
 ): string {
   if (row.conversation_id) {
-    return row.thread_root_id
-      ? `/chat/${row.conversation_id}?thread=${row.thread_root_id}`
-      : `/chat/${row.conversation_id}`;
+    const params = new URLSearchParams();
+    if (row.thread_root_id) params.set('thread', row.thread_root_id);
+    // Для реакций ведём прямо к целевому сообщению (может быть высоко в истории, #1845).
+    if (row.kind === 'chat.reaction' && row.message_id) params.set('message', row.message_id);
+    const qs = params.toString();
+    return qs ? `/chat/${row.conversation_id}?${qs}` : `/chat/${row.conversation_id}`;
   }
   if (row.source_type === 'task') return `/tasks?cards=task:${row.source_id}`;
   if (row.source_type === 'letter') return `/letters?cards=letter:${row.source_id}`;
@@ -265,7 +269,7 @@ export function buildDeclarativePushPayload(params: {
     | 'preview'
     | 'subject_title'
     | 'urgent_text'
-  > & { rule_id?: string | null };
+  > & { rule_id?: string | null; message_id?: string | null };
   actorName: string | null;
   /** Подписанный same-origin avatar автора (#1325); null — системное событие. */
   actorAvatarUrl?: string | null;

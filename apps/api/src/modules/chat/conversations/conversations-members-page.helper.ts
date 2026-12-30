@@ -76,6 +76,7 @@ export async function queryConversationTypeAndPermissions(
 ): Promise<{
   id: string;
   type: string;
+  title: string | null;
   systemKey: string | null;
   permissions: Prisma.JsonValue;
   projectId: string | null;
@@ -88,6 +89,7 @@ export async function queryConversationTypeAndPermissions(
     {
       id: string;
       type: string;
+      title: string | null;
       system_key: string | null;
       permissions: Prisma.JsonValue;
       project_id: string | null;
@@ -97,7 +99,7 @@ export async function queryConversationTypeAndPermissions(
       entity_closed: boolean;
     }[]
   >(Prisma.sql`
-    SELECT id, type, system_key, permissions, project_id, task_id, letter_id, node_id, entity_closed
+    SELECT id, type, title, system_key, permissions, project_id, task_id, letter_id, node_id, entity_closed
     FROM conversations
     WHERE id = ${conversationId}::uuid LIMIT 1
   `);
@@ -106,6 +108,7 @@ export async function queryConversationTypeAndPermissions(
     ? {
         id: row.id,
         type: row.type,
+        title: row.title,
         systemKey: row.system_key,
         permissions: row.permissions,
         projectId: row.project_id,

@@ -106,7 +106,14 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
           : member.lastFeedReadAt !== undefined
             ? member.lastFeedReadAt
             : (member.lastReadAt ?? null);
-      if (row.source_seq != null && areaReadSeq >= Number(row.source_seq)) {
+      // Для `chat.reaction` НЕ сравниваем `areaReadSeq >= source_seq`: реакции часто ставят
+      // на старые уже прочитанные сообщения; гашение ведётся через `read_at` при `chat.reactions_read`
+      // и удаление при `chat.reaction_removed` (#1845).
+      if (
+        row.kind !== 'chat.reaction' &&
+        row.source_seq != null &&
+        areaReadSeq >= Number(row.source_seq)
+      ) {
         // Новое @упоминание, добавленное правкой в уже прочитанное ранее сообщение,
         // считается прочитанным только если курсор области обновился после `created_at` (#1624).
         if (row.kind === 'chat.mention') {

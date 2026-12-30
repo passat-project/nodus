@@ -152,6 +152,11 @@ export class NotificationsService {
     return { ...settings, customSound: this.customSound?.getConfigForUser(userId) ?? null };
   }
 
+  /** Кэшированные настройки пользователя для гейта доставки (TTL 30 с, #1845, #2021). */
+  settingsForDelivery(userId: string, tx?: TransactionClient): Promise<NotificationSettings> {
+    return this.deliveryGate.settingsForDelivery(userId, tx);
+  }
+
   /** Гейт серверной доставки (#1142, #2021): DND, пауза, категории (срочное пробивает всё). */
   shouldDeliver(
     userId: string,
@@ -345,6 +350,15 @@ export class NotificationsService {
   /** Обёртки порта чата для хендлеров (мокируются в тестах). */
   async conversationState(conversationId: string) {
     return this.chatMembership.conversationState(conversationId);
+  }
+
+  /** Точечное состояние одного участника беседы по PK (без выгрузки всех участников, #1845). */
+  async memberState(conversationId: string, userId: string, threadRootId?: string | null) {
+    if (typeof this.chatMembership.memberState === 'function') {
+      return this.chatMembership.memberState(conversationId, userId, threadRootId);
+    }
+    const state = await this.chatMembership.conversationState(conversationId);
+    return state?.members.find((m) => m.userId === userId) ?? null;
   }
 
   async threadWatcherIds(threadRootId: string) {

@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import type { ConversationUnreadAnchors } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
@@ -57,6 +58,17 @@ export function dispatchMessageReadInvalidation({
         );
       }
       push(batcher, conversationId, 'states');
+      // Собственное прочтение инвалидирует якоря только если в беседе были или остались упоминания (perf #1845).
+      const cachedAnchors = queryClient.getQueryData<ConversationUnreadAnchors>(
+        chatKeys.unreadAnchors(conversationId),
+      );
+      const cachedMentions =
+        cachedConversation(queryClient, conversationId)?.unreadMentionsCount ?? 0;
+      const payloadMentions =
+        typeof payload.unreadMentionsCount === 'number' ? payload.unreadMentionsCount : 0;
+      if ((cachedAnchors?.mentions.length ?? 0) > 0 || cachedMentions > 0 || payloadMentions > 0) {
+        batcher.push(chatKeys.unreadAnchors(conversationId), 'feed');
+      }
       if (payload.threadRootId !== null && payload.threadRootId !== undefined) {
         batcher.push(chatKeys.channelThreads(conversationId), 'list');
       }

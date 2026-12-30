@@ -49,10 +49,18 @@ export const useJumpStore = createTabScopedStore<JumpState>(
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Извлекает валидный UUID сообщения (снимая префикс `edit:`). */
+/** Извлекает валидный UUID сообщения (снимая префиксы `edit:` и `reaction:<uuid>[:<notifId>]`, #1845). */
 function normalizeJumpMessageId(rawMessageId: string | null | undefined): string | null {
-  const id = rawMessageId?.startsWith('edit:') ? rawMessageId.slice('edit:'.length) : rawMessageId;
-  return id && UUID_RE.test(id) ? id : null;
+  if (!rawMessageId) return null;
+  let id = rawMessageId;
+  if (id.startsWith('edit:')) {
+    id = id.slice('edit:'.length);
+  } else if (id.startsWith('reaction:')) {
+    const rest = id.slice('reaction:'.length);
+    const sep = rest.indexOf(':');
+    id = sep === -1 ? rest : rest.slice(0, sep);
+  }
+  return UUID_RE.test(id) ? id : null;
 }
 
 /** Прыжок к сообщению-причине уведомления в текущей активной вкладке (#1072). */

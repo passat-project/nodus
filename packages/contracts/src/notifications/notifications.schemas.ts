@@ -41,6 +41,8 @@ export const notificationKindSchema = z.enum([
   'chat.thread_reply',
   'chat.channel_post',
   'chat.message_edited',
+  /** Реакция другого сотрудника на моё сообщение в чате или треде (#1845). */
+  'chat.reaction',
   'action.assignment',
   'action.approval',
   'action.deadline',

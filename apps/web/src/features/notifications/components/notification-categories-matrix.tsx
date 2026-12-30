@@ -1,6 +1,7 @@
 import { Lock, Zap } from 'lucide-react';
 import {
   CONFIGURABLE_NOTIFICATION_CATEGORIES,
+  DEFAULT_NOTIFICATION_CATEGORIES,
   ui,
   type ConfigurableNotificationCategory,
   type NotificationCategoriesSettings,
@@ -9,9 +10,9 @@ import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
- * Матрица 7 фиксированных категорий уведомлений («Колокольчик» × «Пуши», #2021):
+ * Матрица 8 фиксированных категорий уведомлений («Колокольчик» × «Пуши», #2021, #1845):
  * - верхняя строка «Срочные (молния)» всегда включена и защищена замочками;
- * - остальные 6 категорий настраиваются независимо по каждому каналу.
+ * - остальные 7 категорий (включая реакции) настраиваются независимо по каждому каналу.
  */
 export function NotificationCategoriesMatrix({
   categories,
@@ -74,9 +75,9 @@ export function NotificationCategoriesMatrix({
           </span>
         </div>
 
-        {/* Строки 2–7: Настраиваемые категории */}
+        {/* Строки 2–8: Настраиваемые категории */}
         {CONFIGURABLE_NOTIFICATION_CATEGORIES.map((key) => {
-          const rule = categories[key];
+          const rule = categories[key] ?? DEFAULT_NOTIFICATION_CATEGORIES[key];
           const label = ui.notifications.categoryLabels[key];
           return (
             <div

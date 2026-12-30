@@ -253,4 +253,48 @@ describe('notifyDesktopJournal: kinds без живого попапа (#880)', 
       }),
     );
   });
+
+  it('реакция на сообщение (chat.reaction) показывает попап (canReply=false), уважает тишину и маскировку (#1845)', () => {
+    vi.mocked(desktopShowPopup).mockClear();
+    notifyDesktopJournal(
+      {
+        ...snap('chat.reaction'),
+        priority: 'medium',
+        preview: '👍 «Согласуйте фасад»',
+      },
+      0,
+      qc,
+    );
+    expect(desktopShowPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: `reaction:${MSG}:n1`,
+        conversationId: CONV,
+        priority: 'medium',
+        urgent: false,
+        canReply: false,
+      }),
+    );
+
+    // Заглушённая/тихая или в активном открытом чате у низа — попап не всплывает.
+    vi.mocked(desktopShowPopup).mockClear();
+    notifyDesktopJournal({ ...snap('chat.reaction'), priority: 'low' }, 0, qc);
+    notifyDesktopJournal({ ...snap('chat.reaction'), priority: 'medium', silent: true }, 0, qc);
+    vi.mocked(isUserActive).mockReturnValue(true);
+    vi.mocked(isOpenConversationAtBottom).mockReturnValue(true);
+    notifyDesktopJournal({ ...snap('chat.reaction'), priority: 'medium' }, 0, qc);
+    expect(desktopShowPopup).not.toHaveBeenCalled();
+
+    // Приватность: masked=true скрывает автора и текст реакции.
+    vi.mocked(isUserActive).mockReturnValue(false);
+    vi.mocked(isOpenConversationAtBottom).mockReturnValue(false);
+    notifyDesktopJournal({ ...snap('chat.reaction'), priority: 'medium', masked: true }, 0, qc);
+    expect(desktopShowPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: `reaction:${MSG}:n1`,
+        title: 'Nodus',
+        preview: ui.mobile.push.redactedGeneric,
+        canReply: false,
+      }),
+    );
+  });
 });

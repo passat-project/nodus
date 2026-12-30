@@ -312,11 +312,11 @@ describe('CompanyChatsRepository', () => {
       ]),
     ).toEqual([USER_ID]);
 
-    // removeMember (found & not found)
+    // removeMember (found & not found): дополнительно чистит unread_message_reactions (#1845)
     tx.$queryRaw.mockResolvedValueOnce([]);
     expect(await repo.removeMember(tx as never, GEN_ID, USER_ID)).toBe(false);
     tx.$queryRaw.mockResolvedValueOnce([{ user_id: USER_ID }]);
     expect(await repo.removeMember(tx as never, GEN_ID, USER_ID)).toBe(true);
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
   });
 });

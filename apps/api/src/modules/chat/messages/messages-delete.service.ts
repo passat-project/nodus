@@ -27,6 +27,7 @@ import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js'
 import { FavoritesRepository } from '../favorites/favorites.repository.js';
 import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
+import { UnreadAnchorsRepository } from './unread-anchors.repository.js';
 import { collapseAnchors } from './messages-delete-anchors.js';
 import { canDeleteForeignMessage } from './messages-delete.policy.js';
 import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
@@ -71,6 +72,8 @@ export class MessagesDeleteService {
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     // #2038: синхронная проверка видимости проекта для проектных бесед до транзакции.
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    // #1845: каскадная очистка непросмотренных реакций при удалении сообщения.
+    @Optional() private readonly unreadAnchors?: UnreadAnchorsRepository,
   ) {}
 
   /**
@@ -232,6 +235,9 @@ export class MessagesDeleteService {
       await this.vault.applyMessageDeleted(tx, conversationId, messageId);
       if (this.backlinks) {
         await this.backlinks.applyDeleted(tx, conversationId, messageId, userId);
+      }
+      if (this.unreadAnchors) {
+        await this.unreadAnchors.deleteByMessageIds([messageId], tx);
       }
       // Каскад закладок (#215): оригинал удалён — строки избранного гаснут у
       // ВСЕХ владельцев (карточка-призрак не висит в витрине надгробием),

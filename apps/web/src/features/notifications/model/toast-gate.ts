@@ -103,5 +103,9 @@ export function shouldToast(
           (ctx.openConversationAtBottom ?? true);
     if (looking) return null;
   }
-  return snapshot.priority === 'medium' ? 'actions' : 'personal';
+  // Реакции (`chat.reaction`) всегда идут личным тостом (`personal`) с прямым переходом к
+  // сообщению, чтобы независимый тумблер `{ bell: false, push: true }` работал в браузере (#1845).
+  return snapshot.priority === 'medium' && snapshot.kind !== 'chat.reaction'
+    ? 'actions'
+    : 'personal';
 }

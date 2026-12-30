@@ -22,6 +22,7 @@ import { MessageActionsController } from './messages/message-actions.controller.
 import { MessageActionsService } from './messages/message-actions.service.js';
 import { MessagePinsService } from './messages/message-pins.service.js';
 import { MessageReactionsService } from './messages/message-reactions.service.js';
+import { UnreadAnchorsController } from './messages/unread-anchors.controller.js';
 import { CHAT_THREAD_PROVIDERS } from './messages/thread.providers.js';
 import { MessageDtoMapper } from './messages/message-dto.mapper.js';
 import { MessagePinsRepository } from './messages/message-pins.repository.js';
@@ -180,6 +181,7 @@ import { ChatStorageUsageContributor } from './storage-usage.provider.js';
     ConversationMembersController,
     MessagesController,
     MessageActionsController,
+    UnreadAnchorsController,
     AttachmentsController,
     PollsController,
     StickersController,

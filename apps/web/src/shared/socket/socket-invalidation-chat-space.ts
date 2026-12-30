@@ -173,6 +173,10 @@ export function pushMessageBodyInvalidation(
   pushVaultInvalidation(batcher, queryClient, conversationId, true, true);
   batcher.push(favoriteKeys.all, 'feed');
   if (conversationId) {
+    if (deleted) {
+      // Удалённое сообщение могло держать непросмотренную реакцию или упоминание (#1845).
+      batcher.push(chatKeys.unreadAnchors(conversationId), 'feed');
+    }
     batcher.push(chatKeys.conversation(conversationId), 'list');
     for (const key of conversationRowKeys(queryClient, conversationId)) {
       batcher.push(key, 'list');

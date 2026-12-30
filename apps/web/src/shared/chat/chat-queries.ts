@@ -317,12 +317,19 @@ export function fetchThreadStates(conversationId: string): Promise<ThreadStateLi
   return api<ThreadStateList>(`/chat/conversations/${conversationId}/threads/state`);
 }
 
+/** Стабильный селектор `ThreadStateList → Map` на уровне модуля: inline-функция
+ *  в `useQuery({ select })` в TanStack Query v5 пересоздаёт `Map` на каждом рендере
+ *  (т.к. `replaceEqualDeep` не сравнивает `Map`), что вызывало цикл ререндеров в `ChannelFeed`. */
+function selectThreadStatesMap(data: ThreadStateList) {
+  return new Map(data.items.map((s) => [s.threadRootId, s]));
+}
+
 export function useThreadStates(conversationId: string) {
   const socketConnected = useSocketStatusStore((s) => s.connected);
   return useQuery({
     queryKey: chatKeys.threadStates(conversationId),
     queryFn: () => fetchThreadStates(conversationId),
-    select: (data) => new Map(data.items.map((s) => [s.threadRootId, s])),
+    select: selectThreadStatesMap,
     enabled: conversationId.length > 0,
     refetchOnMount: 'always',
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),

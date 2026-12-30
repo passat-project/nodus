@@ -155,6 +155,21 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 используют общие утилиты `@nodus/contracts` (`stripRichTextToPlain` /
 `extractHttpUrlsFromText`).
 
+**Якоря непросмотренных реакций и непрочитанных упоминаний (#1845):** таблица
+`unread_message_reactions` (`UNIQUE (message_id, reactor_id, emoji)`, составной индекс
+`(recipient_id, conversation_id, message_seq)`) и поле `conversation_members.mentions_read_seq`
+обслуживаются `UnreadAnchorsRepository`/`UnreadAnchorsService`/`UnreadAnchorsController`
+(`GET /chat/conversations/:id/unread-anchors`, `POST .../reactions/read`, `POST .../mentions/read`).
+В `LIST_SELECT` добавлен `UNREAD_REACTIONS_LATERAL` (`unreadReactionsCount`) и
+`unread_mentions` в `UNREAD_BUCKETS_LATERAL` (`unreadMentionsCount`, возвращается также из
+`POST /read` и в личном `chat.message_read`); `ThreadWatchService` отдаёт `unreadReactionsCount`
+по каждому треду. При удалении сообщения (`MessagesDeleteService`) и исключении участника
+(`ConversationMembersRepository.removeMember`) строки `unread_message_reactions` очищаются
+в той же транзакции. Личные события `chat.reactions_read` и `chat.mentions_read` доставляются
+gateway строго в `user:{userId}`, а `chat.reaction_added`/`chat.reaction_removed` вырезают
+`messagePreview` и передают `unreadReactionsCount` только автору исходного сообщения (после
+проверки его членства в `MembershipStore`).
+
 ## Ключевые решения (почему так)
 
 - **Порядок `seq` per-conversation**: значение выделяет `UPDATE conversations
