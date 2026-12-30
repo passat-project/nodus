@@ -88,11 +88,14 @@ export class MessagesLifecycleRepository {
     return rows[0];
   }
 
-  /** Авто-unpin при удалении закреплённого (мок-семантика). */
-  async deletePinByMessage(messageId: string, tx: TransactionClient): Promise<void> {
-    await tx.$executeRaw(Prisma.sql`
-      DELETE FROM conversation_pins WHERE message_id = ${messageId}::uuid
+  /** Авто-unpin при удалении закреплённого (#2060): возвращает `true`, если закреп реально существовал. */
+  async deletePinByMessage(messageId: string, tx: TransactionClient): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ messageId: string }[]>(Prisma.sql`
+      DELETE FROM conversation_pins
+      WHERE message_id = ${messageId}::uuid
+      RETURNING message_id AS "messageId"
     `);
+    return rows.length > 0;
   }
 
   /**
