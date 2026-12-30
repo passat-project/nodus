@@ -107,6 +107,8 @@
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-warning-foreground: var(--warning-foreground);
+  --color-presence-online: var(--presence-online);
+  --color-presence-away: var(--presence-away);
   --color-danger: var(--danger);
   --color-danger-foreground: var(--destructive-foreground);
   --color-danger-soft: var(--danger-soft);
@@ -283,6 +285,11 @@
   --warning: #8f6a10;
   --warning-soft: #f6ecd2;
   --warning-foreground: #fbfaf8;
+  /* Точки присутствия на аватарах 6–8 px (#2036): отдельные от текстовой
+     семантики — чистый зелёный и насыщенный янтарно-оранжевый, различаются
+     с первого взгляда; контраст к card/background ≥ 3:1 (3.42 / 3.20). */
+  --presence-online: #1b8f52;
+  --presence-away: #cc7000;
   --danger: #c0392b;
   --danger-soft: #f9e3df;
   --danger-foreground: #fbfaf8;
@@ -499,6 +506,10 @@
   --warning: #c9a45b;
   --warning-soft: #2b2518;
   --warning-foreground: #0a0a0b;
+  /* Точки присутствия (#2036): на тёмной подложке — яркие производные,
+     контраст к card/background ≥ 3:1 (9.36 / 9.90 и 9.37 / 9.91). */
+  --presence-online: #3ccf8e;
+  --presence-away: #f2a93b;
   --danger: #c8584a;
   --danger-soft: #2c1a18;
   --danger-foreground: #0a0a0b;

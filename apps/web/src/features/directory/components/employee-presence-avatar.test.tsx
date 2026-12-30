@@ -27,7 +27,7 @@ describe('EmployeePresenceAvatar (#772)', () => {
     const dot = container.querySelector('[data-presence="online"]');
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('title')).toBe(ui.common.online);
-    expect(dot?.className).toContain('bg-success');
+    expect(dot?.className).toContain('bg-presence-online');
     expect(dot?.className).toContain('size-[6px]');
   });
 
@@ -37,7 +37,7 @@ describe('EmployeePresenceAvatar (#772)', () => {
     const dot = container.querySelector('[data-presence="away"]');
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('title')).toBe(ui.common.away);
-    expect(dot?.className).toContain('bg-warning');
+    expect(dot?.className).toContain('bg-presence-away');
   });
 
   it('для offline точка не рисуется', () => {
