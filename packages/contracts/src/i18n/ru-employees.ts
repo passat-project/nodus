@@ -112,10 +112,18 @@ export const employeesStrings = {
   sectionContacts: 'Контакты',
   sectionWork: 'Работа',
   sectionStructure: 'Структура',
-  emailLoginHint: 'Это логин — меняется отдельно, через администратора',
+  emailLoginLabel: 'Почта (логин)',
+  emailLoginHint: 'Это логин для входа в портал — его меняет администратор в Режиме администратора',
   /** Короткая пометка у метки поля (полный текст — в title): пояснение живёт
    *  в строке метки, а не подсказкой под полем (канон форм, 07.11.2026). */
-  emailLoginTag: 'логин, меняется отдельно',
+  emailLoginTag: 'логин для входа',
+  emailLoginUpdatedTag: 'уже обновлён',
+  emailLoginUpdatedHint:
+    'Новый логин уже сохранён на сервере — кнопки ниже относятся только к остальным полям профиля',
+  emailLoginNeedAdminModeHint: 'Чтобы изменить логин, включите Режим администратора в меню профиля',
+  emailLoginNeedAdminModeTag: 'включите Режим администратора',
+  emailLoginAdminOnlyTag: 'меняет администратор',
+  changeEmailInlineAction: 'Изменить',
   managerComputedHint: 'Вычисляется из структуры: руководитель подразделения',
   managerComputedTag: 'вычисляется',
   profileSaved: 'Профиль обновлён',
@@ -184,6 +192,39 @@ export const employeesStrings = {
   resetConfirmTitle: 'Сбросить пароль?',
   resetConfirmText:
     'Текущие сессии сотрудника будут завершены. После подтверждения вы получите ссылку, которую нужно передать сотруднику.',
+  /** Смена рабочей почты (логина) администратором в «Режиме администратора» (#2043). */
+  changeEmail: 'Изменить логин (почту)',
+  changeEmailTitle: 'Изменить логин (почту)',
+  changeEmailCurrentLabel: 'Текущий логин (почта)',
+  changeEmailNewLabel: 'Новый логин (почта)',
+  changeEmailNewPlaceholder: 'new.name@company.by',
+  changeEmailRepeatLabel: 'Повторите новый логин (почту)',
+  changeEmailRepeatMismatch: 'Адреса не совпадают — проверьте ввод',
+  changeEmailDomainWarningPrefix: 'Домен нового адреса отличается от текущего',
+  changeEmailDomainWarningSuffix: '— проверьте, нет ли опечатки.',
+  changeEmailActiveNote:
+    'Все активные сессии сотрудника будут завершены — понадобится войти заново с новым адресом и прежним паролем. На новую почту отправится уведомление.',
+  changeEmailSelfNote:
+    'Другие ваши устройства будут разлогинены, а текущая сессия останется открытой — вы сразу увидите статус отправки письма и сможете поправить опечатку. На новую почту отправится уведомление.',
+  changeEmailInvitedNote:
+    'Прежняя ссылка-приглашение перестанет действовать — после смены адреса выпустите новую ссылку.',
+  changeEmailDeactivatedNote:
+    'Адрес обновится в карточке уволенного сотрудника, письмо-уведомление отправляться не будет.',
+  changeEmailConfirm: 'Изменить логин',
+  changeEmailSubmitting: 'Изменяем',
+  changeEmailDoneTitle: 'Логин (почта) изменён',
+  changeEmailDoneToast: 'Логин сотрудника изменён',
+  changeEmailOldLabel: 'Было',
+  changeEmailNewResultLabel: 'Стало',
+  changeEmailSessionsRevokedNote:
+    'Все активные сессии завершены. Сотруднику нужно войти заново с новым адресом и прежним паролем.',
+  changeEmailSelfDoneNote:
+    'Другие ваши устройства разлогинены, текущая сессия обновлена. При следующем входе используйте новый адрес и прежний пароль.',
+  changeEmailInvitedNextStep:
+    'Прежняя ссылка-приглашение аннулирована. Выпустите новую ссылку в меню действий карточки.',
+  changeEmailDeactivatedDoneNote: 'Адрес обновлён в карточке уволенного сотрудника.',
+  changeEmailInvalidFormat: 'Укажите корректный адрес электронной почты',
+  changeEmailSameAsCurrent: 'Новый адрес совпадает с текущим логином',
   invitePageTitle: 'Приглашение в Nodus',
   invitePageLead: 'Проверьте данные, подтвердите рабочую почту и задайте пароль',
   invitePageEmail: 'Рабочая почта',

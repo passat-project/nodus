@@ -6,15 +6,19 @@ export function ProfileField({
   label,
   hint,
   hintShort,
+  as = 'label',
   children,
 }: {
   label: string;
   hint?: string;
   hintShort?: string;
+  /** Обёртка поля: `div` для составных/read-only блоков с кнопкой, чтобы клик по тексту не активировал кнопку (#2043). */
+  as?: 'label' | 'div';
   children: React.ReactNode;
 }) {
+  const Tag = as;
   return (
-    <label className="flex min-w-0 flex-col gap-1.5">
+    <Tag className="flex min-w-0 flex-col gap-1.5">
       <span
         className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-muted-foreground"
         title={hint}
@@ -27,7 +31,7 @@ export function ProfileField({
         ) : null}
       </span>
       {children}
-    </label>
+    </Tag>
   );
 }
 

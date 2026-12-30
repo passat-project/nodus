@@ -61,10 +61,17 @@ describe('auth-admin-mode (#2018)', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('decodeAccessJwtClaims и patchUserFromJwt применяют permissions, admExp и admSup', () => {
+  it('decodeAccessJwtClaims и patchUserFromJwt применяют email, permissions, admExp и admSup', () => {
     const exp = Math.floor(Date.now() / 1000) + 3600;
-    const tok = fakeJwt({ permissions: ['core.admin'], adm: true, admExp: exp, admSup: true });
+    const tok = fakeJwt({
+      email: 'new@b.by',
+      permissions: ['core.admin'],
+      adm: true,
+      admExp: exp,
+      admSup: true,
+    });
     expect(decodeAccessJwtClaims(tok)).toEqual({
+      email: 'new@b.by',
       permissions: ['core.admin'],
       adm: true,
       admExp: exp,
@@ -79,6 +86,7 @@ describe('auth-admin-mode (#2018)', () => {
       permissions: ['task.create'],
     };
     const patched = patchUserFromJwt(base, tok);
+    expect(patched.email).toBe('new@b.by');
     expect(patched.permissions).toEqual(['core.admin']);
     expect(patched.adminSupervision).toBe(true);
     expect(patched.adminModeUntil).toBe(new Date(exp * 1000).toISOString());

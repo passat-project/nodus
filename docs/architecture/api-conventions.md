@@ -25,7 +25,7 @@
 
 ```
 # Реализованные (эмитятся кодом; payload-схемы — packages/contracts/src/**/*events*.ts)
-directory.user.created / updated / deactivated  # deactivated — gateway рвёт WS-сокеты пользователя
+directory.user.created / updated / deactivated / activated / deleted / email_changed  # deactivated/email_changed — gateway рвёт WS-сокеты пользователя (при keepSessionId — auth:reauth текущей сессии)
 directory.department.created / updated / deleted  # deleted {departmentId, name, parentId, childDepartmentIds, userIds}; archived — историческое, с #881 не эмитится
 directory.position.created / updated / archived
 directory.role.created / updated / deleted  # updated — ТОЛЬКО name/description (состав прав несёт permissions_changed)

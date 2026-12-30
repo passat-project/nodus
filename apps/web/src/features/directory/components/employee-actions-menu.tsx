@@ -1,24 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  KeyRound,
-  MoreHorizontal,
-  Pencil,
-  RotateCcw,
-  ShieldMinus,
-  ShieldPlus,
-  UserCheck,
-  UserMinus,
-} from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import type { InvitationCreated, IssuePasswordResetResponse, UserCard } from '@nodus/contracts';
 import { Permission, SystemRole, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
 
 import { useRoles } from '../../../shared/api/roles.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -31,7 +15,9 @@ import {
   useReissueInvitation,
   useUpdateUser,
 } from '../api/directory-api.js';
+import { ChangeEmployeeEmailDialog } from './change-employee-email-dialog.js';
 import { EmployeeActionDialogs, type EmployeeConfirmAction } from './employee-action-dialogs.js';
+import { EmployeeActionsDropdown } from './employee-actions-dropdown.js';
 import { MobileEmployeeActionsSheet } from './mobile-employee-actions-sheet.js';
 
 /**
@@ -124,8 +110,13 @@ export function EmployeeActionsMenu({
       perms?.includes(Permission.CORE_ADMIN) && perms?.includes(Permission.ROLE_MANAGE),
     );
   });
+  // Смена рабочей почты (логина) доступна в «Режиме администратора» (`core.admin`), включая себя (#2043).
+  const canChangeEmail = useAuthStore((state) =>
+    Boolean(state.user?.permissions.includes(Permission.CORE_ADMIN)),
+  );
   const showAdminToggle = Boolean(adminRole) && !isSelf && canManageAdmin;
   const [link, setLink] = useState<IssuePasswordResetResponse | InvitationCreated | null>(null);
+  const [changeEmailOpen, setChangeEmailOpen] = useState(false);
   const grant = useUpdateUser(card.id, { successMessage: ui.employees.grantAdminDone });
   const revoke = useUpdateUser(card.id, { successMessage: ui.employees.revokeAdminDone });
   const [confirm, setConfirm] = useState<EmployeeConfirmAction | null>(null);
@@ -138,6 +129,7 @@ export function EmployeeActionsMenu({
     setPrevCardId(card.id);
     setConfirm(null);
     setLink(null);
+    setChangeEmailOpen(false);
     setSheetOpen(false);
   }
   useEffect(() => {
@@ -226,6 +218,7 @@ export function EmployeeActionsMenu({
           hasAdminRole={showAdminToggle}
           isAdmin={isAdmin}
           canReset={canReset}
+          canChangeEmail={canChangeEmail}
           pending={pending}
           onEdit={onEdit}
           onReissue={handleReissue}
@@ -235,84 +228,26 @@ export function EmployeeActionsMenu({
           onGrantAdmin={() => setConfirm('grant')}
           onRevokeAdmin={() => setConfirm('revoke')}
           onResetPassword={() => setConfirm('reset')}
+          onChangeEmail={() => setChangeEmailOpen(true)}
         />
       ) : (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="lg"
-              className="shrink-0 px-2.5 text-muted-foreground"
-              aria-label={ui.employees.actions}
-              title={ui.employees.actions}
-            >
-              {/* Три точки — на любой ширине: подпись «Действия» и шеврон
-                убраны, меню открывается вверх (вердикт приёмки 18.11.2026). */}
-              <MoreHorizontal className="size-4" aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="start" className="w-60">
-            {card.status === 'invited' ? (
-              <>
-                <DropdownMenuItem disabled={pending} onSelect={handleReissue}>
-                  <RotateCcw />
-                  {ui.employees.inviteReissue}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  disabled={pending}
-                  onSelect={() => setConfirm('cancel-invitation')}
-                >
-                  <UserMinus />
-                  {ui.employees.inviteCancel}
-                </DropdownMenuItem>
-              </>
-            ) : card.status === 'active' ? (
-              <>
-                <DropdownMenuItem
-                  variant="destructive"
-                  disabled={isSelf || pending}
-                  title={isSelf ? ui.employees.selfDeactivateHint : undefined}
-                  onSelect={() => setConfirm('deactivate')}
-                >
-                  <UserMinus />
-                  {ui.employees.deactivateEmployee}
-                </DropdownMenuItem>
-                {showAdminToggle ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    {isAdmin ? (
-                      <DropdownMenuItem disabled={pending} onSelect={() => setConfirm('revoke')}>
-                        <ShieldMinus />
-                        {ui.employees.revokeAdmin}
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem disabled={pending} onSelect={() => setConfirm('grant')}>
-                        <ShieldPlus />
-                        {ui.employees.grantAdmin}
-                      </DropdownMenuItem>
-                    )}
-                  </>
-                ) : null}
-                {canReset && !isSelf ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem disabled={pending} onSelect={() => setConfirm('reset')}>
-                      <KeyRound />
-                      {ui.employees.resetLink}
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
-              </>
-            ) : (
-              <DropdownMenuItem disabled={pending} onSelect={handleActivate}>
-                <UserCheck />
-                {ui.employees.activateEmployee}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <EmployeeActionsDropdown
+          card={card}
+          isSelf={isSelf}
+          showAdminToggle={showAdminToggle}
+          isAdmin={isAdmin}
+          canReset={canReset}
+          canChangeEmail={canChangeEmail}
+          pending={pending}
+          onReissue={handleReissue}
+          onCancelInvitation={() => setConfirm('cancel-invitation')}
+          onDeactivate={() => setConfirm('deactivate')}
+          onActivate={handleActivate}
+          onGrantAdmin={() => setConfirm('grant')}
+          onRevokeAdmin={() => setConfirm('revoke')}
+          onResetPassword={() => setConfirm('reset')}
+          onChangeEmail={() => setChangeEmailOpen(true)}
+        />
       )}
 
       <EmployeeActionDialogs
@@ -324,6 +259,10 @@ export function EmployeeActionsMenu({
         onConfirm={run}
         onCloseLink={() => setLink(null)}
       />
+
+      {changeEmailOpen ? (
+        <ChangeEmployeeEmailDialog open onOpenChange={setChangeEmailOpen} card={card} />
+      ) : null}
     </>
   );
 }

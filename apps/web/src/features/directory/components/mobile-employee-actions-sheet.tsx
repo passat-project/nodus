@@ -1,5 +1,6 @@
 import {
   KeyRound,
+  Mail,
   MoreHorizontal,
   Pencil,
   RotateCcw,
@@ -27,6 +28,8 @@ export interface MobileEmployeeActionsSheetProps {
   isAdmin: boolean;
   /** Право сбрасывать пароль. */
   canReset: boolean;
+  /** Право менять рабочую почту (логин) в «Режиме администратора» (#2043). */
+  canChangeEmail?: boolean;
   /** Выполняется ли сейчас какое-либо действие над сотрудником (W9-17). */
   pending: boolean;
   /** Опциональный пункт редактирования профиля (в чужой карточке, где внизу кнопки связи). */
@@ -38,6 +41,7 @@ export interface MobileEmployeeActionsSheetProps {
   onGrantAdmin: () => void;
   onRevokeAdmin: () => void;
   onResetPassword: () => void;
+  onChangeEmail?: () => void;
 }
 
 const rowCls =
@@ -55,6 +59,7 @@ export function MobileEmployeeActionsSheet({
   hasAdminRole,
   isAdmin,
   canReset,
+  canChangeEmail = false,
   pending,
   onEdit,
   onReissue,
@@ -64,6 +69,7 @@ export function MobileEmployeeActionsSheet({
   onGrantAdmin,
   onRevokeAdmin,
   onResetPassword,
+  onChangeEmail,
 }: MobileEmployeeActionsSheetProps) {
   const run = (fn: () => void) => {
     onOpenChange(false);
@@ -115,6 +121,17 @@ export function MobileEmployeeActionsSheet({
                 <RotateCcw className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 <span>{ui.employees.inviteReissue}</span>
               </button>
+              {canChangeEmail && onChangeEmail ? (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => run(onChangeEmail)}
+                  className={cn(rowCls, 'text-foreground')}
+                >
+                  <Mail className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{ui.employees.changeEmail}</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={pending}
@@ -156,6 +173,17 @@ export function MobileEmployeeActionsSheet({
                   </button>
                 )
               ) : null}
+              {canChangeEmail && onChangeEmail ? (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => run(onChangeEmail)}
+                  className={cn(rowCls, 'text-foreground')}
+                >
+                  <Mail className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{ui.employees.changeEmail}</span>
+                </button>
+              ) : null}
               {canReset && !isSelf ? (
                 <button
                   type="button"
@@ -179,15 +207,28 @@ export function MobileEmployeeActionsSheet({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => run(onActivate)}
-              className={cn(rowCls, 'text-foreground')}
-            >
-              <UserCheck className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              <span>{ui.employees.activateEmployee}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => run(onActivate)}
+                className={cn(rowCls, 'text-foreground')}
+              >
+                <UserCheck className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <span>{ui.employees.activateEmployee}</span>
+              </button>
+              {canChangeEmail && onChangeEmail ? (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => run(onChangeEmail)}
+                  className={cn(rowCls, 'text-foreground')}
+                >
+                  <Mail className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span>{ui.employees.changeEmail}</span>
+                </button>
+              ) : null}
+            </>
           )}
         </div>
       </AdaptiveSheet>

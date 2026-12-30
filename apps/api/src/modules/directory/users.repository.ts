@@ -174,8 +174,9 @@ export class UsersRepository {
     return row?.departmentId ?? null;
   }
 
-  async emailExists(email: string): Promise<boolean> {
-    const count = await this.prisma.user.count({ where: { email } });
+  async emailExists(email: string, tx?: TransactionClient): Promise<boolean> {
+    const client = tx ?? this.prisma;
+    const count = await client.user.count({ where: { email } });
     return count > 0;
   }
 

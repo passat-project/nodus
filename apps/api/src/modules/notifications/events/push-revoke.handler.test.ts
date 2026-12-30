@@ -3,6 +3,7 @@ import { DIRECTORY_EVENTS } from '@nodus/contracts';
 
 import {
   PushRevokeOnDeactivatedHandler,
+  PushRevokeOnEmailChangedHandler,
   PushRevokeOnPasswordChangedHandler,
   PushRevokeOnPasswordResetHandler,
   PushRevokeOnSessionRevokedHandler,
@@ -81,6 +82,14 @@ describe('PushRevoke handlers (W14-05)', () => {
     await new PushRevokeOnPasswordChangedHandler(webPush as never).handle(
       makeEvent(DIRECTORY_EVENTS.USER_PASSWORD_CHANGED, { userId: 'u-3' }),
     );
-    expect(webPush.revokeAllForUser).toHaveBeenCalledTimes(3);
+    await new PushRevokeOnEmailChangedHandler(webPush as never).handle(
+      makeEvent(DIRECTORY_EVENTS.USER_EMAIL_CHANGED, { userId: 'u-4', revokeSessions: true }),
+    );
+    await new PushRevokeOnEmailChangedHandler(webPush as never).handle(
+      makeEvent(DIRECTORY_EVENTS.USER_EMAIL_CHANGED, { userId: 'u-5', revokeSessions: false }),
+    );
+    expect(webPush.revokeAllForUser).toHaveBeenCalledTimes(4);
+    expect(webPush.revokeAllForUser).toHaveBeenCalledWith('u-4');
+    expect(webPush.revokeAllForUser).not.toHaveBeenCalledWith('u-5');
   });
 });

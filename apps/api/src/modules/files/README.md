@@ -228,7 +228,7 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   сохранено» и подтверждается.
   **Отзыв доступа и деактивация (#356, #1709):** открытые `view` и `edit`-сессии регистрируются
   в Redis (`nodus:office:sessions:<userId>` / `nodus:office:documents:<key>` / `nodus:office:file-sessions:<fileId>`,
-  TTL 7 суток); подписчик `OfficeUserDeactivatedHandler` (деактивация, отзыв сессий, сброс/смена пароля,
+  TTL 7 суток); подписчик `OfficeUserDeactivatedHandler` (деактивация, отзыв сессий, сброс/смена пароля, смена логина,
   смена прав, исключение из чата/проекта/задачи/письма, удаление файла) шлёт Document Server
   команду `drop` (`operation: 'command'`, JWT в теле, `/command` с фолбэком на
   `/coauthoring/CommandService.ashx`) — лишённый доступа пользователь теряет сессию,

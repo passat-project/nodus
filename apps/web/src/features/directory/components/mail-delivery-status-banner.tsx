@@ -10,12 +10,30 @@ import { cn } from '@nodus/ui/lib/utils';
 export function MailDeliveryStatusBanner({
   email,
   mailDelivery,
+  variant = 'link',
 }: {
   /** Рабочая почта сотрудника, на которую отправляется письмо. */
   email: string;
   /** Итог попытки отправки письма из ответа API. */
   mailDelivery: MailDeliveryStatus;
+  /** Вариант формулировок: одноразовая ссылка (`link`) или уведомление о смене логина (`email_changed`, #2043). */
+  variant?: 'link' | 'email_changed';
 }) {
+  const isEmailChanged = variant === 'email_changed';
+  const sentPrefix = isEmailChanged
+    ? ui.mail.delivery.emailChangedSentPrefix
+    : ui.mail.delivery.sentPrefix;
+  const failedPrefix = isEmailChanged
+    ? ui.mail.delivery.emailChangedFailedPrefix
+    : ui.mail.delivery.failedPrefix;
+  const failedHint = isEmailChanged
+    ? ui.mail.delivery.emailChangedFailedHint
+    : ui.mail.delivery.failedFallbackHint;
+  const stubText = isEmailChanged ? ui.mail.delivery.emailChangedStub : ui.mail.delivery.stub;
+  const notConfiguredText = isEmailChanged
+    ? ui.mail.delivery.emailChangedNotConfigured
+    : ui.mail.delivery.notConfigured;
+
   if (mailDelivery.status === 'sent') {
     return (
       <div
@@ -29,7 +47,7 @@ export function MailDeliveryStatusBanner({
           aria-hidden="true"
         />
         <p className="min-w-0 leading-snug">
-          {ui.mail.delivery.sentPrefix} <span className="font-medium break-words">{email}</span>
+          {sentPrefix} <span className="font-medium break-words">{email}</span>
         </p>
       </div>
     );
@@ -50,10 +68,9 @@ export function MailDeliveryStatusBanner({
         />
         <div className="min-w-0 space-y-1 leading-snug">
           <p>
-            {ui.mail.delivery.failedPrefix} <span className="font-medium break-words">{email}</span>{' '}
-            — {reasonText}.
+            {failedPrefix} <span className="font-medium break-words">{email}</span> — {reasonText}.
           </p>
-          <p className="text-xs opacity-90">{ui.mail.delivery.failedFallbackHint}</p>
+          <p className="text-xs opacity-90">{failedHint}</p>
         </div>
       </div>
     );
@@ -61,7 +78,7 @@ export function MailDeliveryStatusBanner({
 
   const isStub = mailDelivery.status === 'stub';
   const Icon = isStub ? FlaskConical : MailX;
-  const text = isStub ? ui.mail.delivery.stub : ui.mail.delivery.notConfigured;
+  const text = isStub ? stubText : notConfiguredText;
 
   return (
     <div

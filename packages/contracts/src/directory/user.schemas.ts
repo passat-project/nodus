@@ -325,3 +325,24 @@ export const acceptResponseSchema = z.object({
   email: z.email(),
 });
 export type AcceptResponse = z.infer<typeof acceptResponseSchema>;
+
+/** Смена рабочей почты (логина) сотрудника администратором в «Режиме администратора» (#2043). */
+export const changeUserEmailSchema = z.object({
+  email: emailInputSchema,
+});
+export type ChangeUserEmailDto = z.infer<typeof changeUserEmailSchema>;
+
+/** Результат смены рабочей почты (логина) сотрудника (#2043).
+ *  `id` в корне нужен для автоматического аудита (`AuditInterceptor`);
+ *  `mailDelivery` заполняется для активного сотрудника (уведомление на новую почту). */
+export const changeUserEmailResponseSchema = z.object({
+  id: z.uuid(),
+  user: userCardSchema,
+  oldEmail: z.email(),
+  newEmail: z.email(),
+  revokedSessions: z.boolean(),
+  /** При смене собственного логина текущая сессия остаётся активной (чужие устройства разлогинены). */
+  keptCurrentSession: z.boolean().optional(),
+  mailDelivery: mailDeliveryStatusSchema.optional(),
+});
+export type ChangeUserEmailResponse = z.infer<typeof changeUserEmailResponseSchema>;

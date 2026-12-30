@@ -10,7 +10,7 @@ import { LetterTitle } from '../../features/correspondence/components/card/lette
 import { MessengerBody } from '../../features/chat/components/messenger-body.js';
 import { MessengerTabs } from '../../features/chat/components/messenger-tabs.js';
 import { useConversationTab } from '../../features/chat/components/use-conversation-tab.js';
-import { useUsersList } from '../../features/directory/api/directory-api.js';
+import { useUsersList } from '../../shared/api/users-list.js';
 import {
   subscribeMessengerNavigation,
   subscribeMessengerThread,
