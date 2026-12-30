@@ -45,7 +45,7 @@ export function desktopWindowClose(): void {
   invokeWindowCommand('windowClose');
 }
 
-/** Перетащить окно за пустое место панели (pointerdown кнопкой 0). */
+/** Перетащить окно за пустое место панели (mousedown левой кнопкой, detail === 1). */
 export function desktopWindowStartDragging(): void {
   invokeWindowCommand('windowStartDragging');
 }
