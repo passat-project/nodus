@@ -248,6 +248,7 @@ export function MeetingsPage({ search }: { search: Record<string, unknown> }) {
               mobile={mobile}
               more={meetings.hasNextPage}
               loading={meetings.isFetchingNextPage}
+              workCalendar={workCalendar.map}
               onNext={() => void meetings.fetchNextPage()}
             />
           ) : view === 'month' ? (

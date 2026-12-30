@@ -236,8 +236,8 @@ FAILURE_THRESHOLD = 3`) создаёт письмо-заглушку с `mailPar
   Тяжёлые волны очистки материализованных `formula_cells` и `default_formula`
   при смене видимости проекта (`project.updated`), смене типа/конфиденциальности
   задачи (`task.updated`/`task.type_changed`), смене видимости типа процессов
-  (`workflow.type_updated`) и смене прав/архивации реестра (`registry.updated`/
-  `registry.archived`) выполняются в BullMQ-очереди `letter-formula-recalc`
+  (`workflow.type_updated`), смене прав/архивации реестра (`registry.updated`/
+  `registry.archived`) и обновлении производственного календаря (`calendar.work_calendar_changed`, `LetterWorkCalendarFormulaHandler`, #2061) выполняются в BullMQ-очереди `letter-formula-recalc`
   (`events/letter-formula-recalc.queue.ts` + `worker.ts`, `concurrency: 1`,
   партии по 25 писем).
 - **DTO карточки**: `customFieldFormulas` (`stateFor`, Р9) — значок fx и бейдж

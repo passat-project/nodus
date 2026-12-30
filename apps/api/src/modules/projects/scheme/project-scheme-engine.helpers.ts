@@ -76,9 +76,19 @@ export function prepareSchemeWorkPayload(params: {
   fieldIdByNumber: ReadonlyMap<number, string>;
   optionLabels?: ReadonlyMap<string, string>;
   extraCustomFields?: Record<string, unknown>;
+  /** Признак выходного дня по производственному календарю компании (#2061). */
+  isDayOff?: (isoDate: string) => boolean;
 }): { title: string; description: string; customFields: Record<string, unknown> } {
-  const { project, card, folder, allNodes, fieldIdByNumber, optionLabels, extraCustomFields } =
-    params;
+  const {
+    project,
+    card,
+    folder,
+    allNodes,
+    fieldIdByNumber,
+    optionLabels,
+    extraCustomFields,
+    isDayOff,
+  } = params;
   const byNodeId = new Map(allNodes.map((n) => [n.id, n] as const));
   const ancestors: { name: string; kindId: string; values?: Record<string, unknown> }[] = [];
   let curr = folder?.parentId ? byNodeId.get(folder.parentId) : undefined;
@@ -102,6 +112,7 @@ export function prepareSchemeWorkPayload(params: {
     project: { name: project.name, values: asSchemeRecord(project.customFields) },
     fieldIdByNumber,
     optionLabels,
+    ...(isDayOff ? { isDayOff } : {}),
   };
   const title = evalSchemeTextFormula(card.title, formulaCtx);
   const description = card.description

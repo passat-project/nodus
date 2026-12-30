@@ -329,7 +329,8 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   `project.node_updated` — значения; `project.node_moved` / `node_deleted` —
   поддерево + прежний/новый родитель; `project.node_kind_changed` — папки
   вида; `custom_field.definition_changed` — `companyValue` и удаление
-  атрибута; `task.type_changed`, смена видимости проекта/типа и доступа к
+  атрибута; `calendar.work_calendar_changed` (`ProjectWorkCalendarFormulaHandler`, #2061) —
+  формулы с `ВЫХОДНОЙ(...)` (а также `WORK_CALENDAR_READER` в `ProjectSchemeEngineService`); `task.type_changed`, смена видимости проекта/типа и доступа к
   реестрам — очистка материализованных ячеек и `default_formula`. Запись
   ячеек батчится по хосту с `SAVEPOINT`-изоляцией сбоя и единым порядком
   блокировок `projects (id ASC) → structure → nodes`; тяжёлые волны
