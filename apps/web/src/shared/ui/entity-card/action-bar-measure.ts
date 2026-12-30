@@ -99,15 +99,24 @@ export function measurePrimaryActionMinWidth(containerEl: HTMLElement): number {
  */
 export function measureCompactBarMinWidth(containerEl: HTMLElement): number {
   const { rowEl, padding, gap } = measureBarPaddingAndGap(containerEl);
+  const children = Array.from(rowEl.children).filter(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement &&
+      !child.hasAttribute('data-bar-spacer') &&
+      getComputedStyle(child).display !== 'none',
+  );
+  // Вычисляем наличие маркированных слотов ДО цикла, чтобы ведущие элементы
+  // (бейдж закрытого статуса, чип прогресса нажатий) учитывались независимо от порядка в DOM (#2067).
+  const hasMarkedSlots = children.some(
+    (child) =>
+      child.getAttribute('data-bar-slot') === 'primary' ||
+      child.getAttribute('data-bar-slot') === 'secondary' ||
+      child.hasAttribute('data-action-timer'),
+  );
   let itemsWidth = 0;
   let visibleCount = 0;
-  let hasMarkedSlots = false;
 
-  for (const child of Array.from(rowEl.children)) {
-    if (!(child instanceof HTMLElement)) continue;
-    if (child.hasAttribute('data-bar-spacer')) continue;
-    if (getComputedStyle(child).display === 'none') continue;
-
+  for (const child of children) {
     const isPrimary =
       child.hasAttribute('data-action-primary') ||
       child.getAttribute('data-bar-slot') === 'primary' ||
@@ -126,7 +135,6 @@ export function measureCompactBarMinWidth(containerEl: HTMLElement): number {
     const isTimer = child.hasAttribute('data-action-timer');
 
     if (isSecondarySlot || isTimer) {
-      hasMarkedSlots = true;
       const h = child.offsetHeight || child.getBoundingClientRect().height || 36;
       if (isTimer) {
         const buttons = Array.from(child.querySelectorAll<HTMLElement>('button')).filter(

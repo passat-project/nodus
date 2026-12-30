@@ -71,6 +71,33 @@ describe('measureCompactBarMinWidth и inlineFieldsMinWidth (#2067)', () => {
     expect(measureCompactBarMinWidth(container)).toBe(358);
   });
 
+  it('учитывает ведущий немаркированный бейдж закрытого статуса перед primary и таймером (#2067)', () => {
+    const container = document.createElement('div');
+    container.style.paddingLeft = '25px';
+    container.style.paddingRight = '25px';
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.columnGap = '6px';
+    container.appendChild(row);
+
+    // Бейдж финального статуса стоит ПЕРВЫМ в DOM, до всех маркированных слотов.
+    const closedBadge = document.createElement('span');
+    mockBox(closedBadge, 140, 45);
+    const primary = document.createElement('button');
+    primary.setAttribute('data-action-primary', '');
+    primary.setAttribute('data-bar-slot', 'primary');
+    mockBox(primary, 130, 45);
+    const timer = document.createElement('span');
+    timer.setAttribute('data-action-timer', '');
+    mockBox(timer, 90, 45);
+    timer.append(document.createElement('button'));
+
+    row.append(closedBadge, primary, timer);
+
+    // 50 (padding) + 140 (closedBadge) + 130 (primary) + 45 (compact timer) + 2*6 (gaps) + 8 = 385
+    expect(measureCompactBarMinWidth(container)).toBe(385);
+  });
+
   it('resolveAutoDataWidths поднимает пол до compactMinWidth и базовую ширину до minAutoWidth', () => {
     expect(
       resolveAutoDataWidths({

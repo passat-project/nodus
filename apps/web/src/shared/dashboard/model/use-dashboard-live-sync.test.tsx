@@ -22,11 +22,11 @@ import {
   DASHBOARD_SNAPSHOT_STALE_MS,
   LIVE_LABOR_FOCUS_STALE_MS,
   LIVE_LABOR_POLL_MS,
+  LIVE_LABOR_POLL_STALE_MS,
   useDashboardLiveSync,
 } from './use-dashboard-live-sync.js';
 
 const L = { x: 0, y: 0, w: 3, h: 3 };
-
 const KPI_TODAY: DashboardWidget = {
   id: 'my-kpi-today',
   kind: 'kpi',
@@ -38,7 +38,6 @@ const KPI_TODAY: DashboardWidget = {
   tone: 'chart-1',
   icon: 'clock',
 };
-
 const KPI_PERIOD: DashboardWidget = {
   id: 'my-kpi-period',
   kind: 'kpi',
@@ -51,7 +50,6 @@ const KPI_PERIOD: DashboardWidget = {
   icon: 'chart',
   showSparkline: true,
 };
-
 const KPI_ACTIVE: DashboardWidget = {
   id: 'my-kpi-active',
   kind: 'kpi',
@@ -63,7 +61,6 @@ const KPI_ACTIVE: DashboardWidget = {
   tone: 'chart-3',
   icon: 'tasks',
 };
-
 const RUNNING_TIMER: RunningTimer = {
   entryId: 'te-1',
   startedAt: '2026-12-30T17:00:00.000Z',
@@ -73,7 +70,6 @@ const RUNNING_TIMER: RunningTimer = {
   elapsedSeconds: 1800,
   task: { id: 'task-1', number: 1, title: 'Задача' },
 };
-
 const PAUSED_TIMER: RunningTimer = {
   ...RUNNING_TIMER,
   state: 'paused',
@@ -85,19 +81,11 @@ const makeOkKpi = (value: number): WidgetQueryResult => ({
   generatedAt: new Date().toISOString(),
   data: { kind: 'kpi', value, unit: 'ч', previousValue: 4.1, deltaPercent: 50 },
 });
-
 const setVisibility = (value: DocumentVisibilityState) => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, value });
 };
+const flushQueries = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
-/** Проталкивает микротаски TanStack Query при активных fake timers. */
-async function flushQueries() {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
-  });
-}
-
-/** Тестовый потребитель BI-запроса одного виджета. */
 function WidgetBox({
   widget,
   globalPeriod,
@@ -108,12 +96,14 @@ function WidgetBox({
   filters?: DashboardCrossFilters;
 }) {
   const { query } = useDashboardWidgetQuery(widget, globalPeriod, filters);
-  const val = query.data?.data?.kind === 'kpi' ? query.data.data.value : '';
-  return <div data-testid={widget.id}>{val}</div>;
+  return (
+    <div data-testid={widget.id}>
+      {query.data?.data?.kind === 'kpi' ? query.data.data.value : ''}
+    </div>
+  );
 }
 
-/** Обвязка полотна с `useDashboardLiveSync` и живыми виджетами. */
-function SyncHarness(props: {
+interface HarnessProps {
   resetKey?: string;
   queryPrefix?: string;
   scopeContext?: DashboardScopeContext;
@@ -123,19 +113,19 @@ function SyncHarness(props: {
   globalFilterValues?: DashboardCrossFilters;
   crossFilters?: readonly ActiveCrossFilter[];
   queryWidget: DashboardRuntimeContextValue['queryWidget'];
-}) {
-  const {
-    resetKey = 'report-1',
-    queryPrefix = 'report:report-1',
-    scopeContext = { kind: 'personal' },
-    widgets,
-    isEditing = false,
-    globalPeriod,
-    globalFilterValues = {},
-    crossFilters = [],
-    queryWidget,
-  } = props;
+}
 
+function SyncHarness({
+  resetKey = 'report-1',
+  queryPrefix = 'report:report-1',
+  scopeContext = { kind: 'personal' },
+  widgets,
+  isEditing = false,
+  globalPeriod,
+  globalFilterValues = {},
+  crossFilters = [],
+  queryWidget,
+}: HarnessProps) {
   useDashboardLiveSync({
     resetKey,
     queryPrefix,
@@ -146,7 +136,6 @@ function SyncHarness(props: {
     globalFilterValues,
     crossFilters,
   });
-
   return (
     <DashboardRuntimeProvider
       value={{ queryPrefix, queryWidget, scopeContext, globalFilterValues }}
@@ -161,6 +150,11 @@ function SyncHarness(props: {
 /** Тесты синхронного среза BI-полотна и живого обновления трудозатрат (#2065). */
 describe('useDashboardLiveSync (#2065)', () => {
   let qc: QueryClient;
+  const wrap = (props: HarnessProps) => (
+    <QueryClientProvider client={qc}>
+      <SyncHarness {...props} />
+    </QueryClientProvider>
+  );
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -183,37 +177,23 @@ describe('useDashboardLiveSync (#2065)', () => {
     });
     const widgets = [KPI_TODAY, KPI_PERIOD];
     const { rerender, getByTestId } = render(
-      <QueryClientProvider client={qc}>
-        <SyncHarness widgets={widgets} globalPeriod="this_week" queryWidget={queryWidget} />
-      </QueryClientProvider>,
+      wrap({ widgets, globalPeriod: 'this_week', queryWidget }),
     );
     await flushQueries();
     expect(queryWidget).toHaveBeenCalledTimes(2);
     expect(getByTestId('my-kpi-today').textContent).toBe('6.1');
 
-    // Через 5 с (< 15 с) переключаем на «Сегодня»: обе карточки делят один кэш, новых запросов нет.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
-    rerender(
-      <QueryClientProvider client={qc}>
-        <SyncHarness widgets={widgets} globalPeriod="today" queryWidget={queryWidget} />
-      </QueryClientProvider>,
-    );
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    rerender(wrap({ widgets, globalPeriod: 'today', queryWidget }));
     await flushQueries();
     expect(queryWidget).toHaveBeenCalledTimes(2);
     expect(getByTestId('my-kpi-today').textContent).toBe('6.1');
     expect(getByTestId('my-kpi-period').textContent).toBe('6.1');
 
-    // Через ≥ 15 с смена периода синхронно подтягивает закреплённый виджет «Сегодня» до 6.3.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(DASHBOARD_SNAPSHOT_STALE_MS + 5_000);
-    });
-    rerender(
-      <QueryClientProvider client={qc}>
-        <SyncHarness widgets={widgets} globalPeriod="this_month" queryWidget={queryWidget} />
-      </QueryClientProvider>,
+    await act(
+      async () => void (await vi.advanceTimersByTimeAsync(DASHBOARD_SNAPSHOT_STALE_MS + 5_000)),
     );
+    rerender(wrap({ widgets, globalPeriod: 'this_month', queryWidget }));
     await flushQueries();
     expect(getByTestId('my-kpi-today').textContent).toBe('6.3');
   });
@@ -221,16 +201,7 @@ describe('useDashboardLiveSync (#2065)', () => {
   it('в личном отчёте без идущего таймера (пауза) фоновый пульс и focus-обновление не срабатывают', async () => {
     qc.setQueryData(tasksKeys.timer(), PAUSED_TIMER);
     const queryWidget = vi.fn().mockResolvedValue(makeOkKpi(5.4));
-    render(
-      <QueryClientProvider client={qc}>
-        <SyncHarness
-          widgets={[KPI_TODAY, KPI_ACTIVE]}
-          scopeContext={{ kind: 'personal' }}
-          globalPeriod="this_week"
-          queryWidget={queryWidget}
-        />
-      </QueryClientProvider>,
-    );
+    render(wrap({ widgets: [KPI_TODAY, KPI_ACTIVE], globalPeriod: 'this_week', queryWidget }));
     await flushQueries();
     expect(queryWidget).toHaveBeenCalledTimes(2);
 
@@ -242,33 +213,22 @@ describe('useDashboardLiveSync (#2065)', () => {
     expect(queryWidget).toHaveBeenCalledTimes(2);
   });
 
-  it('при идущем таймере обновляет только трудозатраты: пульс 60 с, возврат на вкладку и остановка', async () => {
+  it('при идущем таймере обновляет только трудозатраты: пульс 60 с, порог свежести, focus и стоп', async () => {
     qc.setQueryData(tasksKeys.timer(), RUNNING_TIMER);
     const queryWidget = vi.fn().mockResolvedValue(makeOkKpi(6.3));
     const { unmount } = render(
-      <QueryClientProvider client={qc}>
-        <SyncHarness
-          widgets={[KPI_TODAY, KPI_ACTIVE]}
-          scopeContext={{ kind: 'personal' }}
-          globalPeriod="this_week"
-          queryWidget={queryWidget}
-        />
-      </QueryClientProvider>,
+      wrap({ widgets: [KPI_TODAY, KPI_ACTIVE], globalPeriod: 'this_week', queryWidget }),
     );
     await flushQueries();
     queryWidget.mockClear();
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS);
-    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS)));
     expect(queryWidget).toHaveBeenCalledTimes(1);
     expect(queryWidget.mock.calls[0]?.[0]).toMatchObject({ metric: 'labor_hours_total' });
     queryWidget.mockClear();
 
     setVisibility('hidden');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS * 2);
-    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS * 2)));
     expect(queryWidget).not.toHaveBeenCalled();
 
     setVisibility('visible');
@@ -280,43 +240,61 @@ describe('useDashboardLiveSync (#2065)', () => {
     expect(queryWidget).toHaveBeenCalledTimes(1);
     queryWidget.mockClear();
 
+    // Повторный focus и минутный тик раньше порога LIVE_LABOR_POLL_STALE_MS не дублируют свежий запрос.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(LIVE_LABOR_FOCUS_STALE_MS - 10_000);
       window.dispatchEvent(new Event('focus'));
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_STALE_MS - 25_000);
     });
     expect(queryWidget).not.toHaveBeenCalled();
 
     await act(async () => {
       qc.setQueryData(tasksKeys.timer(), null);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    await act(async () => {
       await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS * 2);
     });
     expect(queryWidget).not.toHaveBeenCalled();
     unmount();
   });
 
+  it('при возврате из редактирования/Activity спустя ≥ 30 с сразу освежает трудозатраты', async () => {
+    qc.setQueryData(tasksKeys.timer(), RUNNING_TIMER);
+    const queryWidget = vi.fn().mockResolvedValue(makeOkKpi(6.4));
+    const base = {
+      widgets: [KPI_TODAY, KPI_ACTIVE],
+      globalPeriod: 'this_week' as const,
+      queryWidget,
+    };
+    const { rerender } = render(wrap({ ...base, isEditing: false }));
+    await flushQueries();
+    queryWidget.mockClear();
+
+    rerender(wrap({ ...base, isEditing: true }));
+    await act(
+      async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_FOCUS_STALE_MS + 10_000)),
+    );
+    expect(queryWidget).not.toHaveBeenCalled();
+
+    rerender(wrap({ ...base, isEditing: false }));
+    await flushQueries();
+    expect(queryWidget).toHaveBeenCalledTimes(1);
+    expect(queryWidget.mock.calls[0]?.[0]).toMatchObject({ metric: 'labor_hours_total' });
+  });
+
   it('в корпоративном отчёте (не personal) обновляет трудозатраты без своего таймера и чистит ресурсы', async () => {
     qc.setQueryData(tasksKeys.timer(), null);
     const queryWidget = vi.fn().mockResolvedValue(makeOkKpi(42.0));
     const { unmount } = render(
-      <QueryClientProvider client={qc}>
-        <SyncHarness
-          widgets={[KPI_TODAY, KPI_ACTIVE]}
-          scopeContext={{ kind: 'company' }}
-          globalPeriod="this_week"
-          queryWidget={queryWidget}
-        />
-      </QueryClientProvider>,
+      wrap({
+        widgets: [KPI_TODAY, KPI_ACTIVE],
+        scopeContext: { kind: 'company' },
+        globalPeriod: 'this_week',
+        queryWidget,
+      }),
     );
     await flushQueries();
     queryWidget.mockClear();
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS);
-    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LIVE_LABOR_POLL_MS)));
     expect(queryWidget).toHaveBeenCalledTimes(1);
 
     unmount();

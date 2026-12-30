@@ -21,6 +21,9 @@ export const LIVE_LABOR_FOCUS_STALE_MS = 30_000;
 /** Единый синхронный интервал обновления виджетов живых трудозатрат на видимой вкладке (#2065). */
 export const LIVE_LABOR_POLL_MS = 60_000;
 
+/** Порог свежести для минутного пульса (не дублирует только что обновлённые по WS/focus/фильтру виджеты, #2065). */
+export const LIVE_LABOR_POLL_STALE_MS = 45_000;
+
 /** Дебаунс одновременных событий `visibilitychange` и `focus` при возврате в окно браузера. */
 const FOCUS_DEDUP_MS = 1_000;
 
@@ -229,11 +232,18 @@ export function useDashboardLiveSync({
       refetchLiveLabor(LIVE_LABOR_FOCUS_STALE_MS);
     };
 
+    // При активации эффекта (возврат из `<Activity mode="hidden">` в apps/desktop
+    // или выход из режима редактирования спустя ≥ 30 с) сразу подтягиваем устаревшие
+    // трудозатраты; на свежем маунте (dataUpdatedAt === 0 / < 30 с) это no-op (#2065).
+    if (document.visibilityState === 'visible') {
+      refetchLiveLabor(LIVE_LABOR_FOCUS_STALE_MS);
+    }
+
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('focus', handleResume);
     const intervalId = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      refetchLiveLabor(0);
+      refetchLiveLabor(LIVE_LABOR_POLL_STALE_MS);
     }, LIVE_LABOR_POLL_MS);
 
     return () => {

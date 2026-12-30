@@ -82,4 +82,59 @@ describe('useActionBarWidth — живой compact при drag и защита �
       globalThis.ResizeObserver = prevResize;
     }
   });
+
+  it('не перезаписывает порог requiredWidth пережатым замером при неизменном составе кнопок (#2067)', () => {
+    const callbacks: Array<() => void> = [];
+    const prevResize = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(() => cb([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      const container = document.createElement('div');
+      container.style.paddingLeft = '20px';
+      container.style.paddingRight = '20px';
+      Object.defineProperty(container, 'clientWidth', { value: 420, configurable: true });
+      const primary = document.createElement('button');
+      primary.setAttribute('data-action-primary', '');
+      primary.setAttribute('aria-label', 'На проверку');
+      mockMetrics(primary, 160);
+      const secondary = document.createElement('button');
+      secondary.setAttribute('data-bar-slot', 'secondary');
+      secondary.setAttribute('aria-label', 'Приостановить');
+      mockMetrics(secondary, 140);
+      container.append(primary, secondary);
+
+      const { result } = renderHook(() => useActionBarWidth(true, { paused: false }));
+      act(() => {
+        result.current.ref(container);
+      });
+      expect(result.current.requiredWidth).toBe(348);
+      expect(result.current.compact).toBe(false);
+
+      // Контейнер резко сжался, и пережатая кнопка дала завышенный замер (280 вместо 140),
+      // но состав кнопок (signature) не менялся — порог 348 не должен завышаться!
+      mockMetrics(secondary, 280);
+      Object.defineProperty(container, 'clientWidth', { value: 260, configurable: true });
+      act(() => {
+        callbacks.forEach((cb) => cb());
+      });
+      expect(result.current.compact).toBe(true);
+      expect(result.current.requiredWidth).toBe(348);
+
+      // При обратном расширении до 360 (>= 348, хотя меньше искажённого 488) compact выключается.
+      mockMetrics(secondary, 140);
+      Object.defineProperty(container, 'clientWidth', { value: 360, configurable: true });
+      act(() => {
+        callbacks.forEach((cb) => cb());
+      });
+      expect(result.current.compact).toBe(false);
+    } finally {
+      globalThis.ResizeObserver = prevResize;
+    }
+  });
 });
