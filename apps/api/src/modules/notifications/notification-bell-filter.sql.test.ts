@@ -4,10 +4,11 @@ import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
 import { buildBellVisibilityWhere } from './notification-bell-filter.sql.js';
 
 describe('buildBellVisibilityWhere (#2021)', () => {
-  it('возвращает TRUE, если все 6 категорий включены в колокольчике', () => {
+  it('возвращает TRUE, если все 7 настраиваемых категорий включены в колокольчике', () => {
     const allOn = {
       direct: { bell: true, push: true },
       mentions: { bell: true, push: true },
+      reactions: { bell: true, push: true },
       groups: { bell: true, push: true },
       entity_chats: { bell: true, push: true },
       tasks: { bell: true, push: true },

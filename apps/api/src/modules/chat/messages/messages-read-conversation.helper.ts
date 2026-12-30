@@ -219,9 +219,25 @@ export async function executeReadConversation(
     // В пустой беседе или пустом треде без ответов (target === 0) не двигаем
     // курсоры и не эмитим пустое событие `chat.message_read` (#1516).
     if (target === 0n) {
-      const unread = await deps.conversations.unreadBucketsFor(conversationId, userId, tx);
+      const state =
+        typeof deps.conversations.unreadStateFor === 'function'
+          ? await deps.conversations.unreadStateFor(conversationId, userId, tx)
+          : {
+              unread: await deps.conversations.unreadBucketsFor(conversationId, userId, tx),
+              unreadMentionsCount: undefined,
+            };
+      const unread = state.unread;
       const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
-      return { upToSeq: 0, lastSeq: Number(lastSeq), unreadCount, unread, readAt: null };
+      return {
+        upToSeq: 0,
+        lastSeq: Number(lastSeq),
+        unreadCount,
+        unread,
+        ...(state.unreadMentionsCount !== undefined
+          ? { unreadMentionsCount: state.unreadMentionsCount }
+          : {}),
+        readAt: null,
+      };
     }
     const { advanced, lastReadAt } = await deps.readState.advanceReadCursor(
       conversationId,
@@ -253,8 +269,16 @@ export async function executeReadConversation(
       threadAdvanced = threadResult.advanced;
       threadLastReadAt = threadResult.lastReadAt;
     }
-    // Остаток непрочитанного — тем же предикатом, что список бесед, в этой же транзакции (#1127).
-    const unread = await deps.conversations.unreadBucketsFor(conversationId, userId, tx);
+    // Остаток непрочитанного (бакеты + упоминания) — тем же предикатом, что список бесед, в этой же транзакции (#1127, #1845).
+    const unreadState =
+      typeof deps.conversations.unreadStateFor === 'function'
+        ? await deps.conversations.unreadStateFor(conversationId, userId, tx)
+        : {
+            unread: await deps.conversations.unreadBucketsFor(conversationId, userId, tx),
+            unreadMentionsCount: undefined,
+          };
+    const unread = unreadState.unread;
+    const unreadMentionsCount = unreadState.unreadMentionsCount;
     const unreadCount = unread.urgent + unread.important + unread.normal + unread.quiet;
     let effectiveReadAt: Date | null = null;
     if (advanced || threadAdvanced || threadParticipantAdvanced) {
@@ -295,6 +319,7 @@ export async function executeReadConversation(
           readAt: effectiveReadAt.toISOString(),
           unreadCount,
           unread,
+          ...(unreadMentionsCount !== undefined ? { unreadMentionsCount } : {}),
           lastSeq: Number(lastSeq),
           ...(notifyAuthorId ? { notifyAuthorId } : {}),
         },
@@ -306,6 +331,7 @@ export async function executeReadConversation(
       lastSeq: Number(lastSeq),
       unreadCount,
       unread,
+      ...(unreadMentionsCount !== undefined ? { unreadMentionsCount } : {}),
       readAt: effectiveReadAt?.toISOString() ?? null,
     };
   });

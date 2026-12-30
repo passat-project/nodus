@@ -1,7 +1,11 @@
 /* eslint-disable nodus-internal/max-lines-warn -- хук квитанций прочтения ленты/тредов с защитой фокуса и сбросом счётчика задач (#770, #2028) */
 import { useEffect, useRef, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ChatMessage, ReadConversationResult } from '@nodus/contracts';
+import type {
+  ChatMessage,
+  ConversationUnreadAnchors,
+  ReadConversationResult,
+} from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import {
@@ -141,9 +145,22 @@ function useReadReceiptScheduler(
                 invalidateTaskUnreadViewsNow(queryClient);
               }
             }
-            return applyReadReceipt(queryClient, conversationId, receipt, { threadRootId });
+            const hadMentionsBefore =
+              (cachedConv?.unreadMentionsCount ?? 0) > 0 ||
+              (queryClient.getQueryData<ConversationUnreadAnchors>(
+                chatKeys.unreadAnchors(conversationId),
+              )?.mentions.length ?? 0) > 0;
+            const hasMentionsAfter = (receipt.unreadMentionsCount ?? 0) > 0;
+            return applyReadReceipt(queryClient, conversationId, receipt, { threadRootId }).then(
+              () => ({ hadMentionsBefore, hasMentionsAfter }),
+            );
           })
-          .then(() => {
+          .then(({ hadMentionsBefore, hasMentionsAfter }) => {
+            // Квитанция прочтения инвалидирует очередь якорей только при наличии упоминаний
+            // и через `invalidateNow`, чтобы погасить собственное WS-эхо (perf #1845).
+            if (hadMentionsBefore || hasMentionsAfter) {
+              void invalidateNow(queryClient, chatKeys.unreadAnchors(conversationId));
+            }
             if (threadRootId) {
               // Точка «есть новые» на посте и бейдж в панели «Обсуждения» гасятся квитанцией треда (#1955).
               void queryClient.invalidateQueries({

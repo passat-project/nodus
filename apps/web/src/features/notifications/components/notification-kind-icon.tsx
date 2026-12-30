@@ -23,6 +23,7 @@ import {
   FolderKanban,
   GitBranch,
   HardDrive,
+  Heart,
   KeyRound,
   ListTodo,
   Mail,
@@ -103,6 +104,7 @@ const KIND_ICON_SPEC: Record<NotificationKind, KindIconSpec> = {
   'chat.thread_reply': { Icon: MessageSquareReply, tone: 'info' },
   'chat.channel_post': { Icon: MessageSquare, tone: 'teal' },
   'chat.message_edited': { Icon: MessageSquare, tone: 'muted' },
+  'chat.reaction': { Icon: Heart, tone: 'danger' },
 
   // Сроки и действия задач
   'action.deadline': { Icon: ClockAlert, tone: 'danger' },

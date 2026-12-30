@@ -33,6 +33,7 @@ export async function routeChatMessageRead(
     const sharedPayload = { ...(envelope.payload as Record<string, unknown>) };
     delete sharedPayload.unreadCount;
     delete sharedPayload.unread;
+    delete sharedPayload.unreadMentionsCount;
     const cRoom = convRoom(conversationId);
     const sharedEnvelope: RealtimeEnvelope = { ...envelope, payload: sharedPayload };
     const target = readerRoom ? io.to(cRoom).except(readerRoom) : io.to(cRoom);

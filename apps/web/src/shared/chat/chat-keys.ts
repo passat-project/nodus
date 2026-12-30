@@ -116,6 +116,8 @@ export const chatKeys = {
   unreadSummary: () => [...chatKeys.conversations(), 'unread-summary'] as const,
   /** Участники беседы (#186): панель с ролями; search — часть ключа. */
   members: (id: string) => [...chatKeys.all, 'members', id] as const,
+  /** Очередь непрочитанных упоминаний и непросмотренных реакций беседы (#1845). */
+  unreadAnchors: (id: string) => [...chatKeys.all, 'unreadAnchors', id] as const,
   /** Политика важных (#177): счётчик дневного лимита попапа молнии. */
   urgentPolicy: () => [...chatKeys.all, 'urgentPolicy'] as const,
   /** Deep-link на беседу за пределами первой страницы (#225): поиск по

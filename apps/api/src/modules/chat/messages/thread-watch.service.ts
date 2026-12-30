@@ -17,6 +17,7 @@ import {
   type TaskChatActor,
 } from './task-conversation-access.helper.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
+import { UnreadAnchorsRepository } from './unread-anchors.repository.js';
 
 /**
  * Наблюдение трэдов (раунд 3): watch-toggle и состояния трэдов для точки
@@ -34,6 +35,8 @@ export class ThreadWatchService {
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     // #2038: синхронная проверка видимости проекта для проектных бесед до транзакции.
     @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    // #1845: непросмотренные реакции по тредам (в конце списка для совместимости позиционных тестов).
+    @Optional() private readonly unreadAnchors?: UnreadAnchorsRepository,
   ) {}
 
   // ===== Треды: наблюдение и состояния (раунд 3) =====
@@ -59,7 +62,30 @@ export class ThreadWatchService {
       conversationId,
       actor,
     );
-    return this.threadParticipants.states(conversationId, userId);
+    const [states, reactionCounts] = await Promise.all([
+      this.threadParticipants.states(conversationId, userId),
+      this.unreadAnchors
+        ? this.unreadAnchors.threadReactionCounts(conversationId, userId)
+        : Promise.resolve(new Map<string, number>()),
+    ]);
+    if (reactionCounts.size === 0) return states;
+    const seen = new Set<string>();
+    const merged: ThreadState[] = states.map((s) => {
+      seen.add(s.threadRootId);
+      const reactions = reactionCounts.get(s.threadRootId) ?? 0;
+      return reactions > 0 ? { ...s, unreadReactionsCount: reactions } : s;
+    });
+    for (const [threadRootId, count] of reactionCounts) {
+      if (!seen.has(threadRootId) && count > 0) {
+        merged.push({
+          threadRootId,
+          watched: false,
+          unreadCount: 0,
+          unreadReactionsCount: count,
+        });
+      }
+    }
+    return merged;
   }
 
   /**

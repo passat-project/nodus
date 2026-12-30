@@ -41,6 +41,7 @@ describe('resolveChatPopupMasked (W15-12)', () => {
           findTypeAndPermissions: vi.fn(async () => ({
             id: CONV,
             type: 'group',
+            title: null,
             systemKey: null,
             projectId: null,
             taskId: null,

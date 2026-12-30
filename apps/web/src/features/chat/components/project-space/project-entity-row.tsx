@@ -6,6 +6,7 @@ import { useAuthStore } from '../../../../shared/auth-store.js';
 import { ConversationAvatar } from '../../../../shared/chat/conversation-avatar.js';
 import { isConversationEffectivelyMuted } from '../../../../shared/chat/conversations.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
+import { UnreadReactionBadge } from '../../../../shared/chat/unread-reaction-badge.js';
 import {
   formatDayShort,
   formatListTimestamp,
@@ -188,8 +189,16 @@ export function ProjectEntityRow({
                 </span>
               ) : null}
             </span>
-            {hasAnyUnread(conversation.unread) ? (
-              <PriorityCountBadge unread={conversation.unread} size="sm" />
+            {(conversation.unreadReactionsCount ?? 0) > 0 || hasAnyUnread(conversation.unread) ? (
+              <span className="flex shrink-0 items-center gap-1.5">
+                <UnreadReactionBadge
+                  count={conversation.unreadReactionsCount}
+                  muted={isConversationEffectivelyMuted(conversation)}
+                />
+                {hasAnyUnread(conversation.unread) ? (
+                  <PriorityCountBadge unread={conversation.unread} size="sm" />
+                ) : null}
+              </span>
             ) : null}
           </span>
         </span>

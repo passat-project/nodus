@@ -17,6 +17,7 @@ import {
 } from './message-body-rules.js';
 import { projectNodeChatRefSchema } from './project-space.schemas.js';
 import { unreadBucketsSchema } from './unread-buckets.schemas.js';
+import { MESSAGE_TEXT_MAX_LENGTH } from './chat-actions.schemas.js';
 
 export { messageMentionInviteSchema, type MessageMentionInvite } from './mention-invite.schema.js';
 export {
@@ -239,9 +240,6 @@ export type ConversationPermissions = z.infer<typeof conversationPermissionsSche
  *  и visibilitychange:hidden; сервер ГАСИТ черновик в транзакции отправки
  *  сообщения (урок tdesktop#26236 «воскресающих» черновиков); revision —
  *  last-write-wins между устройствами владельца. */
-/** Максимальная длина текста сообщения и черновика чата (уровень Mattermost: вмещает таблицы на 30–50 строк). */
-export const MESSAGE_TEXT_MAX_LENGTH = 16000;
-
 export const conversationDraftSchema = z.object({
   text: z.string().max(MESSAGE_TEXT_MAX_LENGTH),
   revision: z.number().int().min(0),
@@ -284,6 +282,8 @@ export const readConversationResultSchema = z.object({
   unreadCount: z.number().int().nonnegative(),
   /** Раскладка остатка непрочитанного по трём уровням важности (#456). */
   unread: unreadBucketsSchema,
+  /** Остаток непрочитанных упоминаний и прямых ответов после квитанции (#1845). */
+  unreadMentionsCount: z.number().int().min(0).optional(),
   /** Серверное БД-время фиксации прочтения (#1624): передаётся в локальный
    *  `ownReadWatermark` вместо клиентского `Date.now()` для защиты от clock skew. */
   readAt: z.iso.datetime().nullable().optional(),
@@ -340,6 +340,10 @@ export const conversationListItemSchema = z.object({
   unreadCount: z.number().int().min(0),
   /** Раскладка непрочитанного по уровням важности (#456, В1). */
   unread: unreadBucketsSchema,
+  /** Число непросмотренных реакций других сотрудников на мои сообщения в беседе (#1845). */
+  unreadReactionsCount: z.number().int().min(0).optional(),
+  /** Число непрочитанных `@упоминаний`, `@Все` и прямых ответов (`reply` вне `direct`, #1845). */
+  unreadMentionsCount: z.number().int().min(0).optional(),
   /** Подписка «Следить» на уведомления и счётчики ветки (для `project_node`, #456). */
   following: z.boolean().optional(),
   /** Связанная сущность (задача/письмо/проект) завершена или в архиве (#456). */
@@ -371,39 +375,6 @@ export const conversationListItemSchema = z.object({
 
 export type ConversationListItem = z.infer<typeof conversationListItemSchema>;
 
-/** Режим тишины беседы: полное выключение (`all`) или тихие попапы без звука (`sound_only`, #2021). */
-export const conversationMuteModeSchema = z.enum(['all', 'sound_only']);
-export type ConversationMuteMode = z.infer<typeof conversationMuteModeSchema>;
-
-/** Правка состояния беседы из контекстного меню (ПКМ, реф Telegram/Битрикс24):
- *  закрепить/уведомления (навсегда, на время или только без звука)/«посмотреть позже»/скрыть из списка. */
-export const conversationUpdateBodySchema = z
-  .object({
-    pinned: z.boolean().optional(),
-    muted: z.boolean().optional(),
-    /** Временное выключение уведомлений до указанного момента UTC ISO (`null` — сбросить таймер, #2021). */
-    mutedUntil: z.iso.datetime().nullable().optional(),
-    /** Режим тишины (`sound_only` — попапы приходят молча; `all` — обычный режим, #2021). */
-    muteMode: conversationMuteModeSchema.optional(),
-    /** Отметка «Посмотреть позже»: `true` запрещена при непрочитанных (#1960). */
-    snoozed: z.boolean().optional(),
-    /** Скрыть из списка (архив беседы: история сохраняется, I15). Активность
-     *  (отправка/пересылка) и открытие из поиска людей раскрывают беседу
-     *  (модель Битрикс24, #103). */
-    hidden: z.boolean().optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-
-export type ConversationUpdateBody = z.infer<typeof conversationUpdateBodySchema>;
-
-/** Переименование беседы (PATCH /chat/conversations/:id/info, #186): право
- *  changeInfo матрицы (дефолт — владелец и модераторы); переименовываются
- *  группы и каналы — у direct/task/letter название производное. */
-export const conversationInfoBodySchema = z.object({
-  title: z.string().trim().min(1).max(128),
-});
-export type ConversationInfoBody = z.infer<typeof conversationInfoBodySchema>;
-
 /** Участник беседы (GET /chat/conversations/:id/members, #186): профиль из
  *  справочника (read-порт, I3) + роль из таблицы участия. */
 export const conversationMemberSchema = z.object({
@@ -418,25 +389,6 @@ export const listConversationMembersQuerySchema = cursorQuerySchema.extend({
   deactivatedOnly: z.stringbool().optional().default(false),
 });
 export type ListConversationMembersQuery = z.infer<typeof listConversationMembersQuerySchema>;
-
-/** Добавление участников (POST /chat/conversations/:id/members, #186): право
- *  addMembers матрицы (дефолт — любой участник); только группы и каналы —
- *  состав direct/task/letter фиксирован сущностью (#195); уже состоящих и
- *  неизвестных сервер молча пропускает, лимит участников беседы (200) —
- *  точный (перечёт в tx под блокировкой строки). */
-export const addConversationMembersBodySchema = z.object({
-  userIds: z.array(z.uuid()).min(1).max(100),
-});
-export type AddConversationMembersBody = z.infer<typeof addConversationMembersBodySchema>;
-
-/** Смена роли участника (PATCH /chat/conversations/:id/members/:userId,
- *  #186): право manageSettings (дефолт — владелец); только группы и каналы
- *  (#195); роль owner этой дорогой не назначается и не снимается (владелец
- *  один — создатель беседы). */
-export const updateConversationMemberBodySchema = z.object({
-  role: z.enum(['admin', 'member']),
-});
-export type UpdateConversationMemberBody = z.infer<typeof updateConversationMemberBodySchema>;
 
 /** Создание группового чата/канала (#91, референс окна «Создание чата»
  *  Bitrix24): участники + настройки + матрица прав (частичная — остальные
@@ -566,17 +518,6 @@ export const batchDeleteMessagesResultSchema = z.object({
 });
 export type BatchDeleteMessagesResult = z.infer<typeof batchDeleteMessagesResultSchema>;
 
-/** Пересылка: серверные копии сообщений в целевую беседу (вложения
- *  переиспользуются по ссылке). Комментарий — отдельным сообщением ПЕРЕД
- *  блоком (канон Telegram ShareBox). threadRootId — цель внутри канала:
- *  тред конкретного поста; null/отсутствует — в ленту (новый корень). */
-export const forwardMessagesBodySchema = z.object({
-  sourceConversationId: z.uuid(),
-  messageIds: z.array(z.uuid()).min(1).max(100),
-  comment: z.string().trim().max(MESSAGE_TEXT_MAX_LENGTH).optional(),
-  commentFormat: messageTextFormatSchema.optional(),
-  threadRootId: z.uuid().nullable().optional(),
-});
-export type ForwardMessagesBody = z.infer<typeof forwardMessagesBodySchema>;
-
+export * from './chat-actions.schemas.js';
 export * from './thread-state.schemas.js';
+export * from './unread-anchors.schemas.js';

@@ -585,11 +585,15 @@ function ConversationFeed({
                 (модель Telegram, раунд 4), без — в конец; чип-счётчик
                 непрочитанных — #132. */}
             <FeedScrollerButton
+              conversationId={conversationId}
               onBeforeNavigate={handleBeforeNavigate}
               firstUnreadId={firstUnreadId}
               viewportRef={viewportRef}
               unreadCount={conversation?.unreadCount ?? 0}
               unread={conversation?.unread ?? null}
+              unreadReactionsCount={conversation?.unreadReactionsCount ?? 0}
+              unreadMentionsCount={conversation?.unreadMentionsCount ?? 0}
+              readOnly={Boolean(conversation?.readOnly)}
               feedWindow={windowApi}
             />
           </MessageScroller>

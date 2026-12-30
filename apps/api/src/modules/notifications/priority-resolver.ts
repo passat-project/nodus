@@ -70,6 +70,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   // Осознанная правка с колокольчиком (#1624): видима серым счётчиком и попапом
   // на ПК, но явно исключена из Web Push на телефон.
   'chat.message_edited': 'medium',
+  // Реакция другого сотрудника на моё сообщение (#1845): управляемо категорией `reactions`
+  // (по умолчанию bell=false, push=false); при включении всплывает спокойным medium-попапом.
+  'chat.reaction': 'medium',
   'action.assignment': 'medium',
   'action.approval': 'medium',
   'action.deadline': 'medium',

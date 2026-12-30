@@ -52,6 +52,7 @@ correspondence.letter_participants_changed / letter_deleted
 
 task.type_changed
 chat.conversation_created / conversation_updated / member_added / member_removed / member_role_changed / message_sent / message_edited / message_deleted / message_read / message_pinned / message_unpinned / reaction_added / reaction_removed / thread_created / poll_vote / poll_closed / poll_edited
+chat.reactions_read / mentions_read  # личное гашение непросмотренных реакций и упоминаний (#1845): только user-комната владельца (синхронизация устройств)
 chat.favorite_added / favorite_removed / favorite_updated  # личные закладки #171: только user-комната владельца (не рассылается участникам)
 chat.link_preview_ready  # превью ссылки дозрело фоном (#212, ADR-0018): комната беседы, клиенты патчат карточку без рефетча
 chat.attachment_preview_ready  # серверная миниатюра вложения догенерилась фоном (#221): комната беседы, патч thumbnailUrl без рефетча

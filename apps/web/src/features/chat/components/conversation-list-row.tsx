@@ -15,6 +15,7 @@ import {
 import { chatConversationUrl } from '../../../shared/chat/messenger-nav.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
+import { UnreadReactionBadge } from '../../../shared/chat/unread-reaction-badge.js';
 import { isSystemLogKind } from '../../../shared/chat/system-log-collapse.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { formatListTimestamp } from '../../../shared/lib/format.js';
@@ -174,8 +175,19 @@ export function ConversationListRow({
           </span>
           <span className="mt-0.5 flex items-center justify-between gap-2">
             <ConversationRowPreview conversation={conversation} />
-            {hasAnyUnread(conversation.unread) ? (
-              <PriorityCountBadge unread={conversation.unread} size="sm" />
+            {(!conversation.hidden && (conversation.unreadReactionsCount ?? 0) > 0) ||
+            hasAnyUnread(conversation.unread) ? (
+              <span className="flex shrink-0 items-center gap-1.5">
+                {!conversation.hidden ? (
+                  <UnreadReactionBadge
+                    count={conversation.unreadReactionsCount}
+                    muted={isConversationEffectivelyMuted(conversation)}
+                  />
+                ) : null}
+                {hasAnyUnread(conversation.unread) ? (
+                  <PriorityCountBadge unread={conversation.unread} size="sm" />
+                ) : null}
+              </span>
             ) : null}
           </span>
         </span>

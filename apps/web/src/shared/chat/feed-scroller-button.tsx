@@ -9,6 +9,7 @@ import {
 } from '@nodus/ui/components/message-scroller';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { FeedCornerAnchors } from './feed-corner-buttons.js';
 import {
   fastJumpToEnd,
   fastJumpToMessage,
@@ -74,6 +75,12 @@ export function FeedScrollerButton({
   onBeforeNavigate,
   feedWindow = null,
   threadUnread = null,
+  conversationId,
+  threadRootId = null,
+  unreadReactionsCount = 0,
+  unreadMentionsCount = 0,
+  readOnly = false,
+  onOpenThread,
 }: {
   /** Таргет стрелки без плашки (ленты каналов/тредов): id первого
    *  непрочитанного корня. В беседе цель берётся из DOM-якоря плашки. */
@@ -94,6 +101,18 @@ export function FeedScrollerButton({
    *  обсуждения — кнопка видна даже внизу ленты, показывает направление к ближайшему
    *  треду и счётчик непрочитанных обсуждений, а по клику перелетает и открывает тред. */
   threadUnread?: UnreadThreadNavState | null;
+  /** Идентификатор беседы для стопки кнопок-якорей `@` и `♥` (#1845). */
+  conversationId?: string;
+  /** Корневой пост треда (если кнопка живёт внутри панели обсуждения, #1845). */
+  threadRootId?: string | null;
+  /** Начальное число непросмотренных реакций беседы из списка бесед (#1845). */
+  unreadReactionsCount?: number;
+  /** Начальное число непрочитанных упоминаний беседы из списка бесед (#1845). */
+  unreadMentionsCount?: number;
+  /** Режим только чтения — кнопки-якоря и гашение реакций скрыты. */
+  readOnly?: boolean;
+  /** Открыть панель треда канала при переходе к якорю внутри обсуждения (#1845). */
+  onOpenThread?: (rootId: string) => void;
 }) {
   /** Живая граница непрочитанных — по рефу: `onBeforeNavigate` (синк плашки)
    *  перерисовывает хост ДО навигации, и замыкание клика держит устаревший id
@@ -102,27 +121,44 @@ export function FeedScrollerButton({
   const liveUnreadId = useRef(firstUnreadId);
   liveUnreadId.current = firstUnreadId;
 
+  const isUnreadThreadMode = !firstUnreadId && Boolean(threadUnread && threadUnread.count > 0);
+  const cornerAnchors = conversationId ? (
+    <FeedCornerAnchors
+      conversationId={conversationId}
+      threadRootId={threadRootId}
+      viewportRef={viewportRef}
+      fallbackReactionsCount={unreadReactionsCount}
+      fallbackMentionsCount={unreadMentionsCount}
+      downButtonAlwaysVisible={isUnreadThreadMode}
+      readOnly={readOnly}
+      onOpenThread={onOpenThread}
+    />
+  ) : null;
+
   // В канале при отсутствии непрочитанных корневых постов и наличии непрочитанных
   // обсуждений кнопка активна всегда (даже у самого низа ленты, #1297).
   const badgeTone = resolveScrollerBadgeTone(unread);
-  if (!firstUnreadId && threadUnread && threadUnread.count > 0) {
+  if (isUnreadThreadMode && threadUnread) {
     return (
-      <Button
-        type="button"
-        variant="secondary"
-        size="icon-lg"
-        data-slot="message-scroller-button"
-        data-mode="unread-thread"
-        data-direction={threadUnread.direction}
-        data-active="true"
-        title={ui.chat.scrollToUnreadThread}
-        onClick={threadUnread.onNavigate}
-        className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
-      >
-        {threadUnread.direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
-        <span className="sr-only">{ui.chat.scrollToUnreadThread}</span>
-        <UnreadCountBadge count={threadUnread.count} tone={badgeTone} />
-      </Button>
+      <>
+        {cornerAnchors}
+        <Button
+          type="button"
+          variant="secondary"
+          size="icon-lg"
+          data-slot="message-scroller-button"
+          data-mode="unread-thread"
+          data-direction={threadUnread.direction}
+          data-active="true"
+          title={ui.chat.scrollToUnreadThread}
+          onClick={threadUnread.onNavigate}
+          className={cn(MESSAGE_SCROLLER_BUTTON_SURFACE_CLASS, 'bottom-4')}
+        >
+          {threadUnread.direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
+          <span className="sr-only">{ui.chat.scrollToUnreadThread}</span>
+          <UnreadCountBadge count={threadUnread.count} tone={badgeTone} />
+        </Button>
+      </>
     );
   }
 
@@ -134,62 +170,65 @@ export function FeedScrollerButton({
     </>
   );
   return (
-    <MessageScrollerButton
-      onClick={(event) => {
-        onBeforeNavigate?.();
-        event.preventDefault();
-        const viewport = viewportRef.current;
-        if (!viewport) return;
-        navigate();
-        function navigate(): void {
+    <>
+      {cornerAnchors}
+      <MessageScrollerButton
+        onClick={(event) => {
+          onBeforeNavigate?.();
+          event.preventDefault();
+          const viewport = viewportRef.current;
           if (!viewport) return;
-          const unreadId = liveUnreadId.current;
-          // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
-          // оказывается у верхней кромки, без рассинхрона с id сообщения.
-          const dividerOf = (): HTMLElement | null =>
-            viewport.querySelector<HTMLElement>('[data-divider-for]');
-          const rowOf = (): HTMLElement | null =>
-            unreadId
-              ? viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unreadId)}"]`)
-              : null;
-          const anchor = dividerOf();
-          const target = anchor ?? rowOf();
+          navigate();
+          function navigate(): void {
+            if (!viewport) return;
+            const unreadId = liveUnreadId.current;
+            // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
+            // оказывается у верхней кромки, без рассинхрона с id сообщения.
+            const dividerOf = (): HTMLElement | null =>
+              viewport.querySelector<HTMLElement>('[data-divider-for]');
+            const rowOf = (): HTMLElement | null =>
+              unreadId
+                ? viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unreadId)}"]`)
+                : null;
+            const anchor = dividerOf();
+            const target = anchor ?? rowOf();
 
-          // Граница уже полностью видна — едем в самый низ (единым плавным
-          // Telegram-перелётом, без трёхэтапных рывков).
-          if (target && isMessageFullyVisible(target, viewport)) {
+            // Граница уже полностью видна — едем в самый низ (единым плавным
+            // Telegram-перелётом, без трёхэтапных рывков).
+            if (target && isMessageFullyVisible(target, viewport)) {
+              fastJumpToEnd(viewport, feedWindow, 'smooth');
+              return;
+            }
+
+            // Цель есть в ленте (в DOM либо за окном): единый плавный 60-fps
+            // Telegram-перелёт — если далеко, один раз монтирует окно у цели
+            // и плавно доезжает последние ~1.25 экрана без пересборок DOM.
+            if (unreadId && feedWindow) {
+              const jumped = fastJumpToMessage(viewport, unreadId, feedWindow, {
+                align: 'start',
+                margin: (node) => (node.hasAttribute('data-divider-for') ? 14 : 48),
+                findRow: () => dividerOf() ?? rowOf(),
+              });
+              if (jumped) return;
+            }
+
+            // Без окна ленты (либо граница вне кэша): в DOM есть цель — едем к
+            // ней; иначе — плавно в конец ленты.
+            if (target) {
+              scrollMessageIntoView(() => (anchor ? dividerOf() : rowOf()), viewport, {
+                align: 'start',
+                margin: anchor ? 8 : 48,
+                behavior: 'smooth',
+                afterScroll: feedWindow?.afterScroll,
+              });
+              return;
+            }
             fastJumpToEnd(viewport, feedWindow, 'smooth');
-            return;
           }
-
-          // Цель есть в ленте (в DOM либо за окном): единый плавный 60-fps
-          // Telegram-перелёт — если далеко, один раз монтирует окно у цели
-          // и плавно доезжает последние ~1.25 экрана без пересборок DOM.
-          if (unreadId && feedWindow) {
-            const jumped = fastJumpToMessage(viewport, unreadId, feedWindow, {
-              align: 'start',
-              margin: (node) => (node.hasAttribute('data-divider-for') ? 14 : 48),
-              findRow: () => dividerOf() ?? rowOf(),
-            });
-            if (jumped) return;
-          }
-
-          // Без окна ленты (либо граница вне кэша): в DOM есть цель — едем к
-          // ней; иначе — плавно в конец ленты.
-          if (target) {
-            scrollMessageIntoView(() => (anchor ? dividerOf() : rowOf()), viewport, {
-              align: 'start',
-              margin: anchor ? 8 : 48,
-              behavior: 'smooth',
-              afterScroll: feedWindow?.afterScroll,
-            });
-            return;
-          }
-          fastJumpToEnd(viewport, feedWindow, 'smooth');
-        }
-      }}
-    >
-      {content}
-    </MessageScrollerButton>
+        }}
+      >
+        {content}
+      </MessageScrollerButton>
+    </>
   );
 }

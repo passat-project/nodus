@@ -11,14 +11,15 @@ import {
   notificationKindSchema,
 } from './notifications.schemas.js';
 
-describe('notification-categories (#2021)', () => {
-  it('каждый NotificationKind однозначно распределён в одну из 7 категорий', () => {
+describe('notification-categories (#2021, #1845)', () => {
+  it('каждый NotificationKind однозначно распределён в одну из 8 категорий', () => {
     for (const kind of notificationKindSchema.options) {
       const cat = notificationCategoryOf(kind);
       expect([
         'urgent',
         'direct',
         'mentions',
+        'reactions',
         'groups',
         'entity_chats',
         'tasks',
@@ -29,6 +30,7 @@ describe('notification-categories (#2021)', () => {
     expect(notificationCategoryOf('chat.direct_message')).toBe('direct');
     expect(notificationCategoryOf('chat.mention')).toBe('mentions');
     expect(notificationCategoryOf('chat.thread_reply')).toBe('mentions');
+    expect(notificationCategoryOf('chat.reaction')).toBe('reactions');
     expect(notificationCategoryOf('chat.group_message')).toBe('groups');
     expect(notificationCategoryOf('chat.group_message', 'conversation', 'high')).toBe('mentions');
     expect(notificationCategoryOf('chat.channel_post')).toBe('groups');
@@ -45,9 +47,10 @@ describe('notification-categories (#2021)', () => {
     expect(notificationCategoryOf('calendar.invited', 'calendar_event')).toBe('work_other');
   });
 
-  it('дефолты: личка и группы выключены в колокольчике, но пуши включены для всех', () => {
+  it('дефолты: личка и группы выключены в колокольчике, реакции выключены везде (opt-in)', () => {
     expect(DEFAULT_NOTIFICATION_CATEGORIES.direct).toEqual({ bell: false, push: true });
     expect(DEFAULT_NOTIFICATION_CATEGORIES.groups).toEqual({ bell: false, push: true });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.reactions).toEqual({ bell: false, push: false });
     expect(DEFAULT_NOTIFICATION_CATEGORIES.entity_chats).toEqual({ bell: true, push: true });
     expect(DEFAULT_NOTIFICATION_CATEGORIES.tasks).toEqual({ bell: true, push: true });
     expect(DEFAULT_NOTIFICATION_CATEGORIES.mentions).toEqual({ bell: true, push: true });
@@ -58,6 +61,7 @@ describe('notification-categories (#2021)', () => {
     const allOff = {
       direct: { bell: false, push: false },
       mentions: { bell: false, push: false },
+      reactions: { bell: false, push: false },
       groups: { bell: false, push: false },
       entity_chats: { bell: false, push: false },
       tasks: { bell: false, push: false },
@@ -66,6 +70,7 @@ describe('notification-categories (#2021)', () => {
     expect(isNotificationCategoryBellEnabled(allOff, 'urgent')).toBe(true);
     expect(isNotificationCategoryPushEnabled(allOff, 'urgent')).toBe(true);
     expect(isNotificationCategoryBellEnabled(allOff, 'direct')).toBe(false);
+    expect(isNotificationCategoryPushEnabled(allOff, 'reactions')).toBe(false);
     expect(isNotificationCategoryPushEnabled(allOff, 'tasks')).toBe(false);
   });
 

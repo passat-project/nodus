@@ -141,7 +141,13 @@ function withReceipt(
       ? {}
       : { myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, receipt.upToSeq) }),
     ...(countsFor(row, receipt, threadRootId)
-      ? { unreadCount: receipt.unreadCount, unread: receipt.unread }
+      ? {
+          unreadCount: receipt.unreadCount,
+          unread: receipt.unread,
+          ...(receipt.unreadMentionsCount !== undefined
+            ? { unreadMentionsCount: receipt.unreadMentionsCount }
+            : {}),
+        }
       : {}),
   };
 }
@@ -243,10 +249,24 @@ export function applyOwnReadEvent(
   queryClient: QueryClient,
   payload: Pick<
     ChatMessageReadPayload,
-    'conversationId' | 'upToSeq' | 'unreadCount' | 'unread' | 'lastSeq' | 'threadRootId'
+    | 'conversationId'
+    | 'upToSeq'
+    | 'unreadCount'
+    | 'unread'
+    | 'unreadMentionsCount'
+    | 'lastSeq'
+    | 'threadRootId'
   >,
 ): boolean {
-  const { conversationId, upToSeq, unreadCount, unread, lastSeq, threadRootId = null } = payload;
+  const {
+    conversationId,
+    upToSeq,
+    unreadCount,
+    unread,
+    unreadMentionsCount,
+    lastSeq,
+    threadRootId = null,
+  } = payload;
   if (typeof upToSeq !== 'number') {
     invalidateConversationLists(queryClient);
     return true;
@@ -292,7 +312,13 @@ export function applyOwnReadEvent(
           ...row,
           snoozed: false,
           ...(isChannelThread ? {} : { myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq) }),
-          ...(fresh ? { unreadCount, ...(unread ? { unread } : {}) } : {}),
+          ...(fresh
+            ? {
+                unreadCount,
+                ...(unread ? { unread } : {}),
+                ...(unreadMentionsCount !== undefined ? { unreadMentionsCount } : {}),
+              }
+            : {}),
         };
       }),
     );

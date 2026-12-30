@@ -234,6 +234,9 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
   dismissForRead: (conversationId, upToSeq) =>
     set((s) => ({
       personal: s.personal.filter((t) => {
+        // Реакции (`chat.reaction`) не гасятся обычным `POST /read` (у них `source_seq = 0n`):
+        // их снимает `dismissByNotificationIds` по `notification.read` (#1845).
+        if (t.snapshot.kind === 'chat.reaction') return true;
         const seq = t.maxMessageSeq ?? t.snapshot.messageSeq;
         return !(
           t.snapshot.conversationId === conversationId &&

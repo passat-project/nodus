@@ -56,6 +56,10 @@ export function notifyDesktopJournal(
     notifyDesktopLetterNotice(snapshot);
     return;
   }
+  if (snapshot.kind === 'chat.reaction') {
+    gateReactionPopup(snapshot, queryClient);
+    return;
+  }
   if (
     snapshot.kind === 'chat.message_edited' ||
     (snapshot.kind === 'chat.mention' && snapshot.sourceUpdatedAt !== undefined)
@@ -132,6 +136,89 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
   if (effectivelyMuted && !breaksMute) return;
   const silentSound = isConversationSoundOnly(flags);
   void showEditPopup(queryClient, snapshot, conversationId, { inActiveChat, silentSound });
+}
+
+/** Гейт попапа о реакции на сообщение (`chat.reaction`, #1845):
+ *  уважает `priority === 'low'`, серверный `silent`, `muted` беседы, режим `sound_only`
+ *  и приватность; клик открывает беседу/тред и прыгает к сообщению-источнику. */
+function gateReactionPopup(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
+  if (snapshot.priority === 'low' || snapshot.silent === true) return;
+  const conversationId = snapshot.conversationId;
+  if (!conversationId) return;
+  const active = isUserActive();
+  const modalOpen = isModalLayerOpen();
+  const lookingAtBottom =
+    snapshot.threadRootId !== null
+      ? isOpenThreadAtBottom({ conversationId, threadRootId: snapshot.threadRootId })
+      : isOpenConversationAtBottom(conversationId);
+  if (active && !modalOpen && lookingAtBottom) {
+    return;
+  }
+  const lookingAtChat =
+    snapshot.threadRootId !== null
+      ? isOpenThreadMatch({ conversationId, threadRootId: snapshot.threadRootId })
+      : getOpenConversation() === conversationId;
+  const inActiveChat = active && !modalOpen && lookingAtChat && !lookingAtBottom;
+  const flags = cachedConversation(queryClient, conversationId);
+  if (isConversationEffectivelyMuted(flags)) return;
+  const silentSound = isConversationSoundOnly(flags);
+
+  // Вкладываем `messageId` в `id` (формат `reaction:<messageId>:<notificationId>`), чтобы клик
+  // в Tauri (`popup-view.tsx` → `open-conversation`) прыгал ровно к сообщению с реакцией,
+  // а разные реакции на одном сообщении не вытесняли друг друга в стеке (#1845).
+  const id = snapshot.messageId
+    ? `reaction:${snapshot.messageId}:${snapshot.notificationId}`
+    : `reaction:${snapshot.notificationId}`;
+  const masked = shouldMaskDesktopPopup(snapshot.masked);
+  if (masked) {
+    const payload = {
+      id,
+      conversationId,
+      threadRootId: snapshot.threadRootId ?? undefined,
+      title: redactedPopupTitle(false),
+      preview: redactedPopupPreview('generic'),
+      urgent: false,
+      priority: 'medium' as const,
+      canReply: false,
+      ...(inActiveChat ? { inActiveChat: true } : {}),
+    };
+    void (silentSound
+      ? desktopShowPopup(payload, { silentSound: true })
+      : desktopShowPopup(payload));
+    void desktopFlashTaskbar(false);
+    return;
+  }
+
+  rememberPopupTarget(id, {
+    userId: snapshot.userId,
+    conversationId,
+    conversationType: flags?.type ?? null,
+    threadRootId: snapshot.threadRootId,
+    messageId: snapshot.messageId,
+    seq: snapshot.messageSeq ?? null,
+  });
+  const heading = popupHeading(queryClient, {
+    conversationId,
+    threadRootId: snapshot.threadRootId,
+    authorName: snapshot.actorName,
+  });
+  const text = (snapshot.preview ?? '').slice(0, 200);
+  const preview = heading.byline ? ui.desktop.popupByline(heading.byline, text) : text;
+  const payload = {
+    id,
+    conversationId,
+    threadRootId: snapshot.threadRootId ?? undefined,
+    title:
+      heading.title || snapshot.conversationTitle || ui.notifications.kindTitles['chat.reaction'],
+    avatarUrl: resolveAvatarUrl(snapshot.actorAvatarUrl),
+    preview,
+    urgent: false,
+    priority: 'medium' as const,
+    canReply: false,
+    ...(inActiveChat ? { inActiveChat: true } : {}),
+  };
+  void (silentSound ? desktopShowPopup(payload, { silentSound: true }) : desktopShowPopup(payload));
+  void desktopFlashTaskbar(false);
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.

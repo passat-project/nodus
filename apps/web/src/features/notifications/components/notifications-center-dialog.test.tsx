@@ -220,6 +220,7 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
           categories: {
             direct: { bell: false, push: true },
             mentions: { bell: true, push: true },
+            reactions: { bell: false, push: false },
             groups: { bell: false, push: true },
             entity_chats: { bell: true, push: true },
             tasks: { bell: true, push: true },

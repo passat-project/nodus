@@ -56,11 +56,12 @@ model Conversation {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
-  members    ConversationMember[]
-  messages   Message[]
-  pins       ConversationPin[]
-  drafts     ConversationDraft[]
-  vaultStats ConversationVaultStats?
+  members         ConversationMember[]
+  messages        Message[]
+  pins            ConversationPin[]
+  drafts          ConversationDraft[]
+  vaultStats      ConversationVaultStats?
+  unreadReactions UnreadMessageReaction[]
 
   @@index([lastMessageAt(sort: Desc), id])
   /// Непрочитанные/поиск сообщений беседы задачи (#952): читаемые беседы
@@ -91,6 +92,9 @@ model ConversationMember {
   lastFeedReadSeq BigInt    @default(0) @map("last_feed_read_seq")
   /// Момент последнего продвижения курсора ленты (правки: «прочитал после»).
   lastFeedReadAt  DateTime? @map("last_feed_read_at") @db.Timestamptz()
+  /// Водяной знак сброшенных упоминаний (ПКМ «Отметить все упоминания прочитанными», #1845):
+  /// не двигает `last_feed_read_seq`, поэтому обычные непрочитанные сообщения остаются.
+  mentionsReadSeq BigInt    @default(0) @map("mentions_read_seq")
   pinned          Boolean   @default(false)
   muted           Boolean   @default(false)
   /// Временное выключение уведомлений беседы до указанного момента (null — постоянно или вкл., #2021).
@@ -177,6 +181,7 @@ model Message {
   threadParticipants ThreadParticipant[]  @relation("ThreadParticipants")
   threadReads        ThreadRead[]         @relation("ThreadReads")
   reactions          MessageReaction[]
+  unreadReactions    UnreadMessageReaction[]
   messagePins        ConversationPin[]
   attachments        MessageAttachment[]
   voiceListens       MessageVoiceListen[]
@@ -214,6 +219,34 @@ model MessageReaction {
 
   @@id([messageId, userId, emoji])
   @@map("message_reactions")
+}
+
+/// Непросмотренная реакция другого сотрудника на сообщение автора (#1845):
+/// компактная проекция якорей (модель Bitrix24 anchors). Строка живёт до
+/// просмотра сообщения в вьюпорте, сброса «Отметить все прочитанными»,
+/// снятия реакции, удаления сообщения или исключения автора из беседы.
+model UnreadMessageReaction {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  /// Корневой пост треда (null — сообщение в основной ленте беседы).
+  threadRootId   String?  @map("thread_root_id") @db.Uuid
+  /// Автор исходного сообщения — получатель сигнала сердечка.
+  recipientId    String   @map("recipient_id") @db.Uuid
+  /// Сотрудник, поставивший реакцию.
+  reactorId      String   @map("reactor_id") @db.Uuid
+  emoji          String
+  /// Порядковый номер сообщения в беседе для хронологического обхода якорей.
+  messageSeq     BigInt   @map("message_seq")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, reactorId, emoji])
+  @@index([recipientId, conversationId, messageSeq])
+  @@index([conversationId, recipientId, threadRootId])
+  @@map("unread_message_reactions")
 }
 
 /// Опрос в чате (#1121): статический снимок вопроса/настроек. Голоса — в
@@ -319,8 +352,10 @@ model ThreadParticipant {
   /// с seq > lastReadSeq — непрочитанные; двигается квитанцией из треда
   /// (POST /read c threadRootId), GREATEST — не откатывается. Квитанции
   /// «Просмотрено» ответов треда живут отдельно (ThreadRead, #971).
-  lastReadSeq  BigInt   @default(0) @map("last_read_seq")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  lastReadSeq     BigInt   @default(0) @map("last_read_seq")
+  /// Watermark сброса непрочитанных упоминаний внутри этого треда (ПКМ по `@`, #1845).
+  mentionsReadSeq BigInt   @default(0) @map("mentions_read_seq")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   threadRoot Message @relation("ThreadParticipants", fields: [threadRootId], references: [id], onDelete: Cascade)
 

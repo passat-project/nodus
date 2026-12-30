@@ -198,5 +198,41 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
     });
     expect(await worker.process('feed-post-1', 0)).toBe('processed');
     expect(chatMembership.memberState).toHaveBeenLastCalledWith('c1', 'u1', null);
+
+    // 7. Реакция на старое уже прочитанное сообщение (areaReadSeq=50 >= source_seq=0n)
+    // НЕ отбрасывается по курсору чтения ленты, но уважает mute беседы (#1845).
+    const reactionRow = {
+      id: 'reaction-1',
+      kind: 'chat.reaction',
+      priority: 'medium',
+      read_at: null,
+      conversation_id: 'c1',
+      thread_root_id: null,
+      user_id: 'u1',
+      source_seq: 0n,
+      created_at: new Date('2026-12-30T10:15:00Z'),
+    };
+    repo.findRaw.mockResolvedValueOnce(reactionRow);
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: false,
+      snoozed: false,
+      lastReadSeq: 50,
+      lastReadAt: '2026-12-30T10:20:00Z',
+      lastFeedReadSeq: 50,
+      lastFeedReadAt: '2026-12-30T10:20:00Z',
+    });
+    expect(await worker.process('reaction-1', 0)).toBe('processed');
+    expect(webPush.sendForNotification).toHaveBeenCalledWith(reactionRow, 0);
+
+    repo.findRaw.mockResolvedValueOnce(reactionRow);
+    chatMembership.memberState.mockResolvedValueOnce({
+      userId: 'u1',
+      muted: true,
+      snoozed: false,
+      lastReadSeq: 50,
+      lastReadAt: '2026-12-30T10:20:00Z',
+    });
+    expect(await worker.process('reaction-1', 0)).toBe('skipped');
   });
 });

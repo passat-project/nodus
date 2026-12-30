@@ -13,7 +13,7 @@ import {
 import { useAuthStore } from '../auth-store.js';
 import {
   cachedConversation,
-  useConversations,
+  useConversationById,
   useThreadMessages,
   useThreadStates,
 } from './chat-queries.js';
@@ -162,11 +162,10 @@ export const ThreadPane = memo(function ThreadPane({
   const selectedSet = selection.selectedSet;
 
   const queryClient = useQueryClient();
-  const { data: conversationsData } = useConversations();
+  // Реактивная подписка на беседу (в т.ч. вне первой страницы списка) — чтобы
+  // счётчики реакций/упоминаний и права треда обновлялись без F5 (#1845).
   const conversation =
-    conversationsData?.items.find((c) => c.id === conversationId) ??
-    cachedConversation(queryClient, conversationId) ??
-    null;
+    useConversationById(conversationId) ?? cachedConversation(queryClient, conversationId) ?? null;
   const deactivatedDirect = conversation ? isDeactivatedDirect(conversation, me?.id) : false;
   const effectiveCanPin = canPin ?? (conversation ? canPostFeed(conversation, me?.id) : true);
 
@@ -318,7 +317,15 @@ export const ThreadPane = memo(function ThreadPane({
                       </MessageScrollerContent>
                     </MessageScrollerViewport>
                     <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
-                    <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
+                    <FeedScrollerButton
+                      conversationId={conversationId}
+                      threadRootId={threadRootId}
+                      unreadReactionsCount={conversation?.unreadReactionsCount ?? 0}
+                      unreadMentionsCount={conversation?.unreadMentionsCount ?? 0}
+                      readOnly={Boolean(conversation?.readOnly)}
+                      viewportRef={viewportRef}
+                      feedWindow={windowApi}
+                    />
                   </MessageScroller>
                 </MessageScrollerProvider>
               </FeedDropzone>

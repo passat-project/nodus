@@ -128,6 +128,11 @@ export class TaskChatRepository {
           SELECT id FROM messages WHERE conversation_id = ${conversationId}::uuid
         )
     `);
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM unread_message_reactions
+      WHERE conversation_id = ${conversationId}::uuid
+        AND recipient_id = ANY(${userIds}::uuid[])
+    `);
   }
 
   async lock(tx: TransactionClient, conversationId: string): Promise<void> {

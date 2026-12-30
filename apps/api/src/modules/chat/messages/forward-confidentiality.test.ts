@@ -43,6 +43,7 @@ function makeDeps(cfg: {
         ? {
             id,
             type: c.type,
+            title: null,
             systemKey: null,
             permissions: {},
             projectId: c.projectId,

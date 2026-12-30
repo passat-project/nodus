@@ -40,6 +40,8 @@ export interface ConversationListRow {
   unread_important: number;
   unread_normal: number;
   unread_quiet: number;
+  unread_mentions?: number;
+  unread_reactions_count?: number;
   my_last_read_seq: bigint;
   lm_id: string | null;
   lm_seq: bigint | null;
@@ -187,6 +189,11 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
             )
         )::int END AS unread_normal,
         CASE WHEN cm.user_id IS NULL THEN 0 ELSE COUNT(*) FILTER (
+          WHERE NOT um.is_edit_only AND um.kind <> 'system'
+            AND ${MENTION_OR_REPLY_PREDICATE(userId)}
+            AND um.seq > GREATEST(COALESCE(cm.mentions_read_seq, 0), um.tp_mentions_read_seq)
+        )::int END AS unread_mentions,
+        CASE WHEN cm.user_id IS NULL THEN 0 ELSE COUNT(*) FILTER (
           WHERE cm.following = true
             AND (
               (um.is_edit_only AND um.kind <> 'system' AND ${EFFECTIVE_MUTED_SQL})
@@ -202,7 +209,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
             )
         )::int END AS unread_quiet
       FROM (
-        SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only
+        SELECT um.seq, um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only, 0::bigint AS tp_mentions_read_seq
         FROM messages um
         WHERE cm.user_id IS NOT NULL
           AND c.last_seq > cm.last_feed_read_seq
@@ -214,7 +221,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
           AND um.deleted_at IS NULL
           AND NOT um.obliterated
         UNION ALL
-        SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, true AS is_edit_only
+        SELECT um.seq, um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, true AS is_edit_only, 0::bigint AS tp_mentions_read_seq
         FROM messages um
         WHERE cm.user_id IS NOT NULL
           AND c.last_edit_notified_at IS NOT NULL
@@ -229,7 +236,7 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
           AND um.deleted_at IS NULL
           AND NOT um.obliterated
         UNION ALL
-        SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only
+        SELECT um.seq, um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only, COALESCE(tp.mentions_read_seq, 0) AS tp_mentions_read_seq
         FROM thread_participants tp
         JOIN messages root ON root.id = tp.thread_root_id AND root.conversation_id = c.id
         JOIN messages um ON um.conversation_id = c.id
@@ -258,6 +265,8 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     d.text AS draft_text, d.revision AS draft_revision, d.updated_at AS draft_updated_at,
     (ub.unread_urgent + ub.unread_important + ub.unread_normal + ub.unread_quiet)::int AS unread_count,
     ub.unread_urgent, ub.unread_important, ub.unread_normal, ub.unread_quiet,
+    COALESCE(ub.unread_mentions, 0)::int AS unread_mentions,
+    COALESCE(ur.unread_reactions_count, 0)::int AS unread_reactions_count,
     lm.id AS lm_id, lm.seq AS lm_seq, lm.author_id AS lm_author_id,
     lm.client_message_id AS lm_client_message_id, lm.text AS lm_text,
     lm.text_format AS lm_text_format,
@@ -325,6 +334,7 @@ export {
   buildConversationSearchSql,
   buildExcludeDirectDeactivatedSql,
 } from './conversations-list-search.sql.js';
+import { UNREAD_REACTIONS_LATERAL } from './conversations-reactions.sql.js';
 
 export const LIST_SELECT = (userId: string, extraSelect: Prisma.Sql = Prisma.empty): Prisma.Sql =>
   Prisma.sql`
@@ -334,6 +344,7 @@ export const LIST_SELECT = (userId: string, extraSelect: Prisma.Sql = Prisma.emp
   LEFT JOIN conversation_drafts d ON d.conversation_id = c.id AND d.user_id = ${userId}::uuid
   ${WATCHED_THREAD_LAST_LATERAL(userId)}
   ${UNREAD_BUCKETS_LATERAL(userId)}
+  ${UNREAD_REACTIONS_LATERAL(userId)}
   ${LAST_MESSAGE_JOIN(true)}
 `;
 
@@ -347,11 +358,13 @@ export const LIST_SELECT_AS_READER = (userId: string, conversationId: string): P
            false AS snoozed, false AS hidden, false AS following,
            COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_read_seq,
            COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_feed_read_seq,
+           0::bigint AS mentions_read_seq,
            'infinity'::timestamptz AS last_read_at
   ) cm
   JOIN conversations c ON c.id = ${conversationId}::uuid
   LEFT JOIN conversation_drafts d ON false
   CROSS JOIN (SELECT NULL::timestamptz AS created_at) wt
-  CROSS JOIN (SELECT 0::int AS unread_urgent, 0::int AS unread_important, 0::int AS unread_normal, 0::int AS unread_quiet) ub
+  CROSS JOIN (SELECT 0::int AS unread_urgent, 0::int AS unread_important, 0::int AS unread_normal, 0::int AS unread_quiet, 0::int AS unread_mentions) ub
+  CROSS JOIN (SELECT 0::int AS unread_reactions_count) ur
   ${LAST_MESSAGE_JOIN(false)}
 `;

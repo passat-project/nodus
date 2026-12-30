@@ -265,6 +265,18 @@ export function patchConversationLastMessage(
     }
     const baseUnread = conversation.unread ?? { urgent: 0, important: 0, normal: 0, quiet: 0 };
     const nextUnread = { ...baseUnread, [bucket]: baseUnread[bucket] + 1 };
+    // Локальный инкремент `unreadMentionsCount` при входящем `@упоминании`/`@all` или прямом `reply` вне `direct` (#1845).
+    const mentions = message.mentionedUserIds ?? [];
+    const isMentionOrDirectReply =
+      message.kind !== 'system' &&
+      (mentions.includes(meId) ||
+        mentions.includes('all') ||
+        (conversation.type !== 'direct' &&
+          message.replyToId !== null &&
+          message.reply?.author?.id === meId));
+    const nextUnreadMentionsCount = isMentionOrDirectReply
+      ? (conversation.unreadMentionsCount ?? 0) + 1
+      : conversation.unreadMentionsCount;
     if (increments.length === 0) increments.push({ conversation, bucket });
     return {
       ...conversation,
@@ -272,6 +284,9 @@ export function patchConversationLastMessage(
       lastActivityAt,
       unreadCount: conversation.unreadCount + 1,
       unread: nextUnread,
+      ...(nextUnreadMentionsCount !== undefined
+        ? { unreadMentionsCount: nextUnreadMentionsCount }
+        : {}),
     };
   });
   const increment = increments[0];

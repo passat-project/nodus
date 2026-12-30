@@ -13,7 +13,11 @@ import {
   type ConversationListCursor,
   type ConversationListRow,
 } from './conversations-list.select.js';
-import { queryUnreadBucketsFor, queryUnreadSummaryForUser } from './conversations-unread.helper.js';
+import {
+  queryUnreadBucketsFor,
+  queryUnreadStateFor,
+  queryUnreadSummaryForUser,
+} from './conversations-unread.helper.js';
 import {
   queryConversationTypeAndPermissions,
   queryMembersPage,
@@ -288,6 +292,15 @@ export class ConversationsRepository {
     tx?: TransactionClient,
   ): Promise<UnreadBuckets> {
     return queryUnreadBucketsFor(this.client(tx), conversationId, userId);
+  }
+
+  /** Остаток непрочитанного по 4 бакетам + счётчик упоминаний/реплаев одной беседы (#1845). */
+  unreadStateFor(
+    conversationId: string,
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<{ unread: UnreadBuckets; unreadMentionsCount: number }> {
+    return queryUnreadStateFor(this.client(tx), conversationId, userId);
   }
 
   /** Суммарный остаток непрочитанного одной беседы — через `unreadBucketsFor`. */

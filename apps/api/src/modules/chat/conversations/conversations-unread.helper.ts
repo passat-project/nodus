@@ -80,15 +80,27 @@ export async function queryUnreadBucketsFor(
   conversationId: string,
   userId: string,
 ): Promise<UnreadBuckets> {
+  const { unread } = await queryUnreadStateFor(client, conversationId, userId);
+  return unread;
+}
+
+/** Остаток непрочитанного (4 бакета + счётчик упоминаний/реплаев) одной беседы (#456, #1845). */
+export async function queryUnreadStateFor(
+  client: RawSqlClient,
+  conversationId: string,
+  userId: string,
+): Promise<{ unread: UnreadBuckets; unreadMentionsCount: number }> {
   const rows = await client.$queryRaw<
     Array<{
       unread_urgent: number;
       unread_important: number;
       unread_normal: number;
       unread_quiet: number;
+      unread_mentions: number;
     }>
   >(Prisma.sql`
-    SELECT ub.unread_urgent, ub.unread_important, ub.unread_normal, ub.unread_quiet
+    SELECT ub.unread_urgent, ub.unread_important, ub.unread_normal, ub.unread_quiet,
+           COALESCE(ub.unread_mentions, 0)::int AS unread_mentions
     FROM conversation_members cm
     JOIN conversations c ON c.id = cm.conversation_id
     ${UNREAD_BUCKETS_LATERAL(userId)}
@@ -98,12 +110,15 @@ export async function queryUnreadBucketsFor(
   const r = rows[0];
   return r
     ? {
-        urgent: r.unread_urgent,
-        important: r.unread_important,
-        normal: r.unread_normal,
-        quiet: r.unread_quiet,
+        unread: {
+          urgent: r.unread_urgent,
+          important: r.unread_important,
+          normal: r.unread_normal,
+          quiet: r.unread_quiet,
+        },
+        unreadMentionsCount: r.unread_mentions,
       }
-    : { ...EMPTY_UNREAD_BUCKETS };
+    : { unread: { ...EMPTY_UNREAD_BUCKETS }, unreadMentionsCount: 0 };
 }
 
 /** Батчевый подсчёт 4-уровневых непрочитанных (`urgent/important/normal/quiet`) чатов задач (#2068). */

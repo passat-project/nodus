@@ -12,9 +12,11 @@ import {
   conversationAvatarUrl,
   conversationTitle,
   directPeer,
+  isConversationEffectivelyMuted,
   isNotesConversation,
 } from '../../shared/chat/conversations.js';
 import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
+import { UnreadReactionBadge } from '../../shared/chat/unread-reaction-badge.js';
 import { PresenceDot } from '../../shared/socket/presence-dot.js';
 import { usePresenceStore } from '../../shared/socket/presence-store.js';
 import { CompanyChatGlyph } from '../../shared/ui/company-chat-glyph.js';
@@ -114,6 +116,11 @@ function ChatRailRow({
             className="absolute -top-1 -right-1 ring-[1.5px] ring-background"
           />
         ) : null}
+        <UnreadReactionBadge
+          variant="rail"
+          count={conversation.unreadReactionsCount}
+          muted={isConversationEffectivelyMuted(conversation)}
+        />
         {presenceStatus ? (
           <PresenceDot status={presenceStatus} size="sm" ring="background" />
         ) : null}

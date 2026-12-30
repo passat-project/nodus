@@ -1,18 +1,19 @@
 import { z } from 'zod';
 
 /**
- * Категории уведомлений (#2021): 7 фиксированных смысловых групп,
+ * Категории уведомлений (#2021, #1845): 8 фиксированных смысловых групп,
  * каждая из которых однозначно покрывает свой непересекающийся набор событий.
  *
  * - `urgent` — срочные сообщения с молнией: всегда включены и в колокольчике,
  *   и в пушах, пользователь не может их отключить.
- * - Остальные 6 категорий имеют независимые переключатели `bell` (колокольчик)
+ * - Остальные 7 категорий имеют независимые переключатели `bell` (колокольчик)
  *   и `push` (всплывающие попапы ПК, веб-тосты и Web Push на телефон).
  */
 export const notificationCategorySchema = z.enum([
   'urgent',
   'direct',
   'mentions',
+  'reactions',
   'groups',
   'entity_chats',
   'tasks',
@@ -24,6 +25,7 @@ export type NotificationCategory = z.infer<typeof notificationCategorySchema>;
 export const configurableNotificationCategorySchema = z.enum([
   'direct',
   'mentions',
+  'reactions',
   'groups',
   'entity_chats',
   'tasks',
@@ -37,6 +39,7 @@ export type ConfigurableNotificationCategory = z.infer<
 export const CONFIGURABLE_NOTIFICATION_CATEGORIES: readonly ConfigurableNotificationCategory[] = [
   'direct',
   'mentions',
+  'reactions',
   'groups',
   'entity_chats',
   'tasks',
@@ -59,10 +62,11 @@ export const notificationCategoryRulePatchSchema = z.object({
 });
 export type NotificationCategoryRulePatch = z.infer<typeof notificationCategoryRulePatchSchema>;
 
-/** Полная матрица настроек 6 настраиваемых категорий пользователя. */
+/** Полная матрица настроек 7 настраиваемых категорий пользователя. */
 export const notificationCategoriesSettingsSchema = z.object({
   direct: notificationCategoryRuleSchema,
   mentions: notificationCategoryRuleSchema,
+  reactions: notificationCategoryRuleSchema,
   groups: notificationCategoryRuleSchema,
   entity_chats: notificationCategoryRuleSchema,
   tasks: notificationCategoryRuleSchema,
@@ -74,6 +78,7 @@ export type NotificationCategoriesSettings = z.infer<typeof notificationCategori
 export const notificationCategoriesPatchSchema = z.object({
   direct: notificationCategoryRulePatchSchema.optional(),
   mentions: notificationCategoryRulePatchSchema.optional(),
+  reactions: notificationCategoryRulePatchSchema.optional(),
   groups: notificationCategoryRulePatchSchema.optional(),
   entity_chats: notificationCategoryRulePatchSchema.optional(),
   tasks: notificationCategoryRulePatchSchema.optional(),
@@ -82,15 +87,18 @@ export const notificationCategoriesPatchSchema = z.object({
 export type NotificationCategoriesPatch = z.infer<typeof notificationCategoriesPatchSchema>;
 
 /**
- * Умные настройки категорий по умолчанию (#2021):
+ * Умные настройки категорий по умолчанию (#2021, #1845):
  * - Личные сообщения и групповые чаты/каналы живут в Мессенджере и не засоряют
  *   колокольчик (`bell: false`), но продолжают присылать пуши (`push: true`).
+ * - Реакции на мои сообщения по умолчанию тихие (`bell: false, push: false`):
+ *   сердечко в списке чатов работает всегда, а пуши и колокольчик включаются вручную.
  * - Упоминания, ветки, чаты задач/писем, задачи, письма, календарь и отсутствия
  *   включены и в колокольчике, и в пушах.
  */
 export const DEFAULT_NOTIFICATION_CATEGORIES: NotificationCategoriesSettings = {
   direct: { bell: false, push: true },
   mentions: { bell: true, push: true },
+  reactions: { bell: false, push: false },
   groups: { bell: false, push: true },
   entity_chats: { bell: true, push: true },
   tasks: { bell: true, push: true },
@@ -173,6 +181,7 @@ export function notificationCategoryOf(
 ): NotificationCategory {
   if (kind === 'urgent.message') return 'urgent';
   if (kind === 'chat.direct_message') return 'direct';
+  if (kind === 'chat.reaction') return 'reactions';
   if (MENTION_KINDS.has(kind)) return 'mentions';
   if (GROUP_CHAT_KINDS.has(kind)) {
     return priority === 'high' ? 'mentions' : 'groups';
