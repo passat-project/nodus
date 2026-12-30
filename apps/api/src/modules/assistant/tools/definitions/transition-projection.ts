@@ -27,12 +27,18 @@ const SECTION_LABELS: Record<TransitionFormSectionKind, string> = {
   page_break: 'Новая страница',
 };
 
-/** Подписи системных полей раздела «Поля». */
+/** Подписи системных полей раздела «Поля» (задачи и письма). */
 const FIELD_LABELS: Record<string, string> = {
   description: 'Описание',
   deadline: 'Срок',
   assignee: 'Исполнитель',
   plannedMinutes: 'План, мин',
+  resolution: 'Резолюция',
+  executor: 'Исполнитель',
+  project: 'Проект',
+  readers: 'Читатели',
+  observers: 'Наблюдатели',
+  addressee: 'Адресат',
 };
 
 /** Подписи причин блокировки перехода (коды контракта). */

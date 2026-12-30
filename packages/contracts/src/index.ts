@@ -91,6 +91,7 @@ export * from './workflows/number-container.js';
 export * from './workflows/number-series-api.schemas.js';
 export * from './tasks/task-participants.schemas.js';
 export * from './tasks/task-time.schemas.js';
+export * from './tasks/task-time-summary.schemas.js';
 export * from './tasks/task-bulk.schemas.js';
 export * from './tasks/task-history.schemas.js';
 export * from './events/task-events.js';

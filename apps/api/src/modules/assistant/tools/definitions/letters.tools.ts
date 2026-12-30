@@ -25,6 +25,7 @@ import {
   str,
 } from '../projections.js';
 import { lettersMeta } from './meta/letters.meta.js';
+import { blockedSummary, formRequirements } from './transition-projection.js';
 
 /**
  * Инструменты корреспонденции (#892): реестр писем, карточка, кнопки маршрута,
@@ -186,9 +187,16 @@ export const lettersTransitionsTool = defineTool({
   project: (data: WorkflowTransition[]) => {
     const rows = asArray(data).map((raw) => {
       const transition = asTyped<WorkflowTransition>(raw);
-      if (!transition) return null;
-      const blocked = asArray(transition.blockedBy).length;
-      return `«${str(transition.name) ?? '—'}» → стадия «${str(transition.toStageName) ?? '—'}»${blocked ? ` (заблокировано: ${blocked})` : ''}${transition.canOverride ? ', обходимо с причиной' : ''}`;
+      if (!transition?.id || !transition.name) return null;
+      const blocked = blockedSummary(transition);
+      const requirements = formRequirements(transition.form);
+      return [
+        `«${transition.name}» → стадия «${str(transition.toStageName) ?? '—'}» (id ${transition.id})`,
+        requirements ? `окно: ${requirements}` : null,
+        blocked,
+      ]
+        .filter(Boolean)
+        .join(', ');
     });
     return {
       text: finalize(
@@ -269,10 +277,11 @@ export const lettersAttachmentsTool = defineTool({
       const file = asTyped<LetterAttachment>(raw);
       if (!file) return null;
       const size = num(file.size);
+      const attachmentId = str(file.id);
       const fileId = str(file.fileId);
-      // Форма `letterAttachmentSchema`: name/mime/size/role/inline/fileId.
-      // Подписанные `url`/`pdfUrl` не выводятся — только опись и id файла
-      // для files.extract_text. Конфиденциальность — у письма, не у файла.
+      // Форма `letterAttachmentSchema`: id/name/mime/size/role/inline/fileId.
+      // Подписанные `url`/`pdfUrl` не выводятся — только опись, `attachmentId`
+      // (для letters.set_main_document, #1924 W2-06-5) и `fileId` (для files.extract_text).
       const role =
         file.role === 'main'
           ? 'основной документ'
@@ -286,6 +295,7 @@ export const lettersAttachmentsTool = defineTool({
         str(file.mime) ?? 'формат неизвестен',
         size !== null ? `${Math.round(size / 1024)} КБ` : 'размер неизвестен',
         role,
+        attachmentId ? `attachmentId ${attachmentId}` : null,
         fileId ? `fileId ${fileId}` : null,
       ]
         .filter((part): part is string => part !== null)

@@ -1,12 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type {
-  AssistantMessageList,
-  AssistantSession,
-  AssistantSessionList,
-  SendAssistantMessageResponse,
+import {
+  ErrorCode,
+  type AssistantMessageList,
+  type AssistantSession,
+  type AssistantSessionList,
+  type SendAssistantMessageResponse,
 } from '@nodus/contracts';
 
-import { api } from '../../../shared/api-client.js';
+import { ApiError, api } from '../../../shared/api-client.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { assistantKeys, useAssistantMessages, useAssistantSessions } from './assistant-queries.js';
 import { queryClient } from '../../../shared/lib/query-client.js';
 import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
@@ -72,6 +74,35 @@ export function useDeleteAssistantSession() {
   });
 }
 
+/** Минимальный запас жизни access-JWT перед запуском прогона ИИ-агента (> maxRunSeconds 240 с, #1855). */
+const MIN_ACCESS_TTL_FOR_RUN_SECONDS = 300;
+
+/**
+ * Проактивно обновляет access-токен перед стартом прогона ассистента (#1855):
+ * если до `exp` осталось < 5 минут, токен мог бы истечь в середине долгого
+ * прогона (`maxRunSeconds = 240 с`) и сломать `fastify.inject` серией `UNAUTHENTICATED`.
+ */
+async function ensureFreshAccessTokenForRun(): Promise<void> {
+  const token = useAuthStore.getState().accessToken;
+  if (!token) return;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = base64.length % 4 === 0 ? '' : '='.repeat(4 - (base64.length % 4));
+    const parsed = JSON.parse(atob(base64 + pad)) as { exp?: unknown };
+    if (typeof parsed.exp !== 'number') return;
+    const remainingSec = parsed.exp - Date.now() / 1000;
+    if (remainingSec < MIN_ACCESS_TTL_FOR_RUN_SECONDS) {
+      // Вызываем без suppressAdminModeToast: иначе при истёкшем adminMode пропустится
+      // очистка чувствительного кэша и рассылка свежего токена в соседние вкладки.
+      await useAuthStore.getState().tryRefresh();
+    }
+  } catch {
+    // Некорректный или тестовый токен не блокирует отправку — сервер проверит штатно.
+  }
+}
+
 /**
  * Отправка сообщения (I4: пузырь сотрудника появляется сразу): `POST`
  * отвечает `202 { runId, messageId }`, дальше поток прогона наполняет буфер
@@ -80,21 +111,23 @@ export function useDeleteAssistantSession() {
 export function useSendAssistantMessage() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       sessionId: string;
       text: string;
       context?: { moduleId?: string | null; cardKind?: string | null; cardId?: string | null };
       /** Байпас подтверждений (ADR-0048): действия выполняются сразу. */
       bypass?: boolean;
-    }) =>
-      api<SendAssistantMessageResponse>(`/assistant/sessions/${input.sessionId}/messages`, {
+    }) => {
+      await ensureFreshAccessTokenForRun();
+      return api<SendAssistantMessageResponse>(`/assistant/sessions/${input.sessionId}/messages`, {
         method: 'POST',
         body: {
           text: input.text,
           ...(input.context ? { context: input.context } : {}),
           ...(input.bypass ? { bypass: true } : {}),
         },
-      }),
+      });
+    },
     // Канон оптимистичности (I4) с поправкой на НАБЛЮДАЕМОЕ мигание (18.11):
     // временная строка с клиентским id жила 50–150 мс, потом дважды меняла id
     // (pending → live → серверный) и React ПЕРЕМОНТИРОВАЛ пузырь — окно
@@ -145,12 +178,45 @@ export function useCancelAssistantRun() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (runId: string) => api(`/assistant/runs/${runId}/cancel`, { method: 'POST' }),
-    onSuccess: () => {
-      // Сервер вместе с текущим прогоном отменяет зарезервированное
-      // продолжение — подписываться на него уже незачем; заодно синхронизируем
-      // список сессий после прерванного прогона (#2039).
+    onMutate: (runId) => {
+      const live = useAssistantStore.getState().live;
+      return {
+        sessionId: live?.runId === runId ? live.sessionId : null,
+      };
+    },
+    onSettled: async (_data, error, runId, context) => {
+      // Сервер вместе с текущим прогоном отменяет зарезервированное продолжение —
+      // подписываться на него уже незачем; заодно синхронизируем список сессий и
+      // историю диалога, в т.ч. если сервер вернул 409 ALREADY_FINISHED (#2039, #2056).
       clearPendingAttach();
+      const alreadyFinished =
+        error instanceof ApiError && error.code === ErrorCode.ASSISTANT_RUN_ALREADY_FINISHED;
+      if (alreadyFinished && context?.sessionId) {
+        // Сразу гасим флаг streaming в кэше, чтобы снятие live-буфера не спровоцировало
+        // повторный recoverAssistantRun на уже завершённый прогон (#2056).
+        qc.setQueryData<AssistantMessageList>(assistantKeys.messages(context.sessionId), (curr) =>
+          curr
+            ? {
+                ...curr,
+                items: curr.items.map((item) =>
+                  item.runId === runId && item.streaming ? { ...item, streaming: false } : item,
+                ),
+              }
+            : curr,
+        );
+      }
       void qc.invalidateQueries({ queryKey: assistantKeys.sessions() });
+      const messagesSync = context?.sessionId
+        ? qc.invalidateQueries({ queryKey: assistantKeys.messages(context.sessionId) })
+        : Promise.resolve();
+      if (alreadyFinished) {
+        await messagesSync;
+        // Прогон уже успел завершиться на сервере: после обновления истории убираем
+        // синтетическую плашку «Остановлено», не трогая новый прогон (#2056).
+        if (useAssistantStore.getState().live?.runId === runId) {
+          useAssistantStore.getState().clearLive();
+        }
+      }
     },
   });
 }
@@ -231,7 +297,18 @@ export function recoverAssistantRun(
   messageId: string | null,
 ): void {
   const store = useAssistantStore.getState();
-  store.startLive({ runId, sessionId, userText: '', userMessageId: null });
+  // При быстром закрытии/открытии панели сохраняем уже показанный пузырь вопроса,
+  // пока серверный GET /messages ещё в полёте (#2056).
+  const sameRun =
+    store.live && store.live.runId === runId && store.live.sessionId === sessionId
+      ? store.live
+      : null;
+  store.startLive({
+    runId,
+    sessionId,
+    userText: sameRun?.userText ?? '',
+    userMessageId: sameRun?.userMessageId ?? null,
+  });
   store.patchLive({ messageId }, runId);
   const epoch = currentSessionEpoch();
   startRunStream(runId, sessionId, (info) => {

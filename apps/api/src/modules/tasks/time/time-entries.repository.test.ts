@@ -71,4 +71,108 @@ describe('TimeEntriesRepository (W3-19 / W3-20)', () => {
     expect(await repo.findOpenTimersByProject('p1', [])).toEqual([]);
     expect(findMany).not.toHaveBeenCalled();
   });
+
+  it('summarizeVisibleByUser агрегирует закрытые записи с visibleTasksWhere, маскирует hiddenProjectIds и держит limit (#1855)', async () => {
+    const groupBy = vi.fn().mockResolvedValue([
+      { taskId: 't-visible', _sum: { minutes: 120 }, _count: { _all: 3 } },
+      { taskId: 't-hidden-proj', _sum: { minutes: 60 }, _count: { _all: 1 } },
+      { taskId: 't-extra', _sum: { minutes: 30 }, _count: { _all: 1 } },
+    ]);
+    const taskFindMany = vi.fn().mockResolvedValue([
+      { id: 't-visible', number: 10, title: 'Открытая', projectId: 'p-open' },
+      { id: 't-hidden-proj', number: 11, title: 'Внешняя в закрытом', projectId: 'p-secret' },
+    ]);
+    const repo = new TimeEntriesRepository({
+      timeEntry: { groupBy },
+      task: { findMany: taskFindMany },
+    } as never);
+
+    const from = new Date('2026-12-01T00:00:00.000Z');
+    const to = new Date('2026-12-31T00:00:00.000Z');
+    const res = await repo.summarizeVisibleByUser({
+      userId: 'u-1',
+      from,
+      to,
+      hiddenProjectIds: ['p-secret'],
+      taskWhere: { deletedAt: null },
+      limit: 2,
+    });
+
+    expect(groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ['taskId'],
+        where: expect.objectContaining({
+          userId: 'u-1',
+          date: { gte: from, lte: to },
+          NOT: { method: 'timer', endedAt: null },
+        }),
+      }),
+    );
+    expect(taskFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ['t-visible', 't-hidden-proj'] } } }),
+    );
+    expect(res).toEqual({
+      totalMinutes: 210,
+      totalEntries: 5,
+      tasksCount: 3,
+      byTask: [
+        {
+          taskId: 't-visible',
+          number: 10,
+          title: 'Открытая',
+          projectId: 'p-open',
+          projectName: null,
+          minutes: 120,
+          entriesCount: 3,
+        },
+        {
+          taskId: 't-hidden-proj',
+          number: 11,
+          title: 'Внешняя в закрытом',
+          projectId: null,
+          projectName: null,
+          minutes: 60,
+          entriesCount: 1,
+        },
+      ],
+    });
+  });
+
+  it('summarizeVisibleByUser отсекает скрытый projectId и при пустом результате не делает task.findMany (#1855)', async () => {
+    const groupBy = vi.fn().mockResolvedValue([]);
+    const taskFindMany = vi.fn();
+    const repo = new TimeEntriesRepository({
+      timeEntry: { groupBy },
+      task: { findMany: taskFindMany },
+    } as never);
+    const from = new Date('2026-12-01T00:00:00.000Z');
+    const to = new Date('2026-12-31T00:00:00.000Z');
+
+    // Скрытый проект → fail-closed пустая сводка даже без groupBy.
+    expect(
+      await repo.summarizeVisibleByUser({
+        userId: 'u-1',
+        from,
+        to,
+        projectId: 'p-secret',
+        hiddenProjectIds: ['p-secret'],
+        taskWhere: { deletedAt: null },
+        limit: 10,
+      }),
+    ).toEqual({ totalMinutes: 0, totalEntries: 0, tasksCount: 0, byTask: [] });
+    expect(groupBy).not.toHaveBeenCalled();
+
+    // Пустой результат groupBy → без task.findMany.
+    expect(
+      await repo.summarizeVisibleByUser({
+        userId: 'u-1',
+        from,
+        to,
+        hiddenProjectIds: [],
+        taskWhere: { deletedAt: null },
+        limit: 10,
+      }),
+    ).toEqual({ totalMinutes: 0, totalEntries: 0, tasksCount: 0, byTask: [] });
+    expect(taskFindMany).not.toHaveBeenCalled();
+  });
 });

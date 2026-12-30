@@ -119,7 +119,10 @@ export const chatMessagesTool = defineTool({
   id: 'chat.messages',
   title: 'Мессенджер: сообщения',
   description:
-    'Последние сообщения беседы: автор, время, текст (обрезан), вложения по именам. Отвечает на «что писали», «о чём договорились», «кто ответил».',
+    'Последние сообщения беседы: messageId, автор, время, текст (обрезан), сводка реакций и вложения с fileId. ' +
+    'Отвечает на «что писали», «о чём договорились», «кто ответил». ' +
+    'В cursor передавай ТОЛЬКО точный непрозрачный токен из строки «… есть следующая страница; cursor: …» (не messageId и не дату). ' +
+    'Общего счётчика сообщений пользователя за всё время нет — для таких вопросов честно сообщи об ограничении и предложи сузить период.',
   keywords: ['сообщения', 'переписка', 'что писали', 'беседа', 'в чате задачи', 'messages', 'тред'],
   module: 'chat',
   kind: 'read',
@@ -150,9 +153,21 @@ export const chatMessagesTool = defineTool({
           return fileId ? `${name} (fileId ${fileId})` : name;
         })
         .filter((file): file is string => file !== null);
+      const messageId = str(message.id);
       const text = clip(str(message.text) ?? '(без текста)', 300);
       const files = attachments.length > 0 ? ` [вложения: ${attachments.join(', ')}]` : '';
-      return `${when} ${author}: ${text}${files}`;
+      // Компактная сводка реакций на сообщение (#1855): эмодзи и счётчик без списка всех пользователей.
+      const reactions = asArray(message.reactions)
+        .map((item) => {
+          const rec = asTyped<{ emoji?: string; count?: number }>(item);
+          const emoji = str(rec?.emoji);
+          const count = num(rec?.count);
+          return emoji && count ? `${emoji}×${count}` : null;
+        })
+        .filter((part): part is string => part !== null);
+      const reactionPart = reactions.length > 0 ? ` [реакции: ${reactions.join(' ')}]` : '';
+      const idPart = messageId ? ` (messageId ${messageId})` : '';
+      return `${when} ${author}: ${text}${files}${reactionPart}${idPart}`;
     });
     const cursor = nextCursor(data);
     return {

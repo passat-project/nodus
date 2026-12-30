@@ -44,8 +44,9 @@ export const lettersMeta = {
       input: { id: '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a' },
       note: 'доступные кнопки маршрута',
     },
-    returns: 'Переходы с названием, целевой стадией, блокировками и возможностью обхода.',
-    nextStep: 'Выбери переход и вызови letters.transition с его id.',
+    returns:
+      'Переходы с id, названием, целевой стадией, требованиями окна, блокировками и возможностью обхода.',
+    nextStep: 'Выбери переход и вызови letters.transition с его id и нужными полями окна.',
     intent: 'transitions',
   },
   'letters.relations': {
@@ -75,8 +76,9 @@ export const lettersMeta = {
       input: { id: '4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a' },
       note: 'опись вложений письма',
     },
-    returns: 'Вложения: имя, формат, размер, роль, fileId.',
-    nextStep: 'Передай fileId в files.extract_text, чтобы прочитать PDF или DOCX.',
+    returns: 'Вложения: имя, формат, размер, роль, attachmentId и fileId.',
+    nextStep:
+      'Передай fileId в files.extract_text для чтения PDF/DOCX или attachmentId в letters.set_main_document.',
     intent: 'attachments',
   },
   'letters.transition': {

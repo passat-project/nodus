@@ -155,17 +155,19 @@ const structureInput = z.object({
   limit: z.number().int().min(1).max(60).default(40),
 });
 
-/** Плоский обход дерева структуры проекта: имя, вид, вложенность. */
+/** Плоский обход дерева структуры проекта: вид, шифр, название, id и вложенность (#1924 W2-06-5). */
 function walkNodes(nodes: unknown[], depth: number, out: string[], limit: number): void {
   for (const raw of nodes) {
     if (out.length >= limit) return;
     const node = asRecord(raw);
     if (!node) continue;
+    const id = str(node.id);
+    const code = str(node.code);
     const name = str(node.name) ?? str(node.title) ?? '—';
     const kind = asRecord(node.kind);
     const files = asArray(node.files).length;
     out.push(
-      `${'  '.repeat(Math.min(depth, 6))}${kind ? `[${str(kind.name) ?? 'раздел'}] ` : ''}${name}${files ? ` — файлов ${files}` : ''}`,
+      `${'  '.repeat(Math.min(depth, 6))}${kind ? `[${str(kind.name) ?? 'раздел'}] ` : ''}${code ? `${code} ` : ''}${name}${files ? ` — файлов ${files}` : ''}${id ? ` (id ${id})` : ''}`,
     );
     walkNodes(asArray(node.children), depth + 1, out, limit);
   }

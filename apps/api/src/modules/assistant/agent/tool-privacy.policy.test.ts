@@ -73,6 +73,14 @@ describe('tool-privacy.policy & executeToolCallsBatch', () => {
     expect(isTaintingReadTool('counterparties.get')).toBe(true);
     expect(PRIVATE_PREVIEW_TOOLS.has('counterparties.get')).toBe(true);
     expect(PRIVATE_PREVIEW_TOOLS.has('counterparties.list')).toBe(true);
+    expect(PRIVATE_PREVIEW_TOOLS.has('tasks.time_summary')).toBe(true);
+    expect(isTaintingReadTool('tasks.time_summary')).toBe(true);
+    expect(PRIVATE_PREVIEW_TOOLS.has('chat.members')).toBe(true);
+    expect(PRIVATE_PREVIEW_TOOLS.has('directory.get_user')).toBe(true);
+    expect(PRIVATE_PREVIEW_TOOLS.has('directory.find_users')).toBe(true);
+    expect(PRIVATE_PREVIEW_TOOLS.has('directory.birthdays')).toBe(true);
+    expect(isTaintingReadTool('directory.get_user')).toBe(true);
+    expect(isTaintingReadTool('directory.birthdays')).toBe(true);
   });
 
   it('одношаговый пакет [files.extract_text, ext.*, memory.save] блокирует ext.* и требует подтверждения memory.save', async () => {

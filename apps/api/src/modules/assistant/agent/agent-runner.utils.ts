@@ -1,9 +1,35 @@
+import { ASSISTANT_LIMITS } from '@nodus/contracts';
+
+import type { LandingReason } from './loop-guard.js';
+
 /**
  * Мелкие помощники агентного цикла (#893, #899): паузы повтора провайдера,
- * причина сокетного сбоя, аргументы вызова, обрезка превью и учёт токенов.
- * Вынесены из `agent-runner.service.ts`, чтобы цикл оставался одной связной
- * машиной состояний и не упирался в лимит I5.
+ * причина сокетного сбоя, аргументы вызова, обрезка превью, учёт токенов
+ * и выбор причины мягкой посадки. Вынесены из `agent-runner.service.ts`, чтобы
+ * цикл оставался одной связной машиной состояний и не упирался в лимит I5.
  */
+
+/** Определяет, пора ли остановить цикл инструментов и перейти к мягкой посадке (#1562, #1855). */
+export function resolveStepLandingReason(params: {
+  authExpired?: boolean;
+  shouldStopForLoop: boolean;
+  inputTokens: number | null;
+  step: number;
+  nowMs: number;
+  softDeadlineMs: number;
+}): LandingReason | null {
+  if (params.authExpired) return 'auth_expired';
+  if (params.shouldStopForLoop) return 'loop';
+  const envBudget = Number(process.env.ASSISTANT_MAX_INPUT_TOKENS_PER_RUN);
+  const maxInputTokens =
+    Number.isFinite(envBudget) && envBudget >= 50_000
+      ? envBudget
+      : ASSISTANT_LIMITS.maxInputTokensPerRun;
+  if (params.inputTokens !== null && params.inputTokens >= maxInputTokens) return 'token_budget';
+  if (params.step >= ASSISTANT_LIMITS.maxSteps) return 'max_steps';
+  if (params.nowMs >= params.softDeadlineMs) return 'time_budget';
+  return null;
+}
 
 /** Паузы перед повтором провайдера: две попытки после первой (всего три). */
 export const PROVIDER_RETRY_DELAYS_MS: readonly number[] = [400, 1200];

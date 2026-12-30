@@ -223,5 +223,16 @@ describe('TasksExtRepository — DECIDED_JOIN и валидация курсор
     repo.page.mockResolvedValueOnce({ ids: [TASK_1], sortValues: [[1]], decided: new Map() });
     await service.list(USER, { scope: 'mine', limit: 20, search: 'привет' } as ListTasksQuery);
     expect(repo.page).toHaveBeenCalledTimes(1);
+
+    // 3. Фильтр hasSubtasks: коррелированный EXISTS / NOT EXISTS с алиасом c (#1855).
+    repo.page.mockClear();
+    repo.page.mockResolvedValue({ ids: [], sortValues: [], decided: new Map() });
+    await service.list(USER, { scope: 'mine', limit: 20, hasSubtasks: true } as ListTasksQuery);
+    await service.list(USER, { scope: 'mine', limit: 20, hasSubtasks: false } as ListTasksQuery);
+    const sqlTrue = (repo.page.mock.calls[0]?.[0] as Prisma.Sql).strings.join('?');
+    const sqlFalse = (repo.page.mock.calls[1]?.[0] as Prisma.Sql).strings.join('?');
+    expect(sqlTrue).toContain('EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id');
+    expect(sqlTrue).not.toContain('NOT EXISTS');
+    expect(sqlFalse).toContain('NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id');
   });
 });

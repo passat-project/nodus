@@ -8,7 +8,7 @@
 
 Обновить: `UPDATE_ASSISTANT_SURFACE=1 pnpm --filter @nodus/api exec vitest run src/modules/assistant/tools/surface.test.ts`
 
-Всего инструментов: **96** (запись: 45).
+Всего инструментов: **98** (запись: 45).
 
 | Инструмент | Название | Вид | Модуль | API | Право | Флаг | Горячая |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -36,6 +36,7 @@
 | `dictionaries.item_update` | Справочники: изменить вариант | запись | dictionaries | PATCH /dictionaries/:code/items/:id | dictionary.manage | — | нет |
 | `dictionaries.items` | Справочники: элементы | чтение | dictionaries | GET /dictionaries/:code/items | — | — | нет |
 | `dictionaries.list` | Справочники: список | чтение | dictionaries | GET /dictionaries | — | — | нет |
+| `directory.birthdays` | Сотрудники: ближайшие дни рождения | чтение | directory | GET /calendar/layers/birthdays | directory.read | calendar | нет |
 | `directory.departments` | Сотрудники: оргструктура | чтение | directory | GET /directory/departments/tree | directory.read | — | да |
 | `directory.find_users` | Сотрудники: поиск | чтение | directory | GET /directory/users | directory.read | — | да |
 | `directory.get_user` | Сотрудники: карточка | чтение | directory | GET /directory/users/:id | directory.read | — | нет |
@@ -101,6 +102,7 @@
 | `tasks.relations` | Задачи: связи | чтение | tasks | GET /tasks/:id/relations | — | tasks | нет |
 | `tasks.search` | Задачи: поиск | чтение | tasks | GET /tasks | — | tasks | да |
 | `tasks.stages` | Задачи: стадии | чтение | tasks | GET /tasks/stages | — | tasks | нет |
+| `tasks.time_summary` | Задачи: сводка трудозатрат | чтение | tasks | GET /tasks/time-entries/summary | — | tasks | нет |
 | `tasks.transition` | Задачи: выполнить переход | запись | tasks | POST /tasks/:id/transitions/:transitionId | — | tasks | нет |
 | `tasks.transitions` | Задачи: доступные переходы | чтение | tasks | GET /tasks/:id/transitions | — | tasks | нет |
 | `tasks.update` | Задачи: изменить | запись | tasks | PATCH /tasks/:id | — | tasks | нет |

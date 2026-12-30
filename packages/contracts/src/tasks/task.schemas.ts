@@ -460,6 +460,8 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   overdue: boolQueryParam,
   /** Подзадачи родителя. */
   parentId: z.uuid().optional(),
+  /** Фильтр по наличию видимых подзадач (#1855). */
+  hasSubtasks: boolQueryParam,
   typeId: z.uuid().optional(),
   view: z.enum(['list', 'kanban']).default('kanban'),
   search: z.string().trim().min(1).max(128).optional(),

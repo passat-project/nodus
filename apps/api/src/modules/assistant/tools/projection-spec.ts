@@ -49,6 +49,8 @@ export interface ListProjectionSpec {
   link?: ProjectionLink;
   /** Показывать «есть следующая страница» по `nextCursor`. */
   more?: boolean;
+  /** Потолок строк блока списка (по умолчанию `ASSISTANT_LIMITS.maxListRows`). */
+  maxRows?: number;
 }
 
 export interface DetailProjectionSpec {
@@ -136,6 +138,7 @@ export function compileProjection(spec: ProjectionSpec): (data: unknown) => Tool
     return {
       text: finalize(
         listBlock(spec.heading, rows, {
+          ...(spec.maxRows !== undefined ? { maxRows: spec.maxRows } : {}),
           more: Boolean(spec.more) && (hasMore(record) || Boolean(cursor)),
           cursor,
         }),

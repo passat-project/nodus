@@ -157,8 +157,7 @@ Markdown-символов + безопасный `text/html` с меткой `da
 ## Файлы
 
 - `api/assistant-queries.ts` — ключи кэша, сессии и история диалога.
-- `api/assistant-api.ts` — отправка (с проверкой `currentSessionEpoch`), подхват незавершённого
-  прогона, координация с `assistant-run-stream.ts`.
+- `api/assistant-api.ts` — отправка (с проверкой `currentSessionEpoch` и проактивным `tryRefresh()` при остатке TTL access-JWT `< 300 с`, #1855), отмена с синхронизацией истории и снятием `live` при `409 ASSISTANT_RUN_ALREADY_FINISHED` (#2056), подхват незавершённого прогона, координация с `assistant-run-stream.ts`.
 - `api/assistant-run-stream.ts` + `api/assistant-run-events.ts` — SSE-подписка с проверкой `runId`/эпохи и лимитом пустых переподключений, разбор событий прогона.
 - `api/assistant-actions-api.ts` — решения по карточкам (выполнить/отмена/
   отменить), решения по пачке (`execute-all`/`cancel-all`/`continue`) и
@@ -179,6 +178,7 @@ Markdown-символов + безопасный `text/html` с меткой `da
 - `model/assistant-work-log.ts` — хронология хода работы (реплики и вызовы по
   шагам), счёт действий, длительность строкой.
 - `model/use-assistant-context.ts` — контекст экрана (раздел, открытая карточка).
+- `model/use-assistant-run-recovery.ts` — жизненный цикл SSE-потока при закрытии/повторном открытии панели, принудительный `refetchMessages` и подхват активного `live.runId` без залипания (#896, #2056).
 - `components/assistant-panel.tsx` — плавающий лист, drag границы, регистрация в `modal-layers`.
 - `components/assistant-body.tsx` — шапка сессии, лента, композер.
 - `components/assistant-session-picker.tsx` — поповер выбора сессий.

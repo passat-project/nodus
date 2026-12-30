@@ -9,7 +9,9 @@ import {
   continuationPrompt,
   fixedCoreTools,
   initialActiveToolIds,
+  landingPrompt,
 } from './run-routing.js';
+import { resolveStepLandingReason } from './agent-runner.utils.js';
 
 /**
  * Фиксированное read-only/search ядро прогона (#1386) и служебный промпт продолжения (#916).
@@ -59,5 +61,36 @@ describe('fixedCoreTools / initialActiveToolIds (#1386)', () => {
     expect(base).toContain('Подведи короткий итог');
     expect(base).not.toContain('ждут решения');
     expect(continuationPrompt({ ofMessageId: 'm-1', pendingCards: 2 })).toContain('Ещё 2 карточек');
+  });
+
+  it('resolveStepLandingReason и landingPrompt отрабатывают все ветки стоп-крана (#1855)', () => {
+    const base = {
+      authExpired: false,
+      shouldStopForLoop: false,
+      inputTokens: 10_000,
+      step: 1,
+      nowMs: 1_000,
+      softDeadlineMs: 10_000,
+    };
+    expect(resolveStepLandingReason(base)).toBeNull();
+    expect(resolveStepLandingReason({ ...base, authExpired: true })).toBe('auth_expired');
+    expect(resolveStepLandingReason({ ...base, shouldStopForLoop: true })).toBe('loop');
+    expect(resolveStepLandingReason({ ...base, inputTokens: 400_000 })).toBe('token_budget');
+    expect(resolveStepLandingReason({ ...base, step: 999 })).toBe('max_steps');
+    expect(resolveStepLandingReason({ ...base, nowMs: 10_000 })).toBe('time_budget');
+
+    const prevEnv = process.env.ASSISTANT_MAX_INPUT_TOKENS_PER_RUN;
+    try {
+      process.env.ASSISTANT_MAX_INPUT_TOKENS_PER_RUN = '60000';
+      expect(resolveStepLandingReason({ ...base, inputTokens: 60_000 })).toBe('token_budget');
+      expect(resolveStepLandingReason({ ...base, inputTokens: 59_999 })).toBeNull();
+    } finally {
+      if (prevEnv === undefined) delete process.env.ASSISTANT_MAX_INPUT_TOKENS_PER_RUN;
+      else process.env.ASSISTANT_MAX_INPUT_TOKENS_PER_RUN = prevEnv;
+    }
+
+    expect(landingPrompt('auth_expired')).toContain('сессия');
+    expect(landingPrompt('token_budget')).toContain('бюджет объёма анализа');
+    expect(landingPrompt('loop')).toContain('Повторные однотипные вызовы');
   });
 });

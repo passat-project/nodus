@@ -84,6 +84,15 @@ const MONTHS = [
   'дек',
 ] as const;
 
+/** Дата ISO → «14 ноя» (день и месяц без года — канон приватности дней рождения #999/#342). */
+export function dayMonth(iso: unknown): string | null {
+  const value = str(iso);
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return `${parsed.getUTCDate()} ${MONTHS[parsed.getUTCMonth()]}`;
+}
+
 /** Дата ISO → «14 ноя 2026» (без времени; понятнее модели, чем ISO). */
 export function date(iso: unknown): string | null {
   const value = str(iso);
@@ -139,7 +148,9 @@ export function listBlock(
   const maxRows = options.maxRows ?? ASSISTANT_LIMITS.maxListRows;
   const shown = rows.slice(0, maxRows);
   const total = options.total ?? rows.length;
-  const head = `${title}: ${total}`;
+  const head = options.more
+    ? `${title}: ${total} (показана страница, есть ещё)`
+    : `${title}: ${total}`;
   if (shown.length === 0) return `${head}\n(пусто)`;
   const rest = total - shown.length;
   const lines = shown.map((row, index) => `${index + 1}. ${row}`);
@@ -160,10 +171,18 @@ export function listBlock(
   return [head, ...lines].join('\n');
 }
 
-/** Итоговое ограничение размера результата инструмента (лимит прогона). */
+/** Регулярное выражение хвостовой строки курсора пагинации, которую нельзя терять при обрезке (#1855). */
+const TRAILING_CURSOR_LINE_RE = /\n… есть следующая страница; cursor: [^\n]+$/;
+
+/** Итоговое ограничение размера результата инструмента (лимит прогона), сохраняя хвостовой cursor. */
 export function finalize(text: string): string {
   if (text.length <= ASSISTANT_LIMITS.maxToolResultChars) return text;
-  return `${text.slice(0, ASSISTANT_LIMITS.maxToolResultChars - 40).trimEnd()}\n… [сокращено по лимиту]`;
+  const cursorMatch = TRAILING_CURSOR_LINE_RE.exec(text);
+  const suffix = cursorMatch
+    ? `\n… [сокращено по лимиту]${cursorMatch[0]}`
+    : '\n… [сокращено по лимиту]';
+  const budget = Math.max(0, ASSISTANT_LIMITS.maxToolResultChars - suffix.length);
+  return `${text.slice(0, budget).trimEnd()}${suffix}`;
 }
 
 /** Ссылка «Открыть» на карточку сущности (внутренний адрес портала). */

@@ -11,7 +11,8 @@ export const workflowsMeta = {
     subject: 'процесс',
     effect: 'read',
     example: { input: { category: 'letter', archived: 'exclude' }, note: 'виды писем портала' },
-    returns: 'Типы процессов: название, категория (задача или письмо), системность, архивность.',
+    returns:
+      'Типы процессов: название, категория (задача или письмо), системность, архивность и id.',
     nextStep: 'Назови вид так, как он записан в портале, и передай typeId в tasks.create.',
     intent: 'list',
   },

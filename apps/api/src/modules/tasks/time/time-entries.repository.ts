@@ -277,4 +277,71 @@ export class TimeEntriesRepository {
     });
     return agg._sum.minutes ?? 0;
   }
+
+  /**
+   * Агрегация закрытых и ручных трудозатрат сотрудника за период по видимым задачам (#1855).
+   * Учитывает `taskWhere` (`visibleTasksWhere(viewer, 'all')`) на уровне БД.
+   */
+  async summarizeVisibleByUser(params: {
+    userId: string;
+    from: Date;
+    to: Date;
+    projectId?: string;
+    hiddenProjectIds: readonly string[];
+    taskWhere: Record<string, unknown>;
+    limit: number;
+  }) {
+    if (params.projectId && params.hiddenProjectIds.includes(params.projectId)) {
+      return { totalMinutes: 0, totalEntries: 0, tasksCount: 0, byTask: [] };
+    }
+    const grouped = await this.prisma.timeEntry.groupBy({
+      by: ['taskId'],
+      where: {
+        userId: params.userId,
+        date: { gte: params.from, lte: params.to },
+        taskId: { not: null },
+        NOT: { method: 'timer', endedAt: null },
+        task: {
+          AND: [params.taskWhere, ...(params.projectId ? [{ projectId: params.projectId }] : [])],
+        },
+      },
+      _sum: { minutes: true },
+      _count: { _all: true },
+      orderBy: [{ _sum: { minutes: 'desc' } }, { taskId: 'asc' }],
+    });
+    if (grouped.length === 0)
+      return { totalMinutes: 0, totalEntries: 0, tasksCount: 0, byTask: [] };
+    let totalMinutes = 0;
+    let totalEntries = 0;
+    for (const row of grouped) {
+      totalMinutes += row._sum.minutes ?? 0;
+      totalEntries += row._count._all;
+    }
+    const top = grouped
+      .slice(0, params.limit)
+      .filter((row): row is typeof row & { taskId: string } => row.taskId !== null);
+    const taskRows = await this.prisma.task.findMany({
+      where: { id: { in: top.map((row) => row.taskId) } },
+      select: { id: true, number: true, title: true, projectId: true },
+    });
+    const byId = new Map(taskRows.map((row) => [row.id, row]));
+    const hiddenSet = new Set(params.hiddenProjectIds);
+    const byTask = top.flatMap((row) => {
+      const task = byId.get(row.taskId);
+      if (!task) return [];
+      const projectHidden = task.projectId !== null && hiddenSet.has(task.projectId);
+      return [
+        {
+          taskId: task.id,
+          number: task.number,
+          title: task.title,
+          projectId: projectHidden ? null : task.projectId,
+          projectName: null as string | null,
+          minutes: row._sum.minutes ?? 0,
+          entriesCount: row._count._all,
+        },
+      ];
+    });
+    return { totalMinutes, totalEntries, tasksCount: grouped.length, byTask };
+  }
 }

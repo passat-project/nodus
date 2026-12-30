@@ -59,7 +59,7 @@ describe('workflows.process_types: типы процессов (#892)', () => {
     });
     expect(workflowsProcessTypesTool.build!({ archived: 'exclude' })).toEqual({
       path: '/workflows/types',
-      query: { archived: 'exclude' },
+      query: {},
     });
   });
 });

@@ -12,9 +12,7 @@ import { useScrollEndStore } from '../../../shared/chat/scroll-end-store.js';
 import { currentSessionEpoch } from '../../../shared/lib/session-epoch.js';
 import {
   clearPendingAttach,
-  isRunStreamActive,
   mergeLiveMessage,
-  recoverAssistantRun,
   stopRunStream,
   useAssistantMessages,
   useAssistantSessions,
@@ -26,6 +24,7 @@ import {
 import { assistantDraftKey, useAssistantStore } from '../model/assistant-store.js';
 import { companyDayKey, isSameCompanyDay } from '../model/assistant-day.js';
 import { useAssistantContext } from '../model/use-assistant-context.js';
+import { useAssistantRunRecovery } from '../model/use-assistant-run-recovery.js';
 import { AssistantBatchStrip } from './assistant-batch-strip.js';
 import { AssistantBypassButton } from './assistant-bypass-button.js';
 import { ASSISTANT_SCROLL_SCOPE } from '../model/assistant-scroll.js';
@@ -59,6 +58,7 @@ export function AssistantBody() {
 
   const sessionsQuery = useAssistantSessions();
   const messagesQuery = useAssistantMessages(activeId);
+  const refetchMessages = messagesQuery.refetch;
   const createSession = useCreateAssistantSession();
   const sendMessage = useSendAssistantMessage();
   const cancelRun = useCancelAssistantRun();
@@ -150,59 +150,15 @@ export function AssistantBody() {
     useAssistantStore.getState().setBridgeDraft(null);
   }, [open, sessionsQuery.isPending, sessions, activeId, setActive]);
 
-  // Закрытие окна не бросает прогон в фоне: поток закрывается, сервер
-  // доведёт ответ и сохранит его (повторное открытие покажет результат).
-  // Заодно сбрасывается отметка подхвата: панель, закрытая во время ответа,
-  // обязана подписаться заново, иначе «печатается» замёрзнет навсегда.
-  const recoveredRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!open) {
-      stopRunStream();
-      recoveredRef.current = null;
-    }
-    return () => {
-      stopRunStream();
-    };
-  }, [open]);
-
-  // Смена диалога сбрасывает отметку подхвата, чтобы при возврате
-  // на незавершённый диалог лента заново подписалась на поток.
-  useEffect(() => {
-    recoveredRef.current = null;
-  }, [activeId]);
-
-  // Незавершённый прогон (закрыли окно/перезагрузили во время ответа):
-  // последнее сообщение ещё `streaming` — подцепляемся к его потоку, иначе
-  // лента навсегда осталась бы с пустым «печатается» без стопа и без текста.
-  useEffect(() => {
-    if (!open || !activeId || messagesQuery.isPending) return;
-    // Смотрим СЕРВЕРНУЮ историю: `streaming` ставит сервер, а живой буфер —
-    // следствие подхвата. Решает не буфер, а живой поток: окно закрывали —
-    // поток оборван, буфер остался, и подписка нужна заново (#896, #1489).
-    const last = messagesQuery.data?.items.at(-1);
-    // Активный поток сам ведёт буфер — повторная подписка сбросила бы текст.
-    if (isRunStreamActive()) return;
-    // Прогон завершился, пока панель была закрыта: старый live-буфер (в т.ч.
-    // зависший в compacting) обязан уступить сохранённому серверному ответу.
-    if (
-      last &&
-      live &&
-      live.sessionId === activeId &&
-      live.runId === last.runId &&
-      live.status === 'running' &&
-      !last.streaming
-    ) {
-      useAssistantStore.getState().clearLive();
-      return;
-    }
-    if (!last || last.role !== 'assistant' || !last.streaming || !last.runId) return;
-    // Терминальный буфер открытой панели (done/error/cancelled) уже содержит
-    // финальное состояние; повторный recover сбросил бы текст и подпись отмены.
-    if (live?.runId === last.runId && live.status !== 'running') return;
-    if (recoveredRef.current === last.runId) return;
-    recoveredRef.current = last.runId;
-    recoverAssistantRun(last.runId, activeId, last.id);
-  }, [open, activeId, messagesQuery.isPending, messagesQuery.data, live]);
+  // Жизненный цикл SSE-потока и восстановление прогона при закрытии/открытии панели (#896, #2056).
+  useAssistantRunRecovery({
+    open,
+    activeId,
+    isMessagesPending: messagesQuery.isPending,
+    messages: messagesQuery.data?.items,
+    live,
+    refetchMessages,
+  });
 
   const lastUserText =
     [...messages].reverse().find((message) => message.role === 'user')?.text ?? '';

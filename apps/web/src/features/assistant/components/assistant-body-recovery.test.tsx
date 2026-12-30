@@ -154,6 +154,19 @@ function setMessages(items: AssistantMessage[], isPending = false) {
   h.messages.mockReturnValue({ data: { items }, isPending });
 }
 
+/** Запускает тестовый live-буфер прогона в сторе с типовыми параметрами сессии `s-1`. */
+function startLiveRun(
+  runId: string,
+  overrides: { userText?: string; userMessageId?: string | null } = {},
+) {
+  useAssistantStore.getState().startLive({
+    runId,
+    sessionId: 's-1',
+    userText: overrides.userText ?? '',
+    userMessageId: overrides.userMessageId ?? null,
+  });
+}
+
 function renderBody() {
   return render(<AssistantBody />);
 }
@@ -221,12 +234,7 @@ describe('AssistantBody: лента, повтор и подхват прогон
   it('живой поток той же сессии повторно не подписывается', () => {
     const last = message('assistant', { streaming: true, runId: 'run-live' });
     setMessages([message('user', { text: 'вопрос' }), last]);
-    useAssistantStore.getState().startLive({
-      runId: 'run-live',
-      sessionId: 's-1',
-      userText: '',
-      userMessageId: null,
-    });
+    startLiveRun('run-live');
     renderBody();
 
     expect(h.recover).not.toHaveBeenCalled();
@@ -252,12 +260,7 @@ describe('AssistantBody: лента, повтор и подхват прогон
     h.isStreamActive.mockReturnValue(false);
     const last = message('assistant', { streaming: true, runId: 'run-live' });
     setMessages([message('user', { text: 'вопрос' }), last]);
-    useAssistantStore.getState().startLive({
-      runId: 'run-live',
-      sessionId: 's-1',
-      userText: '',
-      userMessageId: null,
-    });
+    startLiveRun('run-live');
     useAssistantStore.getState().patchLive({ compacting: true });
     renderBody();
     expect(h.recover).toHaveBeenCalledWith('run-live', 's-1', last.id);
@@ -269,12 +272,7 @@ describe('AssistantBody: лента, повтор и подхват прогон
       message('user', { text: 'вопрос' }),
       message('assistant', { text: 'ответ', runId: 'run-old' }),
     ]);
-    useAssistantStore.getState().startLive({
-      runId: 'run-old',
-      sessionId: 's-1',
-      userText: '',
-      userMessageId: null,
-    });
+    startLiveRun('run-old');
     useAssistantStore.getState().patchLive({ compacting: true, messageId: 'old-msg' });
     renderBody();
     expect(useAssistantStore.getState().live).toBeNull();
@@ -285,12 +283,7 @@ describe('AssistantBody: лента, повтор и подхват прогон
     h.isStreamActive.mockReturnValue(false);
     const last = message('assistant', { streaming: true, runId: 'run-live' });
     setMessages([message('user', { text: 'вопрос' }), last]);
-    useAssistantStore.getState().startLive({
-      runId: 'run-live',
-      sessionId: 's-1',
-      userText: '',
-      userMessageId: null,
-    });
+    startLiveRun('run-live');
     useAssistantStore.getState().patchLive({ status: 'done', text: 'Готовый ответ' });
     renderBody();
     expect(h.recover).not.toHaveBeenCalled();
@@ -303,12 +296,7 @@ describe('AssistantBody: лента, повтор и подхват прогон
       message('user', { text: 'вопрос' }),
       message('assistant', { text: 'ответ', runId: 'run-live' }),
     ]);
-    useAssistantStore.getState().startLive({
-      runId: 'run-live',
-      sessionId: 's-1',
-      userText: '',
-      userMessageId: null,
-    });
+    startLiveRun('run-live');
     useAssistantStore.getState().patchLive({
       status: 'cancelled',
       compactionError: 'Не удалось сжать контекст',
@@ -322,5 +310,23 @@ describe('AssistantBody: лента, повтор и подхват прогон
     setMessages([message('user', { text: 'вопрос' }), message('assistant', { text: 'ответ' })]);
     renderBody();
     expect(h.recover).not.toHaveBeenCalled();
+  });
+
+  it('закрытие до ответа в кэше (last = user) и открытие подхватывают live и рефетчат (#2056)', () => {
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    h.isStreamActive.mockReturnValue(false);
+    h.messages.mockReturnValue({
+      data: { items: [message('user', { text: 'Что просрочено?', runId: 'run-race' })] },
+      isPending: false,
+      refetch,
+    });
+    startLiveRun('run-race', { userText: 'Что просрочено?', userMessageId: 'u-1' });
+    renderBody();
+    expect(h.recover).toHaveBeenCalledWith('run-race', 's-1', null);
+    act(() => useAssistantStore.setState({ open: false }));
+    expect(h.stopStream).toHaveBeenCalled();
+    act(() => useAssistantStore.setState({ open: true }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(h.recover).toHaveBeenLastCalledWith('run-race', 's-1', null);
   });
 });
