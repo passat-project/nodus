@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import type { PrismaService } from '../database/prisma.service.js';
 import {
   currencyAggColumnSql,
   currencyCodeSql,
@@ -8,9 +9,53 @@ import {
   isMoneyAggregation,
   resolveBiCurrencySummary,
 } from './bi-query-currency.js';
+import { executeBiBuilderQuery } from './bi-query-executor.js';
+import type { BiEntitySqlSpec } from './bi-query-sql.js';
 
 const UUID_BYN = '11111111-1111-4111-8111-111111111111';
 const UUID_USD = '22222222-2222-4222-8222-222222222222';
+const CF_MONEY = '11111111-1111-4111-8111-111111111199';
+
+function makeMoneySpec(): BiEntitySqlSpec {
+  return {
+    entity: 'tasks',
+    label: 'Задачи',
+    fromSql: Prisma.sql`"tasks" t`,
+    idExpr: Prisma.sql`t."id"`,
+    titleExpr: Prisma.sql`t."title"`,
+    dateExpr: Prisma.sql`t."created_at"`,
+    drilldownEntityKind: 'task',
+    columns: {
+      status: {
+        key: 'status',
+        label: 'Статус',
+        type: 'enum',
+        expr: Prisma.sql`t."system_state"`,
+        groupable: true,
+        aggregatable: false,
+      },
+      priority: {
+        key: 'priority',
+        label: 'Приоритет',
+        type: 'enum',
+        expr: Prisma.sql`t."priority"`,
+        groupable: true,
+        aggregatable: false,
+      },
+    },
+    cfColumn: Prisma.sql`t."custom_fields"`,
+    cfDefs: new Map([[CF_MONEY, { id: CF_MONEY, name: 'Бюджет', type: 'money' }]]),
+  };
+}
+
+function mockPrisma(rows: unknown[][]): PrismaService {
+  let idx = 0;
+  const tx = {
+    $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+    $queryRaw: vi.fn(() => Promise.resolve(rows[idx++] ?? [])),
+  };
+  return { $transaction: vi.fn((fn: (t: typeof tx) => unknown) => fn(tx)) } as never;
+}
 
 /** Unit-тесты контроля и резолва валют в BI-виджетах (#2040). */
 describe('bi-query-currency (#2040)', () => {
@@ -61,5 +106,134 @@ describe('bi-query-currency (#2040)', () => {
 
     queryRaw.mockResolvedValueOnce([]);
     expect(await resolveBiCurrencySummary(tx, [UUID_USD])).toEqual({});
+  });
+
+  it('KPI, Chart 1D/2D, Leaderboard и Pivot выставляют unit при 1 валюте и warning при смешении', async () => {
+    const spec = makeMoneySpec();
+    const moneySum = [{ fn: 'sum' as const, field: `cf.${CF_MONEY}` }];
+
+    const rKpiOne = await executeBiBuilderQuery(
+      mockPrisma([[{ val: 250, currencies: 1, single_curr: 'BYN' }]]),
+      {
+        kind: 'kpi',
+        source: 'tasks',
+        metric: 'tasks_total',
+        period: 'all',
+        builderQuery: {
+          entity: 'tasks',
+          measures: moneySum,
+          where: [],
+          sortBy: 'value_desc',
+          limit: 20,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rKpiOne.data).toMatchObject({ kind: 'kpi', value: 250, unit: 'BYN' });
+    expect((rKpiOne.data as { warning?: string }).warning).toBeUndefined();
+
+    const rChart1d = await executeBiBuilderQuery(
+      mockPrisma([
+        [
+          { g_key: 'a', g_label: 'Проект А', m_0: 100, _currencies_0: ['BYN'] },
+          { g_key: 'b', g_label: 'Проект Б', m_0: 200, _currencies_0: ['USD'] },
+        ],
+      ]),
+      {
+        kind: 'chart',
+        source: 'tasks',
+        metric: 'tasks_by_status',
+        period: 'all',
+        builderQuery: {
+          entity: 'tasks',
+          groupBy: { field: 'status' },
+          measures: moneySum,
+          where: [],
+          sortBy: 'value_desc',
+          limit: 20,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rChart1d.data).toMatchObject({ kind: 'chart', warning: 'mixed_currencies' });
+    expect((rChart1d.data as { unit?: string }).unit).toBeUndefined();
+
+    const rLead = await executeBiBuilderQuery(
+      mockPrisma([[{ g_key: 'a', g_label: 'Отдел', m_0: 300, _currencies_0: ['BYN', 'USD'] }]]),
+      {
+        kind: 'leaderboard',
+        source: 'tasks',
+        metric: 'labor_by_user',
+        period: 'all',
+        limit: 10,
+        builderQuery: {
+          entity: 'tasks',
+          groupBy: { field: 'status' },
+          measures: moneySum,
+          where: [],
+          sortBy: 'value_desc',
+          limit: 20,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rLead.data).toMatchObject({ kind: 'leaderboard', warning: 'mixed_currencies' });
+
+    const rChart2d = await executeBiBuilderQuery(
+      mockPrisma([
+        [{ g_key: 'a', g_label: 'А', s_label: 'Высокий', val: 50, cnt: 1, _currencies: ['USD'] }],
+      ]),
+      {
+        kind: 'chart',
+        source: 'tasks',
+        metric: 'tasks_by_status',
+        period: 'all',
+        builderQuery: {
+          entity: 'tasks',
+          groupBy: { field: 'status' },
+          seriesBy: { field: 'priority' },
+          measures: moneySum,
+          where: [],
+          sortBy: 'value_desc',
+          limit: 20,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rChart2d.data).toMatchObject({ kind: 'chart', unit: 'USD' });
+
+    const rPivot = await executeBiBuilderQuery(
+      mockPrisma([
+        [
+          { r_label: 'А', c_label: 'В работе', val: 100, cnt: 1, _currencies: ['BYN'] },
+          { r_label: 'Б', c_label: 'В работе', val: 200, cnt: 1, _currencies: ['EUR'] },
+        ],
+      ]),
+      {
+        kind: 'pivot',
+        period: 'all',
+        builderQuery: {
+          entity: 'tasks',
+          groupBy: { field: 'status' },
+          seriesBy: { field: 'priority' },
+          measures: moneySum,
+          where: [],
+          sortBy: 'value_desc',
+          limit: 20,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rPivot.data).toMatchObject({ kind: 'pivot', warning: 'mixed_currencies' });
   });
 });

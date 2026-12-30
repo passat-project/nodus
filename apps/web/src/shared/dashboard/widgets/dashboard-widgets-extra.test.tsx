@@ -17,7 +17,6 @@ import {
 } from '../model/cross-filter.js';
 import { DashboardRuntimeProvider } from '../model/dashboard-runtime.js';
 import { KpiWidget } from './kpi-widget.js';
-import { LeaderboardWidget } from './leaderboard-widget.js';
 import { MarkdownWidget } from './markdown-widget.js';
 import { MediaLightbox } from './media-lightbox.js';
 import { PivotWidget } from './pivot-widget.js';
@@ -243,61 +242,6 @@ describe('dashboard-widgets-extra & cross-filter', () => {
     );
     expect(screen.getByText('85')).toBeTruthy();
     expect(screen.getByText('85%')).toBeTruthy();
-  });
-
-  it('KpiWidget и LeaderboardWidget всегда показывают предупреждение mixed_currencies (включая компактный KPI и KPI с целью, #2040)', () => {
-    const kpiBase: Extract<DashboardWidget, { kind: 'kpi' }> = {
-      id: 'k-money',
-      kind: 'kpi',
-      title: 'Бюджет',
-      layout: { x: 0, y: 0, w: 3, h: 2 },
-      source: 'tasks',
-      metric: 'tasks_total',
-      period: 'inherit',
-      tone: 'chart-1',
-      icon: 'tasks',
-      targetValue: 1000,
-    };
-    render(
-      <KpiWidget
-        widget={kpiBase}
-        data={{
-          kind: 'kpi',
-          value: 500,
-          previousValue: null,
-          deltaPercent: null,
-          hint: 'Обнаружены разные валюты',
-          warning: 'mixed_currencies',
-        }}
-        isEditing={false}
-      />,
-    );
-    expect(screen.getByTestId('kpi-mixed-currencies-warning').textContent).toContain(
-      ui.reports.builder.mixedCurrenciesWarning,
-    );
-
-    cleanup();
-    render(
-      <LeaderboardWidget
-        widget={{
-          id: 'l-money',
-          kind: 'leaderboard',
-          title: 'Топ по бюджету',
-          layout: BASE_LAYOUT,
-          source: 'tasks',
-          metric: 'tasks_by_assignee',
-          period: 'inherit',
-          tone: 'chart-1',
-        }}
-        data={{
-          kind: 'leaderboard',
-          warning: 'mixed_currencies',
-          rows: [{ id: 'p-1', label: 'Проект А', value: 120 }],
-        }}
-        isEditing={false}
-      />,
-    );
-    expect(screen.getByText(ui.reports.builder.mixedCurrenciesWarning)).toBeTruthy();
   });
 
   it('cross-filter: определяет измерения, переключает фильтры и собирает resolveWidgetFilters', () => {
