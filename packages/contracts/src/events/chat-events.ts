@@ -262,6 +262,8 @@ export const chatMessageDeletedPayloadSchema = z.object({
   messageId: z.uuid(),
   /** true — бесследно (исчезло из выдач); false — надгробие. */
   obliterated: z.boolean(),
+  /** true — удалённое сообщение было закреплено и снято с закрепов (#2060): клиент сразу чистит панель закрепов без F5. */
+  wasPinned: z.boolean().optional(),
 });
 export type ChatMessageDeletedPayload = z.infer<typeof chatMessageDeletedPayloadSchema>;
 

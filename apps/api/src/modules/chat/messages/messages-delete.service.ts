@@ -222,7 +222,7 @@ export class MessagesDeleteService {
         : await this.lifecycle.hasLiveReplies(conversationId, messageId, tx);
       const obliterated = !hasReplies;
       const tombstone = await this.lifecycle.tombstone(conversationId, messageId, obliterated, tx);
-      await this.lifecycle.deletePinByMessage(messageId, tx);
+      const wasPinned = (await this.lifecycle.deletePinByMessage(messageId, tx)) === true;
       if (typeof this.lifecycle.redactSystemPinExcerpts === 'function') {
         await this.lifecycle.redactSystemPinExcerpts(conversationId, messageId, tx);
       }
@@ -254,6 +254,7 @@ export class MessagesDeleteService {
           ...(deletedTaskId ? { taskId: deletedTaskId } : {}),
           messageId,
           obliterated,
+          ...(wasPinned ? { wasPinned: true } : {}),
         },
         { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
       );

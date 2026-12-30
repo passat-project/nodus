@@ -128,6 +128,21 @@ describe('MessagesDeleteService (#163: правило следа)', () => {
       );
     });
 
+    it('удаление закреплённого сообщения помечает событие флагом wasPinned: true (#2060)', async () => {
+      repo.findByIdInConversation.mockResolvedValue(makeMessage({ seq: 3n }));
+      repo.hasLiveReplies.mockResolvedValue(false);
+      repo.deletePinByMessage.mockResolvedValueOnce(true);
+
+      await service.delete(ME, CONV, 'msg-1');
+
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        TX,
+        CHAT_EVENTS.MESSAGE_DELETED,
+        { conversationId: CONV, messageId: 'msg-1', obliterated: true, wasPinned: true },
+        expect.anything(),
+      );
+    });
+
     it('есть живой ответ → надгробие, даже если никто не читал', async () => {
       repo.findByIdInConversation.mockResolvedValue(makeMessage({ seq: 3n }));
       repo.hasLiveReplies.mockResolvedValue(true);

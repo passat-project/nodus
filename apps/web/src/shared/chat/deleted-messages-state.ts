@@ -5,6 +5,7 @@ import { registerSessionReset } from '../session-reset.js';
 import { chatKeys } from './chat-keys.js';
 import { notifyGalleryMessageDeleted } from './media-lightbox-store.js';
 import { predictTombstone } from './message-cache.js';
+import { prunePinsInCache } from './pin-cache.js';
 import { useVoicePlayerStore } from './voice/voice-player-store.js';
 import { updateConversationCaches } from './ws-apply-conversations.js';
 
@@ -284,6 +285,12 @@ export function applyWsMessageDeleted(
       if (!last || last.id !== messageId || last.deletedAt !== null) return conversation;
       return { ...conversation, lastMessage: predictTombstone(last) };
     });
+  }
+
+  // Удалённое сообщение автоматически снимается с закрепов на сервере (#2060):
+  // мгновенно убираем его из кэша панели закрепов, не дожидаясь refetch.
+  if (typeof queryClient.getQueryData === 'function') {
+    prunePinsInCache(queryClient, conversationId, new Set([messageId]));
   }
 }
 

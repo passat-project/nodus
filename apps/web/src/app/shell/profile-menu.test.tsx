@@ -126,6 +126,7 @@ describe('ProfileMenu — «Профиль» в меню аватара (#751)',
     const items = screen.getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
       ui.topbar.profile,
+      ui.auth.securityMenuLabel,
       ui.whatsNew.title,
       ui.topbar.logout,
     ]);
@@ -146,10 +147,21 @@ describe('ProfileMenu — «Профиль» в меню аватара (#751)',
     const items = screen.getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
       ui.topbar.profile,
+      ui.auth.securityMenuLabel,
       ui.whatsNew.title,
       ui.topbar.logout,
     ]);
     expect(screen.queryByRole('menuitem', { name: 'Настройки портала' })).toBeNull();
+  });
+
+  it('пункт «Безопасность» открывает диалог активных сессий и смены пароля (#2060)', async () => {
+    renderMenu();
+    await openMenu();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: ui.auth.securityMenuLabel }));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog', { name: ui.auth.securityDialogTitle })).not.toBeNull(),
+    );
   });
 });
 

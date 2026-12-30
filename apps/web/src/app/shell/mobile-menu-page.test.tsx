@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
@@ -209,5 +210,16 @@ describe('MobileMenuPage', () => {
     standalone.value = false;
     render(<MobileMenuPage />);
     expect(screen.queryByText(ui.mobile.menu.updateApp)).toBeNull();
+  });
+
+  it('пункт «Безопасность» открывает окно активных сессий и смены пароля (#2060)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MobileMenuPage />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByText(ui.auth.securityMenuLabel));
+    expect(await screen.findByRole('dialog', { name: ui.auth.securityDialogTitle })).not.toBeNull();
   });
 });
