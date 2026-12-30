@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { DashboardWidget } from '@nodus/contracts';
 
 import { buildChartOption } from './chart-options.js';
+import { ChartWidget } from './chart-widget.js';
 import type { EChartsThemePalette } from './echarts-canvas.js';
 import { HorizontalBarChart } from './horizontal-bar-chart.js';
 import { KpiWidget } from './kpi-widget.js';
@@ -18,6 +20,23 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../model/dashboard-runtime.js', () => ({
   useDashboardRuntime: () => ({}),
 }));
+
+const echartsMountCount = { value: 0 };
+const echartsOptionsSpy = vi.fn();
+vi.mock('./echarts-canvas.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./echarts-canvas.js')>();
+  return {
+    ...actual,
+    useEChartsThemePalette: () => PALETTE,
+    EChartsCanvas: ({ option }: { option: Record<string, unknown> }) => {
+      useEffect(() => {
+        echartsMountCount.value += 1;
+      }, []);
+      echartsOptionsSpy(option);
+      return <div data-testid="mock-echarts" />;
+    },
+  };
+});
 
 const PALETTE: EChartsThemePalette = {
   foreground: '#111',
@@ -233,5 +252,57 @@ describe('BI-виджеты с duration_minutes (#2070)', () => {
     expect(funnelOpt.series[0]?.label.formatter({ name: 'Этап', value: 95 })).toBe(
       'Этап: 1 ч 35 м',
     );
+  });
+
+  it('ChartWidget перемонтирует ECharts при смене valueFormat и форматирует 1-ю меру на односерийных графиках (#2070)', () => {
+    echartsMountCount.value = 0;
+    echartsOptionsSpy.mockClear();
+    const widget: Extract<DashboardWidget, { kind: 'chart' }> = {
+      id: 'c1',
+      kind: 'chart',
+      title: 'Списания',
+      layout: { x: 0, y: 0, w: 6, h: 6 },
+      source: 'tasks',
+      metric: 'labor_hours_trend',
+      chartType: 'bar',
+      period: 'this_week',
+      tone: 'chart-1',
+    };
+    const { rerender } = render(
+      <ChartWidget
+        widget={widget}
+        data={{
+          kind: 'chart',
+          points: [{ key: 'a', label: 'А', value: 138 }],
+          categories: ['А'],
+          series: [
+            { key: 'm_0', label: 'Время', values: [138], valueFormat: 'duration_minutes' },
+            { key: 'm_1', label: 'Кол-во', values: [3] },
+          ],
+        }}
+      />,
+    );
+    expect(echartsMountCount.value).toBe(1);
+    const firstOpt = echartsOptionsSpy.mock.calls[0]?.[0] as {
+      yAxis: { axisLabel: { formatter?: (v: number) => string } };
+    };
+    expect(firstOpt.yAxis.axisLabel.formatter?.(120)).toBe('2 ч');
+
+    // Смена метрики на обычную числовую без смены chartType/showLegend обязана перемонтировать EChartsCanvas (сброс yAxis).
+    rerender(
+      <ChartWidget
+        widget={{ ...widget, metric: 'tasks_by_status' }}
+        data={{
+          kind: 'chart',
+          points: [{ key: 'active', label: 'В работе', value: 5 }],
+        }}
+      />,
+    );
+    expect(echartsMountCount.value).toBe(2);
+    const secondOpt = echartsOptionsSpy.mock.calls.at(-1)?.[0] as {
+      yAxis: { interval?: number; axisLabel: { formatter?: unknown } };
+    };
+    expect(secondOpt.yAxis.interval).toBeUndefined();
+    expect(secondOpt.yAxis.axisLabel.formatter).toBeUndefined();
   });
 });

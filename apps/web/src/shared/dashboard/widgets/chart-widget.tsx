@@ -52,7 +52,14 @@ export function ChartWidget({
   const instanceRef = useRef<ECharts | null>(null);
   const points = data.points;
   const unit = data.unit ?? '';
-  const valueFormat = data.valueFormat;
+  const isMultiSeries =
+    widget.chartType === 'grouped_bar' ||
+    widget.chartType === 'stacked_bar' ||
+    widget.chartType === 'stacked_100_bar' ||
+    widget.chartType === 'combo';
+  // Односерийные графики рисуют `data.points` (первую меру `m_0`): при смешанных мерах берём её формат (#2070).
+  const valueFormat =
+    data.valueFormat ?? (!isMultiSeries ? data.series?.[0]?.valueFormat : undefined);
   const filterDimension =
     widget.dataMode === 'builder'
       ? getBuilderGroupFilterDimension(
@@ -228,11 +235,11 @@ export function ChartWidget({
     <div className="flex h-full w-full flex-col">
       {warningBanner}
       <div className="min-h-[140px] flex-1">
-        {/* Перемонтируем канвас при смене типа графика или видимости легенды:
+        {/* Перемонтируем канвас при смене типа графика, видимости легенды или формата оси:
             EChartsCanvas использует replaceMerge:['series'] для плавного обновления
-            данных без мерцания, поэтому удалённые оси/легенду сбрасываем ключом (#1238). */}
+            данных без мерцания, поэтому удалённые оси/легенду и duration-тики сбрасываем ключом (#1238, #2070). */}
         <EChartsCanvas
-          key={`${widget.chartType}:${String(widget.showLegend)}`}
+          key={`${widget.chartType}:${String(widget.showLegend)}:${valueFormat ?? ''}`}
           option={option!}
           onItemClick={canCrossFilter ? handleItemClick : undefined}
           onItemDoubleClick={!isEditing && onDrilldownPoint ? handleItemDoubleClick : undefined}

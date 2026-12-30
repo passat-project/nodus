@@ -105,6 +105,15 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       return { status: 'empty', generatedAt, data: null };
     }
 
+    const emptyKpiData = {
+      kind: 'kpi' as const,
+      value: 0,
+      ...(query.metric === 'letters_spent_hours'
+        ? { valueFormat: 'duration_minutes' as const }
+        : {}),
+      previousValue: null,
+      deltaPercent: null,
+    };
     const scopeProjectIds = await resolveLetterScopeProjectIds(
       query.scopeContext,
       actor,
@@ -112,11 +121,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     );
     if (scopeProjectIds !== null && scopeProjectIds.length === 0) {
       if (query.kind === 'kpi') {
-        return {
-          status: 'ok',
-          generatedAt,
-          data: { kind: 'kpi', value: 0, previousValue: null, deltaPercent: null },
-        };
+        return { status: 'ok', generatedAt, data: emptyKpiData };
       }
       return { status: 'empty', generatedAt, data: null };
     }
@@ -130,11 +135,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
         : [];
       if (refs.length === 0) {
         if (query.kind === 'kpi') {
-          return {
-            status: 'ok',
-            generatedAt,
-            data: { kind: 'kpi', value: 0, previousValue: null, deltaPercent: null },
-          };
+          return { status: 'ok', generatedAt, data: emptyKpiData };
         }
         return { status: 'empty', generatedAt, data: null };
       }

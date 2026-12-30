@@ -201,4 +201,34 @@ describe('bi-query-sql (#1466)', () => {
       false,
     );
   });
+
+  it('поддерживает показатели папок ind.* типа duration в минутах и where-фильтры в часах (#2070)', () => {
+    const indDurId = '00000000-0000-4000-8000-000000000019';
+    const indSpec: BiEntitySqlSpec = {
+      ...spec,
+      indicatorDefs: new Map([
+        [indDurId, { id: indDurId, name: 'Трудоёмкость', kind: 'duration' }],
+      ]),
+    };
+    const resolved = resolveBiField(`ind.${indDurId}`, indSpec);
+    expect(resolved.type).toBe('duration');
+    expect(resolved.isDuration).toBe(true);
+    expect(resolved.scaleDivisor).toBe(60);
+    expect(resolved.numericExpr).not.toBeNull();
+
+    const schemaField = buildBiEntitySchema(indSpec).fields.find(
+      (f) => f.key === `ind.${indDurId}`,
+    );
+    expect(schemaField).toMatchObject({
+      valueKind: 'duration',
+      groupable: false,
+      aggregatable: true,
+    });
+
+    const where = buildBiFilterClausesSql(
+      [{ kind: 'field', field: `ind.${indDurId}`, op: 'gt', value: 2 }],
+      indSpec,
+    );
+    expect(where[0]?.values).toContain(120);
+  });
 });

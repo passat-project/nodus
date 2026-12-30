@@ -219,27 +219,32 @@ describe('CorrespondenceDashboardProvider (#1201)', () => {
     });
 
     // Посторонний фильтрует по секретному проекту -> 0 / empty без запроса в БД писем.
-    const kpiHidden = await provider.execute(
-      {
-        kind: 'kpi',
-        source: 'correspondence',
-        metric: 'letters_incoming',
-        period: '30d',
-        filters: { projectId: secretProjectId },
-      },
-      regularUser,
-    );
-    const chartHidden = await provider.execute(
-      {
-        kind: 'chart',
-        source: 'correspondence',
-        metric: 'letters_by_direction',
-        period: '30d',
-        filters: { projectId: secretProjectId },
-      },
-      regularUser,
-    );
+    const b = { source: 'correspondence' as const, period: '30d' as const };
+    const flt = { projectId: secretProjectId };
+    const sc = { kind: 'project' as const, projectId: secretProjectId };
+    const [kpiHidden, spentHidden, spentEmptyScope, chartHidden] = await Promise.all([
+      provider.execute(
+        { ...b, kind: 'kpi', metric: 'letters_incoming', filters: flt },
+        regularUser,
+      ),
+      provider.execute(
+        { ...b, kind: 'kpi', metric: 'letters_spent_hours', filters: flt },
+        regularUser,
+      ),
+      provider.execute(
+        { ...b, kind: 'kpi', metric: 'letters_spent_hours', scopeContext: sc },
+        regularUser,
+      ),
+      provider.execute(
+        { ...b, kind: 'chart', metric: 'letters_by_direction', filters: flt },
+        regularUser,
+      ),
+    ]);
     expect(kpiHidden.data).toMatchObject({ kind: 'kpi', value: 0 });
+    expect([spentHidden.data, spentEmptyScope.data]).toEqual([
+      expect.objectContaining({ kind: 'kpi', value: 0, valueFormat: 'duration_minutes' }),
+      expect.objectContaining({ kind: 'kpi', value: 0, valueFormat: 'duration_minutes' }),
+    ]);
     expect(chartHidden.status).toBe('empty');
     expect(chartHidden.data).toBeNull();
     expect(count).not.toHaveBeenCalled();
