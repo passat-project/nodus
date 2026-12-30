@@ -99,14 +99,22 @@ export function MessengerBody({
 }) {
   const isMobile = useIsMobile();
   const tabId = useTabId();
-  // Счётчик явных внешних переходов (пересылка в уже открытую в URL беседу, #2052).
-  const [targetNavNonce, setTargetNavNonce] = useState(0);
+  // Счётчик явных внешних переходов привязан к `target.conversationId`, чтобы при
+  // пересылке в ДРУГУЮ задачу не мигал возврат на старую беседу до завершения navigate (#2052).
+  const [targetNav, setTargetNav] = useState<{ conversationId: string; nonce: number } | null>(
+    null,
+  );
   useEffect(() => {
     if (dormant) return;
-    return subscribeMessengerTargetOpen(() => {
-      setTargetNavNonce((n) => n + 1);
+    return subscribeMessengerTargetOpen((target) => {
+      setTargetNav((prev) => ({
+        conversationId: target.conversationId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
     }, tabId);
   }, [dormant, tabId]);
+  const targetNavNonce =
+    targetNav !== null && targetNav.conversationId === conversationId ? targetNav.nonce : 0;
   const { data: officeConfig } = useOfficeConfig();
   const openGlobalViewer = useViewerStore((s) => s.open);
   // В мессенджере обычный клик открывает привычный быстрый слайдер поверх чата,

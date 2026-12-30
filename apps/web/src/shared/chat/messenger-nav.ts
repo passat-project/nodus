@@ -33,6 +33,7 @@ const targetOpenListenersByTab = new Map<
   string,
   Set<(target: MessengerNavigationTarget) => void>
 >();
+const targetOpenDisposeByTab = new Map<string, () => void>();
 
 function resolveTabKey(tabId?: string): string {
   return tabId ?? getActiveTabIdForStores() ?? BROWSER_TAB_ID;
@@ -46,7 +47,6 @@ function getStaging(tabKey: string): TabMessengerStaging {
     if (tabKey !== BROWSER_TAB_ID) {
       onTabDispose(tabKey, () => {
         stagingByTab.delete(tabKey);
-        targetOpenListenersByTab.delete(tabKey);
       });
     }
   }
@@ -55,6 +55,8 @@ function getStaging(tabKey: string): TabMessengerStaging {
 
 registerSessionReset(() => {
   stagingByTab.clear();
+  for (const unsub of targetOpenDisposeByTab.values()) unsub();
+  targetOpenDisposeByTab.clear();
   targetOpenListenersByTab.clear();
 });
 
@@ -155,10 +157,14 @@ export function subscribeMessengerTargetOpen(
   if (!set) {
     set = new Set();
     targetOpenListenersByTab.set(key, set);
-    if (key !== BROWSER_TAB_ID) {
-      onTabDispose(key, () => {
+    if (key !== BROWSER_TAB_ID && !targetOpenDisposeByTab.has(key)) {
+      // Сохраняем отписку от `onTabDispose`, чтобы при повторных `<Activity>` hide/show
+      // и смене `dormant` не накапливались мёртвые коллбэки очистки (#2052).
+      const unsubDispose = onTabDispose(key, () => {
         targetOpenListenersByTab.delete(key);
+        targetOpenDisposeByTab.delete(key);
       });
+      targetOpenDisposeByTab.set(key, unsubDispose);
     }
   }
   set.add(fn);
@@ -166,7 +172,14 @@ export function subscribeMessengerTargetOpen(
     const current = targetOpenListenersByTab.get(key);
     if (!current) return;
     current.delete(fn);
-    if (current.size === 0) targetOpenListenersByTab.delete(key);
+    if (current.size === 0) {
+      targetOpenListenersByTab.delete(key);
+      const unsubDispose = targetOpenDisposeByTab.get(key);
+      if (unsubDispose) {
+        targetOpenDisposeByTab.delete(key);
+        unsubDispose();
+      }
+    }
   };
 }
 

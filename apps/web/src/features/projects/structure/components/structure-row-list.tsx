@@ -143,15 +143,19 @@ export function StructureRowList({
     }));
   }, [flatEntries]);
 
-  // Удерживаем активно перетаскиваемую строку в DOM, если пользователь прокрутил далеко во время DnD.
+  // Удерживаем в DOM именно фактически схваченную строку DnD (включая любую строку мультивыбора, #2053).
   const pinnedKeys = useMemo<ReadonlySet<string> | undefined>(() => {
+    if (dnd.activeId) {
+      if (dnd.activeId.startsWith('node:')) return new Set([`n:${dnd.activeId.slice(5)}`]);
+      if (dnd.activeId.startsWith('task:')) return new Set([`t:${dnd.activeId.slice(5)}`]);
+    }
     if (!dnd.active) return undefined;
     if (dnd.active.kind === 'node') return new Set([`n:${dnd.active.nodeId}`]);
     const firstId = dnd.active.taskIds[0];
     return firstId ? new Set([`t:${firstId}`]) : undefined;
-  }, [dnd.active]);
+  }, [dnd.active, dnd.activeId]);
 
-  const { startIndex, endIndex, topSpacerPx, bottomSpacerPx, pinnedIndices, registerRowRef } =
+  const { startIndex, endIndex, topSpacerPx, bottomSpacerPx, pinnedIndices, getRowRef } =
     useStructureVirtualWindow({
       scrollRef,
       items: virtualItems,
@@ -194,7 +198,7 @@ export function StructureRowList({
     />
   );
 
-  const renderEntry = (entry: FlatStructureEntry) => {
+  const renderEntry = (entry: FlatStructureEntry, measure = true) => {
     const content =
       entry.kind === 'noNode' ? (
         <StructureNoNodeRowView
@@ -235,9 +239,9 @@ export function StructureRowList({
         renderTask(entry.row, entry.inStructure)
       );
 
-    if (!registerRowRef) return content;
+    if (!measure || !getRowRef) return content;
     return (
-      <div key={entry.key} ref={(el) => registerRowRef(entry.key, el)}>
+      <div key={entry.key} ref={getRowRef(entry.key)}>
         {content}
       </div>
     );
@@ -250,13 +254,13 @@ export function StructureRowList({
       {topSpacerPx > 0 ? (
         <div aria-hidden data-structure-spacer="top" style={{ height: topSpacerPx }} />
       ) : null}
-      {visibleSlice.map(renderEntry)}
+      {visibleSlice.map((entry) => renderEntry(entry, true))}
       {bottomSpacerPx > 0 ? (
         <div aria-hidden data-structure-spacer="bottom" style={{ height: bottomSpacerPx }} />
       ) : null}
       {pinnedIndices.length > 0 ? (
         <div aria-hidden className="pointer-events-none fixed -top-[9999px] left-0 opacity-0">
-          {pinnedIndices.map((idx) => renderEntry(flatEntries[idx]!))}
+          {pinnedIndices.map((idx) => renderEntry(flatEntries[idx]!, false))}
         </div>
       ) : null}
     </>

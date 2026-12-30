@@ -111,7 +111,7 @@ describe('useStructureVirtualWindow: расчёт окна и виртуализ
     });
   });
 
-  it('в режиме measureVariableHeights (wrapText) обновляет высоты через ResizeObserver и чистит ссылки', () => {
+  it('в режиме measureVariableHeights (wrapText) обновляет высоты через ResizeObserver, держит стабильные ref и чистит ссылки', async () => {
     const callbacks: ResizeObserverCallback[] = [];
     const observed = new Set<Element>();
     const OrigRO = globalThis.ResizeObserver;
@@ -136,7 +136,10 @@ describe('useStructureVirtualWindow: расчёт окна и виртуализ
         key: `t:${i}`,
         estimateHeight: 48,
       }));
-      function Harness() {
+      let capturedRefA: ((el: HTMLElement | null) => void) | undefined;
+      let capturedRefB: ((el: HTMLElement | null) => void) | undefined;
+
+      function Harness({ tick }: { tick: number }) {
         const ref = useRef<HTMLDivElement>(null);
         const win = useStructureVirtualWindow({
           scrollRef: ref,
@@ -145,45 +148,53 @@ describe('useStructureVirtualWindow: расчёт окна и виртуализ
           overscan: 2,
           measureVariableHeights: true,
         });
+        if (tick === 0) capturedRefA = win.getRowRef?.('t:0');
+        if (tick === 1) capturedRefB = win.getRowRef?.('t:0');
         return (
           <div ref={ref} data-testid="wrap-scroller">
-            <span data-testid="bottom">{win.bottomSpacerPx}</span>
+            <span data-testid="top">{win.topSpacerPx}</span>
             {items.slice(win.startIndex, win.endIndex).map((it) => (
-              <div
-                key={it.key}
-                data-row-key={it.key}
-                ref={(el) => win.registerRowRef?.(it.key, el)}
-              />
+              <div key={it.key} data-row-key={it.key} ref={win.getRowRef?.(it.key)} />
             ))}
           </div>
         );
       }
 
-      const { getByTestId, container, unmount } = render(<Harness />);
-      const initialBottom = Number(getByTestId('bottom').textContent);
+      const { getByTestId, container, rerender, unmount } = render(<Harness tick={0} />);
+      rerender(<Harness tick={1} />);
+      // Ref-коллбэк стабилен между рендерами (не провоцирует thrashing ResizeObserver).
+      expect(capturedRefA).toBe(capturedRefB);
+
       const firstRow = container.querySelector('[data-row-key="t:0"]') as HTMLElement;
       expect(firstRow).not.toBeNull();
-      firstRow.getBoundingClientRect = () =>
-        ({
-          height: 96,
-          width: 300,
-          top: 0,
-          left: 0,
-          right: 300,
-          bottom: 96,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        }) as DOMRect;
 
+      // Прокручиваем ниже `t:0` и замеряем строку `t:0` высотой 98px (+50px к оценке 48px):
+      // тогда topSpacerPx % 48 становится строго равен 2 (без замера всегда кратен 48).
+      const scroller = getByTestId('wrap-scroller');
+      Object.defineProperty(scroller, 'clientHeight', { value: 240, configurable: true });
+      Object.defineProperty(scroller, 'scrollTop', { value: 48 * 10, configurable: true });
       act(() => {
         for (const cb of callbacks) {
-          cb([{ target: firstRow } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+          cb(
+            [
+              {
+                target: firstRow,
+                borderBoxSize: [{ blockSize: 98, inlineSize: 300 }],
+                contentRect: { height: 98 },
+              } as unknown as ResizeObserverEntry,
+            ],
+            {} as ResizeObserver,
+          );
         }
+        fireEvent.scroll(scroller);
       });
 
-      // После замера высокой строки пересчёт смещений обновился (высота изменилась на +48px).
-      expect(Number(getByTestId('bottom').textContent)).toBeGreaterThanOrEqual(initialBottom);
+      await waitFor(() => {
+        const top = Number(getByTestId('top').textContent);
+        expect(top).toBeGreaterThan(0);
+        expect(top % 48).toBe(2);
+      });
+
       unmount();
       expect(observed.size).toBe(0);
     } finally {

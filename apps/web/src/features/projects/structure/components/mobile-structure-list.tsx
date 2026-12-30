@@ -84,8 +84,10 @@ export function MobileStructureList({
         list.push({ key: `task:${row.task.id}`, kind: 'task', row, inStructure: true });
       }
     }
-    if (noNodeRow) list.push({ key: 'no-node', kind: 'noNode', row: noNodeRow });
-    if (noNodeRow && !noNodeCollapsed) {
+    if (noNodeRow) {
+      list.push({ key: 'no-node', kind: 'noNode', row: noNodeRow });
+      // `useStructureModel` уже очищает `noNodeTasks` при свёрнутой секции без поиска,
+      // но оставляет совпадения при активном поиске (#2053).
       for (const row of noNodeTasks) {
         if (row.kind === 'task') {
           list.push({ key: `nonode:${row.task.id}`, kind: 'task', row, inStructure: false });
@@ -93,7 +95,7 @@ export function MobileStructureList({
       }
     }
     return list;
-  }, [treeRows, noNodeRow, noNodeCollapsed, noNodeTasks]);
+  }, [treeRows, noNodeRow, noNodeTasks]);
 
   const virtualItems = useMemo<VirtualWindowItem[]>(() => {
     const rem = readRootFontSizePx();

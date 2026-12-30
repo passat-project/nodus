@@ -167,4 +167,21 @@ describe('messenger-nav', () => {
     expect(tab1Events).toHaveLength(1);
     unsub2();
   });
+
+  it('повторные подписки/отписки subscribeMessengerTargetOpen снимают onTabDispose без утечек (#2052)', async () => {
+    const { disposeTabResources } = await import('../lib/tab-dirty-registry.js');
+    for (let i = 0; i < 20; i += 1) {
+      const unsub = subscribeMessengerTargetOpen(() => {}, 'tab-leak-check');
+      unsub();
+    }
+    // Повторная подписка после серии отписок работает и чисто освобождается при disposeTabResources.
+    const hits: string[] = [];
+    subscribeMessengerTargetOpen((t) => hits.push(t.conversationId), 'tab-leak-check');
+    notifyMessengerTargetOpen('c-1', null, 'tab-leak-check');
+    expect(hits).toEqual(['c-1']);
+
+    disposeTabResources('tab-leak-check');
+    notifyMessengerTargetOpen('c-2', null, 'tab-leak-check');
+    expect(hits).toEqual(['c-1']);
+  });
 });

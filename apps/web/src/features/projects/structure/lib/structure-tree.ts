@@ -214,31 +214,40 @@ function filterStructureByNeedle(rows: StructureRow[], needle: string): Structur
     return false;
   };
 
+  // Однопроходная O(N)-фильтрация со стеком предков по глубине (#2053):
+  // исключает квадратичный проход при поиске по тысячам задач внутри папок.
   const keep = new Set<number>();
-  rows.forEach((row, index) => {
-    if (row.kind === 'noNode' || !matches(row)) return;
-    keep.add(index);
-    let depth = row.depth;
-    for (let j = index - 1; j >= 0 && depth > 0; j -= 1) {
-      const prev = rows[j];
-      if (prev && prev.kind !== 'noNode' && prev.depth < depth) {
-        keep.add(j);
-        depth = prev.depth;
-      }
+  const ancestorsByDepth: number[] = [];
+  let inNoNode = false;
+  let matchedNoNodeCount = 0;
+
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.kind === 'noNode') {
+      ancestorsByDepth.length = 0;
+      inNoNode = true;
+      continue;
     }
-  });
+    ancestorsByDepth.length = row.depth;
+    ancestorsByDepth[row.depth] = index;
+    if (!matches(row)) continue;
+    keep.add(index);
+    if (inNoNode && row.kind === 'task') matchedNoNodeCount += 1;
+    for (let d = 0; d < row.depth; d += 1) {
+      const ancestorIdx = ancestorsByDepth[d];
+      if (ancestorIdx !== undefined) keep.add(ancestorIdx);
+    }
+  }
 
   const out: StructureRow[] = [];
-  rows.forEach((row, index) => {
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
     if (row.kind === 'noNode') {
-      const matchedTasks = rows
-        .slice(index + 1)
-        .filter((below) => below.kind === 'task' && matches(below)).length;
-      if (matchedTasks > 0) out.push({ ...row, count: matchedTasks });
-      return;
+      if (matchedNoNodeCount > 0) out.push({ ...row, count: matchedNoNodeCount });
+      continue;
     }
     if (keep.has(index)) out.push(row);
-  });
+  }
   return out;
 }
 

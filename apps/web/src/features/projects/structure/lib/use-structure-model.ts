@@ -90,8 +90,9 @@ export function useStructureModel(projectId: string) {
     () => tasksQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tasksQuery.data],
   );
-  // Отложенное применение догружаемых пачек задач не блокирует ввод и клики по вкладкам (#2053).
+  // Отложенное применение догружаемых пачек задач и поискового запроса не блокирует ввод и вкладки (#2053).
   const tasks = useDeferredValue(rawTasks);
+  const deferredQuery = useDeferredValue(toolbar.query);
   const nodes = useMemo<ProjectNode[]>(() => structure?.nodes ?? [], [structure]);
   const kinds = useMemo<NodeKind[]>(() => structure?.kinds ?? [], [structure]);
   const kindById = useMemo(() => new Map(kinds.map((l) => [l.id, l])), [kinds]);
@@ -111,10 +112,10 @@ export function useStructureModel(projectId: string) {
     return map;
   }, [viewFields]);
   const rows = useMemo(() => buildStructureRows(nodes, tasks), [nodes, tasks]);
-  const filtered = useMemo(() => filterStructureRows(rows, toolbar.query), [rows, toolbar.query]);
+  const filtered = useMemo(() => filterStructureRows(rows, deferredQuery), [rows, deferredQuery]);
   const visible = useMemo(
-    () => filterVisibleRows(filtered, toolbar.query ? EMPTY_COLLAPSED : collapsed),
-    [filtered, collapsed, toolbar.query],
+    () => filterVisibleRows(filtered, deferredQuery ? EMPTY_COLLAPSED : collapsed),
+    [filtered, collapsed, deferredQuery],
   );
   const noNodeIndex = visible.findIndex((row) => row.kind === 'noNode');
   const treeRows = useMemo(
@@ -126,8 +127,8 @@ export function useStructureModel(projectId: string) {
     [visible, noNodeIndex],
   );
   const noNodeTasks = useMemo(
-    () => (noNodeRow && (!noNodeCollapsed || toolbar.query) ? visible.slice(noNodeIndex + 1) : []),
-    [noNodeRow, noNodeCollapsed, toolbar.query, visible, noNodeIndex],
+    () => (noNodeRow && (!noNodeCollapsed || deferredQuery) ? visible.slice(noNodeIndex + 1) : []),
+    [noNodeRow, noNodeCollapsed, deferredQuery, visible, noNodeIndex],
   );
   const visibleRows = useMemo<StructureRow[]>(
     () => [...treeRows, ...(noNodeRow ? [noNodeRow] : []), ...noNodeTasks],

@@ -25,8 +25,8 @@ export interface VirtualWindowResult {
   bottomSpacerPx: number;
   /** Индексы строк вне видимого окна, которые нужно временно держать в DOM (например, активный DnD). */
   pinnedIndices: number[];
-  /** Регистрация DOM-узла строки для замера переменной высоты (в режиме `wrapText`). */
-  registerRowRef: ((key: string, el: HTMLElement | null) => void) | undefined;
+  /** Фабрика стабильных ref-коллбэков по ключу строки для замера переменной высоты (`wrapText`). */
+  getRowRef: ((key: string) => (el: HTMLElement | null) => void) | undefined;
 }
 
 /** Возвращает текущий размер корневого шрифта (`1rem`) в px для точной оценки высот Tailwind `h-12`/`h-10`. */
@@ -106,12 +106,14 @@ export function useStructureVirtualWindow({
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const observedNodesRef = useRef<Map<HTMLElement, string>>(new Map());
   const keyToNodeRef = useRef<Map<string, HTMLElement>>(new Map());
+  const rowRefCacheRef = useRef<Map<string, (el: HTMLElement | null) => void>>(new Map());
   const rowObserverRef = useRef<ResizeObserver | null>(null);
 
   // Очищаем кэш замеров при выключении переменного режима или смене набора.
   useEffect(() => {
     if (!measureVariableHeights) {
       measuredHeightsRef.current.clear();
+      rowRefCacheRef.current.clear();
     }
   }, [measureVariableHeights]);
 
@@ -130,7 +132,16 @@ export function useStructureVirtualWindow({
         const el = entry.target as HTMLElement;
         const key = observedNodesRef.current.get(el);
         if (!key) continue;
-        const nextHeight = Math.round(el.getBoundingClientRect().height);
+        // Берём высоту прямо из ResizeObserverEntry без принудительного layout (`getBoundingClientRect`).
+        const borderBlockSize = entry.borderBoxSize?.[0]?.blockSize;
+        const contentHeight = entry.contentRect?.height;
+        const rawHeight =
+          borderBlockSize && borderBlockSize > 0
+            ? borderBlockSize
+            : contentHeight && contentHeight > 0
+              ? contentHeight
+              : el.getBoundingClientRect().height;
+        const nextHeight = Math.round(rawHeight);
         if (nextHeight <= 0) continue;
         const prevHeight = measuredHeightsRef.current.get(key);
         if (prevHeight === undefined || Math.abs(prevHeight - nextHeight) >= 1) {
@@ -159,8 +170,23 @@ export function useStructureVirtualWindow({
       keyToNodeRef.current.set(key, el);
       observedNodesRef.current.set(el, key);
       rowObserverRef.current?.observe(el);
+    } else {
+      rowRefCacheRef.current.delete(key);
     }
   }, []);
+
+  // Кэшированный по ключу ref-коллбэк не пересоздаётся на рендерах и не вызывает thrashing ResizeObserver.
+  const getRowRef = useCallback(
+    (key: string) => {
+      let fn = rowRefCacheRef.current.get(key);
+      if (!fn) {
+        fn = (el: HTMLElement | null) => registerRowRef(key, el);
+        rowRefCacheRef.current.set(key, fn);
+      }
+      return fn;
+    },
+    [registerRowRef],
+  );
 
   // Подписка на прокрутку и размер контейнера с rAF-коалесцингом.
   useEffect(() => {
@@ -248,7 +274,7 @@ export function useStructureVirtualWindow({
       topSpacerPx: 0,
       bottomSpacerPx: 0,
       pinnedIndices: [],
-      registerRowRef: undefined,
+      getRowRef: undefined,
     };
   }
 
@@ -263,6 +289,6 @@ export function useStructureVirtualWindow({
     topSpacerPx,
     bottomSpacerPx,
     pinnedIndices,
-    registerRowRef: measureVariableHeights ? registerRowRef : undefined,
+    getRowRef: measureVariableHeights ? getRowRef : undefined,
   };
 }
