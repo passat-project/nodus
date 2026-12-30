@@ -174,15 +174,16 @@ export async function assertClonedAttachmentsComplete(
 }
 
 /**
- * Завершает транзакцию пересылки: обновляет тред/активность, снимает snooze/hidden,
- * собирает вложения и публикует `chat.message_sent` для каждой созданной копии (#2006, I5).
+ * Завершает транзакцию пересылки: обновляет тред/активность, раскрывает hidden
+ * (отметку «Посмотреть позже» пересылка не снимает, #1960), собирает вложения и
+ * публикует `chat.message_sent` для каждой созданной копии (#2006, I5).
  */
 export async function finalizeForwardedBatch(
   deps: {
     messages: Pick<MessagesRepository, 'findByIdInConversation' | 'attachmentsFor'>;
     writes: Pick<MessagesWriteRepository, 'touchLastMessageAt'>;
     conversations: Pick<ConversationsRepository, 'listMembers'>;
-    memberships: Pick<ConversationMembersRepository, 'unsnooze' | 'revealHidden'>;
+    memberships: Pick<ConversationMembersRepository, 'revealHidden'>;
     threadParticipants: Pick<ThreadParticipantsRepository, 'upsert'>;
     mapper: Pick<MessageDtoMapper, 'toFreshDto'>;
     eventBus: Pick<EventBus, 'emit'>;
@@ -248,7 +249,6 @@ export async function finalizeForwardedBatch(
       }
     }
   }
-  await deps.memberships.unsnooze(targetConversationId, userId, tx);
   await deps.memberships.revealHidden(targetConversationId, tx);
 
   const members = await deps.conversations.listMembers([targetConversationId], tx);

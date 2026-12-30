@@ -9,6 +9,7 @@ import { assertProjectConversationAccess } from '../messages/project-conversatio
 import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 import { requireConversationAction } from './conversation-guards.js';
 import type { ConversationMembersRepository } from './conversation-members.repository.js';
+import { assertSnoozable } from './conversation-snooze.guard.js';
 import type { ConversationsRepository } from './conversations.repository.js';
 
 /** Патч персональных настроек участника беседы (`PATCH /chat/conversations/:id`, #1511, #2021). */
@@ -27,7 +28,10 @@ export interface ConversationMemberPatch {
  */
 export async function executePatchConversationMember(
   deps: {
-    repo: Pick<ConversationsRepository, 'findMembership' | 'findTypeAndPermissions' | 'findTaskId'>;
+    repo: Pick<
+      ConversationsRepository,
+      'findMembership' | 'findTypeAndPermissions' | 'findTaskId' | 'unreadBucketsFor'
+    >;
     memberships: Pick<ConversationMembersRepository, 'updateMemberSettings'>;
     txRunner: Pick<TransactionRunner, 'run'>;
     taskChat: Pick<TaskChatReader, 'canView'>;
@@ -72,6 +76,9 @@ export async function executePatchConversationMember(
     }
   }
   await deps.txRunner.run(async (tx) => {
+    if (patch.snoozed === true) {
+      await assertSnoozable(deps.repo, conversationId, userId, tx);
+    }
     await deps.memberships.updateMemberSettings(conversationId, userId, patch, tx);
     await deps.emitUserState(tx, userId, conversationId);
   });

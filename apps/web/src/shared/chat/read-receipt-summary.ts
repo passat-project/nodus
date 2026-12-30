@@ -100,11 +100,7 @@ export function addIncomingUnreadToSummaries(
   conversation: ConversationListItem,
   bucket: UnreadBucketKey,
 ): void {
-  if (
-    conversation.hidden ||
-    conversation.snoozed ||
-    quietExcludedFromSummary(conversation, bucket)
-  ) {
+  if (conversation.hidden || quietExcludedFromSummary(conversation, bucket)) {
     return;
   }
   const tab = summaryTab(conversation);
@@ -134,7 +130,6 @@ function adjustProjectSpaceSummaryOnRead(
   before: ConversationListItem,
   after: UnreadBuckets,
 ): void {
-  if (before.snoozed) return;
   if (before.type !== 'task' && before.type !== 'letter') return;
   const spaceId = resolveProjectSpaceId(queryClient, before);
   if (!spaceId) return;
@@ -176,7 +171,7 @@ export function adjustSummary(
   const inChats = summaryTab(before) === 'chats';
   const inProjects = !inChats;
 
-  if (changed && !before.snoozed) {
+  if (changed) {
     const ignoreQuiet =
       (before.type === 'task' || before.type === 'letter') && before.entityClosed === true;
     queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
@@ -203,7 +198,6 @@ export function adjustSummary(
   // Кэш списка для ответов в треде канала обновляется отложенно (без патча в ws-apply),
   // поэтому локальная дельта может не совпадать со сводкой — перечитываем сводку с сервера.
   if (
-    !before.snoozed &&
     !suppressEchoInvalidation &&
     (needsChannelThreadRefresh ||
       (!changed && (movedForward || Boolean(threadRootId)) && bucketHasUnread))

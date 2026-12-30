@@ -62,7 +62,7 @@ function makeService(conv: { type: string; taskId: string | null; letterId: stri
     {} as never,
     {} as never,
     conversations as never,
-    { unsnooze: vi.fn(), revealHidden: vi.fn() } as never,
+    { clearSnoozedForUser: vi.fn(), revealHidden: vi.fn() } as never,
     { clearDraft: vi.fn() } as never,
     { toFreshDto: vi.fn().mockResolvedValue({}) } as never,
     { run: (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,

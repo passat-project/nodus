@@ -284,11 +284,10 @@ export const chatMessageHandlers = [
     }
     const conversation = demoConversations.find((c) => c.id === params.id);
     if (conversation && !threadRootId) conversation.lastMessage = message;
-    // Новое сообщение снимает «Посмотреть позже»: счётчик снова виден.
+    // Отметка «Посмотреть позже» новым сообщением не снимается (#1960).
     // Отправка ГАСИТ черновик (контракт #91, урок tdesktop#26236): сервер
     // делает это в транзакции отправки, а не клиент по клику «Отправить».
     if (conversation) {
-      conversation.snoozed = false;
       conversation.draft = null;
     }
     return HttpResponse.json(message, { status: 201 });

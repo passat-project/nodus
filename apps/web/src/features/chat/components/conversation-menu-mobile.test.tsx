@@ -25,6 +25,7 @@ const mockConv = {
   snoozed: false,
   pinned: false,
   muted: false,
+  unreadCount: 0,
 } as unknown as ConversationListItem;
 
 /** Тесты мобильной шторки действий над беседой по long-press (#1283). */
@@ -84,5 +85,36 @@ describe('ConversationMenu (мобильная шторка)', () => {
       { id: 'conv-1', body: { hidden: true } },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
+  });
+
+  it('прячет «Посмотреть позже» на непрочитанном и показывает «Убрать отметку» у отмеченного (#1960)', () => {
+    render(
+      <ConversationMenu conversation={{ ...mockConv, unreadCount: 2 }}>
+        <div>Строка чата</div>
+      </ConversationMenu>,
+    );
+    openByLongPress();
+    expect(screen.queryByRole('button', { name: ui.chat.convMenuViewLater })).toBeNull();
+    cleanup();
+
+    render(
+      <ConversationMenu conversation={{ ...mockConv, unreadCount: 0, snoozed: true }}>
+        <div>Строка чата</div>
+      </ConversationMenu>,
+    );
+    openByLongPress();
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuUnsnooze }));
+    expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { snoozed: false } });
+    cleanup();
+
+    h.mutate.mockClear();
+    render(
+      <ConversationMenu conversation={{ ...mockConv, unreadCount: 2, snoozed: true }}>
+        <div>Строка чата</div>
+      </ConversationMenu>,
+    );
+    openByLongPress();
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.convMenuUnsnooze }));
+    expect(h.mutate).toHaveBeenCalledWith({ id: 'conv-1', body: { snoozed: false } });
   });
 });

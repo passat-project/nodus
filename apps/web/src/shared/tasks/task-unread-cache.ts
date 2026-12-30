@@ -181,7 +181,7 @@ function collectMyUnreadViewKeys(queryClient: QueryClient): readonly unknown[][]
 
 /**
  * Ставит в батчер WS-инвалидации счётчиков и витрин «Требует внимания» (`my_unread`).
- * Опционально дотягивает конкретные витрины с `taskId` (при `message_deleted` / `snoozed`,
+ * Опционально дотягивает конкретные витрины с `taskId` (при `message_deleted`,
  * когда клиент не может точно вычислить новый остаток непрочитанных локально).
  */
 export function pushTaskUnreadInvalidations(

@@ -227,7 +227,7 @@ describe('resolveMessageNotifications', () => {
     expect(one(replyList, ALICE).kind).toBe('chat.group_message');
   });
 
-  it('чаты задач и писем получают отдельные kind chat.task_message / chat.letter_message, а snoozed и активный mutedUntil уважаются (#2021)', () => {
+  it('чаты задач и писем получают отдельные kind chat.task_message / chat.letter_message, активный mutedUntil уважается, а snoozed не подавляет (#2021, #1960)', () => {
     const now = new Date('2026-12-29T12:00:00.000Z');
     const taskList = resolveMessageNotifications(
       input({
@@ -236,7 +236,7 @@ describe('resolveMessageNotifications', () => {
         members: [
           { userId: AUTHOR, muted: false },
           { userId: ALICE, muted: false, mutedUntil: '2026-12-29T13:00:00.000Z' },
-          { userId: BOB, muted: false, snoozed: true },
+          { userId: BOB, muted: false, snoozed: true } as never,
         ],
       }),
     );
@@ -245,7 +245,11 @@ describe('resolveMessageNotifications', () => {
       priority: 'low',
       kind: 'chat.task_message',
     });
-    expect(taskList.find((r) => r.userId === BOB)).toBeUndefined();
+    expect(one(taskList, BOB)).toEqual({
+      userId: BOB,
+      priority: 'medium',
+      kind: 'chat.task_message',
+    });
 
     const letterList = resolveMessageNotifications(
       input({

@@ -32,14 +32,15 @@ export function isLiveUserMessage(message: ChatMessage): boolean {
 /**
  * Расчёт `UnreadBuckets` беседы в мок-мире (паритет `UNREAD_BUCKETS_LATERAL`, Р4):
  * считает только живые чужие сообщения выше `readSeq` с учётом `muted`, `following`,
- * `snoozed`, `urgent`, `@упоминаний`, ответов и наблюдаемых тредов Канала.
+ * `urgent`, `@упоминаний`, ответов и наблюдаемых тредов Канала. Отметка
+ * «Посмотреть позже» счётчики не подавляет (#1960).
  */
 export function computeMockConversationUnread(
   conversation: ConversationListItem,
   meId: string,
   readSeq: number,
 ): UnreadBuckets {
-  if (conversation.readOnly || conversation.snoozed) return { ...EMPTY_UNREAD_BUCKETS };
+  if (conversation.readOnly) return { ...EMPTY_UNREAD_BUCKETS };
   const following = conversation.following ?? true;
   const isChannel = conversation.type === 'project_channel';
   let urgent = 0;
@@ -154,20 +155,18 @@ export function buildMockProjectFeed(projectId: string, meId: string): ProjectFe
           watchedUpTo !== undefined
             ? replies.filter((r) => r.seq > watchedUpTo && r.author.id !== meId).length
             : 0;
-        const unread: UnreadBuckets = conv.snoozed
-          ? { ...EMPTY_UNREAD_BUCKETS }
-          : {
-              urgent: rootUnread && root.urgent ? 1 : 0,
-              important:
-                (!conv.muted && rootUnread && !root.urgent && root.mentionedUserIds.includes(meId)
-                  ? 1
-                  : 0) + (!conv.muted ? unreadReplies : 0),
-              normal:
-                !conv.muted && rootUnread && !root.urgent && !root.mentionedUserIds.includes(meId)
-                  ? 1
-                  : 0,
-              quiet: conv.muted && ((rootUnread && !root.urgent) || unreadReplies > 0) ? 1 : 0,
-            };
+        const unread: UnreadBuckets = {
+          urgent: rootUnread && root.urgent ? 1 : 0,
+          important:
+            (!conv.muted && rootUnread && !root.urgent && root.mentionedUserIds.includes(meId)
+              ? 1
+              : 0) + (!conv.muted ? unreadReplies : 0),
+          normal:
+            !conv.muted && rootUnread && !root.urgent && !root.mentionedUserIds.includes(meId)
+              ? 1
+              : 0,
+          quiet: conv.muted && ((rootUnread && !root.urgent) || unreadReplies > 0) ? 1 : 0,
+        };
         cards.push({
           id: root.id,
           kind: 'channel_post',
@@ -265,9 +264,7 @@ export function buildMockProjectMessengerItem(
   const row = findDemoProjectRow(projectId);
   if (!row) return null;
   const projectConvs = demoConversations.filter((c) => c.project?.id === projectId);
-  const memberConvs = projectConvs.filter(
-    (c) => !c.readOnly && !c.snoozed && !hiddenConversations.has(c.id),
-  );
+  const memberConvs = projectConvs.filter((c) => !c.readOnly && !hiddenConversations.has(c.id));
   const unread = memberConvs.reduce((acc, c) => addUnreadBuckets(acc, c.unread), {
     ...EMPTY_UNREAD_BUCKETS,
   });

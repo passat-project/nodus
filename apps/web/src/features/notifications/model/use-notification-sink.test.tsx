@@ -80,7 +80,6 @@ describe('useNotificationSink: канал по контуру', () => {
       personal: [],
       actions: { count: 0, latest: null },
       mutedConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });

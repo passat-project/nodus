@@ -103,4 +103,12 @@ describe('applyReadReceipt: область квитанции (#1032)', () => {
     expect(post.readBy).toEqual([]);
     expect(reply.readBy).toEqual([]);
   });
+
+  it('квитанция чтения снимает отметку «Посмотреть позже» (#1960)', () => {
+    seed();
+    const row = demoConversations.find((c) => c.id === CONV)!;
+    row.snoozed = true;
+    applyReadReceipt(CONV, 20, null);
+    expect(row.snoozed).toBe(false);
+  });
 });

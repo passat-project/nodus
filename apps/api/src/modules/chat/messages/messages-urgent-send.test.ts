@@ -88,7 +88,7 @@ describe('MessagesService: send urgent (#100)', () => {
     findLastSeq: vi.fn(),
     listMembers: vi.fn(),
     clearDraft: vi.fn(),
-    unsnooze: vi.fn(),
+    clearSnoozedForUser: vi.fn(),
     revealHidden: vi.fn(),
     countMembers: vi.fn(),
   };

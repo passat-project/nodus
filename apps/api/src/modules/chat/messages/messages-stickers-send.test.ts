@@ -91,7 +91,7 @@ describe('MessagesService.send: стикер (#143)', () => {
       }),
       listMembers: vi.fn().mockResolvedValue([]),
       clearDraft: vi.fn(),
-      unsnooze: vi.fn(),
+      clearSnoozedForUser: vi.fn(),
       revealHidden: vi.fn(),
     };
   }
@@ -192,8 +192,8 @@ describe('MessagesService.send: стикер (#143)', () => {
     expect(repo.claimAttachments).not.toHaveBeenCalled();
     // keepDraft: набранный текст композера живёт дальше (#143).
     expect(conversations.clearDraft).not.toHaveBeenCalled();
-    // Активность беседы — обычная (снуз/раскрытие/lastMessageAt).
-    expect(conversations.unsnooze).toHaveBeenCalledWith(CONV, ME, TX);
+    // Активность беседы — обычная (раскрытие/lastMessageAt); snoozed не трогаем (#1960).
+    expect(conversations.clearSnoozedForUser).not.toHaveBeenCalled();
     expect(mapper.toFreshDto).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'msg-new' }),
       expect.objectContaining({ attachments: [expect.objectContaining({ kind: 'sticker' })] }),

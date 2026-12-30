@@ -85,6 +85,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.CHAT_URGENT_GROUP_TOO_LARGE]:
     'Важные сообщения не отправляют в беседы больше 20 участников',
   [ErrorCode.CHAT_MEMBERS_LIMIT_REACHED]: 'В беседе уже максимум участников (200)',
+  [ErrorCode.CHAT_SNOOZE_UNREAD]: 'Отложить можно только прочитанную беседу',
   [ErrorCode.CHAT_PEER_DEACTIVATED]: 'Сотрудник уволен — отправка сообщений недоступна',
   [ErrorCode.CHAT_POLL_CLOSED]: 'Опрос уже завершён — голосовать нельзя',
   [ErrorCode.CHAT_POLL_REVOTE_DISABLED]: 'В этом опросе нельзя менять голос',

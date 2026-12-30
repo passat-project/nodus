@@ -118,7 +118,7 @@ export function sortByActivity(
    *  черновики → честная хронология (обычная личка не прыгает после прочтения). */
   const rank = (c: ConversationListItem) => {
     if (c.pinned) return 0;
-    if (!c.snoozed && (c.unread?.urgent ?? 0) > 0) return 1;
+    if ((c.unread?.urgent ?? 0) > 0) return 1;
     if (hasDraft?.(c.id) ?? false) return 2;
     return 3;
   };

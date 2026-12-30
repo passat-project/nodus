@@ -14,8 +14,6 @@ export interface ChatMemberState {
   mutedUntil?: string | null;
   /** Режим тишины: `all` (обычный / выключены) или `sound_only` (попапы без звука, #2021). */
   muteMode?: 'all' | 'sound_only';
-  /** Беседа отложена («Посмотреть позже», #1624): не-срочный Web Push пропускается. */
-  snoozed?: boolean;
   /** Подписка на уведомления и счётчики папки (`project_node`, #456); по умолчанию true. */
   following?: boolean;
   /** Курсор беседы (бейдж непрочитанного, #771): уведомление о сообщении

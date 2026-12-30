@@ -98,8 +98,9 @@ NotificationPriority>` не даст собрать код без строки.
   таймаут 150 мс) и задаёт индивидуальный grace period в `addBulk`: `urgent` — `3 с` (`online`) /
   `0 с` (`offline`); не-`urgent` — `30 с` (`online`) / `3 с` (`offline` + чат) / `0 с` (`offline` +
   не-чат). В момент отправки `WebPushWorker` перепроверяет `read_at` и актуальное состояние
-  участника чата (`CHAT_MEMBERSHIP_READER.memberState`: `snoozed`, `muted`, `lastReadSeq`;
-  для `chat.mention` — `lastReadAt >= created_at`, #1624). Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
+  участника чата (`CHAT_MEMBERSHIP_READER.memberState`: `muted`, `lastReadSeq`;
+  для `chat.mention` — `lastReadAt >= created_at`, #1624; отметка «Посмотреть позже»
+  push не глушит, #1960). Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
   RFC 8030) с `Urgency: high` для `urgent`/`high`, уважает DND (кроме `urgent`),
   пропускает `low`, проверяет allowlist официальных push-доменов и DNS-rebinding через
   кастомный `https.Agent`, маскирует текст конфиденциальных писем, секретных проектов
@@ -138,8 +139,9 @@ NotificationPriority>` не даст собрать код без строки.
   `TaskNotificationWriter` автоматически гасит устаревшие рабочие уведомления задачи
   (`markReadBySourceKinds`) в той же транзакции, что и запись итогового уведомления (#2021).
   Для ответов тредов `buildInsertsFromMessageEvent` проверяет курсор прочтения конкретного
-  треда (`threadReadCursors`), а не общий курсор ленты. Snooze/«открытый чат» —
-  подавления клиента (контекст вкладки), журнал честен.
+  треда (`threadReadCursors`), а не общий курсор ленты. «Открытый чат» — подавление
+  клиента (контекст вкладки); отметка «Посмотреть позже» (`snoozed`) уведомления не
+  подавляет (#1960); журнал честен.
 - **Уведомления задач (`task-notifications.ts`, #1616)**: при `task.created` помимо `action.assignment` (ответственному) и `task.assigned` (соисполнителям) внешним решающим начального статуса (`payload.deciderIds`) уходит `action.decision` (с более высоким приоритетом при дедупе), а держателям ролевых кнопок (`payload.roleActionUserIds`) — `task.stage_action`.
 - **Прочитано на любом устройстве (#771, #1624)**: `ChatMembershipReader.conversationState`
   отдаёт `lastReadSeq`/`lastReadAt`; получатель с `lastReadSeq >= seq` строку

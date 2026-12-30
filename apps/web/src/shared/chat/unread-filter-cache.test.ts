@@ -99,19 +99,18 @@ describe('syncUnreadOnlyConversationCaches (#2000)', () => {
     expect(itemsOf(client, chatsKey)).toEqual([]);
   });
 
-  it('не добавляет snoozed/hidden и закрытые сущности с одними тихими', () => {
+  it('не добавляет hidden и закрытые сущности с одними тихими, а snoozed не подавляет (#1960)', () => {
     const client = new QueryClient();
     const key = chatKeys.scoped('chats', undefined, false, true);
     client.setQueryData(key, infinite());
     syncUnreadOnlyConversationCaches(
       client,
-      conv('c-snoozed', { snoozed: true, unreadCount: 1, unread: b(1) }),
-    );
-    syncUnreadOnlyConversationCaches(
-      client,
       conv('c-hidden', { hidden: true, unreadCount: 1, unread: b(1) }),
     );
     expect(itemsOf(client, key)).toEqual([]);
+    const snoozed = conv('c-snoozed', { snoozed: true, unreadCount: 1, unread: b(1) });
+    syncUnreadOnlyConversationCaches(client, snoozed);
+    expect(itemsOf(client, key)).toEqual([snoozed]);
 
     const tasksKey = chatKeys.scoped('tasks', undefined, false, true);
     const tasksClosed = chatKeys.scoped('tasks', undefined, true, true);

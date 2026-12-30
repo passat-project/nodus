@@ -198,3 +198,69 @@ describe('ConversationMenu — «Скрыть» (#1092)', () => {
     );
   });
 });
+
+describe('ConversationMenu — «Посмотреть позже» (#1960)', () => {
+  function renderMenu(conversation: Partial<ConversationListItem>, label: string) {
+    const client = new QueryClient();
+    return render(
+      <QueryClientProvider client={client}>
+        <ConversationMenu conversation={conversation as ConversationListItem}>
+          <div>{label}</div>
+        </ConversationMenu>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('у отмеченной всегда есть «Убрать отметку», включая непрочитанную; на непрочитанной без отметки пункта нет', async () => {
+    h.api.mockClear();
+    renderMenu(
+      { id: 'c-read', type: 'group', pinned: false, muted: false, snoozed: true, unreadCount: 0 },
+      'беседа',
+    );
+    fireEvent.contextMenu(screen.getByText('беседа'));
+    fireEvent.click(await screen.findByText(ui.chat.convMenuUnsnooze));
+    await vi.waitFor(() =>
+      expect(h.api).toHaveBeenCalledWith('/chat/conversations/c-read', {
+        method: 'PATCH',
+        body: { snoozed: false },
+      }),
+    );
+    cleanup();
+
+    h.api.mockClear();
+    renderMenu(
+      {
+        id: 'c-snoozed-unread',
+        type: 'group',
+        pinned: false,
+        muted: false,
+        snoozed: true,
+        unreadCount: 2,
+      },
+      'отмеченная непрочитанная',
+    );
+    fireEvent.contextMenu(screen.getByText('отмеченная непрочитанная'));
+    fireEvent.click(await screen.findByText(ui.chat.convMenuUnsnooze));
+    await vi.waitFor(() =>
+      expect(h.api).toHaveBeenCalledWith('/chat/conversations/c-snoozed-unread', {
+        method: 'PATCH',
+        body: { snoozed: false },
+      }),
+    );
+    cleanup();
+
+    renderMenu(
+      {
+        id: 'c-unread',
+        type: 'group',
+        pinned: false,
+        muted: false,
+        snoozed: false,
+        unreadCount: 1,
+      },
+      'непрочитанная',
+    );
+    fireEvent.contextMenu(screen.getByText('непрочитанная'));
+    expect(screen.queryByText(ui.chat.convMenuViewLater)).toBeNull();
+  });
+});

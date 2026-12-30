@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  ErrorCode,
+  apiErrorResponseSchema,
   chatUnreadSummarySchema,
   conversationListItemSchema,
   paginatedSchema,
@@ -16,7 +18,8 @@ import {
 /**
  * Интеграционная проверка фильтра «• Новые» (`unreadOnly=true`) (#1589):
  * - `GET /chat/conversations?scope=chats&unreadOnly=true` возвращает беседы во всех 4 приоритетах
- *   (`urgent`, `important`, `normal`, `quiet`) и исключает прочитанные и `snoozed`;
+ *   (`urgent`, `important`, `normal`, `quiet`), исключает прочитанные и показывает `snoozed`
+ *   с новым непрочитанным сообщением (#1960);
  * - `GET /chat/projects?unreadOnly=true` отбирает только проекты с непрочитанными сообщениями.
  */
 describe.skipIf(!process.env.DATABASE_URL)(
@@ -45,7 +48,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       await cleanupProjectSpaceEnv(env);
     });
 
-    it('возвращает все 4 приоритета непрочитанных и скрывает прочитанные и snoozed', async () => {
+    it('возвращает все 4 приоритета непрочитанных, скрывает прочитанные и показывает snoozed с новым непрочитанным', async () => {
       const createGroup = async (keySlug: string, title: string) => {
         const res = await env.fx.api(env.alice, 'POST', '/chat/conversations', {
           body: { type: 'group', title, memberIds: [env.bob.id] },
@@ -101,14 +104,39 @@ describe.skipIf(!process.env.DATABASE_URL)(
         body: { text: 'Срочное с молнией', urgent: true },
         key: `it-uo-m3-${env.fx.runId}`,
       });
-      // snoozed с непрочитанным → НЕ должен попадать в unreadOnly=true
-      await env.fx.api(env.alice, 'POST', `/chat/conversations/${snoozedGroupId}/messages`, {
-        body: { text: 'Отложено' },
-        key: `it-uo-m4-${env.fx.runId}`,
+      // №1960: snoozed на непрочитанной запрещён (409), на прочитанной разрешён,
+      // а новое сообщение в отмеченной беседе снова делает её непрочитанной.
+      const snoozedMsgRes = await env.fx.api(
+        env.alice,
+        'POST',
+        `/chat/conversations/${snoozedGroupId}/messages`,
+        { body: { text: 'Отложено' }, key: `it-uo-m4-${env.fx.runId}` },
+      );
+      const snoozedSeq = ((await snoozedMsgRes.json()) as { seq: number }).seq;
+      const snoozeUnread = await env.fx.api(
+        env.bob,
+        'PATCH',
+        `/chat/conversations/${snoozedGroupId}`,
+        { body: { snoozed: true }, key: `it-uo-snz-reject-${env.fx.runId}` },
+      );
+      expect(snoozeUnread.status).toBe(409);
+      expect(apiErrorResponseSchema.parse(await snoozeUnread.json()).code).toBe(
+        ErrorCode.CHAT_SNOOZE_UNREAD,
+      );
+      await env.fx.api(env.bob, 'POST', `/chat/conversations/${snoozedGroupId}/read`, {
+        body: { upToSeq: snoozedSeq },
+        key: `it-uo-snz-read-${env.fx.runId}`,
       });
-      await env.fx.api(env.bob, 'PATCH', `/chat/conversations/${snoozedGroupId}`, {
-        body: { snoozed: true },
-        key: `it-uo-snz-${env.fx.runId}`,
+      const snoozeRead = await env.fx.api(
+        env.bob,
+        'PATCH',
+        `/chat/conversations/${snoozedGroupId}`,
+        { body: { snoozed: true }, key: `it-uo-snz-${env.fx.runId}` },
+      );
+      expect(snoozeRead.status).toBe(200);
+      await env.fx.api(env.alice, 'POST', `/chat/conversations/${snoozedGroupId}/messages`, {
+        body: { text: 'Отложено — новое' },
+        key: `it-uo-m4b-${env.fx.runId}`,
       });
       // прочитанный → НЕ должен попадать в unreadOnly=true
       const readMsgRes = await env.fx.api(
@@ -137,7 +165,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(ids.has(normalGroupId)).toBe(true); // normal
       expect(ids.has(directId)).toBe(true); // important
       expect(ids.has(urgentMutedGroupId)).toBe(true); // urgent
-      expect(ids.has(snoozedGroupId)).toBe(false);
+      expect(ids.has(snoozedGroupId)).toBe(true);
+      expect(unreadList.items.find((c) => c.id === snoozedGroupId)?.snoozed).toBe(true);
       expect(ids.has(readGroupId)).toBe(false);
 
       const summary = chatUnreadSummarySchema.parse(

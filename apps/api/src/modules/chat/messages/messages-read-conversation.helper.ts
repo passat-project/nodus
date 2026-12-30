@@ -19,6 +19,8 @@ import type {
   ConversationsRepository,
   MemberRow,
 } from '../conversations/conversations.repository.js';
+import { emitConversationUserState } from '../conversations/conversation-direct.helper.js';
+import type { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { resolveConversationReadAccess } from '../conversations/conversation-read-access.helper.js';
 import type { MessageDtoMapper } from './message-dto.mapper.js';
 import type { MessageRow } from './message-row.js';
@@ -152,6 +154,7 @@ export interface ReadConversationDeps {
   repo: MessagesRepository;
   readState: MessagesReadStateRepository;
   conversations: ConversationsRepository;
+  memberships: ConversationMembersRepository;
   txRunner: TransactionRunner;
   eventBus: EventBus;
   threadParticipants: ThreadParticipantsRepository;
@@ -192,6 +195,12 @@ export async function executeReadConversation(
     if (!isMember) throw DomainException.notFound('Conversation not found');
     const lastSeq = await deps.conversations.findLastSeq(conversationId, tx);
     if (lastSeq === null) throw DomainException.notFound('Conversation not found');
+    // Прочтение/открытие беседы или треда снимает «Посмотреть позже» (#1960),
+    // в том числе при повторном открытии уже прочитанной беседы (target может быть 0).
+    const clearedSnooze = await deps.memberships.clearSnoozedForUser(conversationId, userId, tx);
+    if (clearedSnooze) {
+      await emitConversationUserState(deps.eventBus, tx, userId, conversationId);
+    }
     let maxScopeSeq = lastSeq;
     if (threadRootId !== undefined) {
       const root = await deps.repo.findByIdInConversation(conversationId, threadRootId, tx);

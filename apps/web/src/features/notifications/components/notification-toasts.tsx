@@ -54,7 +54,7 @@ import { formatCount } from '../model/group-notifications.js';
  * страницы. Сводная «Требуют внимания» (#1811) не показывается при открытой
  * карточке/модальном слое (там она перекрывала бы правые кнопки шапки) и на
  * /tasks (там её роль выполняют переключатели «Требует действия»/«Просрочено»).
- * Подавления (mute/snooze/DND/открытый чат) — в shouldToast (toast-store).
+ * Подавления (mute/DND/открытый чат) — в shouldToast (toast-store).
  *
  * В десктоп-оболочке веб-тосты не рендерятся (всплывающий канал один — нативные
  * попапы), но синхронизация настроек (DND + звук + предзагрузка customSound)
@@ -73,7 +73,7 @@ function ToastColumn() {
   const modalLayerOpen = useModalLayerCovered();
   const personal = useNotificationsToastStore((s) => s.personal);
   const actions = useNotificationsToastStore((s) => s.actions);
-  const mutedSync = useMutedSnoozeSync();
+  const mutedSync = useMutedSync();
   void mutedSync;
   // Ф4: эскалация по паузам (idle/смена раздела) — одна мягкая волна ≤1/5мин.
   usePauseEscalation();
@@ -307,8 +307,8 @@ function useActionsFollowJournal(summary: { attention: number } | undefined): vo
   }, [summary, syncWithAttention]);
 }
 
-/** Muted/mutedUntil/soundOnly/snoozed беседы → тост-гейты (B3/B4, #2021): один запрос, тишина на моках. */
-function useMutedSnoozeSync(): void {
+/** Muted/mutedUntil/soundOnly-беседы → тост-гейты (B3, #2021): один запрос, тишина на моках. */
+function useMutedSync(): void {
   const setConversationFlags = useNotificationsToastStore((s) => s.setConversationFlags);
   const { data } = useConversations();
   useEffect(() => {
@@ -317,7 +317,6 @@ function useMutedSnoozeSync(): void {
     const muted = new Set<string>();
     const mutedUntil = new Map<string, number>();
     const soundOnly = new Set<string>();
-    const snoozed = new Set<string>();
     for (const c of data.items) {
       if (c.mutedUntil != null) {
         const untilMs = Date.parse(c.mutedUntil);
@@ -326,9 +325,8 @@ function useMutedSnoozeSync(): void {
         muted.add(c.id);
       }
       if (isConversationSoundOnly(c, now)) soundOnly.add(c.id);
-      if (c.snoozed) snoozed.add(c.id);
     }
-    setConversationFlags({ muted, mutedUntil, soundOnly, snoozed });
+    setConversationFlags({ muted, mutedUntil, soundOnly });
   }, [data, setConversationFlags]);
 }
 

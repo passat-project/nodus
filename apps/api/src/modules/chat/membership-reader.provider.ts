@@ -23,7 +23,6 @@ interface MemberStateRow {
   muted: boolean;
   muted_until: Date | null;
   mute_mode: string;
-  snoozed: boolean;
   following: boolean;
   last_read_seq: bigint;
   last_read_at: Date | null;
@@ -83,7 +82,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       resolvedTitle = ref?.subject || ref?.regNumber || null;
     }
     const members = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, muted_until, mute_mode, snoozed, following, last_read_seq, last_read_at,
+      SELECT user_id, muted, muted_until, mute_mode, following, last_read_seq, last_read_at,
              last_feed_read_seq, last_feed_read_at
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid AND hidden = false
@@ -102,7 +101,6 @@ export class MembershipReaderProvider implements ChatMembershipReader {
         muted: m.muted,
         mutedUntil: m.muted_until?.toISOString() ?? null,
         muteMode: m.mute_mode === 'sound_only' ? 'sound_only' : 'all',
-        snoozed: m.snoozed,
         following: m.following,
         lastReadSeq: Number(m.last_read_seq),
         lastReadAt: m.last_read_at?.toISOString() ?? null,
@@ -121,7 +119,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
     threadRootId?: string | null,
   ): Promise<ChatMemberState | null> {
     const rows = await this.prisma.$queryRaw<MemberStateRow[]>(Prisma.sql`
-      SELECT user_id, muted, muted_until, mute_mode, snoozed, following, last_read_seq, last_read_at,
+      SELECT user_id, muted, muted_until, mute_mode, following, last_read_seq, last_read_at,
              last_feed_read_seq, last_feed_read_at
       FROM conversation_members
       WHERE conversation_id = ${conversationId}::uuid
@@ -150,7 +148,6 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       muted: m.muted,
       mutedUntil: m.muted_until?.toISOString() ?? null,
       muteMode: m.mute_mode === 'sound_only' ? 'sound_only' : 'all',
-      snoozed: m.snoozed,
       following: m.following,
       lastReadSeq,
       lastReadAt,

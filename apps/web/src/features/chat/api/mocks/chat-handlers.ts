@@ -77,7 +77,7 @@ const conversationHandlers = [
       ) {
         continue;
       }
-      if (unreadOnly && (c.snoozed || totalUnreadBuckets(c.unread) === 0)) continue;
+      if (unreadOnly && totalUnreadBuckets(c.unread) === 0) continue;
       const match =
         trimmedSearch === '' ? null : classifyConversationSearchMatch(c, trimmedSearch, viewerId);
       if (trimmedSearch !== '' && match === null) continue;
@@ -103,9 +103,7 @@ const conversationHandlers = [
 
   /** Сводка непрочитанных по 2 рабочим потокам (`chats`, `projects`) и `total` без пересечений (#1510). */
   http.get('/api/v1/chat/conversations/unread-summary', () => {
-    const visible = demoConversations.filter(
-      (c) => !c.readOnly && !hiddenConversations.has(c.id) && !c.snoozed,
-    );
+    const visible = demoConversations.filter((c) => !c.readOnly && !hiddenConversations.has(c.id));
     const sum = (items: ConversationListItem[]): UnreadBuckets =>
       items.reduce((acc, c) => addUnreadBuckets(acc, c.unread), { ...EMPTY_UNREAD_BUCKETS });
     const isProjectStream = (c: ConversationListItem) =>

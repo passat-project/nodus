@@ -5,9 +5,9 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 
 /**
  * Запись участия в беседах (`conversation_members`): персональные настройки
- * списка, гашение snooze/hidden активностью, состав (добавление, роль,
- * исключение). Чтение участия — ConversationsRepository. Выделено из
- * ConversationsRepository (I5: файл агрегата перерос 500 строк).
+ * списка, снятие отметки snooze при прочтении/раскрытие hidden активностью,
+ * состав (добавление, роль, исключение). Чтение участия — ConversationsRepository.
+ * Выделено из ConversationsRepository (I5: файл агрегата перерос 500 строк).
  */
 @Injectable()
 export class ConversationMembersRepository {
@@ -71,16 +71,23 @@ export class ConversationMembersRepository {
   }
 
   /**
-   * Снимает «Посмотреть позже» (`snoozed`) у ВСЕХ участников беседы при новом
-   * сообщении или пересылке (контракт `chat.schemas.ts`: счётчик скрыт до нового
-   * сообщения; #1511 — раньше снимался только у отправителя).
+   * Снимает «Посмотреть позже» (`snoozed`) у одного участника при прочтении
+   * беседы/треда (#1960). Возвращает `true`, только если отметка реально была
+   * снята (для outbox-события `chat.user_state_changed`).
    */
-  async unsnooze(conversationId: string, _userId: string, tx?: TransactionClient): Promise<void> {
+  async clearSnoozedForUser(
+    conversationId: string,
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
     const client = this.client(tx);
-    await client.$executeRaw(Prisma.sql`
+    const count = await client.$executeRaw(Prisma.sql`
       UPDATE conversation_members SET snoozed = false, updated_at = now()
-      WHERE conversation_id = ${conversationId}::uuid AND snoozed
+      WHERE conversation_id = ${conversationId}::uuid
+        AND user_id = ${userId}::uuid
+        AND snoozed
     `);
+    return count > 0;
   }
 
   /**

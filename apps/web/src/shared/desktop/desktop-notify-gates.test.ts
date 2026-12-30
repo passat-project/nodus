@@ -233,7 +233,7 @@ describe('notifyDesktopMessage: модальный слой и диагност�
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalledTimes(1);
   });
 
-  it('#2021: при холодном кэше догружает состояние беседы по GET /chat/conversations/:id и соблюдает muted/snoozed', async () => {
+  it('#2021: при холодном кэше догружает состояние беседы по GET /chat/conversations/:id и соблюдает muted', async () => {
     apiMock.mockReset();
     apiMock.mockResolvedValueOnce({
       id: CONV,

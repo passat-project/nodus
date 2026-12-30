@@ -92,7 +92,7 @@ describe('MessagesService: трэды раунда 3', () => {
     unreadBucketsFor: vi.fn(async () => ({ urgent: 0, important: 0, normal: 0, quiet: 0 })),
     listMembers: vi.fn(),
     clearDraft: vi.fn(),
-    unsnooze: vi.fn(),
+    clearSnoozedForUser: vi.fn(),
     revealHidden: vi.fn(),
     listMembersPage: vi.fn(),
   };

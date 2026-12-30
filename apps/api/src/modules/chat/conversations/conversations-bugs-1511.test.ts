@@ -29,15 +29,18 @@ describe('Регрессии бэкенд-багов и безопасности
     const lateralSql = sqlText(UNREAD_BUCKETS_LATERAL(USER));
     expect(lateralSql).toContain('cm.last_feed_read_seq');
     expect(lateralSql).toContain('tp.last_read_seq');
+    expect(lateralSql).not.toContain('cm.snoozed');
   });
 
-  it('ConversationMembersRepository.unsnooze снимает snoozed со всех участников беседы без фильтра по user_id', async () => {
-    const executeRaw = vi.fn().mockResolvedValue(2);
+  it('ConversationMembersRepository.clearSnoozedForUser снимает snoozed только у указанного участника (#1960)', async () => {
+    const executeRaw = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
     const repo = new ConversationMembersRepository({ $executeRaw: executeRaw } as never);
-    await repo.unsnooze(CONV, USER);
+    await expect(repo.clearSnoozedForUser(CONV, USER)).resolves.toBe(true);
     const sql = sqlText(executeRaw.mock.calls[0]![0] as { strings: readonly string[] });
     expect(sql).toContain('SET snoozed = false');
-    expect(sql).not.toContain('user_id');
+    expect(sql).toContain('user_id');
+    expect(sql).toContain('AND snoozed');
+    await expect(repo.clearSnoozedForUser(CONV, USER)).resolves.toBe(false);
   });
 
   it('ConversationsService.setFollowing пишет following и эмитит USER_STATE_CHANGED в одной транзакции', async () => {

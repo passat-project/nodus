@@ -51,7 +51,7 @@ function makeService() {
     listMembersPage: vi.fn(async (_c: string, opts: { searchUserIds?: string[] }) =>
       (opts.searchUserIds ?? []).map((userId) => ({ userId, role: 'member' })),
     ),
-    unsnooze: vi.fn(),
+    clearSnoozedForUser: vi.fn(),
     revealHidden: vi.fn(),
   };
   const mapper = { toDtos: vi.fn(), toFreshDto: vi.fn() };
@@ -119,7 +119,7 @@ describe('MessageActionsService.forward — раскрытие скрытой б
       comment: 'вот это',
     };
     await service.forward(ACTOR, TARGET, body, 'fwd-key');
-    expect(conversations.unsnooze).toHaveBeenCalledWith(TARGET, ME, TX);
+    expect(conversations.clearSnoozedForUser).not.toHaveBeenCalled();
     expect(conversations.revealHidden).toHaveBeenCalledWith(TARGET, TX);
   });
 });

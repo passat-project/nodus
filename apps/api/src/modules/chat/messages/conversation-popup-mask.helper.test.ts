@@ -129,7 +129,7 @@ describe('resolveChatPopupMasked (W15-12)', () => {
       conversations as never,
       {
         revealHidden: vi.fn(async () => undefined),
-        unsnooze: vi.fn(async () => undefined),
+        clearSnoozedForUser: vi.fn(async () => false),
       } as never,
       { toFreshDto: vi.fn(async (row: unknown) => row) } as never,
       { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn('TX')) } as never,

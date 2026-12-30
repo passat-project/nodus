@@ -91,7 +91,7 @@ describe('MessagesService', () => {
     unreadBucketsFor: vi.fn(async () => ({ urgent: 0, important: 0, normal: 0, quiet: 0 })),
     listMembers: vi.fn(),
     clearDraft: vi.fn(),
-    unsnooze: vi.fn(),
+    clearSnoozedForUser: vi.fn(async () => false),
     revealHidden: vi.fn(),
     countMembers: vi.fn(),
   };
@@ -183,7 +183,7 @@ describe('MessagesService', () => {
       expect(repo.claimAttachments).not.toHaveBeenCalled();
       expect(repo.touchLastMessageAt).not.toHaveBeenCalled();
       expect(conversations.clearDraft).not.toHaveBeenCalled();
-      expect(conversations.unsnooze).not.toHaveBeenCalled();
+      expect(conversations.clearSnoozedForUser).not.toHaveBeenCalled();
       expect(eventBus.emit).not.toHaveBeenCalled();
     });
 
@@ -380,7 +380,7 @@ describe('MessagesService', () => {
       );
     });
 
-    it('обычная отправка: seq, вложения, гашение черновика/снуза, активность, MESSAGE_SENT', async () => {
+    it('обычная отправка: seq, вложения, гашение черновика, активность, MESSAGE_SENT', async () => {
       const body: SendMessageBody = { text: 'Привет', attachmentIds: ['att-1'] };
 
       const result = await service.send(ACTOR, CONV, body, 'key-5');
@@ -400,7 +400,7 @@ describe('MessagesService', () => {
       );
       expect(repo.claimAttachments).toHaveBeenCalledWith('msg-new', ['att-1'], ME, TX, []);
       expect(conversations.clearDraft).toHaveBeenCalledWith(CONV, ME, TX);
-      expect(conversations.unsnooze).toHaveBeenCalledWith(CONV, ME, TX);
+      expect(conversations.clearSnoozedForUser).not.toHaveBeenCalled();
       // Активность раскрывает беседу скрывшим участникам — той же tx (#103).
       expect(conversations.revealHidden).toHaveBeenCalledWith(CONV, TX);
       expect(repo.touchLastMessageAt).toHaveBeenCalledWith(CONV, TX);

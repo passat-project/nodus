@@ -15,7 +15,8 @@ export type DesktopMemberGateResult =
 /**
  * Единая проверка флагов беседы для живого десктоп-попапа (`chat.message_sent`, #2021):
  * DND, пауза фокуса, матрица категорий, `following=false` для папок проектов,
- * `muted`/`mutedUntil` с пробитием `@упоминанием`/прямым `reply`, `snoozed` и `muteMode='sound_only'`.
+ * `muted`/`mutedUntil` с пробитием `@упоминанием`/прямым `reply` и `muteMode='sound_only'`.
+ * Отметка «Посмотреть позже» (`snoozed`) попапы не глушит (#1960).
  */
 export function evaluateDesktopMemberGates(params: {
   conv: ConversationListItem | null | undefined;
@@ -54,16 +55,13 @@ export function evaluateDesktopMemberGates(params: {
     if (effectivelyMuted && !breaksMute) {
       return { allowed: false, reason: 'muted' };
     }
-    if (params.conv?.snoozed) {
-      return { allowed: false, reason: 'snoozed' };
-    }
   }
   return { allowed: true, silentSound, convType };
 }
 
 /**
  * Догружает состояние беседы при холодном кэше десктоп-оболочки (`GET /chat/conversations/:id`, #2021),
- * чтобы флаги `muted`/`mutedUntil`/`snoozed`/`following`/`muteMode` соблюдались до захода в Мессенджер.
+ * чтобы флаги `muted`/`mutedUntil`/`following`/`muteMode` соблюдались до захода в Мессенджер.
  */
 export async function fetchConversationForPopup(
   queryClient: QueryClient,

@@ -54,7 +54,7 @@ function ChatRailRow({
 }) {
   const title = conversationTitle(conversation, meId);
   const notes = isNotesConversation(conversation, meId);
-  const showUnread = !conversation.snoozed && hasAnyUnread(conversation.unread);
+  const showUnread = hasAnyUnread(conversation.unread);
   const hasUrgent = showUnread && (conversation.unread?.urgent ?? 0) > 0;
 
   const avatar = notes ? (

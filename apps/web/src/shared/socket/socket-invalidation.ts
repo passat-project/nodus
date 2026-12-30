@@ -211,9 +211,9 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (isSystemKind) {
             if (isQuietSystemWelcome && !isOwnEvent(envelope.actorId ?? null) && conversationId) {
               const cached = cachedConversation(queryClient, conversationId);
-              if (cached !== undefined && !cached.snoozed) {
+              if (cached !== undefined) {
                 batcher.push(chatKeys.unreadSummary(), 'list');
-              } else if (cached === undefined) {
+              } else {
                 batcher.push(chatKeys.conversations(), 'list');
               }
             }
@@ -232,26 +232,18 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
-          // Живой счётчик непрочитанных задачи и очередь «Требует внимания» (#2028).
-          // Сервер снимает `snoozed` при любом новом сообщении (`unsnooze`), возвращая
-          // прежние отложенные сообщения: для `snoozed`-беседы не угадываем `+1`, а дотягиваем
-          // точное число с сервера по `refetchTaskId`.
+          // Живой счётчик непрочитанных задачи и очередь «Требует внимания» (#2028):
+          // отметка «Посмотреть позже» (`snoozed`) счётчик не подавляет, поэтому чужое
+          // обычное сообщение всегда прибавляет +1 (#1960).
           if (!own && isRegularMessage && eventTaskId) {
-            const convSnoozed = conversationId
-              ? cachedConversation(queryClient, conversationId)?.snoozed === true
-              : false;
-            if (convSnoozed) {
-              pushTaskUnreadInvalidations(queryClient, batcher, { refetchTaskId: eventTaskId });
-            } else {
-              const messageId = typeof payload.messageId === 'string' ? payload.messageId : '';
-              patchTaskUnreadInCache(
-                queryClient,
-                eventTaskId,
-                (prev) => prev + 1,
-                messageId ? `sent:${messageId}` : undefined,
-              );
-              pushTaskUnreadInvalidations(queryClient, batcher);
-            }
+            const messageId = typeof payload.messageId === 'string' ? payload.messageId : '';
+            patchTaskUnreadInCache(
+              queryClient,
+              eventTaskId,
+              (prev) => prev + 1,
+              messageId ? `sent:${messageId}` : undefined,
+            );
+            pushTaskUnreadInvalidations(queryClient, batcher);
           }
           // Витрина #211 (PERF-14): одиночную витрину обновляем точечно; проектную — только при наличии вложений/ссылок.
           const mayTouchVault =

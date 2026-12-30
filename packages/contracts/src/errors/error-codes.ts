@@ -172,6 +172,8 @@ export const ErrorCode = {
   CHAT_URGENT_GROUP_TOO_LARGE: 'CHAT_URGENT_GROUP_TOO_LARGE',
   /** Лимит участников беседы (200) достигнут — добавление отклонено (#186). */
   CHAT_MEMBERS_LIMIT_REACHED: 'CHAT_MEMBERS_LIMIT_REACHED',
+  /** Нельзя поставить «Посмотреть позже» на непрочитанную беседу (#1960). */
+  CHAT_SNOOZE_UNREAD: 'CHAT_SNOOZE_UNREAD',
   /** Отправка сообщения в личный чат с уволенным сотрудником запрещена (#1686). */
   CHAT_PEER_DEACTIVATED: 'CHAT_PEER_DEACTIVATED',
   /** Опрос закрыт — голосовать/менять голос нельзя (#1121). */

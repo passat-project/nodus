@@ -215,7 +215,7 @@ export const projectSpaceHandlers = [
       );
     }
     const matching = demoConversations.filter((c) => {
-      if (c.readOnly || c.snoozed) return false;
+      if (c.readOnly) return false;
       if (c.type !== 'task' && c.type !== 'letter') return false;
       return isVirtual ? c.project === null : c.project?.id === projectId;
     });
@@ -255,7 +255,7 @@ export const projectSpaceHandlers = [
       if (c.readOnly || c.type !== kind) return false;
       if (isVirtual ? c.project !== null : c.project?.id !== projectId) return false;
       if (!includeClosed && c.entityClosed && !hasActionableUnread(c.unread)) return false;
-      if (unreadOnly && (c.snoozed || totalUnreadBuckets(c.unread) === 0)) return false;
+      if (unreadOnly && totalUnreadBuckets(c.unread) === 0) return false;
       return true;
     });
     return HttpResponse.json({ items, nextCursor: null });

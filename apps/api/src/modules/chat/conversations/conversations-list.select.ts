@@ -156,7 +156,7 @@ export const NOT_CLOSED_ENTITY_QUIET_SQL = Prisma.sql`NOT (c.type IN ('task', 'l
  * - `unread_important`: `@упоминания` и прямые ответы на мои сообщения (пробивают Mute!), плюс незаглушённая личка;
  * - `unread_normal`: обычные `text`/`poll` (и ответы в наблюдаемых тредах без упоминания/реплая) в незаглушённых беседах с `following = true`;
  * - `unread_quiet`: заглушённые (кроме `urgent` и `@упоминаний`/reply) и системные блоки переходов (`following = true`).
- * При `cm.snoozed = true` все 4 бакета равны `0`.
+ * Отметка «Посмотреть позже» (`cm.snoozed`) счётчики не подавляет (#1960).
  *
  * Изоляция ленты и тредов (#2021): корневые сообщения (`thread_root_id IS NULL`) всегда
  * проверяются по `cm.last_feed_read_seq/at`, а ответы в тредах (`thread_root_id IS NOT NULL`) —
@@ -173,20 +173,20 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
   return Prisma.sql`
     LEFT JOIN LATERAL (
       SELECT
-        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+        CASE WHEN cm.user_id IS NULL THEN 0 ELSE COUNT(*) FILTER (
           WHERE um.urgent = true AND NOT um.is_edit_only
         )::int END AS unread_urgent,
-        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+        CASE WHEN cm.user_id IS NULL THEN 0 ELSE COUNT(*) FILTER (
           WHERE NOT um.urgent AND NOT um.is_edit_only AND um.kind <> 'system' AND ${imp}
         )::int END AS unread_important,
-        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+        CASE WHEN cm.user_id IS NULL THEN 0 ELSE COUNT(*) FILTER (
           WHERE NOT ${EFFECTIVE_MUTED_SQL} AND cm.following = true
             AND (
               (um.is_edit_only AND um.kind <> 'system')
               OR (NOT um.is_edit_only AND NOT um.urgent AND um.kind IN ('text', 'poll') AND NOT ${imp})
             )
         )::int END AS unread_normal,
-        CASE WHEN cm.user_id IS NULL OR cm.snoozed THEN 0 ELSE COUNT(*) FILTER (
+        CASE WHEN cm.user_id IS NULL THEN 0 ELSE COUNT(*) FILTER (
           WHERE cm.following = true
             AND (
               (um.is_edit_only AND um.kind <> 'system' AND ${EFFECTIVE_MUTED_SQL})
@@ -205,7 +205,6 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, false AS is_edit_only
         FROM messages um
         WHERE cm.user_id IS NOT NULL
-          AND NOT cm.snoozed
           AND c.last_seq > cm.last_feed_read_seq
           AND um.conversation_id = c.id
           AND um.thread_root_id IS NULL
@@ -218,7 +217,6 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
         SELECT um.urgent, um.kind, um.payload, um.mentioned_user_ids, um.reply_to_id, true AS is_edit_only
         FROM messages um
         WHERE cm.user_id IS NOT NULL
-          AND NOT cm.snoozed
           AND c.last_edit_notified_at IS NOT NULL
           AND (cm.last_feed_read_at IS NULL OR c.last_edit_notified_at > cm.last_feed_read_at)
           AND um.conversation_id = c.id
@@ -238,7 +236,6 @@ export const UNREAD_BUCKETS_LATERAL = (userId: string): Prisma.Sql => {
           AND um.thread_root_id = tp.thread_root_id
           AND um.seq > tp.last_read_seq
         WHERE cm.user_id IS NOT NULL
-          AND NOT cm.snoozed
           AND tp.user_id = ${userId}::uuid
           AND c.last_seq > tp.last_read_seq
           AND um.author_id <> ${userId}::uuid

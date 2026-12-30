@@ -51,7 +51,6 @@ export async function queryUnreadSummaryForUser(
     ${UNREAD_BUCKETS_LATERAL(userId)}
     WHERE cm.user_id = ${userId}::uuid
       AND cm.hidden = false
-      AND cm.snoozed = false
       ${deactivatedWhere}
   `);
   const r = rows[0];

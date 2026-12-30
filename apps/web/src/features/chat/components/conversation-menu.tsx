@@ -121,10 +121,12 @@ export function ConversationMenu({
           </span>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-56">
-          <ContextMenuItem onClick={() => patch({ snoozed: !conversation.snoozed })}>
-            <Clock className="size-4" strokeWidth={1.75} />
-            {ui.chat.convMenuViewLater}
-          </ContextMenuItem>
+          {conversation.snoozed || conversation.unreadCount === 0 ? (
+            <ContextMenuItem onClick={() => patch({ snoozed: !conversation.snoozed })}>
+              <Clock className="size-4" strokeWidth={1.75} />
+              {conversation.snoozed ? ui.chat.convMenuUnsnooze : ui.chat.convMenuViewLater}
+            </ContextMenuItem>
+          ) : null}
           <ContextMenuItem onClick={() => patch({ pinned: !conversation.pinned })}>
             {conversation.pinned ? (
               <PinOff className="size-4" strokeWidth={1.75} />

@@ -29,8 +29,9 @@ function inDndWindow(
 /**
  * Чистая функция решения о показе веб-тоста (#100, #2021):
  * учитывает DND, паузу фокуса, матрицу категорий, временный `mutedUntil`,
- * пробитие `muted` `@упоминаниями` и прямыми `reply` в групповых/рабочих чатах,
- * отложку (`snoozed`) и активный просмотр низа беседы/треда.
+ * пробитие `muted` `@упоминаниями` и прямыми `reply` в групповых/рабочих чатах
+ * и активный просмотр низа беседы/треда. Отметка «Посмотреть позже» (`snoozed`)
+ * тосты не глушит (#1960).
  */
 export function shouldToast(
   snapshot: NotificationSnapshot,
@@ -47,7 +48,6 @@ export function shouldToast(
     muted: ReadonlySet<string>;
     /** Временные метки истечения mute (мс): если метка истекла на момент `ctx.now`, беседа уже не muted (#2021). */
     mutedUntil?: ReadonlyMap<string, number>;
-    snoozed: ReadonlySet<string>;
     dnd: { enabled: boolean; start: string; end: string };
     /** Режим концентрации («Пауза» до ISO UTC, клиентский фолбэк при `silent === undefined`, #2021). */
     pauseUntil?: string | null;
@@ -89,13 +89,6 @@ export function shouldToast(
       snapshot.kind === 'chat.mention' ||
       (snapshot.priority === 'high' && snapshot.kind !== 'chat.direct_message');
     if (isMutedNow && !breaksMute) return null; // B3
-  }
-  if (
-    snapshot.conversationId &&
-    ctx.snoozed.has(snapshot.conversationId) &&
-    snapshot.priority !== 'urgent'
-  ) {
-    return null; // B4: копится в журнал, тост по экспирации — сводной
   }
   // B6: открытый активный КОНКРЕТНЫЙ чат-источник — только счётчики; события
   // без беседы (действия) null-сравнением не гасятся (bug: null === null).

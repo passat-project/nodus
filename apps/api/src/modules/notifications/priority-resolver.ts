@@ -3,9 +3,9 @@ import type { NotificationKind, NotificationPriority } from '@nodus/contracts';
 /**
  * Резолвер приоритетов (ADR-0016 §3 → ADR-0017): чистая функция — каждое
  * правило покрыто unit-тестом. Вход — нормализованное событие chat.message_sent
- * + состав беседы; выход — адресаты с приоритетом и kind. Подавления snooze/
+ * + состав беседы; выход — адресаты с приоритетом и kind. Подавления mute/
  * DND/«открытый чат» — клиентские (контекст вкладки), сервер честно пишет
- * журнал. Ось kind («что случилось») и ось priority («насколько важно»)
+ * журнал. Отметка «Посмотреть позже» уведомления не подавляет (#1960). Ось kind («что случилось») и ось priority («насколько важно»)
  * независимы: важность решает таблица ниже, не смысл события.
  */
 
@@ -29,12 +29,11 @@ export interface MessageEventInput {
   threadWatcherIds: string[];
   /** Автор сообщения, на которое сделан прямой ответ (`reply`); пробивает mute (#2021). */
   replyToAuthorId?: string | null;
-  /** Состав беседы с флагами mute, временного mute, snooze и following (read-порт чата). */
+  /** Состав беседы с флагами mute, временного mute и following (read-порт чата). */
   members: {
     userId: string;
     muted: boolean;
     mutedUntil?: string | null;
-    snoozed?: boolean;
     following?: boolean;
   }[];
   /** Текущий момент времени для оценки `mutedUntil` (переопределяется в тестах). */
@@ -170,7 +169,7 @@ function kindFor(
 /**
  * Механики поверх таблицы:
  * 1. Автор события → skip (себя не уведомляем, B9).
- * 2. Отложенная беседа (`snoozed = true`) → пропуск не-срочных уведомлений (#2021).
+ * 2. Отметка «Посмотреть позже» (`snoozed`) уведомления не подавляет (#1960).
  * 3. Ответ в трэде (канон раунда 3, #300) → получатели ТОЛЬКО наблюдатели
  *    трэда и @упомянутые; остальной состав беседы — мимо (счётчик трэда у
  *    не-наблюдателя и так 0). «Важное» меняет приоритет, не круг лиц.
@@ -189,7 +188,6 @@ export function resolveMessageNotifications(input: MessageEventInput): ResolvedN
   const resolved = new Map<string, ResolvedNotification>();
   for (const member of input.members) {
     if (member.userId === input.authorId) continue;
-    if (member.snoozed === true && !input.urgent) continue;
     if (
       input.threadRootId !== null &&
       !threadWatchers.has(member.userId) &&

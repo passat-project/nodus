@@ -83,7 +83,6 @@ describe('NotificationToasts: сводная следует журналу (#616
       personal: [],
       actions: { count: 1, latest: null },
       mutedConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });
@@ -151,7 +150,6 @@ describe('NotificationToasts: клик ведёт к источнику', () => 
       ],
       actions: { count: 0, latest: null },
       mutedConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });
@@ -238,7 +236,6 @@ describe('NotificationToasts: «+1» перевзводит автоскрыти
       ],
       actions: { count: 0, latest: null },
       mutedConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
 
@@ -279,7 +276,6 @@ describe('NotificationToasts: колонка под топбаром справ�
       personal: [],
       actions: { count: 0, latest: null },
       mutedConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });
@@ -348,7 +344,6 @@ describe('NotificationToasts: колонка под топбаром справ�
         ],
         actions: { count: 0, latest: null },
         mutedConversations: new Set<string>(),
-        snoozedConversations: new Set<string>(),
         dnd: { enabled: false, start: '22:00', end: '08:00' },
       });
       mountToasts();
@@ -368,7 +363,6 @@ describe('NotificationToasts: сводная «Требуют внимания»
       personal: [],
       actions: { count: 1, latest: null },
       mutedConversations: new Set<string>(),
-      snoozedConversations: new Set<string>(),
       dnd: { enabled: false, start: '22:00', end: '08:00' },
     });
   });

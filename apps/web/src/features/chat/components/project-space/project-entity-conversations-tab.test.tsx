@@ -259,4 +259,20 @@ describe('ProjectEntityConversationsTab + Row + DiscussionPane (#1510)', () => {
     expect(screen.getByText('Минскэнерго')).toBeTruthy();
     expect(screen.getByText(ui.chat.projectSpace.closedLetterBadge)).toBeTruthy();
   });
+
+  it('строка с отметкой «Посмотреть позже» показывает заметные часы и бейдж непрочитанного (#1960)', () => {
+    h.items = [
+      {
+        ...makeTaskConv(),
+        snoozed: true,
+        unreadCount: 2,
+        unread: { urgent: 0, important: 2, normal: 0, quiet: 0 },
+      },
+    ];
+    const { container } = wrap(<ProjectEntityConversationsTab projectId="proj-1" kind="task" />);
+    const clock = container.querySelector('svg[aria-label="Посмотреть позже"]');
+    expect(clock?.getAttribute('class')).toContain('text-warning');
+    expect(clock?.querySelector('title')?.textContent).toBe(ui.chat.convMenuViewLater);
+    expect(screen.getByText('2')).toBeTruthy();
+  });
 });

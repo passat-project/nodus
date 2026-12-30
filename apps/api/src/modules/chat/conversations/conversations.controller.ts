@@ -189,7 +189,7 @@ export class ConversationsController {
   @Audit({ action: 'chat.conversation_patch', entity: 'conversation' })
   @ApiOperation({ summary: 'Персональные настройки: pinned/muted/snoozed/hidden' })
   @ApiOkResponse({ standardSchema: conversationListItemSchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   patch(
     @GetUser() user: AuthUser,

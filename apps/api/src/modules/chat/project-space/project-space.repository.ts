@@ -123,10 +123,10 @@ export class ProjectSpaceRepository {
         COALESCE(BOOL_OR(cm.pinned) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS pinned,
         COALESCE(BOOL_AND(${EFFECTIVE_MUTED_SQL}) FILTER (WHERE c.type IN ('project_chat', 'project_channel')), false) AS muted,
         COALESCE(BOOL_OR(NOT cm.hidden AND c.type = 'letter'), false) AS has_letters,
-        COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_urgent,
-        COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_important,
-        COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed), 0)::int AS unread_normal,
-        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND NOT cm.snoozed AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS unread_quiet,
+        COALESCE(SUM(ub.unread_urgent) FILTER (WHERE NOT cm.hidden), 0)::int AS unread_urgent,
+        COALESCE(SUM(ub.unread_important) FILTER (WHERE NOT cm.hidden), 0)::int AS unread_important,
+        COALESCE(SUM(ub.unread_normal) FILTER (WHERE NOT cm.hidden), 0)::int AS unread_normal,
+        COALESCE(SUM(ub.unread_quiet) FILTER (WHERE NOT cm.hidden AND ${NOT_CLOSED_ENTITY_QUIET_SQL}), 0)::int AS unread_quiet,
         MAX(lm.created_at) FILTER (WHERE NOT cm.hidden) AS last_activity_at
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id

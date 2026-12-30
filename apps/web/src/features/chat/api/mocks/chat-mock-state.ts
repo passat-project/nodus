@@ -196,6 +196,7 @@ export function applyReadReceipt(
 ): number {
   const conversation = demoConversations.find((c) => c.id === conversationId);
   if (!conversation) return -1;
+  conversation.snoozed = false;
   conversation.myLastReadSeq = Math.max(conversation.myLastReadSeq, upToSeq);
   conversation.unread = computeMockConversationUnread(
     conversation,

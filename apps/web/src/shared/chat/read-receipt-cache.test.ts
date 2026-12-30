@@ -134,16 +134,17 @@ describe('applyReadReceipt — число непрочитанного из от
     expect(client.getQueryData(chatKeys.byTask('t-1'))).toMatchObject(expected);
   });
 
-  it('сущность (беседа задачи) вычитается из projects, snoozed-беседа сводку не трогает', async () => {
+  it('сущность (беседа задачи) вычитается из projects, а snoozed-беседа при прочтении теряет отметку и вычитается (#1960)', async () => {
     const task = clientWithList(row(OTHER, { type: 'task' }));
     task.setQueryData(chatKeys.unreadSummary(), summary(0, 8));
     await applyReadReceipt(task, OTHER, receipt(2, 16));
     expect(task.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0, 2));
 
     const snoozed = clientWithList(row(CONV, { snoozed: true }));
-    snoozed.setQueryData(chatKeys.unreadSummary(), summary(0));
+    snoozed.setQueryData(chatKeys.unreadSummary(), summary(8));
     await applyReadReceipt(snoozed, CONV, receipt(0, 20));
     expect(snoozed.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
+    expect(listRow(snoozed)?.snoozed).toBe(false);
   });
 
   it('строки нет в кэше — переспрашиваются сводка и кэш проектов (#1511)', async () => {
@@ -245,6 +246,32 @@ describe('applyOwnReadEvent — прочтение на другом устро�
 
     expect(listRow(client)).toMatchObject({ unreadCount: 4, myLastReadSeq: 16 });
     expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(12));
+  });
+
+  it('прочтение на другом устройстве снимает snoozed во всех копиях строки (#1960)', () => {
+    const snoozedRow = row(CONV, { snoozed: true, unreadCount: 4, unread: b(4) });
+    const client = clientWithList(snoozedRow);
+    client.setQueryData(chatKeys.scoped('chats'), {
+      pages: [{ items: [snoozedRow], nextCursor: null }],
+      pageParams: [null],
+    });
+    client.setQueryData(chatKeys.byTask('t-1'), snoozedRow);
+    client.setQueryData(chatKeys.unreadSummary(), summary(4));
+
+    applyOwnReadEvent(client, {
+      conversationId: CONV,
+      upToSeq: 20,
+      unreadCount: 0,
+      unread: b(0),
+    });
+
+    expect(listRow(client)?.snoozed).toBe(false);
+    expect(
+      client.getQueryData<{ pages: { items: ConversationListItem[] }[] }>(chatKeys.scoped('chats'))
+        ?.pages[0]?.items[0]?.snoozed,
+    ).toBe(false);
+    expect(client.getQueryData<ConversationListItem>(chatKeys.byTask('t-1'))?.snoozed).toBe(false);
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual(summary(0));
   });
 
   it('в кэше есть сообщения новее lastSeq — счётчик не гасим, отметка двигается, список переспрашивается', () => {
