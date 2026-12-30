@@ -131,6 +131,9 @@ describe('TooltipContent — верхняя кромка панели оболо
     render(<Host topInset={40} />);
     const tooltip = await screen.findByRole('tooltip');
     await waitFor(() => expect(tooltip.getAttribute('data-side')).toBe('bottom'));
+    // Перевёрнутая вниз подсказка ложится поверх карточки просмотрщика
+    // (слот просмотрщика — z-80, слой вкладки — z-70), иначе её не видно.
+    expect(tooltip.className).toContain('z-[90]');
   });
 
   it('в браузере (панели нет) позиционирование прежнее — подсказка сверху', async () => {
