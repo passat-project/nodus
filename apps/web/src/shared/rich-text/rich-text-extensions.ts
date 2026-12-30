@@ -18,12 +18,8 @@ export {
   toggleSmartList,
   type SmartListKind,
 } from './rich-text-list-commands.js';
-export {
-  handleSmartRichPaste,
-  type PasteOffer,
-  type PasteOfferAction,
-  type SmartRichPasteOptions,
-} from './rich-text-paste.js';
+export { handleSmartRichPaste } from './rich-text-paste-bridge.js';
+export type { PasteOffer, PasteOfferAction, SmartRichPasteOptions } from './rich-text-paste.js';
 export {
   RichTextPasteBar,
   useRichTextPasteControlRef,

@@ -6,15 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createRichTextExtensions,
   escapeRichTextMarkers,
-  handleSmartRichPaste,
   NodusOrderedList,
 } from './rich-text-extensions.js';
-import { normalizeExternalListHtml, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
-import { registerPasteNormalizer } from './rich-text-paste.js';
+import { handleSmartRichPaste } from './rich-text-paste.js';
 import { handleRichChatKeyDown } from '../chat/rich-chat-keydown.js';
 import { RichTextView } from './rich-text-view.js';
-
-registerPasteNormalizer({ normalizeExternalListHtml, sanitizeExternalHtml });
 
 afterEach(() => {
   cleanup();

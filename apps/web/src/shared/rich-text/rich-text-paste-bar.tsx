@@ -13,11 +13,8 @@ import type { Editor } from '@tiptap/react';
 import type { Node as PMNode } from '@tiptap/pm/model';
 
 import { plainTextToPasteContent } from './rich-text-list-commands.js';
-import {
-  preloadPasteNormalizer,
-  type PasteOffer,
-  type PasteOfferAction,
-} from './rich-text-paste.js';
+import { preloadSmartPasteEngine } from './rich-text-paste-bridge.js';
+import type { PasteOffer, PasteOfferAction } from './rich-text-paste.js';
 
 /** Ленивая загрузка UI плашки: не попадает в стартовый чанк `index-*.js`, пока не вставлен внешний текст. */
 const LazyPasteBarView = lazy(() =>
@@ -155,10 +152,10 @@ export function useRichTextPasteOffer(
     [editor, offer],
   );
 
-  // Ленивый прогрев нормализатора внешнего HTML после монтирования редактора (с подавлением сетевого отказа).
+  // Ленивый прогрев движка умной вставки после монтирования редактора (с подавлением сетевого отказа).
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    void preloadPasteNormalizer().catch(() => undefined);
+    void preloadSmartPasteEngine().catch(() => undefined);
   }, [editor]);
 
   // Автозакрытие плашки по таймауту.

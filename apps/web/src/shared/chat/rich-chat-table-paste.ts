@@ -2,7 +2,8 @@ import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
 import type { Content, Editor } from '@tiptap/react';
 
 import { isNodusClipboardHtml } from '../rich-text/rich-text-clipboard.js';
-import { handleSmartRichPaste, type SmartRichPasteOptions } from '../rich-text/rich-text-paste.js';
+import { handleSmartRichPaste } from '../rich-text/rich-text-paste-bridge.js';
+import type { SmartRichPasteOptions } from '../rich-text/rich-text-paste.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
 
 /**

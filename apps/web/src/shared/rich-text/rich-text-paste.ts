@@ -15,44 +15,7 @@ import type { Content, Editor } from '@tiptap/react';
 
 import { isNodusClipboardHtml } from './rich-text-clipboard.js';
 import { plainTextToPasteContent } from './rich-text-list-commands.js';
-
-/** Контракт лениво подгружаемого нормализатора внешнего HTML (`rich-text-paste-normalize.ts`). */
-export interface ExternalHtmlNormalizer {
-  normalizeExternalListHtml: (html: string) => {
-    flattened: string | null;
-    originalListHtml: string | null;
-  };
-  sanitizeExternalHtml: (html: string) => string | null;
-}
-
-let cachedNormalizer: ExternalHtmlNormalizer | null = null;
-let normalizerPromise: Promise<ExternalHtmlNormalizer> | null = null;
-
-/** Регистрирует синхронный нормализатор внешнего HTML (используется после прогрева и в тестах). */
-export function registerPasteNormalizer(normalizer: ExternalHtmlNormalizer): void {
-  cachedNormalizer = normalizer;
-}
-
-/** Лениво прогревает нормализатор внешнего HTML вне стартового чанка; при ошибке сбрасывает
- *  кэш промиса, чтобы сетевой сбой или деплой не «отравили» вставку до F5 (#2042). */
-export function preloadPasteNormalizer(): Promise<ExternalHtmlNormalizer> {
-  if (cachedNormalizer) return Promise.resolve(cachedNormalizer);
-  if (!normalizerPromise) {
-    normalizerPromise = import('./rich-text-paste-normalize.js')
-      .then((mod) => {
-        cachedNormalizer = {
-          normalizeExternalListHtml: mod.normalizeExternalListHtml,
-          sanitizeExternalHtml: mod.sanitizeExternalHtml,
-        };
-        return cachedNormalizer;
-      })
-      .catch((err) => {
-        normalizerPromise = null;
-        throw err;
-      });
-  }
-  return normalizerPromise;
-}
+import { normalizeExternalListHtml, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
 
 /** Признак HTML-списка (`<ol>`/`<ul>`) и HTML-таблицы (`<table>`). */
 const HTML_LIST_TAG_RE = /<(?:ol|ul)[\s>]/iu;
@@ -181,62 +144,44 @@ export function handleSmartRichPaste(
     return true;
   }
 
-  const expectedDoc = editor.state.doc;
-
-  /** Безопасный откат на plain-текст при сетевом отказе загрузки ленивого чанка нормализатора. */
-  const fallbackInsertPlain = () => {
-    if (editor.isDestroyed || editor.state.doc !== expectedDoc || !plain) return;
-    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
-  };
-
   if (html && HTML_LIST_TAG_RE.test(html)) {
     event.preventDefault();
-    const applyExternalList = (norm: ExternalHtmlNormalizer, checkDoc: boolean) => {
-      if (editor.isDestroyed || (checkDoc && editor.state.doc !== expectedDoc)) return;
-      const { flattened, originalListHtml } = norm.normalizeExternalListHtml(html);
-      const range = flattened
-        ? insertAndMeasure(editor, flattened)
-        : plain
-          ? insertAndMeasure(editor, plainTextToPasteContent(plain))
-          : null;
-      if (range && onOffer && (originalListHtml || plain)) {
-        onOffer({
-          id: nextPasteOfferId++,
-          kind: 'external-list',
-          from: range.from,
-          to: range.to,
-          plain,
-          ...(originalListHtml ? { originalListHtml } : {}),
-        });
-      }
-    };
-    if (cachedNormalizer) applyExternalList(cachedNormalizer, false);
-    else void preloadPasteNormalizer().then((n) => applyExternalList(n, true), fallbackInsertPlain);
+    const { flattened, originalListHtml } = normalizeExternalListHtml(html);
+    const range = flattened
+      ? insertAndMeasure(editor, flattened)
+      : plain
+        ? insertAndMeasure(editor, plainTextToPasteContent(plain))
+        : null;
+    if (range && onOffer && (originalListHtml || plain)) {
+      onOffer({
+        id: nextPasteOfferId++,
+        kind: 'external-list',
+        from: range.from,
+        to: range.to,
+        plain,
+        ...(originalListHtml ? { originalListHtml } : {}),
+      });
+    }
     return true;
   }
 
   if (html && hasExternalRichFormatting(html)) {
     event.preventDefault();
-    const applyExternalRich = (norm: ExternalHtmlNormalizer, checkDoc: boolean) => {
-      if (editor.isDestroyed || (checkDoc && editor.state.doc !== expectedDoc)) return;
-      const sanitized = norm.sanitizeExternalHtml(html);
-      const range = sanitized
-        ? insertAndMeasure(editor, sanitized)
-        : plain
-          ? insertAndMeasure(editor, plainTextToPasteContent(plain))
-          : null;
-      if (range && onOffer && plain && sanitized) {
-        onOffer({
-          id: nextPasteOfferId++,
-          kind: 'external-rich',
-          from: range.from,
-          to: range.to,
-          plain,
-        });
-      }
-    };
-    if (cachedNormalizer) applyExternalRich(cachedNormalizer, false);
-    else void preloadPasteNormalizer().then((n) => applyExternalRich(n, true), fallbackInsertPlain);
+    const sanitized = sanitizeExternalHtml(html);
+    const range = sanitized
+      ? insertAndMeasure(editor, sanitized)
+      : plain
+        ? insertAndMeasure(editor, plainTextToPasteContent(plain))
+        : null;
+    if (range && onOffer && plain && sanitized) {
+      onOffer({
+        id: nextPasteOfferId++,
+        kind: 'external-rich',
+        from: range.from,
+        to: range.to,
+        plain,
+      });
+    }
     return true;
   }
 

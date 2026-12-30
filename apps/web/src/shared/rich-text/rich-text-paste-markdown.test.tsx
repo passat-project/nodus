@@ -6,12 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyPasteOfferAction } from './rich-text-paste-actions.js';
 import {
   createRichTextExtensions,
-  handleSmartRichPaste,
   RichTextPasteBar,
   useRichTextPasteOffer,
   type PasteOffer,
 } from './rich-text-extensions.js';
-import { hasExternalRichFormatting, MAX_EXTERNAL_HTML_CHARS } from './rich-text-paste.js';
+import {
+  handleSmartRichPaste,
+  hasExternalRichFormatting,
+  MAX_EXTERNAL_HTML_CHARS,
+} from './rich-text-paste.js';
 
 afterEach(() => {
   cleanup();
