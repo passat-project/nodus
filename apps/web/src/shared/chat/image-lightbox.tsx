@@ -6,9 +6,10 @@ import { ui } from '@nodus/contracts';
 import { usePortalContainer } from '@nodus/ui/lib/portal-container';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { shellPanelHeight } from '../desktop/desktop-bridge.js';
 import { useImageZoom } from '../files/use-image-zoom.js';
 import { LightboxBottomBar } from './lightbox-bottom-bar.js';
-import { LightboxTopBar, useLightboxChrome } from './lightbox-chrome.js';
+import { LightboxTopBar, resolveLightboxChromeTop, useLightboxChrome } from './lightbox-chrome.js';
 import { LightboxFrame } from './lightbox-frame.js';
 import { LightboxVideoFrame } from './lightbox-video-frame.js';
 
@@ -69,7 +70,8 @@ export function ImageLightbox({
   const zoom = useImageZoom({ fitFactor: FIT_FACTOR, resetKey: attachment?.id });
   const chrome = useLightboxChrome(attachment?.id);
 
-  // Верхний хром закреплён у верхней кромки (середина стандартного поля 15%, вердикт 25.11.2026).
+  // Верхний хром закреплён у верхней кромки (середина стандартного поля 15%, вердикт 25.11.2026);
+  // в десктоп-оболочке — ниже строки панели окна, иначе кнопки прячутся под ней (#2032).
   const [viewportHeight, setViewportHeight] = useState(() =>
     typeof window === 'undefined' ? 0 : window.innerHeight,
   );
@@ -79,7 +81,7 @@ export function ImageLightbox({
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, []);
-  const chromeTop = (viewportHeight * 0.075) / 2;
+  const chromeTop = resolveLightboxChromeTop(viewportHeight, shellPanelHeight());
 
   // Отложенное закрытие по заднику (см. BACKDROP_CLOSE_DELAY).
   const closeTimer = useRef<number | null>(null);
