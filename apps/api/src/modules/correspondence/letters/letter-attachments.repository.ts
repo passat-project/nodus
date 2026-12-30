@@ -182,4 +182,27 @@ export class LetterAttachmentsRepository {
     });
     return rows.map((row) => row.fileId);
   }
+
+  /**
+   * Живые неконфиденциальные письма проекта (keyset-пагинация по `id`, #2038).
+   * Используется при переводе проекта `open → secret` для батчевого включения `confidential: true`.
+   */
+  async findNonConfidentialLetterIdsByProjectId(
+    projectId: string,
+    opts?: { afterId?: string; take?: number },
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letter.findMany({
+      where: {
+        projectId,
+        deletedAt: null,
+        confidential: false,
+        ...(opts?.afterId ? { id: { gt: opts.afterId } } : {}),
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: opts?.take ?? 25,
+    });
+    return rows.map((row) => row.id);
+  }
 }

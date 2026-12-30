@@ -3,7 +3,6 @@ import {
   Permission,
   type AuthUser,
   type BiBuilderEntitySchemaMeta,
-  type ChartPoint,
   type DashboardSourceKind,
   type DrilldownQueryBody,
   type DrilldownResponse,
@@ -42,6 +41,7 @@ import {
 } from './correspondence-dashboard-rbac.js';
 import {
   computeLettersByDirection,
+  computeLettersByStage,
   computeLettersTrend,
   describeLettersSchemas,
   executeLetterExtendedMetric,
@@ -73,16 +73,17 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     return this.flags.isEnabled('correspondence');
   }
 
-  /** Базовый фильтр видимых зарегистрированных писем с учётом кросс-фильтров полотна (I8). */
+  /** Базовый фильтр видимых зарегистрированных писем с учётом кросс-фильтров и скрытых проектов (I8, #2038). */
   private registeredWhere(
     actor: AuthUser,
     filters?: LetterDashboardCrossFilters,
     deptUserIds?: readonly string[],
+    hiddenProjectIds?: readonly string[],
   ): Prisma.LetterWhereInput {
     return {
       AND: [
         { deletedAt: null, registeredAt: { not: null } },
-        buildLetterConfidentialityWhere(actor),
+        buildLetterConfidentialityWhere(actor, hiddenProjectIds),
         ...buildLetterCrossFilterWhere(filters, deptUserIds, true),
       ],
     };
@@ -143,15 +144,27 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       ? resolveWeekBounds(query.filters.weekStart)
       : resolvePeriodBounds(query.period, new Date(), query.customRange);
 
-    const deptUserIds =
+    const [deptUserIds, viewScope] = await Promise.all([
       query.filters?.departmentId && this.profiles?.findIdsByDepartment
-        ? await this.profiles.findIdsByDepartment(
+        ? this.profiles.findIdsByDepartment(
             query.filters.departmentId === 'no-department' ? null : query.filters.departmentId,
           )
-        : undefined;
+        : Promise.resolve(undefined),
+      !actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL) &&
+      this.projectReader?.viewScopeFor
+        ? this.projectReader.viewScopeFor(actor)
+        : Promise.resolve(null),
+    ]);
+    const hiddenProjectIds = viewScope?.hiddenProjectIds;
 
     if (query.kind === 'kpi') {
-      const rbacSql = buildLettersRbacSql(actor, scopeProjectIds, query.filters, deptUserIds);
+      const rbacSql = buildLettersRbacSql(
+        actor,
+        scopeProjectIds,
+        query.filters,
+        deptUserIds,
+        hiddenProjectIds,
+      );
       const ext = await executeLetterExtendedMetric(
         this.prisma,
         query.metric,
@@ -163,7 +176,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       if (ext) return ext;
     }
 
-    const rawBase = this.registeredWhere(actor, query.filters, deptUserIds);
+    const rawBase = this.registeredWhere(actor, query.filters, deptUserIds, hiddenProjectIds);
     const base: Prisma.LetterWhereInput =
       scopeProjectIds !== null
         ? { AND: [rawBase, { projectId: { in: scopeProjectIds } }] }
@@ -226,7 +239,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
                 registeredAt: null,
                 systemState: { not: 'closed' },
               },
-              buildLetterConfidentialityWhere(actor),
+              buildLetterConfidentialityWhere(actor, hiddenProjectIds),
               ...(scopeProjectIds !== null ? [{ projectId: { in: scopeProjectIds } }] : []),
               ...buildLetterCrossFilterWhere(query.filters, deptUserIds, false),
             ],
@@ -260,33 +273,14 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       }
 
       if (query.metric === 'letters_by_stage') {
-        const grouped = await this.prisma.letter.groupBy({
-          by: ['stageId'],
-          where: {
-            AND: [
-              base,
-              ...(bounds.from ? [{ registeredAt: { gte: bounds.from, lte: bounds.to } }] : []),
-            ],
-          },
-          _count: { _all: true },
-        });
-        if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
-        const stages = await this.catalog.stagesByIds(grouped.map((g) => g.stageId));
-        const nameById = new Map(stages.map((s) => [s.id, s.name]));
-        // Отдаём реальный UUID `stageId` в `key`: `letters_by_stage` связан с `letterStageId: z.uuid()`,
-        // поэтому строковое название в `key` ломало кросс-фильтр соседних виджетов с HTTP 400 (#1919).
-        const points: ChartPoint[] = grouped
-          .map((row) => ({
-            key: row.stageId,
-            label: nameById.get(row.stageId) ?? 'Статус',
-            value: row._count._all,
-          }))
-          .sort((a, b) => b.value - a.value);
-        return {
-          status: 'ok',
+        return computeLettersByStage(
+          this.prisma,
+          this.catalog,
+          base,
+          bounds.from,
+          bounds.to,
           generatedAt,
-          data: { kind: 'chart', points, total: points.reduce((a, b) => a + b.value, 0) },
-        };
+        );
       }
 
       if (query.metric === 'letters_trend') {

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   customFieldIdOfKey,
   ErrorCode,
@@ -32,10 +32,20 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
+import {
   canRegisterLetters,
   canViewLetter,
   hasConfidentialRegistrarAccess,
 } from '../access/letter-access.js';
+import {
+  isLetterHiddenBySecretProject,
+  secretProjectAllowedUsers,
+} from '../access/letter-secret-project-access.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import { LetterPressEvents } from './letter-press-events.js';
@@ -43,17 +53,9 @@ import { LetterPressHostRepository } from './letter-press-host.repository.js';
 import { letterRolePeople } from './letter-role-people.js';
 
 /**
- * Хост сбора отметок категории `letter` (#463): всё письменное, что нужно
- * циклу движка «Процессов», — блокировка строки письма, право управлять
- * сбором (расписавший или канцелярия), люди источников (роли письма,
- * атрибут «Сотрудник(и)»), видимость письма (регистрация и
- * конфиденциальность) и события `correspondence.letter_press_*`
- * (`LetterPressEvents`). Регистрируется DiscoveryService по `pressCategory` —
- * зеркало `TaskPressHost`.
- *
- * Личных эффектов сдачи у письма нет (нет времени и итога карточки): отметка
- * участника живёт в `press_entries`, поэтому `submitEffects`/`withdrawEffects`
- * не реализуются.
+ * Хост сбора отметок категории `letter` (#463): блокировка письма, право управлять
+ * сбором, люди источников, видимость (регистрация, конфиденциальность и закрытые проекты, #2038)
+ * и события `correspondence.letter_press_*`. Регистрируется DiscoveryService по `pressCategory`.
  */
 @Injectable()
 export class LetterPressHost implements WorkflowPressHost {
@@ -77,6 +79,8 @@ export class LetterPressHost implements WorkflowPressHost {
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     events: LetterPressEvents,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {
     this.events = events;
   }
@@ -103,6 +107,9 @@ export class LetterPressHost implements WorkflowPressHost {
   async canManage(tx: TransactionClient, record: PressRecord, user: AuthUser): Promise<boolean> {
     const letter = await this.letters.findDetailById(record.id, tx);
     if (!letter || letter.deletedAt !== null) return false;
+    if (await isLetterHiddenBySecretProject(user, letter.projectId, this.projects, tx)) {
+      return false;
+    }
     const needMembers = letter.confidential || letter.direction === 'outgoing';
     const participants = needMembers
       ? new Set((await this.letters.participants(record.id, tx)).map((p) => p.userId))
@@ -143,15 +150,7 @@ export class LetterPressHost implements WorkflowPressHost {
     }
   }
 
-  /** Видимость категории (#461, security): в раунд попадает только тот, кто
-   *  реально видит письмо — полной `canViewLetter` с ЕГО правами, а не с
-   *  пустым набором. Иначе push «Нужно сдать» раскрывает существование
-   *  письма и создаёт вечный кворум из тех, кто карточку открыть не может.
-   *  Незарегистрированное письмо видят только держатели
-   *  `correspondence.register` («Новые» — рабочее место канцелярии), у
-   *  конфиденциального право `correspondence.view_confidential` расширяет
-   *  круг. Права читаются портом ролей пачкой (держатели права — одним
-   *  запросом): N+1 на раунде «Все сотрудники» недопустим. */
+  /** Видимость категории (#461, #2038): в раунд попадает только тот, кто реально видит письмо и его закрытый проект. */
   async visibleOnly(
     tx: TransactionClient,
     record: PressRecord,
@@ -159,16 +158,17 @@ export class LetterPressHost implements WorkflowPressHost {
   ): Promise<string[]> {
     if (userIds.length === 0) return userIds;
     const letter = await this.letters.findDetailById(record.id, tx);
-    // Строгий fail-closed: если письмо отсутствует или удалено, никто не попадает в раунд.
     if (!letter || letter.deletedAt !== null) return [];
-    // Право, которое решает видимость этого письма: до регистрации — канцелярия
-    // (для исходящего также видят автор и участники `participants`, #464; для
-    // конфиденциального незарегистрированного исходящего нужны оба права), у
-    // зарегистрированного конфиденциального — «видеть конфиденциальные».
-    // У зарегистрированного обычного письма ограничения нет: права не читаем.
+    const secretAllowed = await secretProjectAllowedUsers(
+      letter.projectId,
+      this.projects,
+      this.projectChat,
+      this.membership,
+      tx,
+    );
     const checkRegister = letter.registeredAt === null;
     const checkConfidential = letter.confidential;
-    if (!checkRegister && !checkConfidential) return userIds;
+    if (!checkRegister && !checkConfidential && secretAllowed === null) return userIds;
     const registerHolders = checkRegister
       ? new Set(
           (await this.membership.holdersOf(Permission.CORRESPONDENCE_REGISTER, tx)).map(
@@ -183,8 +183,6 @@ export class LetterPressHost implements WorkflowPressHost {
           ),
         )
       : null;
-    // Круг участников нужен для конфиденциального и для незарегистрированного
-    // исходящего (#464: согласующие/подписанты видят черновик через `round`).
     const needParticipants =
       checkConfidential || (letter.direction === 'outgoing' && letter.registeredAt === null);
     const participants = needParticipants
@@ -193,6 +191,7 @@ export class LetterPressHost implements WorkflowPressHost {
         )
       : undefined;
     const allowed = userIds.filter((userId) => {
+      if (secretAllowed !== null && !secretAllowed.has(userId)) return false;
       const permissions: string[] = [];
       if (registerHolders?.has(userId)) permissions.push(Permission.CORRESPONDENCE_REGISTER);
       if (confidentialHolders?.has(userId)) {

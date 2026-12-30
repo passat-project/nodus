@@ -15,6 +15,10 @@ import {
   ConversationsRepository,
   type MemberRow,
 } from '../conversations/conversations.repository.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { MessageRow } from './message-row.js';
 import { AttachmentsRepository } from './attachments.repository.js';
@@ -25,6 +29,7 @@ import { BacklinksWriteRepository } from '../backlinks/backlinks-write.repositor
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { collapseAnchors } from './messages-delete-anchors.js';
 import { canDeleteForeignMessage } from './messages-delete.policy.js';
+import { assertProjectConversationAccess } from './project-conversation-access.helper.js';
 import { assertTaskConversationAccess } from './task-conversation-access.helper.js';
 
 /** Результат удаления: 204-семантика (бесследно) или надгробие.
@@ -64,6 +69,8 @@ export class MessagesDeleteService {
     @Optional() private readonly usageRegistry?: StorageUsageRegistry,
     // #1714: синхронная проверка видимости задачи для бесед `type === 'task'` до транзакции.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    // #2038: синхронная проверка видимости проекта для проектных бесед до транзакции.
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {}
 
   /**
@@ -82,8 +89,12 @@ export class MessagesDeleteService {
     messageId: string,
     permissions: readonly string[] = [],
   ): Promise<DeleteResult> {
-    // Строго ДО транзакции `deleteInternal`: синхронная проверка видимости задачи (#1714).
+    // Строго ДО транзакции `deleteInternal`: синхронная проверка видимости задачи (#1714) и проекта (#2038).
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, {
+      id: userId,
+      permissions,
+    });
+    await assertProjectConversationAccess(this.conversations, this.projectChat, conversationId, {
       id: userId,
       permissions,
     });
@@ -107,8 +118,12 @@ export class MessagesDeleteService {
     messageIds: string[],
     permissions: readonly string[] = [],
   ): Promise<{ removed: string[]; tombstones: { message: MessageRow; members: MemberRow[] }[] }> {
-    // Строго ДО транзакций удаления: синхронная проверка видимости задачи (#1714).
+    // Строго ДО транзакций удаления: синхронная проверка видимости задачи (#1714) и проекта (#2038).
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, {
+      id: userId,
+      permissions,
+    });
+    await assertProjectConversationAccess(this.conversations, this.projectChat, conversationId, {
       id: userId,
       permissions,
     });

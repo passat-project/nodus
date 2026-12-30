@@ -11,6 +11,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     OMP_WAIT_POLICY=PASSIVE \
+    # Ограничиваем число malloc-арен glibc (дефолт 8 × CPU раздувает RSS без swap, #1941).
+    MALLOC_ARENA_MAX=2 \
     OCR_DET_MODEL=${OCR_DET_MODEL} \
     OCR_REC_LANG=${OCR_REC_LANG} \
     HOST=0.0.0.0 \

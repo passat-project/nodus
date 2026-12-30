@@ -90,4 +90,33 @@ describe('ResultRevisions: файлы итога (#965)', () => {
       expect.anything(),
     );
   });
+
+  it('отсекает внешнего участника из WS-аудитории task.result_set при effectiveSystemState=closed в окне закрытия (#2038)', async () => {
+    const repo = {
+      create: vi.fn(async () => ({ id: 'r3', text: 'Итог закрытия', createdAt: new Date() })),
+    };
+    const events = { emit: vi.fn(async () => void 0) };
+    const projects = {
+      visibilityOf: vi.fn(async () => 'secret'),
+      usersWithRoles: vi.fn(async () => ['u1']),
+    };
+    const service = new ResultRevisions(repo as never, events as never, projects as never);
+
+    // Задача до смены стадии ещё active, но окно перехода передаёт целевое состояние closed.
+    await service.create(
+      {} as never,
+      'u1',
+      { ...TASK, projectId: 'p-secret', systemState: 'active' },
+      { text: 'Итог закрытия', messageIds: [], attachmentIds: [] },
+      [],
+      { fromTransition: true, effectiveSystemState: 'closed' },
+    );
+
+    expect(events.emit).toHaveBeenCalledWith(
+      {},
+      'task.result_set',
+      expect.objectContaining({ audience: ['u1'], fromTransition: true }),
+      expect.anything(),
+    );
+  });
 });

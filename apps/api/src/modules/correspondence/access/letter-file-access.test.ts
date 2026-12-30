@@ -227,4 +227,43 @@ describe('LetterFileAccess (#55, B5; #461 конфиденциальность �
       new Set(['f-secret']),
     );
   });
+
+  it('скрывает вложение письма закрытого проекта от неучастника через hiddenProjectIds (#2038)', async () => {
+    const repo = {
+      visibilityByFile: vi.fn(async () => [
+        {
+          registeredAt: new Date('2026-10-01T08:00:00.000Z'),
+          deletedAt: null,
+          confidential: false,
+          projectId: 'proj-secret',
+          participants: [],
+        },
+      ]),
+    };
+    const membership = { effectivePermissions: vi.fn(async () => []) };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () =>
+          new Map([
+            ['proj-secret', { status: 'active', visibility: 'secret' as const, name: 'S' }],
+          ]),
+      ),
+      viewScopeFor: vi.fn(async () => ({
+        visibleProjectIds: [],
+        hiddenProjectIds: ['proj-secret'],
+      })),
+    };
+    const access = new LetterFileAccess(
+      repo as never,
+      membership as never,
+      undefined,
+      projects as never,
+    );
+    expect(await access.check('file-1', 'outsider')).toEqual({
+      canView: false,
+      canEdit: false,
+      deny: true,
+      textDenied: true,
+    });
+  });
 });

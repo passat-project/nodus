@@ -12,11 +12,17 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
-import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import type { ClaimedAttachmentRow } from '../messages/message-row.js';
 import { isConfidentialConversation } from '../messages/messages-send-prepare.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -40,20 +46,17 @@ const RETRY_MAX_PER_USER = 10;
 
 /** Очищает устаревшие отметки времени в скользящем окне и возвращает актуальные. */
 function pruneWindow(map: Map<string, number[]>, key: string, now: number): number[] {
-  const cutoff = now - RETRY_WINDOW_MS;
-  const fresh = (map.get(key) ?? []).filter((ts) => ts > cutoff);
+  const fresh = (map.get(key) ?? []).filter((ts) => ts > now - RETRY_WINDOW_MS);
   if (fresh.length === 0) map.delete(key);
   else map.set(key, fresh);
   return fresh;
 }
 
-/** Читает лимит авто-транскрибации из `STT_MAX_DURATION_MS` с безопасным фолбэком. */
 function readMaxDurationMs(): number {
   const raw = Number(process.env.STT_MAX_DURATION_MS);
-  if (Number.isFinite(raw) && raw >= 1_000 && raw <= 3_600_000) {
-    return Math.round(raw);
-  }
-  return DEFAULT_STT_MAX_DURATION_MS;
+  return Number.isFinite(raw) && raw >= 1_000 && raw <= 3_600_000
+    ? Math.round(raw)
+    : DEFAULT_STT_MAX_DURATION_MS;
 }
 
 /**
@@ -84,6 +87,7 @@ export class VoiceTranscribeService {
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {
     this.logger.setContext(VoiceTranscribeService.name);
   }
@@ -272,11 +276,14 @@ export class VoiceTranscribeService {
     const actor = normalizeTaskChatActor(actorOrUserId);
     const userId = actor.id;
     const member = await this.conversations.findMembership(conversationId, userId);
-    if (!member) {
-      throw DomainException.notFound('Conversation not found');
-    }
-    // Строго ДО транзакции: синхронная проверка видимости задачи (#1714).
+    if (!member) throw DomainException.notFound('Conversation not found');
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     if (!this.transcriber.isAvailable()) {
       throw DomainException.conflict('Voice transcription is disabled');
     }

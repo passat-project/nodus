@@ -1,4 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+/* eslint-disable nodus-internal/max-lines-warn -- сервис формул ячеек письма и адресных событий (#632, #2038) */
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   CUSTOM_FIELD_EVENTS,
   type AuthUser,
@@ -16,12 +17,26 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import {
   FORMULA_CELLS,
   type FormulaCellRef,
   type FormulaCells,
   type FormulaRecalcOutcome,
 } from '../../custom-fields/ports/formula-cells.port.js';
+import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import {
+  isLetterHiddenBySecretProject,
+  secretProjectAllowedUsers,
+} from '../access/letter-secret-project-access.js';
 import { letterAudience, LetterFieldsWriter } from './letter-fields.writer.js';
 import { applyLetterFormulaBatch } from './letter-formula-batch.helper.js';
 import { canEditLetterRow } from './letter-query-where.js';
@@ -51,6 +66,9 @@ export class LetterFormulaService {
     private readonly fields: LetterFieldsWriter,
     private readonly eventBus: EventBus,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly membership?: RoleMembershipReader,
   ) {}
 
   /** Эффективная формула ячейки для редактора: смотреть может любой зритель. */
@@ -289,7 +307,11 @@ export class LetterFormulaService {
     letterId: string,
   ): Promise<void> {
     const fresh = await this.repo.findDetailById(letterId, tx);
-    if (!fresh || fresh.deletedAt !== null) {
+    if (
+      !fresh ||
+      fresh.deletedAt !== null ||
+      (await isLetterHiddenBySecretProject(user, fresh.projectId, this.projects, tx))
+    ) {
       throw DomainException.notFound('Letter not found');
     }
     const participants = await this.repo.participants(letterId, tx);
@@ -315,6 +337,16 @@ export class LetterFormulaService {
     const participants = (await this.repo.participants(letterId, tx)).map(
       (participant) => participant.userId,
     );
+    const rawAudience = letterAudience(row, participants);
+    const secretAllowed = await secretProjectAllowedUsers(
+      row.projectId,
+      this.projects,
+      this.projectChat,
+      this.membership,
+      tx,
+    );
+    const audience =
+      secretAllowed === null ? rawAudience : rawAudience.filter((id) => secretAllowed.has(id));
     await this.eventBus.emit(
       tx,
       CUSTOM_FIELD_EVENTS.FORMULA_CHANGED,
@@ -323,7 +355,7 @@ export class LetterFormulaService {
         hostId: letterId,
         fieldId,
         hasError,
-        audience: letterAudience(row, participants),
+        audience,
       },
       { actorId: actorId ?? undefined, aggregateType: 'letter', aggregateId: letterId },
     );

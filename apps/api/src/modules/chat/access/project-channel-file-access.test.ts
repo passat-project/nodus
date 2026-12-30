@@ -15,6 +15,7 @@ describe('ProjectChannelFileAccess (#1711)', () => {
       projectChannelsByFileId: vi.fn(async () => opts.channels ?? []),
     };
     const projectChat = {
+      canView: vi.fn(async () => true),
       canPost: vi.fn(async (projectId: string) => (opts.canPostIds ?? []).includes(projectId)),
     };
     const roles = {

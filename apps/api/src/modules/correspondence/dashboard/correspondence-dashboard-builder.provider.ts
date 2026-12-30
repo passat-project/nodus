@@ -34,8 +34,7 @@ async function loadLetterCfDefs(
   customFields?: CustomFieldRegistry,
 ): Promise<Map<string, BiCfDef>> {
   if (customFields) {
-    const defs = await customFields.definitions();
-    return new Map(defs.map((d) => [d.id, toBiCfDef(d)]));
+    return new Map((await customFields.definitions()).map((d) => [d.id, toBiCfDef(d)]));
   }
   const rows = await prisma.fieldDefinition.findMany({
     select: { id: true, name: true, type: true, settings: true },
@@ -241,7 +240,13 @@ async function prepareLettersContext(
   const customRange = 'customRange' in query ? query.customRange : undefined;
   return {
     spec: buildLettersSqlSpec(cfDefs, viewScope?.hiddenProjectIds),
-    rbacSql: buildLettersRbacSql(actor, scopeProjectIds),
+    rbacSql: buildLettersRbacSql(
+      actor,
+      scopeProjectIds,
+      undefined,
+      undefined,
+      viewScope?.hiddenProjectIds,
+    ),
     bounds: resolvePeriodBounds(period, new Date(), customRange),
   };
 }
@@ -305,5 +310,6 @@ export async function describeLettersSchemas(
 
 export {
   computeLettersByDirection,
+  computeLettersByStage,
   computeLettersTrend,
 } from './correspondence-dashboard-charts.provider.js';

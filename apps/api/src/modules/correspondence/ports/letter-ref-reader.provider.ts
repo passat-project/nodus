@@ -77,8 +77,11 @@ export class LetterRefReaderProvider implements LetterRefReader {
     return this.visibility.visibleLetterIds([...new Set(letterIds)], viewer, opts);
   }
 
-  /** Базовые SQL-условия видимости зарегистрированных писем для актёра (#1749). */
-  private letterVisibilityParts(actor: LetterRefViewer): Prisma.Sql[] {
+  /** Базовые SQL-условия видимости зарегистрированных писем для актёра (#1749, #2038). */
+  private letterVisibilityParts(
+    actor: LetterRefViewer,
+    hiddenProjectIds?: readonly string[],
+  ): Prisma.Sql[] {
     const canViewConf = actor.permissions.includes(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
     const parts: Prisma.Sql[] = [
       Prisma.sql`l.deleted_at IS NULL`,
@@ -98,15 +101,20 @@ export class LetterRefReaderProvider implements LetterRefReader {
           WHERE lp.letter_id = l.id AND lp.user_id = ${actor.id}::uuid
         )
       )`);
+      if (hiddenProjectIds && hiddenProjectIds.length > 0) {
+        parts.push(
+          Prisma.sql`(l.project_id IS NULL OR l.project_id::text <> ALL(${[...hiddenProjectIds]}))`,
+        );
+      }
     }
     return parts;
   }
 
-  /** Число видимых актёру писем, подходящих под `filterTree` определения атрибута (#1749). */
+  /** Число видимых актёру писем, подходящих под `filterTree` определения атрибута (#1749, #2038). */
   async countMatchingFilter(ctx: FilterTreeEvalContext): Promise<number> {
     if (this.featureFlags && !(await this.featureFlags.isEnabled('correspondence'))) return 0;
     const scope = this.projects ? await this.projects.freshViewScopeFor(ctx.actor) : undefined;
-    const parts = this.letterVisibilityParts(ctx.actor);
+    const parts = this.letterVisibilityParts(ctx.actor, scope?.hiddenProjectIds);
     if (ctx.filterTree) {
       parts.push(
         filterTreeSql(

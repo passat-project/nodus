@@ -2,6 +2,7 @@ import {
   AtSign,
   CalendarCheck,
   FileSignature,
+  Lock,
   Mail,
   ScanLine,
   Send,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { LetterDetail, UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Switch } from '@nodus/ui/components/switch';
 
 import { formatDateTimeShort } from '../../../../shared/lib/format.js';
 import type { EntityFieldDef } from '../../../../shared/ui/entity-fields.js';
@@ -182,4 +184,36 @@ export function infoFieldDefs(letter: LetterDetail, unregistered: boolean): Enti
       render: () => <span className="truncate">{letter.type.name}</span>,
     },
   ];
+}
+
+/** Поле «Конфиденциально» для карточки письма с автоблокировкой в закрытом проекте (#2038). */
+export function confidentialFieldDef(params: {
+  letter: LetterDetail;
+  editable: boolean;
+  isSecretProject: boolean;
+  onChange: (confidential: boolean) => void;
+}): EntityFieldDef {
+  const { letter, editable, isSecretProject, onChange } = params;
+  const checked = isSecretProject || letter.confidential;
+  const hint = isSecretProject
+    ? ui.letters.confidential.secretProjectConfidentialHint
+    : ui.letters.confidential.hint;
+  return {
+    key: 'confidential',
+    icon: <Lock className="size-3.5" />,
+    label: ui.letters.confidential.label,
+    render: () => (
+      <div className="flex min-h-8 min-w-0 items-center gap-2.5">
+        <Switch
+          checked={checked}
+          disabled={!editable || isSecretProject}
+          aria-label={ui.letters.confidential.label}
+          onCheckedChange={onChange}
+        />
+        {checked ? (
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{hint}</span>
+        ) : null}
+      </div>
+    ),
+  };
 }

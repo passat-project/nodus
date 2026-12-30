@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { ErrorCode, PROJECT_LIMITS, type AuthUser } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
@@ -9,6 +10,7 @@ import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from './ports/project-reader.port.js';
 import { assertManageMembers, assertManageMembersLocked } from './project-members.access.js';
 import { emitParticipantsChanged, type ParticipationEventDeps } from './project-members.events.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
@@ -31,7 +33,19 @@ export class ProjectManualMembersService {
     private readonly participants: ProjectParticipantsRepository,
     @Inject(TASK_PROJECT_READER) private readonly tasks: TaskProjectReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** Синхронно сбрасывает локальный TTL-кэш видимости `ProjectReader` сразу после коммита (#2038). */
+  private invalidateProjectScopeCache(): void {
+    try {
+      this.moduleRef
+        ?.get<ProjectReader>(PROJECT_READER, { strict: false })
+        ?.invalidateScopeCache?.();
+    } catch {
+      // В изолированных юнит-тестах без ProjectsPortsModule кэш отсутствует.
+    }
+  }
 
   /** Ручное добавление руководством: в секретный — участник или наблюдатель,
    *  в открытый — ТОЛЬКО наблюдатель (вердикт владельца 29.10 В2). Вторая
@@ -133,6 +147,8 @@ export class ProjectManualMembersService {
         user.id,
       );
     });
+    // Синхронно сбрасываем локальный TTL-кэш видимости сразу после коммита (#2038).
+    this.invalidateProjectScopeCache();
   }
 
   /** Снятие ручного состава: ручные строки member/observer. В открытом
@@ -185,6 +201,8 @@ export class ProjectManualMembersService {
         user.id,
       );
     });
+    // Синхронно сбрасываем локальный TTL-кэш видимости сразу после коммита (#2038).
+    this.invalidateProjectScopeCache();
   }
 
   private get deps(): ParticipationEventDeps {

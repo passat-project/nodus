@@ -142,4 +142,31 @@ describe('SearchVisibilityService: pre-filter spaceIds (#1250)', () => {
     expect(res.parentSql.sql).toContain("parent.acl_kind = 'task'");
     expect(res.parentSql.sql).toContain("parent.acl_kind = 'conversation'");
   });
+
+  it('применяет hiddenGate к ветке letter для неучастника закрытого проекта (#2038)', async () => {
+    const HIDDEN_PROJECT = '66666666-6666-4666-8666-666666666666';
+    const flags = { isEnabled: vi.fn(async () => true) };
+    const tasks = { resolve: vi.fn(async () => null) };
+    const projects = {
+      viewScopeFor: vi.fn(async () => ({
+        visibleProjectIds: [],
+        hiddenProjectIds: [HIDDEN_PROJECT],
+      })),
+    };
+    const chat = { readableConversationIds: vi.fn(async () => []) };
+    const kb = { readableSpaceIds: vi.fn(async () => []) };
+    const service = new SearchVisibilityService(
+      flags as never,
+      tasks as never,
+      projects as never,
+      chat as never,
+      kb as never,
+    );
+
+    const res = await service.build(actor, { types: ['letter'] });
+    expect(projects.viewScopeFor).toHaveBeenCalledWith(actor);
+    expect(res.sql.sql).toContain("doc.acl_kind = 'letter'");
+    expect(res.sql.sql).toContain('doc.project_id <> ALL(');
+    expect(res.sql.values).toContainEqual([HIDDEN_PROJECT]);
+  });
 });

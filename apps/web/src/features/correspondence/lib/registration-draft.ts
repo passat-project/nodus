@@ -139,7 +139,7 @@ export function initialDraft(
     customFields: { ...letter.customFields },
     suggestedReply: letter.replySuggestion,
     linkReply: false,
-    confidential: letter.confidential,
+    confidential: letter.confidential || letter.project?.visibility === 'secret',
     attachedRefs: letter.attachedRefs.map((ref) => ({
       number: ref.number,
       counterparty: ref.counterparty,

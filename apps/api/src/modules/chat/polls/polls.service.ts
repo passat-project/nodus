@@ -33,6 +33,7 @@ import {
 } from '../conversations/conversations.repository.js';
 import type { MessageRow } from '../messages/message-row.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -282,13 +283,19 @@ export class PollsService {
     return { membership, poll };
   }
 
-  /** Нормализует актора и синхронно проверяет видимость задачи для беседы `type === 'task'` (#1714). */
+  /** Нормализует актора и синхронно проверяет видимость задачи (#1714) и проекта (#2038). */
   private async requireTaskAccess(
     actorOrUserId: string | TaskChatActor,
     conversationId: string,
   ): Promise<string> {
     const actor = normalizeTaskChatActor(actorOrUserId);
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     return actor.id;
   }
 

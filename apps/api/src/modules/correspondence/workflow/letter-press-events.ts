@@ -1,13 +1,24 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CORRESPONDENCE_EVENTS, type PressConfig, type PressEntryResult } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
 import type {
   PressHostEvents,
   PressRecord,
   PressRoundRef,
 } from '../../../core/ports/workflow-press-host.port.js';
+import {
+  PROJECT_CHAT_READER,
+  PROJECT_READER,
+  type ProjectChatReader,
+  type ProjectReader,
+} from '../../projects/ports/project-reader.port.js';
+import { secretProjectAllowedUsers } from '../access/letter-secret-project-access.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 
@@ -25,6 +36,9 @@ export class LetterPressEvents implements PressHostEvents {
   constructor(
     private readonly letters: LettersRepository,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly membership?: RoleMembershipReader,
   ) {}
 
   /** Прогресс в карточке перечитать (payload письма): круг письма +
@@ -38,18 +52,21 @@ export class LetterPressEvents implements PressHostEvents {
   ): Promise<void> {
     const letter = await this.letterOf(record.id, tx);
     const broadcast = config.sources.some((source) => source.kind === 'all_employees');
+    const audience = await this.filterSecretProjectAudience(
+      letter,
+      [
+        ...(await this.audienceOf(letter, tx)),
+        ...(broadcast ? [] : round.entries.map((entry) => entry.userId)),
+      ],
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PRESS_UPDATED,
       {
         letterId: letter.id,
         regNumber: letter.regNumber,
-        audience: [
-          ...new Set([
-            ...(await this.audienceOf(letter, tx)),
-            ...(broadcast ? [] : round.entries.map((entry) => entry.userId)),
-          ]),
-        ],
+        audience,
         fields: ['press'],
       },
       { actorId, aggregateType: 'letter', aggregateId: letter.id },
@@ -67,6 +84,11 @@ export class LetterPressEvents implements PressHostEvents {
     total: number,
   ): Promise<void> {
     const letter = await this.letterOf(record.id, tx);
+    const audience = await this.filterSecretProjectAudience(
+      letter,
+      await this.audienceOf(letter, tx),
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PRESS_SUBMITTED,
@@ -74,7 +96,7 @@ export class LetterPressEvents implements PressHostEvents {
         letterId: letter.id,
         regNumber: letter.regNumber,
         subject: letter.subject,
-        audience: await this.audienceOf(letter, tx),
+        audience,
         transitionName,
         broadcast: false,
         result: {
@@ -101,6 +123,14 @@ export class LetterPressEvents implements PressHostEvents {
     broadcast: boolean,
   ): Promise<void> {
     const letter = await this.letterOf(record.id, tx);
+    const audience = await this.filterSecretProjectAudience(
+      letter,
+      [
+        ...(await this.audienceOf(letter, tx)),
+        ...(broadcast ? userIds : round.entries.map((entry) => entry.userId)),
+      ],
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED,
@@ -108,12 +138,7 @@ export class LetterPressEvents implements PressHostEvents {
         letterId: letter.id,
         regNumber: letter.regNumber,
         subject: letter.subject,
-        audience: [
-          ...new Set([
-            ...(await this.audienceOf(letter, tx)),
-            ...(broadcast ? userIds : round.entries.map((entry) => entry.userId)),
-          ]),
-        ],
+        audience,
         transitionName: round.transitionName,
         broadcast,
         userIds,
@@ -134,6 +159,12 @@ export class LetterPressEvents implements PressHostEvents {
     reasons: string[],
   ): Promise<void> {
     const letter = await this.letterOf(record.id, tx);
+    const rawTargets = [
+      letter.resolverId ??
+        letter.addresseeId ??
+        (letter.direction === 'outgoing' ? letter.createdBy : null),
+    ].filter((id): id is string => Boolean(id));
+    const audience = await this.filterSecretProjectAudience(letter, rawTargets, tx);
     await this.eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED,
@@ -141,12 +172,8 @@ export class LetterPressEvents implements PressHostEvents {
         letterId: letter.id,
         regNumber: letter.regNumber,
         subject: letter.subject,
-        // Ответственный за кнопку письма — расписавший, адресат или автор исходящего (BIZ-07).
-        audience: [
-          letter.resolverId ??
-            letter.addresseeId ??
-            (letter.direction === 'outgoing' ? letter.createdBy : null),
-        ].filter((id): id is string => Boolean(id)),
+        // Ответственный за кнопку письма — расписавший, адресат или автор исходящего (BIZ-07, #2038).
+        audience,
         transitionName: round.transitionName,
         reasons: reasons.slice(0, 20),
       },
@@ -167,6 +194,11 @@ export class LetterPressEvents implements PressHostEvents {
     },
   ): Promise<void> {
     const letter = await this.letterOf(record.id, tx);
+    const audience = await this.filterSecretProjectAudience(
+      letter,
+      [...(await this.audienceOf(letter, tx)), ...payload.participantIds],
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED,
@@ -174,13 +206,31 @@ export class LetterPressEvents implements PressHostEvents {
         letterId: letter.id,
         regNumber: letter.regNumber,
         subject: letter.subject,
-        audience: [...new Set([...(await this.audienceOf(letter, tx)), ...payload.participantIds])],
+        audience,
         transitionName: payload.transitionName,
         broadcast: payload.broadcast,
         participantIds: payload.participantIds,
       },
       { actorId: payload.actorId, aggregateType: 'letter', aggregateId: letter.id },
     );
+  }
+
+  /** Отсекает исключённых из закрытого проекта получателей WS/уведомлений (#2038). */
+  private async filterSecretProjectAudience(
+    letter: LetterDetailRow,
+    userIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<string[]> {
+    const unique = [...new Set(userIds)];
+    if (unique.length === 0) return [];
+    const allowed = await secretProjectAllowedUsers(
+      letter.projectId,
+      this.projects,
+      this.projectChat,
+      this.membership,
+      tx,
+    );
+    return allowed === null ? unique : unique.filter((id) => allowed.has(id));
   }
 
   private async letterOf(letterId: string, tx: TransactionClient): Promise<LetterDetailRow> {

@@ -58,6 +58,7 @@ describe('MessagePinsService (#1711)', () => {
       findRefs: vi.fn(async () => [{ id: 'u-1', displayName: 'Алиса', avatarUrl: null }]),
     };
     const projectChat = {
+      canView: vi.fn(async () => true),
       canPost: vi.fn(async () => opts.canPostProject ?? false),
     };
     const service = new MessagePinsService(

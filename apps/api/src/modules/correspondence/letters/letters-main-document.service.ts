@@ -13,12 +13,14 @@ import {
   FILE_OBJECT_READER,
   type FileObjectReader,
 } from '../../../core/ports/file-object-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   canRegisterLetters,
   canViewLetter,
   hasConfidentialRegistrarAccess,
   letterAccessOf,
 } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -40,6 +42,7 @@ export class LettersMainDocumentService {
     private readonly eventBus: EventBus,
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** `POST /letters/:id/main-document` — выбор основного документа звездой
@@ -48,15 +51,17 @@ export class LettersMainDocumentService {
    *  (вложения и PDF-копия тела); текст почты кандидатом не является.
    *  Повтор того же выбора — не ошибка (идемпотентность). */
   async set(user: AuthUser, id: string, attachmentId: string): Promise<LetterDetail> {
+    await this.query.visibleRow(user, id);
     if (!canRegisterLetters(user)) {
-      // Без права регистрации проверяем видимость, чтобы не раскрывать существование письма.
-      await this.query.visibleRow(user, id);
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
     }
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (await isLetterHiddenBySecretProject(user, fresh.projectId, this.projects, tx)) {
         throw DomainException.notFound('Letter not found');
       }
       // Перепроверяем видимость под замком строки с учётом участников.

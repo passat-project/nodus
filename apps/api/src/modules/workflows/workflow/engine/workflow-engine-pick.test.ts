@@ -97,6 +97,7 @@ describe('WorkflowEngine — исполняемая кнопка при DnD (#86
     expect(adapter.applyLocks).toHaveBeenCalledWith(TX, 't1', 'bob', [secondLock], {
       transitionId: 'second',
       transitionName: 'Вторая',
+      targetSystemState: 'closed',
     });
   });
 

@@ -160,6 +160,11 @@ export class LettersExtService {
           Prisma.sql`(l.project_id IS NULL OR l.project_id::text <> ALL(${allSecretProjectIds}))`,
         );
       }
+    } else if (!canViewConfidential(user) && projectScope.hiddenProjectIds.length > 0) {
+      // Письма закрытого проекта скрыты от сотрудников вне его состава (#2038).
+      parts.push(
+        Prisma.sql`(l.project_id IS NULL OR l.project_id::text <> ALL(${projectScope.hiddenProjectIds}))`,
+      );
     }
     if (q.preset) {
       parts.push(

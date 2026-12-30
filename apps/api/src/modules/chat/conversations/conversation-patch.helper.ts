@@ -3,7 +3,9 @@ import type {
   TransactionRunner,
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import { canViewTaskConversation } from '../messages/task-conversation-access.helper.js';
 import { requireConversationAction } from './conversation-guards.js';
 import type { ConversationMembersRepository } from './conversation-members.repository.js';
@@ -29,6 +31,7 @@ export async function executePatchConversationMember(
     memberships: Pick<ConversationMembersRepository, 'updateMemberSettings'>;
     txRunner: Pick<TransactionRunner, 'run'>;
     taskChat: Pick<TaskChatReader, 'canView'>;
+    projectChat?: Pick<ProjectChatReader, 'canView'>;
     assertAiVisible: (conversationId: string) => Promise<void>;
     emitUserState: (tx: TransactionClient, userId: string, conversationId: string) => Promise<void>;
   },
@@ -57,6 +60,15 @@ export async function executePatchConversationMember(
       ))
     ) {
       throw DomainException.notFound('Conversation not found');
+    }
+    if (conv) {
+      await assertProjectConversationAccess(
+        deps.repo,
+        deps.projectChat,
+        conversationId,
+        actor,
+        conv,
+      );
     }
   }
   await deps.txRunner.run(async (tx) => {

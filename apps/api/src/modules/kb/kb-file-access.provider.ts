@@ -10,6 +10,7 @@ import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../core/ports/role-membership.port.js';
+import { AiPrivacyContext } from '../../core/privacy/ai-privacy-context.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService } from './kb-access.service.js';
@@ -66,9 +67,12 @@ export class KbFileAccessContributor implements FileAccessContributor {
       return ancestors.every((ancestor) => this.access.canReadPage(ancestor, spaceAccess, userId));
     });
 
-    const textDenied = (
-      await this.evaluateTextDenied(new Map([[fileId, bindings]]), ancestorsByPage)
-    ).has(fileId);
+    const cloudRestricted =
+      AiPrivacyContext.shouldExcludeConfidential() &&
+      bindings.some((binding) => binding.space.readMode === 'restricted');
+    const textDenied =
+      cloudRestricted ||
+      (await this.evaluateTextDenied(new Map([[fileId, bindings]]), ancestorsByPage)).has(fileId);
     if (!canView) {
       return {
         canView: false,

@@ -17,6 +17,7 @@ import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor
 import { FormFieldShell } from '../../../../shared/forms/form-grid.js';
 import { formatBytes } from '../../../../shared/lib/format.js';
 import { ProjectPicker } from '../../../../shared/ui/project-picker.js';
+import { SecretProjectHint } from '../registration/secret-project-hint.js';
 import { SignerField } from '../registration/signer-field.js';
 import { OutgoingReplyToField, type ReplyToSelection } from './outgoing-reply-to-field.js';
 
@@ -111,6 +112,7 @@ export function OutgoingDialogFields({
                 value={projectId ?? undefined}
                 onChange={(next) => onProjectChange(next ?? null)}
               />
+              <SecretProjectHint projectId={projectId} />
             </FormFieldShell>
           );
         }
