@@ -1,4 +1,4 @@
-import type { ChatMessage, ConversationListItem } from '@nodus/contracts';
+import type { ChatMessage, ConversationListItem, MessageAttachment } from '@nodus/contracts';
 import {
   formatSystemBlockText,
   stripMentionTokens,
@@ -19,6 +19,15 @@ const ATTACH_PREVIEW: Record<string, string> = {
   voice: ui.chat.voice,
   sticker: ui.chat.stickerPreview,
 };
+
+/** Превью вложения без подписи: для обычного файла — «Файл: имя.расширение» (#2034). */
+function attachmentPreview(attachment: MessageAttachment | undefined): string {
+  if (!attachment) return '';
+  const byKind = ATTACH_PREVIEW[attachment.kind];
+  if (byKind) return byKind;
+  if (attachment.kind === 'file' && attachment.name) return ui.chat.quoteFileNamed(attachment.name);
+  return ui.chat.quoteFile;
+}
 
 /** Текстовое превью служебного блока, если `message.text` пустой (переход, действие, системная строка). */
 function blockPreviewFallback(message: ChatMessage): string {
@@ -90,8 +99,7 @@ export function ConversationRowPreview({
     );
   }
   const last = conversation.lastMessage;
-  const attachKind = last?.attachments[0]?.kind;
-  const attachFallback = attachKind ? (ATTACH_PREVIEW[attachKind] ?? ui.chat.quoteFile) : '';
+  const attachFallback = attachmentPreview(last?.attachments[0]);
   const text = !last
     ? ''
     : last.deletedAt

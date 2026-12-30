@@ -443,6 +443,8 @@ export const chatStrings = {
   quotePhoto: 'Фото',
   quoteVideo: 'Видео',
   quoteFile: 'Файл',
+  /** Превью обычного файла в списке чатов — имя с расширением, как в Битриксе (#2034). */
+  quoteFileNamed: (name: string): string => `Файл: ${name}`,
   menu: {
     reply: 'Ответить',
     copy: 'Копировать',
