@@ -135,7 +135,7 @@ afterEach(() => {
 });
 
 describe('ProjectCard: «О проекте» и системная раскладка', () => {
-  it('по умолчанию две области: «О проекте» слева, остальные вкладки справа', () => {
+  it('по умолчанию две области: «О проекте» слева, остальные вкладки справа', async () => {
     // jsdom не считает layout: даём карточке реальную ширину, иначе solver
     // derived-сворачивает вторую область и обе полосы сливаются.
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1200);
@@ -156,7 +156,7 @@ describe('ProjectCard: «О проекте» и системная раскла�
     expect(right?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('Структура');
     // Обе области показывают свою активную вкладку (это не статичная панель).
     expect(screen.getByText('О проекте — содержимое')).not.toBeNull();
-    expect(screen.getByText('Структура — содержимое')).not.toBeNull();
+    expect(await screen.findByText('Структура — содержимое')).not.toBeNull();
   });
 
   it('«О проекте» открывается вкладкой, кнопка раскладки — в шапке', () => {

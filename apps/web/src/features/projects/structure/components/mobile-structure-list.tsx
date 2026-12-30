@@ -1,129 +1,29 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, FolderOpen, MoreHorizontal } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, FolderOpen, Loader2 } from 'lucide-react';
 import type { FolderAvailableAction, NodeKind, ProjectNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { useLongPress } from '../../../../shared/lib/use-long-press.js';
-import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import type { RowMenuItem } from '../../../../shared/views/row-menu.js';
 import type { StructureNoNodeRow, StructureRow } from '../lib/structure-tree.js';
+import {
+  readRootFontSizePx,
+  useStructureVirtualWindow,
+  type VirtualWindowItem,
+} from '../lib/use-structure-virtual-window.js';
 import { nodeMenuItems, taskMenuItems, type StructureMenuActions } from './structure-menus.js';
 import {
-  isNotRowControl,
-  MAX_MOBILE_DEPTH,
-  MOBILE_INDENT_PX,
   MobileStructureActionSheet,
+  MobileStructureNodeRow,
   MobileStructureTaskRow,
   type MobileMenuTarget,
 } from './mobile-structure-rows.js';
 
-/** Строка папки в мобильном дереве структуры: тап — свойства, удержание/`⋯` — шторка действий. */
-function MobileStructureNodeRow({
-  row,
-  kind,
-  isCollapsed,
-  onToggleBranch,
-  onSelect,
-  onOpenMenu,
-}: {
-  row: Extract<StructureRow, { kind: 'node' }>;
-  kind: NodeKind | undefined;
-  isCollapsed: boolean;
-  onToggleBranch: () => void;
-  onSelect: () => void;
-  onOpenMenu: () => void;
-}) {
-  const indent = Math.min(row.depth, MAX_MOBILE_DEPTH) * MOBILE_INDENT_PX;
-  const metaParts: string[] = [];
-  if (kind?.name) metaParts.push(kind.name);
-  if (row.subtree.taskCount > 0) {
-    metaParts.push(`${row.subtree.doneCount}/${row.subtree.taskCount}`);
-  }
-  const longPress = useLongPress(() => onOpenMenu(), { canStart: isNotRowControl });
-
-  return (
-    <div
-      role="listitem"
-      data-mobile-structure-node={row.node.id}
-      {...longPress}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onOpenMenu();
-      }}
-      style={{ paddingLeft: `${8 + indent}px` }}
-      className="flex min-h-14 select-none items-center gap-1 border-b border-border/60 py-2 pr-2 transition-colors active:bg-accent/50"
-    >
-      {row.hasChildren ? (
-        <button
-          type="button"
-          data-mobile-row-control=""
-          aria-label={isCollapsed ? ui.tasks.expandBranch : ui.tasks.collapseBranch}
-          aria-expanded={!isCollapsed}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleBranch();
-          }}
-          className="flex h-9 w-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
-        >
-          {isCollapsed ? (
-            <ChevronRight className="size-4" strokeWidth={1.75} />
-          ) : (
-            <ChevronDown className="size-4" strokeWidth={1.75} />
-          )}
-        </button>
-      ) : (
-        <span className="w-6 shrink-0" aria-hidden />
-      )}
-
-      <button
-        type="button"
-        onClick={onSelect}
-        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-      >
-        <NodeKindTile
-          icon={kind?.icon ?? 'folder'}
-          color={kind?.color ?? 'blue'}
-          className="size-8"
-        />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground">{row.node.name}</span>
-            {isCollapsed && row.descendantCount > 0 ? (
-              <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                +{row.descendantCount}
-              </span>
-            ) : null}
-          </span>
-          {metaParts.length > 0 ? (
-            <span className="truncate text-xs text-muted-foreground">{metaParts.join(' · ')}</span>
-          ) : null}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        data-mobile-row-control=""
-        aria-label={ui.common.rowMenu}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpenMenu();
-        }}
-        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
-      >
-        <MoreHorizontal className="size-4" strokeWidth={1.75} />
-      </button>
-    </div>
-  );
-}
-
 /**
  * Мобильный просмотр вкладки «Структура» проекта (< 768px):
- * - чистый вертикальный список-дерево без табличных колонок и горизонтального
- *   скролла (не мешает свайпам вкладок карточки);
+ * - чистый вертикальный список-дерево с виртуализацией на крупных проектах (#2053);
  * - без чекбоксов и нижнего островка массовых действий (не перекрывается FAB `+`);
  * - тап по папке открывает панель свойств, тап по задаче — карточку задачи;
- * - кнопка `⋯` и долгое нажатие открывают полноширинную шторку `AdaptiveSheet`
- *   с крупными пальцевыми кнопками.
+ * - кнопка `⋯` и долгое нажатие открывают полноширинную шторку `AdaptiveSheet`.
  */
 export function MobileStructureList({
   projectId,
@@ -135,6 +35,7 @@ export function MobileStructureList({
   noNodeCollapsed,
   canEdit,
   actions,
+  loadingMoreTasks = false,
   onToggleBranch,
   onToggleNoNode,
   onSelectNode,
@@ -152,6 +53,8 @@ export function MobileStructureList({
   noNodeCollapsed: boolean;
   canEdit: boolean;
   actions: StructureMenuActions;
+  /** Идёт фоновая догрузка следующих страниц задач проекта (#2053). */
+  loadingMoreTasks?: boolean;
   onToggleBranch: (id: string) => void;
   onToggleNoNode: () => void;
   onSelectNode: (id: string) => void;
@@ -161,6 +64,50 @@ export function MobileStructureList({
   onRunFolderAction: (node: ProjectNode, action: FolderAvailableAction) => void;
 }) {
   const [menuTarget, setMenuTarget] = useState<MobileMenuTarget | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  type MobileEntry =
+    | { key: string; kind: 'node'; row: Extract<StructureRow, { kind: 'node' }> }
+    | {
+        key: string;
+        kind: 'task';
+        row: Extract<StructureRow, { kind: 'task' }>;
+        inStructure: boolean;
+      }
+    | { key: string; kind: 'noNode'; row: StructureNoNodeRow };
+
+  const entries = useMemo<MobileEntry[]>(() => {
+    const list: MobileEntry[] = [];
+    for (const row of treeRows) {
+      if (row.kind === 'node') list.push({ key: `node:${row.node.id}`, kind: 'node', row });
+      else if (row.kind === 'task') {
+        list.push({ key: `task:${row.task.id}`, kind: 'task', row, inStructure: true });
+      }
+    }
+    if (noNodeRow) list.push({ key: 'no-node', kind: 'noNode', row: noNodeRow });
+    if (noNodeRow && !noNodeCollapsed) {
+      for (const row of noNodeTasks) {
+        if (row.kind === 'task') {
+          list.push({ key: `nonode:${row.task.id}`, kind: 'task', row, inStructure: false });
+        }
+      }
+    }
+    return list;
+  }, [treeRows, noNodeRow, noNodeCollapsed, noNodeTasks]);
+
+  const virtualItems = useMemo<VirtualWindowItem[]>(() => {
+    const rem = readRootFontSizePx();
+    return entries.map((entry) => ({
+      key: entry.key,
+      estimateHeight: entry.kind === 'noNode' ? 2.75 * rem : 3.5 * rem,
+    }));
+  }, [entries]);
+
+  const { startIndex, endIndex, topSpacerPx, bottomSpacerPx } = useStructureVirtualWindow({
+    scrollRef: listRef,
+    items: virtualItems,
+    enabled: true,
+  });
 
   const sheetTitle =
     menuTarget?.kind === 'node'
@@ -185,79 +132,78 @@ export function MobileStructureList({
   return (
     <>
       <div
+        ref={listRef}
         role="list"
         aria-label={ui.projects.tabStructure}
         className="h-full overflow-x-hidden overflow-y-auto pb-24"
       >
-        {treeRows.map((row) => {
-          if (row.kind === 'node') {
-            const kind = kindById.get(row.node.kindId);
+        {topSpacerPx > 0 ? <div aria-hidden style={{ height: topSpacerPx }} /> : null}
+        {entries.slice(startIndex, endIndex).map((entry) => {
+          if (entry.kind === 'node') {
+            const kind = kindById.get(entry.row.node.kindId);
             const hasFolderActions = (kind?.actions?.length ?? 0) > 0;
             return (
               <MobileStructureNodeRow
-                key={`node:${row.node.id}`}
-                row={row}
+                key={entry.key}
+                row={entry.row}
                 kind={kind}
-                isCollapsed={collapsed.has(row.node.id)}
-                onToggleBranch={() => onToggleBranch(row.node.id)}
-                onSelect={() => onSelectNode(row.node.id)}
-                onOpenMenu={() => setMenuTarget({ kind: 'node', node: row.node, hasFolderActions })}
+                isCollapsed={collapsed.has(entry.row.node.id)}
+                onToggleBranch={() => onToggleBranch(entry.row.node.id)}
+                onSelect={() => onSelectNode(entry.row.node.id)}
+                onOpenMenu={() =>
+                  setMenuTarget({ kind: 'node', node: entry.row.node, hasFolderActions })
+                }
               />
             );
           }
 
-          if (row.kind === 'task') {
+          if (entry.kind === 'noNode') {
             return (
-              <div key={`task:${row.task.id}`} role="listitem">
-                <MobileStructureTaskRow
-                  task={row.task}
-                  depth={row.depth}
-                  onOpen={() => onOpenTask(row.task.id)}
-                  onOpenMenu={() =>
-                    setMenuTarget({ kind: 'task', task: row.task, inStructure: true })
-                  }
-                />
+              <div key={entry.key} className="mt-2">
+                <button
+                  type="button"
+                  onClick={onToggleNoNode}
+                  aria-expanded={!noNodeCollapsed}
+                  className="flex min-h-11 w-full items-center gap-2 border-y border-border/60 bg-muted/35 px-3 text-left text-xs font-medium text-muted-foreground active:bg-accent/50"
+                >
+                  {noNodeCollapsed ? (
+                    <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} />
+                  )}
+                  <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{ui.structure.noNodeSection}</span>
+                  {loadingMoreTasks ? (
+                    <Loader2
+                      className="size-4 shrink-0 animate-spin"
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
+                  ) : null}
+                  <span className="shrink-0 font-mono tabular-nums">{entry.row.count}</span>
+                </button>
               </div>
             );
           }
 
-          return null;
+          return (
+            <div key={entry.key} role="listitem">
+              <MobileStructureTaskRow
+                task={entry.row.task}
+                depth={entry.row.depth}
+                onOpen={() => onOpenTask(entry.row.task.id)}
+                onOpenMenu={() =>
+                  setMenuTarget({
+                    kind: 'task',
+                    task: entry.row.task,
+                    inStructure: entry.inStructure,
+                  })
+                }
+              />
+            </div>
+          );
         })}
-
-        {noNodeRow ? (
-          <div className="mt-2">
-            <button
-              type="button"
-              onClick={onToggleNoNode}
-              aria-expanded={!noNodeCollapsed}
-              className="flex min-h-11 w-full items-center gap-2 border-y border-border/60 bg-muted/35 px-3 text-left text-xs font-medium text-muted-foreground active:bg-accent/50"
-            >
-              {noNodeCollapsed ? (
-                <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} />
-              ) : (
-                <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} />
-              )}
-              <FolderOpen className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{ui.structure.noNodeSection}</span>
-              <span className="shrink-0 font-mono tabular-nums">{noNodeRow.count}</span>
-            </button>
-            {!noNodeCollapsed
-              ? noNodeTasks.map((row) =>
-                  row.kind === 'task' ? (
-                    <MobileStructureTaskRow
-                      key={`nonode:${row.task.id}`}
-                      task={row.task}
-                      depth={row.depth}
-                      onOpen={() => onOpenTask(row.task.id)}
-                      onOpenMenu={() =>
-                        setMenuTarget({ kind: 'task', task: row.task, inStructure: false })
-                      }
-                    />
-                  ) : null,
-                )
-              : null}
-          </div>
-        ) : null}
+        {bottomSpacerPx > 0 ? <div aria-hidden style={{ height: bottomSpacerPx }} /> : null}
       </div>
 
       <MobileStructureActionSheet

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
@@ -43,16 +43,13 @@ export function useStructureModel(projectId: string) {
   const { data: structure, isLoading } = structureQuery;
   const tasksQuery = useProjectTaskPages(projectId);
   const { hasNextPage, isFetchingNextPage, isError: tasksError, fetchNextPage } = tasksQuery;
-  // Дерево и агрегаты — по ПОЛНОМУ набору задач проекта (AUD-014, #866):
-  // бесконечный запрос сам страниц не догружает — тянем следующую, пока она
-  // есть; ошибка догрузки останавливает цикл (повтор — обновлением вкладки).
+  // Дерево показывает все задачи проекта (AUD-014, #866): догружаем хвост
+  // страниц в фоне, но не держим весь экран за скелетоном после первой страницы —
+  // фоновые догрузки не блокируют клики и переключение вкладок (#2053).
   useEffect(() => {
     if (hasNextPage && !isFetchingNextPage && !tasksError) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, tasksError, fetchNextPage]);
-  // Пока набор неполон — существующий индикатор вкладки: неполные итоги не
-  // выдаются за окончательные.
-  const isLoadingAllTasks =
-    tasksQuery.isLoading || isFetchingNextPage || (!!hasNextPage && !tasksError);
+  const isLoadingMoreTasks = isFetchingNextPage || (!!hasNextPage && !tasksError);
   // Реестр колонок — с атрибутами папок и задач (#632); атрибуты скрыты по
   // умолчанию, включённые приходят из пресета вида.
   const fields = useStructureFields();
@@ -89,10 +86,12 @@ export function useStructureModel(projectId: string) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [noNodeCollapsed, setNoNodeCollapsed] = useState(false);
 
-  const tasks = useMemo(
+  const rawTasks = useMemo(
     () => tasksQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tasksQuery.data],
   );
+  // Отложенное применение догружаемых пачек задач не блокирует ввод и клики по вкладкам (#2053).
+  const tasks = useDeferredValue(rawTasks);
   const nodes = useMemo<ProjectNode[]>(() => structure?.nodes ?? [], [structure]);
   const kinds = useMemo<NodeKind[]>(() => structure?.kinds ?? [], [structure]);
   const kindById = useMemo(() => new Map(kinds.map((l) => [l.id, l])), [kinds]);
@@ -162,7 +161,8 @@ export function useStructureModel(projectId: string) {
     [rows],
   );
   return {
-    isLoading: isLoading || isLoadingAllTasks,
+    isLoading: isLoading || tasksQuery.isLoading,
+    isLoadingMoreTasks,
     isError: structureQuery.isError,
     refetchStructure: structureQuery.refetch,
     toolbar,

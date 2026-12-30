@@ -98,9 +98,18 @@ export function buildStructureRows(nodes: ProjectNode[], tasks: TaskListItem[]):
     }
   }
 
-  const countDescendants = (nodeId: string): number =>
-    (childrenOf.get(nodeId) ?? []).reduce((sum, child) => sum + 1 + countDescendants(child.id), 0) +
-    (tasksOf.get(nodeId)?.length ?? 0);
+  const nodeDescendantCache = new Map<string, number>();
+  const countDescendants = (nodeId: string): number => {
+    const cached = nodeDescendantCache.get(nodeId);
+    if (cached !== undefined) return cached;
+    const total =
+      (childrenOf.get(nodeId) ?? []).reduce(
+        (sum, child) => sum + 1 + countDescendants(child.id),
+        0,
+      ) + (tasksOf.get(nodeId)?.length ?? 0);
+    nodeDescendantCache.set(nodeId, total);
+    return total;
+  };
 
   const rows: StructureRow[] = [];
   const walk = (node: ProjectNode, depth: number): ProjectNodeRollup => {
@@ -134,8 +143,14 @@ export function buildStructureRows(nodes: ProjectNode[], tasks: TaskListItem[]):
       list.push(task);
       byParent.set(parent, list);
     }
-    const count = (id: string): number =>
-      (byParent.get(id) ?? []).reduce((sum, child) => sum + 1 + count(child.id), 0);
+    const taskDescendantCache = new Map<string, number>();
+    const count = (id: string): number => {
+      const cached = taskDescendantCache.get(id);
+      if (cached !== undefined) return cached;
+      const total = (byParent.get(id) ?? []).reduce((sum, child) => sum + 1 + count(child.id), 0);
+      taskDescendantCache.set(id, total);
+      return total;
+    };
     const walkTask = (task: TaskListItem, taskDepth: number): void => {
       const children = byParent.get(task.id) ?? [];
       target.push({
