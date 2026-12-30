@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сервис мутаций писем (правка, удаление спама, участники, просмотр, #55, #2038) */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
@@ -22,6 +23,7 @@ import {
   letterAccessOf,
 } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
@@ -75,6 +77,7 @@ export class LettersMutationService {
     @Optional() private readonly audience?: LetterAudienceService,
     @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
     @Optional() @Inject(TASK_ORIGIN_READER) private readonly origins?: TaskOriginReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** `PATCH /letters/:id` — правка реквизитов письма канцелярией или автором черновика. */
@@ -99,6 +102,7 @@ export class LettersMutationService {
         tx,
         user,
         id,
+        this.projects,
       );
       check(fresh, freshParticipants);
       await assertProjectChangeAllowed(this.origins, id, fresh.projectId, body.projectId, tx);
@@ -261,7 +265,13 @@ export class LettersMutationService {
   /** Личное присоединение — одиночная вставка (join) с перепроверкой под FOR UPDATE. */
   private async addOneParticipant(user: AuthUser, id: string, userId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      const { fresh, participantIds } = await lockVisibleLetter(this.repo, tx, user, id);
+      const { fresh, participantIds } = await lockVisibleLetter(
+        this.repo,
+        tx,
+        user,
+        id,
+        this.projects,
+      );
       const isParticipant = participantIds.has(user.id) || fresh.addresseeId === user.id;
       if (!letterAccessOf(user, fresh, isParticipant).canJoin) {
         throw DomainException.notFound('Letter is not joinable');
@@ -300,7 +310,7 @@ export class LettersMutationService {
     }
     const added: string[] = [];
     await this.txRunner.run(async (tx) => {
-      const { fresh } = await lockVisibleLetter(this.repo, tx, user, id);
+      const { fresh } = await lockVisibleLetter(this.repo, tx, user, id, this.projects);
       if (!canInviteLetterParticipants(user, fresh, role)) {
         throw DomainException.forbidden('Letter participant invite not allowed');
       }

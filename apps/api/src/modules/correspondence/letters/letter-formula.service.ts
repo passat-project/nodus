@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   CUSTOM_FIELD_EVENTS,
   type AuthUser,
@@ -21,7 +21,9 @@ import {
   type FormulaCells,
   type FormulaRecalcOutcome,
 } from '../../custom-fields/ports/formula-cells.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { letterAudience, LetterFieldsWriter } from './letter-fields.writer.js';
 import { applyLetterFormulaBatch } from './letter-formula-batch.helper.js';
 import { canEditLetterRow } from './letter-query-where.js';
@@ -51,6 +53,7 @@ export class LetterFormulaService {
     private readonly fields: LetterFieldsWriter,
     private readonly eventBus: EventBus,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   /** Эффективная формула ячейки для редактора: смотреть может любой зритель. */
@@ -289,7 +292,11 @@ export class LetterFormulaService {
     letterId: string,
   ): Promise<void> {
     const fresh = await this.repo.findDetailById(letterId, tx);
-    if (!fresh || fresh.deletedAt !== null) {
+    if (
+      !fresh ||
+      fresh.deletedAt !== null ||
+      (await isLetterHiddenBySecretProject(user, fresh.projectId, this.projects, tx))
+    ) {
       throw DomainException.notFound('Letter not found');
     }
     const participants = await this.repo.participants(letterId, tx);

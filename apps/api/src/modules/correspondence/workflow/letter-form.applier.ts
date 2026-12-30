@@ -1,11 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode, isDashOnlyMarker, sameCustomFieldValue } from '@nodus/contracts';
 import type { CustomFieldValue, CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { WorkflowFormApplied } from '../../../core/ports/workflow-entity.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { LetterAttachedRefsRepository } from '../letters/letter-attached-refs.repository.js';
 import { LetterAttachedRefsValidator } from '../letters/letter-attached-refs.validator.js';
@@ -89,6 +91,7 @@ export class LetterFormApplier {
     private readonly threading: LetterThreadingService,
     private readonly attached: LetterAttachedRefsRepository,
     private readonly attachedValidator: LetterAttachedRefsValidator,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async apply(
@@ -266,7 +269,13 @@ export class LetterFormApplier {
     tx?: TransactionClient,
   ): Promise<boolean> {
     const row = await this.letters.findDetailById(letterId, tx);
-    if (!row || row.deletedAt !== null) return false;
+    if (
+      !row ||
+      row.deletedAt !== null ||
+      (await isLetterHiddenBySecretProject(actor, row.projectId, this.projects, tx))
+    ) {
+      return false;
+    }
     const needMembers =
       row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
     const members = needMembers
@@ -287,7 +296,12 @@ export class LetterFormApplier {
     actor: { id: string; permissions: readonly string[] },
   ): Promise<boolean> {
     const target = await this.letters.replyTargetById(tx, replyToLetterId);
-    if (!target) throw relationFail('not_found');
+    if (
+      !target ||
+      (await isLetterHiddenBySecretProject(actor, target.projectId, this.projects, tx))
+    ) {
+      throw relationFail('not_found');
+    }
     // Конфиденциальное или незарегистрированное исходящее вне участия
     // регистратора не связывается и не подтверждается (#461 Р4, #464).
     const needMembers =

@@ -32,7 +32,7 @@ import { RegistrationAttributes } from './registration-attributes.js';
 import { DateInput } from './date-input.js';
 import { ReplySuggestion } from './reply-suggestion.js';
 import { useProjectsList } from '../../../../shared/api/projects-list.js';
-import { SecretProjectHint } from './secret-project-hint.js';
+import { isSecretLetterProject, SecretProjectHint } from './secret-project-hint.js';
 import { SignerField } from './signer-field.js';
 
 /**
@@ -62,13 +62,10 @@ export function RegistrationFields({
   const prefix = useId();
   const { data: methods = [] } = useReceiptMethods();
   const { data: definitions } = useCustomFieldDefinitions('letter');
-  const { data: projectsData } = useProjectsList({ enabled: projectsAvailable('letters') });
+  const projects = useProjectsList({ enabled: projectsAvailable('letters') }).data?.items;
   // Закрытый проект автоматически включает и блокирует гриф «Конфиденциально» (#2038).
-  const isSecretProject = Boolean(
-    value.projectId &&
-    projectsData?.items.find((p) => p.id === value.projectId)?.visibility === 'secret',
-  );
-  const effectiveConfidential = isSecretProject ? true : value.confidential;
+  const isSecretProject = isSecretLetterProject(value.projectId, projects, letter.project);
+  const effectiveConfidential = isSecretProject || value.confidential;
   // Атрибуты типа письма — привязка «Где используется» (#631, Р3).
   const attributes = (definitions ?? []).filter((definition) =>
     bindingsOf(definition).processTypeIds.includes(letter.typeId),
@@ -294,11 +291,7 @@ export function RegistrationFields({
                 value={value.projectId ?? undefined}
                 onChange={(projectId) => {
                   const nextProjectId = projectId ?? null;
-                  const pickedSecret = Boolean(
-                    nextProjectId &&
-                    projectsData?.items.find((p) => p.id === nextProjectId)?.visibility ===
-                      'secret',
-                  );
+                  const pickedSecret = isSecretLetterProject(nextProjectId, projects);
                   set({
                     projectId: nextProjectId,
                     ...(pickedSecret ? { confidential: true } : {}),

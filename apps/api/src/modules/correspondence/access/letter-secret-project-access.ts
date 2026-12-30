@@ -46,17 +46,23 @@ export async function isLetterHiddenBySecretProject(
 
 /**
  * Проверяет, является ли проект закрытым (`visibility !== 'open'`) через `ProjectReader` (#2038).
- * При отсутствии порта возвращает `false`, чтобы не ломать изолированные unit-тесты без модуля проектов.
+ * Приоритетно читает `visibilityOf` (независимо от фичефлага `projects`, I10) и действует fail-closed
+ * при наличии порта; при отсутствии самого порта возвращает `false` (изолированные unit-тесты без projects).
  */
 export async function isLetterProjectSecret(
   projectId: string | null | undefined,
   projects?: ProjectReader,
   tx?: TransactionClient,
 ): Promise<boolean> {
-  if (!projectId || !projects || typeof projects.knowledgeStates !== 'function') return false;
-  const states = await projects.knowledgeStates([projectId], tx);
-  const state = states.get(projectId);
-  return state !== undefined && state.visibility !== 'open';
+  if (!projectId || !projects) return false;
+  if (typeof projects.visibilityOf === 'function') {
+    return (await projects.visibilityOf(projectId, tx)) !== 'open';
+  }
+  if (typeof projects.knowledgeStates === 'function') {
+    const states = await projects.knowledgeStates([projectId], tx);
+    return states.get(projectId)?.visibility !== 'open';
+  }
+  return true;
 }
 
 /**

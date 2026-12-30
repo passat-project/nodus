@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сервис создания исходящих и ответных писем (#464, #2038) */
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -32,6 +33,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { LetterFieldsValidator } from './letter-fields.validator.js';
 import { LetterFormulaService } from './letter-formula.service.js';
 import {
@@ -213,7 +215,11 @@ export class LettersOutgoingService {
           await this.repo.lock(tx, replyTarget.id);
         }
         const freshReply = await this.repo.findDetailById(replyTarget.id, tx);
-        if (!freshReply || freshReply.deletedAt !== null) {
+        if (
+          !freshReply ||
+          freshReply.deletedAt !== null ||
+          (await isLetterHiddenBySecretProject(user, freshReply.projectId, this.projects, tx))
+        ) {
           throw DomainException.notFound('Reply target not found');
         }
         const needMembers = freshReply.confidential || freshReply.direction === 'outgoing';
@@ -310,7 +316,13 @@ export class LettersOutgoingService {
   /** Цель ответа: видимое зарегистрированное письмо (иначе 404/422 без оракула). */
   private async resolveReplyTarget(user: AuthUser, letterId: string) {
     const row = await this.repo.findDetailById(letterId);
-    if (!row || row.deletedAt !== null) throw DomainException.notFound('Reply target not found');
+    if (
+      !row ||
+      row.deletedAt !== null ||
+      (await isLetterHiddenBySecretProject(user, row.projectId, this.projects, undefined, true))
+    ) {
+      throw DomainException.notFound('Reply target not found');
+    }
     const needMembers = row.confidential || row.direction === 'outgoing';
     const members = needMembers
       ? new Set((await this.repo.participants(letterId)).map((p) => p.userId))

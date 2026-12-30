@@ -23,6 +23,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import {
   canInviteLetterObservers,
   canViewLetterForChat,
@@ -288,6 +289,11 @@ export class LetterChatReaderProvider implements LetterChatReader {
       row.systemState === 'closed' ||
       (expectedProjectId !== undefined && row.projectId !== expectedProjectId);
     if (unavailable) return 'forbidden';
+    if (
+      await isLetterHiddenBySecretProject(viewer, row.projectId, this.projects, undefined, true)
+    ) {
+      return 'forbidden';
+    }
     const participantIds = new Set(
       (await this.letters.participants(letterId)).map((p) => p.userId),
     );

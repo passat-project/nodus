@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -16,7 +16,9 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { canManageRelations, canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { emitLetterRelationEvents } from './letter-relation-events.helper.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
@@ -53,6 +55,7 @@ export class LettersRelationService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   treeOf(user: AuthUser, letterId: string): Promise<LetterTreeResponse> {
@@ -232,6 +235,7 @@ export class LettersRelationService {
     row: NonNullable<Awaited<ReturnType<LettersRepository['findDetailById']>>>,
     tx: TransactionClient,
   ): Promise<boolean> {
+    if (await isLetterHiddenBySecretProject(user, row.projectId, this.projects, tx)) return false;
     const needMembers = row.confidential || row.direction === 'outgoing';
     const members =
       needMembers && typeof this.repo.participants === 'function'

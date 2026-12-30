@@ -1,4 +1,5 @@
 // >300 строк — обоснование (I5): полный контракт send/edit/delete/batch сервиса одного агрегата.
+/* eslint-disable nodus-internal/max-lines-warn -- набор юнит-тестов MessagesService */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHAT_EVENTS, ErrorCode, type SendMessageBody } from '@nodus/contracts';
 
