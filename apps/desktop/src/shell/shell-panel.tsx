@@ -86,13 +86,19 @@ export function ShellPanel() {
             <Link className="size-3.5" strokeWidth={1.75} />
           </NavStub>
         </div>
-        {/* Пустое место строки: перетаскивание окна и разворот двойным кликом. */}
+        {/* Пустое место строки: перетаскивание окна и разворот двойным кликом
+            (счётчик кликов `detail` как в штатной drag-зоне Tauri, #2033). */}
         <div
           className="h-full flex-1"
-          onPointerDown={(e) => {
-            if (e.button === 0) void shellApi.windowStartDragging();
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            if (e.detail === 2) {
+              e.preventDefault();
+              void shellApi.windowToggleMaximize();
+              return;
+            }
+            if (e.detail === 1) void shellApi.windowStartDragging();
           }}
-          onDoubleClick={() => void shellApi.windowToggleMaximize()}
         />
         <div className="flex items-center pr-1">
           <button
