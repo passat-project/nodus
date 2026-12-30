@@ -147,6 +147,45 @@ describe('home-dashboard-api helpers (#1201)', () => {
     });
   });
 
+  it('не включает визуальный showSparkline в запрос KPI и дедуплицирует одинаковые карточки (#2065)', () => {
+    const kpiToday: DashboardWidget = {
+      id: 'my-kpi-today',
+      kind: 'kpi',
+      title: 'Сегодня',
+      layout: baseLayout,
+      source: 'tasks',
+      metric: 'labor_hours_total',
+      period: 'today',
+      tone: 'chart-1',
+      icon: 'clock',
+    };
+    const kpiPeriod: DashboardWidget = {
+      id: 'my-kpi-period',
+      kind: 'kpi',
+      title: 'За период',
+      layout: baseLayout,
+      source: 'tasks',
+      metric: 'labor_hours_total',
+      period: 'inherit',
+      tone: 'chart-2',
+      icon: 'chart',
+      showSparkline: true,
+    };
+
+    const qToday = buildWidgetQuery(kpiToday, 'today', undefined, { kind: 'personal' });
+    const qPeriod = buildWidgetQuery(kpiPeriod, 'today', undefined, { kind: 'personal' });
+
+    expect(qToday).toEqual({
+      kind: 'kpi',
+      source: 'tasks',
+      metric: 'labor_hours_total',
+      period: 'today',
+      scopeContext: { kind: 'personal' },
+    });
+    expect(qPeriod).toEqual(qToday);
+    expect(canonicalWidgetQueryKey(qPeriod!)).toBe(canonicalWidgetQueryKey(qToday!));
+  });
+
   it('canonicalWidgetQueryKey даёт одинаковый ключ независимо от порядка полей объекта', () => {
     const a = canonicalWidgetQueryKey({
       kind: 'kpi',

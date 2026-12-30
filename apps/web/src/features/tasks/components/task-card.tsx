@@ -85,6 +85,13 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const { state } = cardTabs;
   const chatActive = state.groups.some((group) => group.active === 'chat');
   const taskPanel = useTaskChatPanel(taskId, conversation?.id ?? null, chatActive, cardTabs);
+  // Состав карточки по типу (#432, Р7) — вычисляем до замеров ширины, чтобы
+  // базовая авто-ширина учитывала отступ `pl-16` под кнопку навигатора ветки (#2067).
+  const layout = useTaskCardLayout(isNotFound ? null : (task ?? null));
+  const showChat = layout.blockVisible('chat');
+  const showBranch = layout.blockVisible('subtasks') || layout.blockVisible('relations');
+  const openChat = showChat ? () => activateTab('chat') : undefined;
+
   const {
     actionBarRef,
     dataPref,
@@ -96,6 +103,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
     rowWidth,
     userWidth: cardTabs.widths.data,
     paused: dataDragging,
+    inlineFieldsGutter: showBranch,
   });
   const [aboutMounted, setAboutMounted] = useState(taskPanel.requested);
   // panelOpen может прийти с сервера/другого устройства уже после маунта, а поиск
@@ -147,12 +155,6 @@ export function TaskCard({ taskId }: { taskId: string }) {
     minWidth,
     rowWidth - effectiveBranchW - (solved.panelRendered ? ABOUT_W : 0) - 280,
   );
-
-  // Состав карточки по типу (#432, Р7) — хук до ранних возвратов.
-  const layout = useTaskCardLayout(isNotFound ? null : (task ?? null));
-  const showChat = layout.blockVisible('chat');
-  const showBranch = layout.blockVisible('subtasks') || layout.blockVisible('relations');
-  const openChat = showChat ? () => activateTab('chat') : undefined;
 
   // Мобильная одноколоночная раскладка карточки задачи (< 768px, #1283).
   if (isMobile) {

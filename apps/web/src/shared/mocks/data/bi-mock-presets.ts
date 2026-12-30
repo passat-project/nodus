@@ -94,7 +94,8 @@ export function buildMockKpiResult(
       unit: item.unit,
       previousValue: item.prev,
       deltaPercent: delta,
-      sparkline: query.showSparkline ? item.spark : undefined,
+      // В моках отдаём спарклайн безусловно: `KpiWidget` сам решает, показывать ли его по `widget.showSparkline` (#2065).
+      sparkline: item.spark,
     },
   };
 }

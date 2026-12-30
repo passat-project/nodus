@@ -92,6 +92,7 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
 
   return (
     <span
+      data-action-timer=""
       className={cn(
         'inline-flex h-9 shrink-0 items-center rounded-md transition-colors duration-200',
         runningHere && 'bg-success-soft text-success',

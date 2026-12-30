@@ -14,4 +14,4 @@
 
 ## Реалтайм
 
-Подписка на `REPORT_AUDIENCE_EVENTS` в `shared/socket/report-invalidation.ts` инвалидирует `reportKeys.trees()`, `reportKeys.lists()`, `reportKeys.detail(id)` и `reportKeys.shares(id)` без перезагрузки страницы, а на `REPORT_EVENTS.DELETED` синхронно очищает локальный кэш и черновик отчёта. При переподключении WS и смене прав роли кэши отчётов и BI-виджетов инвалидируются в `shared/socket/socket-data-listeners.ts`.
+Подписка на `REPORT_AUDIENCE_EVENTS` в `shared/socket/report-invalidation.ts` инвалидирует `reportKeys.trees()`, `reportKeys.lists()`, `reportKeys.detail(id)` и `reportKeys.shares(id)` без перезагрузки страницы, а на `REPORT_EVENTS.DELETED` синхронно очищает локальный кэш и черновик отчёта. При переподключении WS и смене прав роли кэши отчётов и BI-виджетов инвалидируются в `shared/socket/socket-data-listeners.ts`. Согласованность среза полотна при смене периода/фильтров, дедупликацию одинаковых KPI и синхронное обновление виджетов живых трудозатрат (при возврате на вкладку и единым 60-секундным пульсом на видимой вкладке) обеспечивает `shared/dashboard/model/use-dashboard-live-sync.ts` (#2065).

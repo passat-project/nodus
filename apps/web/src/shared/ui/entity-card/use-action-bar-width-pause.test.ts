@@ -19,8 +19,8 @@ function mockMetrics(el: HTMLElement, width: number) {
     }) as DOMRect;
 }
 
-describe('useActionBarWidth — пауза на время ручного drag перегородки (#1539)', () => {
-  it('откладывает смену compact до pointerup', () => {
+describe('useActionBarWidth — живой compact при drag и защита от застревания (#1539, #2067)', () => {
+  it('во время drag замораживает requiredWidth, но переключает compact живьём без застревания', () => {
     const callbacks: Array<() => void> = [];
     const prevResize = globalThis.ResizeObserver;
     globalThis.ResizeObserver = class {
@@ -35,12 +35,16 @@ describe('useActionBarWidth — пауза на время ручного drag �
       const container = document.createElement('div');
       container.style.paddingLeft = '20px';
       container.style.paddingRight = '20px';
-      Object.defineProperty(container, 'clientWidth', { value: 200, configurable: true });
-      const btn = document.createElement('button');
-      btn.setAttribute('data-action-primary', '');
-      btn.setAttribute('aria-label', 'Действие');
-      mockMetrics(btn, 200);
-      container.appendChild(btn);
+      Object.defineProperty(container, 'clientWidth', { value: 420, configurable: true });
+      const primary = document.createElement('button');
+      primary.setAttribute('data-action-primary', '');
+      primary.setAttribute('aria-label', 'На проверку');
+      mockMetrics(primary, 160);
+      const secondary = document.createElement('button');
+      secondary.setAttribute('data-bar-slot', 'secondary');
+      secondary.setAttribute('aria-label', 'Приостановить');
+      mockMetrics(secondary, 140);
+      container.append(primary, secondary);
 
       const { result, rerender } = renderHook(
         ({ paused }: { paused: boolean }) => useActionBarWidth(true, { paused }),
@@ -49,17 +53,31 @@ describe('useActionBarWidth — пауза на время ручного drag �
       act(() => {
         result.current.ref(container);
       });
-      expect(result.current.compact).toBe(true);
+      // 40 + 160 + 140 + 8 = 348 <= 420 → полный режим.
+      expect(result.current.requiredWidth).toBe(348);
+      expect(result.current.compact).toBe(false);
 
+      // Начали drag влево (paused = true): compact включается сразу при сужении < 348,
+      // а requiredWidth остаётся замороженным до pointerup (не перезаписывает style.width).
       rerender({ paused: true });
-      Object.defineProperty(container, 'clientWidth', { value: 400, configurable: true });
+      Object.defineProperty(container, 'clientWidth', { value: 260, configurable: true });
       act(() => {
         callbacks.forEach((cb) => cb());
       });
-      expect(result.current.compact).toBe(true); // отложено до pointerup
+      expect(result.current.compact).toBe(true);
+      expect(result.current.requiredWidth).toBe(348);
 
+      // Расширяем обратно вправо во время drag (>= 348): кнопка сразу раскрывается.
+      Object.defineProperty(container, 'clientWidth', { value: 380, configurable: true });
+      act(() => {
+        callbacks.forEach((cb) => cb());
+      });
+      expect(result.current.compact).toBe(false);
+
+      // Завершаем drag — замеры актуализируются без застревания.
       rerender({ paused: false });
       expect(result.current.compact).toBe(false);
+      expect(result.current.requiredWidth).toBe(348);
     } finally {
       globalThis.ResizeObserver = prevResize;
     }

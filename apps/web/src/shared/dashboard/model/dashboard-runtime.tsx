@@ -17,6 +17,7 @@ import type {
 } from '@nodus/contracts';
 
 import { homeKeys } from '../../api/home-keys.js';
+import { isLiveLaborWidget } from './use-dashboard-live-sync.js';
 
 /** Запрос на открытие выдвижной панели Drill-down («Показать записи»). */
 export interface DrilldownRequest {
@@ -125,6 +126,8 @@ export function buildWidgetQuery(
 
   switch (widget.kind) {
     case 'kpi':
+      // Визуальный флаг `showSparkline` не передаём в запрос, пока сервер не отдаёт sparkline (#2065):
+      // иначе одинаковые KPI на одном полотне («Сегодня» и «За период: Сегодня») не делят кэш.
       return {
         kind: 'kpi',
         source: widget.source,
@@ -132,7 +135,6 @@ export function buildWidgetQuery(
         ...(widget.dataMode === 'builder' && widget.builderQuery
           ? { builderQuery: widget.builderQuery }
           : {}),
-        ...(widget.showSparkline ? { showSparkline: true } : {}),
         ...common,
       };
     case 'chart':
@@ -220,6 +222,7 @@ export function useDashboardWidgetQuery(
   );
   const key = body ? canonicalWidgetQueryKey(body) : 'static';
   const scopeKey = runtime.scopeContext ? JSON.stringify(runtime.scopeContext) : 'company';
+  const isLiveLabor = isLiveLaborWidget(widget);
 
   const query = useQuery({
     // Сигнал календаря должен обновить только расписание, не все графики Главной.
@@ -229,6 +232,7 @@ export function useDashboardWidgetQuery(
         : (['dashboard-widget', runtime.queryPrefix, scopeKey, key] as const),
     queryFn: ({ signal }) => runtime.queryWidget(body!, signal),
     enabled: body !== null && runtime.queriesEnabled !== false,
+    meta: { isLiveLabor },
     // Сохраняем предыдущие данные только внутри той же рамки и отчёта (без подмены цифр чужого проекта, I8).
     placeholderData: (prev, prevQuery) =>
       prevQuery &&
