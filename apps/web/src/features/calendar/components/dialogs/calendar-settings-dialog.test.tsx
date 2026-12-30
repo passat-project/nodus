@@ -40,17 +40,20 @@ function renderDialog(canEdit: boolean, year = 2026) {
     } as never,
   });
 
-  const days = buildBelarusPresetYear(year);
   const mutate = vi.fn();
-  vi.mocked(calendarApi.useWorkCalendarYear).mockReturnValue({
-    data: days,
-    days,
-    map: new Map(days.map((d) => [d.date, d])),
-    isPending: false,
-    isError: false,
-    dataUpdatedAt: 1,
-    refetch: vi.fn(),
-  } as never);
+  vi.mocked(calendarApi.useWorkCalendarYear).mockImplementation((y: number) => {
+    const days = buildBelarusPresetYear(y);
+    return {
+      data: days,
+      days,
+      map: new Map(days.map((d) => [d.date, d])),
+      isPending: false,
+      isError: false,
+      isPlaceholderData: false,
+      dataUpdatedAt: y,
+      refetch: vi.fn(),
+    } as never;
+  });
   vi.mocked(calendarApi.useSaveWorkCalendarYear).mockReturnValue({
     mutate,
     isPending: false,
@@ -145,5 +148,31 @@ describe('CalendarSettingsDialog (#2061)', () => {
     );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(ui.calendar.workCalendar.unsavedHint)).toBeNull();
+  });
+
+  it('позволяет добавлять/удалять строки, сохранять изменения и запрашивает подтверждение при смене года с несохранёнными правками', () => {
+    const { mutate } = renderDialog(true, 2026);
+    fireEvent.click(document.querySelector('[data-wc-add-holiday]')!);
+    expect(screen.getByText(ui.calendar.workCalendar.unsavedHint)).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe(
+      ui.calendar.workCalendar.validationDateRequired,
+    );
+
+    // Попытка сменить год при несохранённых правках открывает подтверждение сброса.
+    fireEvent.click(screen.getByRole('button', { name: ui.calendar.workCalendar.nextYear }));
+    const discardBtn = screen.getByRole('button', { name: /без сохранения/i });
+    expect(discardBtn).toBeTruthy();
+    fireEvent.click(discardBtn);
+    expect(document.querySelector('[data-work-calendar-year]')?.textContent).toBe('2027');
+
+    // Удаление строки делает форму dirty и разрешает сохранение.
+    const removeButtons = screen.getAllByRole('button', {
+      name: ui.calendar.workCalendar.removeRow,
+    });
+    fireEvent.click(removeButtons[0]!);
+    const saveBtn = document.querySelector('[data-wc-save-btn]') as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    expect(mutate).toHaveBeenCalledTimes(1);
   });
 });

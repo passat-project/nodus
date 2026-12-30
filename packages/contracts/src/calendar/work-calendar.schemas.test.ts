@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
+import { workCalendarStrings } from '../i18n/ru-work-calendar.js';
 import {
   buildBelarusFixedHolidays,
   buildBelarusPresetYear,
   formatWorkCalendarDayLabel,
+  formatWorkCalendarShortLabel,
   indexWorkCalendar,
   isWorkCalendarDayOff,
   mergeWorkCalendarSections,
   putWorkCalendarYearBodySchema,
   resolveWorkCalendarDay,
   splitWorkCalendarIntoSections,
+  workCalendarQuerySchema,
 } from './work-calendar.schemas.js';
 
 describe('work-calendar.schemas', () => {
@@ -60,5 +63,63 @@ describe('work-calendar.schemas', () => {
       ],
     });
     expect(res.success).toBe(false);
+  });
+
+  it('покрывает пресеты 2025/2027/2030, подписи дней, одиночные переносы и i18n-форматтеры (#2061)', () => {
+    expect(buildBelarusPresetYear(2025).some((d) => d.date === '2025-04-29')).toBe(true);
+    expect(buildBelarusPresetYear(2027).some((d) => d.date === '2027-05-11')).toBe(true);
+    expect(buildBelarusPresetYear(2030)).toHaveLength(9);
+
+    expect(formatWorkCalendarDayLabel(null)).toBeNull();
+    expect(formatWorkCalendarShortLabel(null)).toBeNull();
+    expect(formatWorkCalendarDayLabel({ date: '2026-04-25', kind: 'workday' })).toBe(
+      workCalendarStrings.workdayFallbackLabel,
+    );
+    expect(formatWorkCalendarDayLabel({ date: '2026-05-01', kind: 'holiday' })).toBe(
+      workCalendarStrings.holidayFallbackLabel,
+    );
+    expect(
+      formatWorkCalendarShortLabel({
+        date: '2026-04-25',
+        kind: 'workday',
+        transferDate: '2026-04-20',
+      }),
+    ).toContain('20.04');
+    expect(formatWorkCalendarShortLabel({ date: '2026-04-25', kind: 'workday' })).toBe(
+      workCalendarStrings.workdayShortFallbackLabel,
+    );
+    expect(
+      formatWorkCalendarShortLabel({
+        date: '2026-04-20',
+        kind: 'holiday',
+        transferDate: '2026-04-25',
+      }),
+    ).toContain('25.04');
+    expect(formatWorkCalendarShortLabel({ date: '2026-05-01', kind: 'holiday' })).toBe(
+      workCalendarStrings.holidayShortFallbackLabel,
+    );
+
+    const soloSplit = splitWorkCalendarIntoSections([
+      { date: '2026-06-06', kind: 'workday', name: 'Суббота' },
+    ]);
+    expect(soloSplit.transfers).toHaveLength(1);
+    expect(
+      mergeWorkCalendarSections(
+        [],
+        [
+          { id: '1', offDate: '', workDate: '2026-06-06', name: '' },
+          { id: '2', offDate: '2026-06-08', workDate: '', name: '' },
+        ],
+      ),
+    ).toHaveLength(2);
+
+    expect(workCalendarQuerySchema.safeParse({ from: '2026-01-01' }).success).toBe(false);
+    expect(
+      workCalendarQuerySchema.safeParse({ from: '2026-12-31', to: '2026-01-01' }).success,
+    ).toBe(false);
+    expect(workCalendarStrings.summaryCounts(10, 1)).toContain('10');
+    expect(workCalendarStrings.savedSuccess(2026)).toContain('2026');
+    expect(workCalendarStrings.validationWrongYear(2026)).toContain('2026');
+    expect(workCalendarStrings.validationDuplicateDate('2026-01-01')).toContain('2026-01-01');
   });
 });
