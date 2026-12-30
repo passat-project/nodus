@@ -58,4 +58,68 @@ describe('AssistantMessageMenu: контекстное меню', () => {
     fireEvent.click(item);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('Ответ агента'));
   });
+
+  it('копирует форматированный ответ ИИ чистым текстом и HTML с data-nodus-rich="1" без звёздочек (#2042)', async () => {
+    const write = vi.fn(async () => undefined);
+    const writeText = vi.fn(async () => undefined);
+    const items: Array<{ data: Record<string, Blob> }> = [];
+    class FakeClipboardItem {
+      data: Record<string, Blob>;
+      constructor(data: Record<string, Blob>) {
+        this.data = data;
+        items.push(this);
+      }
+    }
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+    vi.stubGlobal('navigator', { clipboard: { write, writeText } });
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.setPointerCapture ??= () => undefined;
+    Element.prototype.releasePointerCapture ??= () => undefined;
+    Element.prototype.scrollIntoView ??= () => undefined;
+
+    const message = toChatMessage(
+      {
+        id: '00000000-0000-4000-8000-000000000002',
+        role: 'assistant',
+        text: '**Итог**: готово\n- Пункт 1',
+        reasoning: null,
+        createdAt: '2026-12-30T09:00:00.000Z',
+        runId: null,
+        streaming: false,
+        errorCode: null,
+        toolCalls: [],
+        notes: [],
+        workMs: null,
+        actions: [],
+        actionBatch: null,
+      },
+      null,
+    );
+    render(
+      <AssistantMessageMenu message={message}>
+        <div data-testid="ai-bubble">
+          <div data-slot="assistant-markdown">
+            <p>
+              <strong>Итог</strong>: готово
+            </p>
+            <ul>
+              <li>Пункт 1</li>
+            </ul>
+          </div>
+        </div>
+      </AssistantMessageMenu>,
+    );
+
+    fireEvent.contextMenu(screen.getByTestId('ai-bubble'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+
+    const plainText = await items[0]!.data['text/plain']!.text();
+    const htmlText = await items[0]!.data['text/html']!.text();
+    expect(plainText).toContain('Итог: готово');
+    expect(plainText).not.toContain('**');
+    expect(htmlText).toContain('data-nodus-rich="1"');
+    expect(htmlText).toContain('<strong>Итог</strong>');
+    expect(htmlText).toContain('<ul><li>Пункт 1</li></ul>');
+  });
 });

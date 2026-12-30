@@ -12,8 +12,11 @@ import { markEscapePassthrough } from '../../../../shared/lib/overlay-layers.js'
 import {
   createRichTextExtensions,
   escapeRichTextMarkers,
+  handleSmartRichPaste,
   NodusMention,
-  tryHandleListPaste,
+  RichTextPasteBar,
+  useRichTextPasteControlRef,
+  useRichTextPasteOffer,
 } from '../../../../shared/rich-text/rich-text-extensions.js';
 import '../../../../shared/rich-text/rich-text.css';
 import { TaskResultEditorToolbar } from './task-result-editor-toolbar.js';
@@ -74,6 +77,7 @@ export function TaskResultRichEditor({
     mentionHit !== null && mentionHit.from !== dismissedStart && autocomplete.candidates.length > 0;
 
   const editorRef = useRef<Editor | null>(null);
+  const pasteControlRef = useRichTextPasteControlRef();
   const mentionStateRef = useRef({
     open: false,
     count: 0,
@@ -140,9 +144,13 @@ export function TaskResultRichEditor({
         }
         const plain = event.clipboardData?.getData('text/plain') ?? '';
         const html = event.clipboardData?.getData('text/html') ?? '';
-        return tryHandleListPaste(editorRef.current, event, plain, html);
+        return handleSmartRichPaste(editorRef.current, event, plain, html, {
+          plainOnly: pasteControlRef.current.consumePlainPasteIntent(),
+          onOffer: pasteControlRef.current.showOffer,
+        });
       },
       handleKeyDown: (_view, event) => {
+        pasteControlRef.current.markPlainPasteIntent(event);
         const m = mentionStateRef.current;
         if (m.open) {
           if (event.key === 'ArrowDown') {
@@ -194,6 +202,7 @@ export function TaskResultRichEditor({
   });
 
   editorRef.current = editor;
+  const pasteOffer = useRichTextPasteOffer(editor, pasteControlRef);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -229,6 +238,8 @@ export function TaskResultRichEditor({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <EditorContent editor={editor} />
       </div>
+
+      <RichTextPasteBar {...pasteOffer.barProps} />
 
       {footer}
 

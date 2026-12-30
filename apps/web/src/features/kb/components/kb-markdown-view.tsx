@@ -17,6 +17,7 @@ import {
   openKbSpaceViaBridge,
 } from '../../../shared/lib/card-bridge.js';
 import { remarkNodusRichText } from '../../../shared/rich-text/remark-nodus-rich-text.js';
+import { handleRichTextCopy } from '../../../shared/rich-text/rich-text-clipboard.js';
 import { escapeLeadingPlusListLines } from '../../../shared/rich-text/rich-text-markdown-escape.js';
 import { NODUS_RICH_TEXT_SANITIZE_SCHEMA } from '../../../shared/rich-text/rich-text-view.js';
 import '../../../shared/rich-text/rich-text.css';
@@ -108,6 +109,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   return (
     <div
       ref={containerRef}
+      onCopy={(event) => handleRichTextCopy(event, event.currentTarget)}
       className="min-w-0 text-[15px] leading-[1.68] break-words text-foreground"
     >
       <Markdown

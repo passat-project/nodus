@@ -6,11 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createRichTextExtensions,
   escapeRichTextMarkers,
+  handleSmartRichPaste,
   NodusOrderedList,
-  tryHandleListPaste,
 } from './rich-text-extensions.js';
+import { flattenExternalHtmlLists, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
+import { registerPasteNormalizer } from './rich-text-paste.js';
 import { handleRichChatKeyDown } from '../chat/rich-chat-keydown.js';
 import { RichTextView } from './rich-text-view.js';
+
+registerPasteNormalizer({ flattenExternalHtmlLists, sanitizeExternalHtml });
 
 afterEach(() => {
   cleanup();
@@ -99,7 +103,7 @@ describe('Нумерованные списки, экранирование аб
     }
   });
 
-  it('tryHandleListPaste вставляет внешний HTML-список как обычный текст без <ol>/<ul>', () => {
+  it('handleSmartRichPaste вставляет внешний HTML-список как обычный текст без <ol>/<ul>', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const editor = new Editor({
@@ -109,7 +113,7 @@ describe('Нумерованные списки, экранирование аб
     });
     try {
       const preventDefault = vi.fn();
-      const handled = tryHandleListPaste(
+      const handled = handleSmartRichPaste(
         editor,
         { preventDefault },
         '10. 1257-ССР-1\n11. ВОС-1',
@@ -124,7 +128,7 @@ describe('Нумерованные списки, экранирование аб
       // Внутренний ProseMirror-копипаст с data-pm-slice не перехватывается.
       const preventInternal = vi.fn();
       expect(
-        tryHandleListPaste(
+        handleSmartRichPaste(
           editor,
           { preventDefault: preventInternal },
           '1. Пункт',

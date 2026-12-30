@@ -1,7 +1,8 @@
 import { MESSAGE_TEXT_MAX_LENGTH } from '@nodus/contracts';
 import type { Content, Editor } from '@tiptap/react';
 
-import { tryHandleListPaste } from '../rich-text/rich-text-list-commands.js';
+import { isNodusClipboardHtml } from '../rich-text/rich-text-clipboard.js';
+import { handleSmartRichPaste, type SmartRichPasteOptions } from '../rich-text/rich-text-paste.js';
 import { buildEntityLinkPasteContent } from './rich-chat-entity-paste.js';
 
 /**
@@ -215,13 +216,16 @@ export function tryHandleTablePaste(
 }
 
 /**
- * Единый конвейер вставки (`Ctrl+V`) для `RichChatField` (#1395, #2005):
- * файлы → таблицы (GFM/TSV/oversized HTML) → внешние HTML-списки без автосписка → чипы сущностей.
+ * Единый конвейер вставки (`Ctrl+V` / `Ctrl+Shift+V`) для `RichChatField` (#1395, #2005, #2042):
+ * файлы → чистая вставка `Ctrl+Shift+V` → таблицы (GFM/TSV/oversized HTML) →
+ * чипы сущностей (для ссылок без родного rich-HTML) → умная вставка (свой Nodus 100%,
+ * внешние списки разворачиваются без потери инлайн-стилей, сырой Markdown по плашке).
  */
 export function handleRichChatPaste(
   editor: Editor | null,
   event: ClipboardEvent,
   onPasteFiles?: (files: File[]) => void,
+  pasteOptions: SmartRichPasteOptions = {},
 ): boolean {
   const files = Array.from(event.clipboardData?.files ?? []);
   if (files.length > 0) {
@@ -231,11 +235,17 @@ export function handleRichChatPaste(
   }
   const plain = event.clipboardData?.getData('text/plain') ?? '';
   const html = event.clipboardData?.getData('text/html') ?? '';
+  if (pasteOptions.plainOnly) {
+    return handleSmartRichPaste(editor, event, plain, html, pasteOptions);
+  }
   if (tryHandleTablePaste(editor, event, plain, html)) return true;
-  if (tryHandleListPaste(editor, event, plain, html)) return true;
-  const pasteNodes = buildEntityLinkPasteContent(plain);
-  if (!pasteNodes || !editor) return false;
-  event.preventDefault();
-  editor.chain().focus().insertContent(pasteNodes).run();
-  return true;
+  if (!isNodusClipboardHtml(html)) {
+    const pasteNodes = buildEntityLinkPasteContent(plain);
+    if (pasteNodes && editor) {
+      event.preventDefault();
+      editor.chain().focus().insertContent(pasteNodes).run();
+      return true;
+    }
+  }
+  return handleSmartRichPaste(editor, event, plain, html, pasteOptions);
 }

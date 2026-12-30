@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { ui, type ChatMessage } from '@nodus/contracts';
@@ -9,11 +9,19 @@ import {
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
 
+import {
+  copyPayloadFromContainer,
+  writeClipboardPayload,
+} from '../../../shared/rich-text/rich-text-clipboard.js';
+
+/** Селектор отрендеренного Markdown-ответа ассистента внутри пузыря. */
+const ASSISTANT_MARKDOWN_SELECTOR = '[data-slot="assistant-markdown"]';
+
 /**
- * Контекстные команды на пузырях ассистента — канон чатов (правый клик),
- * но без мессенджерных мутаций (пин/избранное/в задачу): здесь диалог с ИИ,
- * а не беседа. Минимум, который просил владелец (18.11.2026), — «Копировать»:
- * копирует исходный текст сообщения (для ответа — Markdown-исходник).
+ * Контекстные команды на пузырях ассистента (#897, #2042):
+ * «Копировать» кладёт в системный буфер чистый текст без Markdown-символов в `text/plain`
+ * и очищенную HTML-разметку с меткой `data-nodus-rich="1"` в `text/html` — ответ ИИ
+ * вставляется форматированным (жирный, списки, таблицы, ссылки) в чат, задачу и Word.
  */
 export function AssistantMessageMenu({
   message,
@@ -22,15 +30,27 @@ export function AssistantMessageMenu({
   message: ChatMessage;
   children: ReactNode;
 }) {
+  const triggerRef = useRef<HTMLSpanElement>(null);
+
+  /** Копирует выделенный фрагмент или весь ответ ИИ в двухканальный буфер обмена. */
   function copy() {
-    void navigator.clipboard
-      .writeText(message.text)
+    const payload = copyPayloadFromContainer(
+      triggerRef.current,
+      message.text,
+      ASSISTANT_MARKDOWN_SELECTOR,
+    );
+    void writeClipboardPayload(payload)
       .then(() => toast.success(ui.chat.copied))
       .catch(() => toast.error(ui.common.copyError));
   }
+
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuTrigger asChild>
+        <span ref={triggerRef} className="block">
+          {children}
+        </span>
+      </ContextMenuTrigger>
       <ContextMenuContent className="w-48">
         <ContextMenuItem onSelect={copy}>
           <Copy className="size-3.5" strokeWidth={1.75} aria-hidden />

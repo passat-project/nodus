@@ -62,4 +62,40 @@ describe('copyMessagesAsText (#1699)', () => {
       'Иван Петров: Срочно\n- 150 мм\nпроверить\nАнна Смирнова: размер 2*3*4',
     );
   });
+
+  it('при наличии DOM сохраняет форматирование выделенных markdown-сообщений в text/html с data-nodus-rich (#2042)', async () => {
+    const write = vi.fn(async () => undefined);
+    const writeText = vi.fn(async () => undefined);
+    const captured: Array<{ data: Record<string, Blob> }> = [];
+    class FakeClipboardItem {
+      data: Record<string, Blob>;
+      constructor(data: Record<string, Blob>) {
+        this.data = data;
+        captured.push(this);
+      }
+    }
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { write, writeText },
+    });
+
+    const host = document.createElement('div');
+    host.setAttribute('data-chat-message', 'm1');
+    host.innerHTML =
+      '<span data-slot="message-text"><p><strong>Срочно</strong></p><ul><li>Пункт</li></ul></span>';
+    document.body.appendChild(host);
+    try {
+      copyMessagesAsText([msg({ id: 'm1', textFormat: 'markdown', text: '**Срочно**\n- Пункт' })]);
+      await Promise.resolve();
+      expect(write).toHaveBeenCalledTimes(1);
+      const html = await captured[0]!.data['text/html']!.text();
+      expect(html).toContain('data-nodus-rich="1"');
+      expect(html).toContain('<strong>Срочно</strong>');
+      expect(html).toContain('<ul><li>Пункт</li></ul>');
+    } finally {
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });

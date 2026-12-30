@@ -3,7 +3,13 @@ import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { markEscapePassthrough } from '../lib/overlay-layers.js';
-import { createRichTextExtensions, tryHandleListPaste } from './rich-text-extensions.js';
+import {
+  createRichTextExtensions,
+  handleSmartRichPaste,
+  RichTextPasteBar,
+  useRichTextPasteControlRef,
+  useRichTextPasteOffer,
+} from './rich-text-extensions.js';
 import { escapeRichTextMarkers } from './rich-text-markdown-escape.js';
 import type { RichTextEditorProps } from './rich-text-editor.js';
 import { RichTextToolbar } from './rich-text-toolbar.js';
@@ -36,6 +42,7 @@ export function RichTextEditorImpl({
   // Последний сериализованный текст редактора — защита от лишнего setContent на свой же onUpdate.
   const lastEmittedRef = useRef<string>(value);
   const editorRef = useRef<Editor | null>(null);
+  const pasteControlRef = useRichTextPasteControlRef();
 
   const extensions = useMemo(
     () => createRichTextExtensions({ profile: 'document', placeholder }),
@@ -61,9 +68,13 @@ export function RichTextEditorImpl({
       handlePaste: (_view, event) => {
         const plain = event.clipboardData?.getData('text/plain') ?? '';
         const html = event.clipboardData?.getData('text/html') ?? '';
-        return tryHandleListPaste(editorRef.current, event, plain, html);
+        return handleSmartRichPaste(editorRef.current, event, plain, html, {
+          plainOnly: pasteControlRef.current.consumePlainPasteIntent(),
+          onOffer: pasteControlRef.current.showOffer,
+        });
       },
       handleKeyDown: (_view, event) => {
+        pasteControlRef.current.markPlainPasteIntent(event);
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && onSubmitRef.current) {
           event.preventDefault();
           onSubmitRef.current();
@@ -92,6 +103,7 @@ export function RichTextEditorImpl({
   });
 
   editorRef.current = editor;
+  const pasteOffer = useRichTextPasteOffer(editor, pasteControlRef);
 
   // Синхронизация внешнего сброса/загрузки (с гардом `!editor.isDestroyed` под `<Activity>`, #1992).
   useEffect(() => {
@@ -120,6 +132,7 @@ export function RichTextEditorImpl({
       <div className="max-h-[40vh] overflow-y-auto">
         <EditorContent editor={editor} />
       </div>
+      <RichTextPasteBar {...pasteOffer.barProps} />
       {footer}
       {nearLimit && maxLength !== undefined ? (
         <div

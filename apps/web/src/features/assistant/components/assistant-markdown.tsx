@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { handleRichTextCopy } from '../../../shared/rich-text/rich-text-clipboard.js';
 import { isInternalAssistantHref } from './assistant-card-link.js';
 import { openCardFromHref } from './assistant-tool-rows.js';
 
@@ -47,7 +48,11 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   // строку целиком синхронно, инкрементального парсинга нет).
   const deferred = useDeferredValue(text);
   return (
-    <div className={cn('min-w-0 text-sm leading-relaxed break-words', className)}>
+    <div
+      data-slot="assistant-markdown"
+      onCopy={(event) => handleRichTextCopy(event, event.currentTarget)}
+      className={cn('min-w-0 text-sm leading-relaxed break-words', className)}
+    >
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
