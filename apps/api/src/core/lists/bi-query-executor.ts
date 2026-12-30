@@ -15,6 +15,7 @@ import {
   buildBiPeriodClauseSql,
 } from './bi-query-context-filters.js';
 import {
+  allCurrenciesCrossJoinSql,
   currencyAggColumnSql,
   extractCurrencyIds,
   isMoneyAggregation,
@@ -152,55 +153,105 @@ async function executeBiChartOrLeaderboard(
     };
   });
   const moneyMeasures = builtMeasures.filter((m) => Boolean(m.currencyExpr));
+  const currencyAliasesList = moneyMeasures.map((_, idx) => `_currencies_${idx}`);
   const currencyCols = moneyMeasures.map((m, idx) =>
-    currencyAggColumnSql(m.currencyExpr!, `_currencies_${idx}`),
+    currencyAggColumnSql(m.currencyExpr!, currencyAliasesList[idx]),
   );
-  const currencyAliases = moneyMeasures.map((_, idx) => Prisma.raw(`agg."_currencies_${idx}"`));
   const selectMeasures = [
     ...builtMeasures.map((m) => Prisma.sql`${m.sql} AS ${Prisma.raw(`"${m.alias}"`)}`),
     ...currencyCols,
   ];
   const deferLabel = Boolean(grpField.labelForKeyExpr && !bq.groupBy.dateBucket);
-  const measureAliases = [
-    ...builtMeasures.map((m) => Prisma.raw(`agg."${m.alias}"`)),
-    ...currencyAliases,
-  ];
-  const rows = deferLabel
-    ? await tx.$queryRaw<Record<string, unknown>[]>`
-        SELECT
-          agg.g_key,
-          COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-          ${Prisma.join(measureAliases, ', ')}
-        FROM (
+  const measureAliases = builtMeasures.map((m) => Prisma.raw(`agg."${m.alias}"`));
+  const hasMoney = moneyMeasures.length > 0;
+  const allCurrJoin = hasMoney ? allCurrenciesCrossJoinSql(currencyAliasesList) : Prisma.empty;
+  const allCurrCol = hasMoney ? Prisma.sql`, cur."_all_currencies"` : Prisma.empty;
+  // При наличии денежных мер выносим `GROUP BY` в CTE `grouped`, чтобы собрать валюты
+  // по ВСЕМ группам до `ORDER BY ... LIMIT` без второго скана базовой таблицы (#2040).
+  const rows = hasMoney
+    ? deferLabel
+      ? await tx.$queryRaw<Record<string, unknown>[]>`
+          WITH grouped AS (
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              ${Prisma.join(selectMeasures, ', ')}
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1
+          )
+          SELECT
+            agg.g_key,
+            COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+            ${Prisma.join(measureAliases, ', ')}${allCurrCol}
+          FROM grouped agg
+          ${allCurrJoin}
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `
+      : await tx.$queryRaw<Record<string, unknown>[]>`
+          WITH grouped AS (
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+              ${Prisma.join(selectMeasures, ', ')}
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1, 2
+          )
+          SELECT
+            agg.g_key,
+            agg.g_label,
+            ${Prisma.join(measureAliases, ', ')}${allCurrCol}
+          FROM grouped agg
+          ${allCurrJoin}
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `
+    : deferLabel
+      ? await tx.$queryRaw<Record<string, unknown>[]>`
+          SELECT
+            agg.g_key,
+            COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
+            ${Prisma.join(measureAliases, ', ')}
+          FROM (
+            SELECT
+              COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+              ${Prisma.join(selectMeasures, ', ')}
+            FROM ${spec.fromSql} ${lateralSql}
+            WHERE ${whereSql}
+            GROUP BY 1
+          ) agg
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `
+      : await tx.$queryRaw<Record<string, unknown>[]>`
           SELECT
             COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+            COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
             ${Prisma.join(selectMeasures, ', ')}
           FROM ${spec.fromSql} ${lateralSql}
           WHERE ${whereSql}
-          GROUP BY 1
-        ) agg
-        ORDER BY ${orderSql}
-        LIMIT ${limit}
-      `
-    : await tx.$queryRaw<Record<string, unknown>[]>`
-        SELECT
-          COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-          COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
-          ${Prisma.join(selectMeasures, ', ')}
-        FROM ${spec.fromSql} ${lateralSql}
-        WHERE ${whereSql}
-        GROUP BY 1, 2
-        ORDER BY ${orderSql}
-        LIMIT ${limit}
-      `;
+          GROUP BY 1, 2
+          ORDER BY ${orderSql}
+          LIMIT ${limit}
+        `;
 
   if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
 
-  const currencySummary =
-    moneyMeasures.length > 0 ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rows)) : {};
+  const currencySummary = hasMoney
+    ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rows))
+    : {};
+  // Единицу валюты ставим в `primaryUnit`, только если все меры денежные и однородны,
+  // чтобы вторая денежная мера не перезаписывала единицу первой (`COUNT`/`ч`, #2040).
+  const firstIsMoney = Boolean(builtMeasures[0]?.currencyExpr);
+  const allMoney = firstIsMoney && builtMeasures.every((m) => Boolean(m.currencyExpr));
   const primaryUnit = currencySummary.warning
     ? undefined
-    : (currencySummary.unit ?? builtMeasures[0]?.unit);
+    : allMoney
+      ? currencySummary.unit
+      : firstIsMoney
+        ? undefined
+        : builtMeasures[0]?.unit;
   const warningProp = currencySummary.warning ? { warning: currencySummary.warning } : {};
 
   if (kind === 'leaderboard') {

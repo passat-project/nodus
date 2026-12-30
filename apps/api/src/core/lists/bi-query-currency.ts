@@ -44,12 +44,24 @@ export function currencyAggColumnSql(currExpr: Prisma.Sql, alias = '_currencies'
   return Prisma.sql`ARRAY_AGG(DISTINCT (${currExpr})) FILTER (WHERE (${currExpr}) IS NOT NULL) AS ${Prisma.raw(`"${alias}"`)}`;
 }
 
-/** Извлекает все сырые идентификаторы/коды валют из колонок `_currencies*` результата SQL. */
+/**
+ * Возвращает `CROSS JOIN`-подзапрос поверх CTE `grouped` для объединения валют по ВСЕМ группам
+ * до `LIMIT`, чтобы `ORDER BY ... LIMIT` не отрезал группы в более дорогой валюте (#2040).
+ */
+export function allCurrenciesCrossJoinSql(aliases: readonly string[]): Prisma.Sql {
+  const concatExpr = Prisma.join(
+    aliases.map((a) => Prisma.sql`COALESCE(grouped.${Prisma.raw(`"${a}"`)}, ARRAY[]::text[])`),
+    ' || ',
+  );
+  return Prisma.sql`CROSS JOIN (SELECT ARRAY_AGG(DISTINCT c) AS "_all_currencies" FROM grouped, LATERAL unnest(${concatExpr}) AS c) cur`;
+}
+
+/** Извлекает все сырые идентификаторы/коды валют из колонок `_currencies*` и `_all_currencies` результата SQL. */
 export function extractCurrencyIds(rows: readonly Record<string, unknown>[]): string[] {
   const out: string[] = [];
   for (const row of rows) {
     for (const [key, val] of Object.entries(row)) {
-      if (!key.startsWith('_currencies') || val == null) continue;
+      if ((!key.startsWith('_currencies') && key !== '_all_currencies') || val == null) continue;
       if (Array.isArray(val)) {
         for (const item of val) {
           if (typeof item === 'string' && item.trim()) out.push(item.trim());

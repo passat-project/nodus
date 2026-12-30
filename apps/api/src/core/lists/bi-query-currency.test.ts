@@ -234,6 +234,80 @@ describe('bi-query-currency (#2040)', () => {
       [],
       null,
     );
-    expect(rPivot.data).toMatchObject({ kind: 'pivot', warning: 'mixed_currencies' });
+    expect(rPivot.data).toMatchObject({
+      kind: 'pivot',
+      warning: 'mixed_currencies',
+      grandTotal: 0,
+      rowTotals: [0, 0],
+      colTotals: [0],
+    });
+  });
+
+  it('мульти-мерный график не перезаписывает unit первой неденежной меры валютой второй меры и читает _all_currencies до LIMIT (#2040)', async () => {
+    const spec: BiEntitySqlSpec = {
+      ...makeMoneySpec(),
+      columns: {
+        ...makeMoneySpec().columns,
+        spentHours: {
+          key: 'spentHours',
+          label: 'Часы',
+          type: 'number',
+          expr: Prisma.sql`t."spent_minutes"`,
+          groupable: false,
+          aggregatable: true,
+          scaleDivisor: 60,
+        },
+      },
+    };
+    const rMulti = await executeBiBuilderQuery(
+      mockPrisma([[{ g_key: 'a', g_label: 'А', m_0: 5, m_1: 1000, _all_currencies: ['BYN'] }]]),
+      {
+        kind: 'chart',
+        source: 'tasks',
+        metric: 'tasks_by_status',
+        period: 'all',
+        builderQuery: {
+          entity: 'tasks',
+          groupBy: { field: 'status' },
+          measures: [
+            { fn: 'sum', field: 'spentHours' },
+            { fn: 'sum', field: `cf.${CF_MONEY}` },
+          ],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 10,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rMulti.data).toMatchObject({ kind: 'chart', unit: 'ч' });
+    expect((rMulti.data as { warning?: string }).warning).toBeUndefined();
+
+    // _all_currencies содержит валюту группы, отрезанной LIMIT → warning срабатывает.
+    const rTruncated = await executeBiBuilderQuery(
+      mockPrisma([[{ g_key: 'a', g_label: 'А', m_0: 10000, _all_currencies: ['BYN', 'USD'] }]]),
+      {
+        kind: 'leaderboard',
+        source: 'tasks',
+        metric: 'labor_by_user',
+        period: 'all',
+        limit: 1,
+        builderQuery: {
+          entity: 'tasks',
+          groupBy: { field: 'status' },
+          measures: [{ fn: 'sum', field: `cf.${CF_MONEY}` }],
+          where: [],
+          sortBy: 'value_desc',
+          limit: 1,
+        },
+      },
+      spec,
+      [],
+      null,
+    );
+    expect(rTruncated.data).toMatchObject({ kind: 'leaderboard', warning: 'mixed_currencies' });
+    expect((rTruncated.data as { unit?: string }).unit).toBeUndefined();
   });
 });

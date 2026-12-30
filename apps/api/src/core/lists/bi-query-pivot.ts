@@ -3,6 +3,7 @@ import type { BiBuilderQuery, DashboardCrossFilters, WidgetQueryResult } from '@
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import {
+  allCurrenciesCrossJoinSql,
   currencyAggColumnSql,
   extractCurrencyIds,
   isMoneyAggregation,
@@ -119,7 +120,10 @@ export function buildBiChart2dResult(
   const points = sortedCats.map((cat, idx) => ({
     key: cat.key,
     label: cat.label,
-    value: roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
+    // При смешении разных валют не складываем серии разных валют в общую сумму (#2040).
+    value: currency?.warning
+      ? 0
+      : roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
   }));
   const unit = currency?.warning ? undefined : (currency?.unit ?? defaultUnit);
   return {
@@ -218,7 +222,6 @@ export async function executeBiPivot(
   const innerCurrSql = moneyAgg
     ? Prisma.sql`, ${currencyAggColumnSql(resolvedField!.currencyExpr!)}`
     : Prisma.empty;
-  const outerCurrSql = moneyAgg ? Prisma.sql`, agg."_currencies"` : Prisma.empty;
   const rowDeferred = Boolean(rowField.labelForKeyExpr && !bq.groupBy.dateBucket);
   const colDeferred = Boolean(colField?.labelForKeyExpr && !bq.seriesBy?.dateBucket);
   const innerRowExpr = rowDeferred
@@ -236,27 +239,47 @@ export async function executeBiPivot(
     ? Prisma.sql`COALESCE(NULLIF(btrim((${colField!.labelForKeyExpr!(Prisma.sql`agg.c_key`)})::text), ''), ${BI_EMPTY_LABEL})`
     : Prisma.sql`agg.c_key`;
 
-  const rawRows = await tx.$queryRaw<
-    { r_label: string; c_label: string; val: number; cnt?: number; _currencies?: unknown }[]
-  >`
-    SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val, agg.cnt${outerCurrSql}
-    FROM (
-      SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val, COUNT(*)::int AS cnt${innerCurrSql}
-      FROM ${spec.fromSql} ${lateralSql}
-      WHERE ${whereSql}
-      GROUP BY 1, 2
-      ORDER BY 3 DESC
-      LIMIT 600
-    ) agg
-  `;
+  type PivotRawRow = {
+    r_label: string;
+    c_label: string;
+    val: number;
+    cnt?: number;
+    _currencies?: unknown;
+    _all_currencies?: unknown;
+  };
+  // При денежной мере собираем валюты в CTE `grouped` до `LIMIT 600` (без второго скана, #2040).
+  const rawRows = moneyAgg
+    ? await tx.$queryRaw<PivotRawRow[]>`
+        WITH grouped AS (
+          SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val, COUNT(*)::int AS cnt${innerCurrSql}
+          FROM ${spec.fromSql} ${lateralSql}
+          WHERE ${whereSql}
+          GROUP BY 1, 2
+        )
+        SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val, agg.cnt, cur."_all_currencies"
+        FROM (SELECT * FROM grouped ORDER BY 3 DESC LIMIT 600) agg
+        ${allCurrenciesCrossJoinSql(['_currencies'])}
+      `
+    : await tx.$queryRaw<PivotRawRow[]>`
+        SELECT ${outerRowExpr} AS r_label, ${outerColExpr} AS c_label, agg.val, agg.cnt
+        FROM (
+          SELECT ${innerRowExpr} AS r_key, ${innerColExpr} AS c_key, ${mSql} AS val, COUNT(*)::int AS cnt
+          FROM ${spec.fromSql} ${lateralSql}
+          WHERE ${whereSql}
+          GROUP BY 1, 2
+          ORDER BY 3 DESC
+          LIMIT 600
+        ) agg
+      `;
 
   if (rawRows.length === 0) return { status: 'empty', generatedAt, data: null };
 
   const currencySummary = moneyAgg
     ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rawRows))
     : {};
+  const mixed = currencySummary.warning === 'mixed_currencies';
   const defaultUnit = resolvedField?.scaleDivisor === 60 ? 'ч' : undefined;
-  const unit = currencySummary.warning ? undefined : (currencySummary.unit ?? defaultUnit);
+  const unit = mixed ? undefined : (currencySummary.unit ?? defaultUnit);
 
   const rowOrder = [...new Set(rawRows.map((r) => r.r_label))].slice(0, MAX_BUCKETS);
   const colOrder = [...new Set(rawRows.map((r) => r.c_label))].slice(0, MAX_SERIES);
@@ -271,11 +294,16 @@ export async function executeBiPivot(
   const values: (number | null)[][] = rowOrder.map((r) =>
     colOrder.map((c) => lookup.get(`${r}\u0000${c}`) ?? 0),
   );
-  const rowTotals = values.map((row) => roundBi2(row.reduce<number>((a, b) => a + (b ?? 0), 0)));
-  const colTotals = colOrder.map((_, cIdx) =>
-    roundBi2(values.reduce<number>((a, row) => a + (row[cIdx] ?? 0), 0)),
-  );
-  const grandTotal = roundBi2(rowTotals.reduce<number>((a, b) => a + b, 0));
+  // При разных валютах не складываем разные валюты в общие итоги (`rowTotals`/`colTotals`/`grandTotal`, #2040).
+  const rowTotals = mixed
+    ? rowOrder.map(() => 0)
+    : values.map((row) => roundBi2(row.reduce<number>((a, b) => a + (b ?? 0), 0)));
+  const colTotals = mixed
+    ? colOrder.map(() => 0)
+    : colOrder.map((_, cIdx) =>
+        roundBi2(values.reduce<number>((a, row) => a + (row[cIdx] ?? 0), 0)),
+      );
+  const grandTotal = mixed ? 0 : roundBi2(rowTotals.reduce<number>((a, b) => a + b, 0));
 
   return {
     status: 'ok',

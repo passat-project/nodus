@@ -100,7 +100,10 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
   const deltaNegative = delta !== null && delta < 0;
   const isCompact = widget.layout.h <= 2;
   const mixedCurrencies = data.warning === 'mixed_currencies';
-  const thresholdTone = resolveThresholdTone(data.value, widget.thresholds);
+  // При смешении разных валют не красим светофор и не считаем % цели по бессмысленной сумме (#2040).
+  const thresholdTone = mixedCurrencies
+    ? null
+    : resolveThresholdTone(data.value, widget.thresholds);
   const accentColor =
     thresholdTone === 'success'
       ? 'var(--success)'
@@ -111,7 +114,7 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
           : chartToneVar(widget.tone);
 
   const targetPct =
-    widget.targetValue !== undefined && widget.targetValue > 0
+    !mixedCurrencies && widget.targetValue !== undefined && widget.targetValue > 0
       ? Math.max(0, Math.min(100, Math.round((data.value / widget.targetValue) * 100)))
       : null;
 
@@ -150,9 +153,9 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
                 thresholdTone === null && 'text-foreground',
               )}
             >
-              {numberFormatter.format(data.value)}
+              {mixedCurrencies ? '—' : numberFormatter.format(data.value)}
             </span>
-            {data.unit ? (
+            {!mixedCurrencies && data.unit ? (
               <span className="font-mono text-xs font-medium text-muted-foreground @min-[215px]:text-sm">
                 {data.unit}
               </span>

@@ -3,6 +3,7 @@ import type { BiBuilderQuery, DashboardCrossFilters, WidgetQueryResult } from '@
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 import {
+  allCurrenciesCrossJoinSql,
   currencyAggColumnSql,
   extractCurrencyIds,
   isMoneyAggregation,
@@ -48,50 +49,57 @@ export async function executeBiChart2d(
   const innerCurrSql = moneyAgg
     ? Prisma.sql`, ${currencyAggColumnSql(resolvedField!.currencyExpr!)}`
     : Prisma.empty;
-  const outerCurrSql = moneyAgg ? Prisma.sql`, agg."_currencies"` : Prisma.empty;
   const grpDeferred = Boolean(grpField.labelForKeyExpr && !bq.groupBy?.dateBucket);
   const serDeferred = Boolean(serField.labelForKeyExpr && !bq.seriesBy?.dateBucket);
-  const rows =
-    grpDeferred || serDeferred
-      ? await tx.$queryRaw<
-          {
-            g_key: string;
-            g_label: string;
-            s_label: string;
-            val: number;
-            cnt?: number;
-            _currencies?: unknown;
-          }[]
-        >`
+  const gLabelInner = grpDeferred
+    ? Prisma.sql`NULL::text`
+    : Prisma.sql`COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`;
+  const sKeyInner = serDeferred
+    ? Prisma.sql`COALESCE(NULLIF(btrim((${serDim.keyExpr})::text), ''), '__empty__')`
+    : Prisma.sql`COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`;
+  const gLabelOuter = grpDeferred
+    ? Prisma.sql`COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL})`
+    : Prisma.sql`agg.g_label`;
+  const sLabelOuter = serDeferred
+    ? Prisma.sql`COALESCE(NULLIF(btrim((${serField.labelForKeyExpr!(Prisma.sql`agg.s_key`)})::text), ''), ${BI_EMPTY_LABEL})`
+    : Prisma.sql`agg.s_key`;
+  type Chart2dRow = {
+    g_key: string;
+    g_label: string;
+    s_label: string;
+    val: number;
+    cnt?: number;
+    _currencies?: unknown;
+    _all_currencies?: unknown;
+  };
+  // При денежной мере собираем валюты в CTE `grouped` до `LIMIT 600` (без второго скана, #2040).
+  const rows = moneyAgg
+    ? await tx.$queryRaw<Chart2dRow[]>`
+        WITH grouped AS (
           SELECT
-            agg.g_key,
-            ${
-              grpDeferred
-                ? Prisma.sql`COALESCE(NULLIF(btrim((${grpField.labelForKeyExpr!(Prisma.sql`agg.g_key`)})::text), ''), ${BI_EMPTY_LABEL})`
-                : Prisma.sql`agg.g_label`
-            } AS g_label,
-            ${
-              serDeferred
-                ? Prisma.sql`COALESCE(NULLIF(btrim((${serField.labelForKeyExpr!(Prisma.sql`agg.s_key`)})::text), ''), ${BI_EMPTY_LABEL})`
-                : Prisma.sql`agg.s_key`
-            } AS s_label,
-            agg.val,
-            agg.cnt${outerCurrSql}
+            COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
+            ${gLabelInner} AS g_label,
+            ${sKeyInner} AS s_key,
+            ${mSql} AS val,
+            COUNT(*)::int AS cnt${innerCurrSql}
+          FROM ${spec.fromSql} ${lateralSql}
+          WHERE ${whereSql}
+          GROUP BY 1, 2, 3
+        )
+        SELECT agg.g_key, ${gLabelOuter} AS g_label, ${sLabelOuter} AS s_label, agg.val, agg.cnt, cur."_all_currencies"
+        FROM (SELECT * FROM grouped ORDER BY 4 DESC LIMIT 600) agg
+        ${allCurrenciesCrossJoinSql(['_currencies'])}
+      `
+    : grpDeferred || serDeferred
+      ? await tx.$queryRaw<Chart2dRow[]>`
+          SELECT agg.g_key, ${gLabelOuter} AS g_label, ${sLabelOuter} AS s_label, agg.val, agg.cnt
           FROM (
             SELECT
               COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
-              ${
-                grpDeferred
-                  ? Prisma.sql`NULL::text`
-                  : Prisma.sql`COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
-              } AS g_label,
-              ${
-                serDeferred
-                  ? Prisma.sql`COALESCE(NULLIF(btrim((${serDim.keyExpr})::text), ''), '__empty__')`
-                  : Prisma.sql`COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL})`
-              } AS s_key,
+              ${gLabelInner} AS g_label,
+              ${sKeyInner} AS s_key,
               ${mSql} AS val,
-              COUNT(*)::int AS cnt${innerCurrSql}
+              COUNT(*)::int AS cnt
             FROM ${spec.fromSql} ${lateralSql}
             WHERE ${whereSql}
             GROUP BY 1, 2, 3
@@ -99,22 +107,13 @@ export async function executeBiChart2d(
             LIMIT 600
           ) agg
         `
-      : await tx.$queryRaw<
-          {
-            g_key: string;
-            g_label: string;
-            s_label: string;
-            val: number;
-            cnt?: number;
-            _currencies?: unknown;
-          }[]
-        >`
+      : await tx.$queryRaw<Chart2dRow[]>`
           SELECT
             COALESCE(NULLIF(btrim((${grpDim.keyExpr})::text), ''), '__empty__') AS g_key,
             COALESCE(NULLIF(btrim((${grpDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS g_label,
             COALESCE(NULLIF(btrim((${serDim.labelExpr})::text), ''), ${BI_EMPTY_LABEL}) AS s_label,
             ${mSql} AS val,
-            COUNT(*)::int AS cnt${innerCurrSql}
+            COUNT(*)::int AS cnt
           FROM ${spec.fromSql} ${lateralSql}
           WHERE ${whereSql}
           GROUP BY 1, 2, 3
