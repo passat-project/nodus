@@ -99,6 +99,33 @@ describe('NodusKeepDragSelection — короткое выделение мыш�
     expect(domSelection.anchorOffset).toBe(5);
   });
 
+  it('обычный клик внутри существующего выделения схлопывает его (не восстанавливает)', () => {
+    const editor = makeEditor();
+    const dom = editor.view.dom;
+    selectRange(editor, 1, 4); // «При» уже выделено
+    fireEvent.mouseDown(dom, { button: 0, detail: 1, clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(dom, { clientX: 50, clientY: 50 }); // на mouseup выделение ещё прежнее
+    collapseTo(editor, 2); // браузер/ProseMirror схлопнул выделение к месту клика
+    fireEvent.click(dom);
+
+    const domSelection = window.getSelection()!;
+    expect(domSelection.isCollapsed).toBe(true);
+    expect(domSelection.anchorOffset).toBe(2);
+  });
+
+  it('протяжка, начатая на существующем выделении и изменившая его, сохраняется', () => {
+    const editor = makeEditor();
+    const dom = editor.view.dom;
+    selectRange(editor, 1, 2);
+    fireEvent.mouseDown(dom, { button: 0, detail: 1, clientX: 50, clientY: 50 });
+    selectRange(editor, 0, 3); // протяжка изменила выделение на «При»
+    fireEvent.mouseUp(dom, { clientX: 58, clientY: 50 });
+    collapseTo(editor, 3);
+    fireEvent.click(dom);
+
+    expect(window.getSelection()?.toString()).toBe('При');
+  });
+
   it('новый mousedown сбрасывает сохранённое выделение', () => {
     const editor = makeEditor();
     const dom = editor.view.dom;

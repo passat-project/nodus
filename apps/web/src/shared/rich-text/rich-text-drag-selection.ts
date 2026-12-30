@@ -14,12 +14,15 @@ import type { EditorView } from '@tiptap/pm/view';
  */
 const KEEP_DRAG_SELECTION_KEY = new PluginKey('nodusKeepDragSelection');
 
-interface SavedDragSelection {
-  doc: EditorView['state']['doc'];
+interface DomSelectionSnapshot {
   anchorNode: Node;
   anchorOffset: number;
   focusNode: Node;
   focusOffset: number;
+}
+
+interface SavedDragSelection extends DomSelectionSnapshot {
+  doc: EditorView['state']['doc'];
   /** Позиции ProseMirror (с сохранением направления anchor → head). */
   anchor: number;
   head: number;
@@ -29,24 +32,33 @@ function isInsideEditor(view: EditorView, node: Node | null): node is Node {
   return node !== null && view.dom.contains(node);
 }
 
-function readSavedSelection(view: EditorView): SavedDragSelection | null {
+function readDomSelection(view: EditorView): DomSelectionSnapshot | null {
   const selection = typeof window === 'undefined' ? null : window.getSelection();
   if (!selection || selection.isCollapsed) return null;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   if (!isInsideEditor(view, anchorNode) || !isInsideEditor(view, focusNode)) return null;
+  return { anchorNode, anchorOffset, focusNode, focusOffset };
+}
+
+function sameDomSelection(a: DomSelectionSnapshot | null, b: DomSelectionSnapshot | null): boolean {
+  return (
+    a !== null &&
+    b !== null &&
+    a.anchorNode === b.anchorNode &&
+    a.anchorOffset === b.anchorOffset &&
+    a.focusNode === b.focusNode &&
+    a.focusOffset === b.focusOffset
+  );
+}
+
+function readSavedSelection(view: EditorView): SavedDragSelection | null {
+  const snapshot = readDomSelection(view);
+  if (!snapshot) return null;
   try {
-    const anchor = view.posAtDOM(anchorNode, anchorOffset);
-    const head = view.posAtDOM(focusNode, focusOffset);
+    const anchor = view.posAtDOM(snapshot.anchorNode, snapshot.anchorOffset);
+    const head = view.posAtDOM(snapshot.focusNode, snapshot.focusOffset);
     if (anchor === head) return null;
-    return {
-      doc: view.state.doc,
-      anchorNode,
-      anchorOffset,
-      focusNode,
-      focusOffset,
-      anchor,
-      head,
-    };
+    return { ...snapshot, doc: view.state.doc, anchor, head };
   } catch {
     // Узел вне текстовой модели (например, между блоками) — не восстанавливаем.
     return null;
@@ -83,17 +95,35 @@ function restoreCollapsedSelection(view: EditorView, saved: SavedDragSelection):
 /** Плагин без привязки к DOM-событиям Tiptap — для тестов и `addProseMirrorPlugins`. */
 export function createKeepDragSelectionPlugin(): Plugin {
   let saved: SavedDragSelection | null = null;
+  /** Выделение и точка нажатия на старте жеста — отличает клик по выделению от протяжки. */
+  let gestureStart: { selection: DomSelectionSnapshot | null; x: number; y: number } | null = null;
 
   return new Plugin({
     key: KEEP_DRAG_SELECTION_KEY,
     props: {
       handleDOMEvents: {
-        mousedown: () => {
+        mousedown: (view, event) => {
           saved = null;
+          gestureStart = {
+            selection: readDomSelection(view),
+            x: event.clientX,
+            y: event.clientY,
+          };
           return false;
         },
-        mouseup: (view) => {
-          saved = readSavedSelection(view);
+        mouseup: (view, event) => {
+          const current = readSavedSelection(view);
+          const start = gestureStart;
+          gestureStart = null;
+          if (current && start) {
+            const sameSelection = sameDomSelection(current, start.selection);
+            const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) > 3;
+            // Обычный клик внутри уже выделенного фрагмента: выделение на mouseup
+            // осталось прежним и указатель не двигался — не запоминаем, PM схлопнет его штатно.
+            saved = sameSelection && !moved ? null : current;
+          } else {
+            saved = current;
+          }
           return false;
         },
         click: (view) => {

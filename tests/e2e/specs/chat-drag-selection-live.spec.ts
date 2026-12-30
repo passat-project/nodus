@@ -122,7 +122,7 @@ test.describe('короткое выделение мышью в композе�
     await page.keyboard.type('е');
     await expect(composer).toContainText('Привет');
 
-    // Обычный клик без протяжки по-прежнему ставит каретку (выделение схлопнуто).
+    // Обычный клик по тексту без выделения ставит каретку.
     await composer.click();
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Backspace');
@@ -133,6 +133,23 @@ test.describe('короткое выделение мышью в композе�
     await expect
       .poll(() => page.evaluate(() => window.getSelection()?.isCollapsed ?? false))
       .toBe(true);
+
+    // Обычный клик внутри существующего выделения схлопывает его, а не восстанавливает (#2037).
+    await page.keyboard.press('Control+A');
+    await expect
+      .poll(() => page.evaluate(() => (window.getSelection()?.toString() ?? '').length))
+      .toBeGreaterThan(1);
+    await page.waitForTimeout(600); // не двойной клик
+    const midBox = await charBox(page, 2);
+    expect(midBox).not.toBeNull();
+    await page.mouse.click(midBox!.left + 2, midBox!.midY);
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.isCollapsed ?? false))
+      .toBe(true);
+    await page.keyboard.type('X');
+    const afterClickText = await composer.innerText();
+    expect(afterClickText).toContain('X');
+    expect(afterClickText.length).toBeGreaterThan(1);
 
     await context.close();
   });
