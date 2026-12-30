@@ -114,7 +114,7 @@ describe('LetterListExportSource (#435, #465)', () => {
       executor: 'Исполнитель',
       receiptMethod: 'Почта',
       assignmentsCount: 2,
-      spentMinutes: 90,
+      spentMinutes: '1 ч 30 м',
       project: 'Проект А',
       stage: 'В работе',
     });

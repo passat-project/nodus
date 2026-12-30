@@ -88,7 +88,7 @@ export function defaultPersonalLaborReportDocument(): DashboardDocumentV2 {
             chartType: 'bar',
             builderQuery: {
               entity: 'time_entries',
-              measures: [{ fn: 'sum', field: 'minutes', label: 'Часы' }],
+              measures: [{ fn: 'sum', field: 'minutes', label: 'Время' }],
               groupBy: { field: 'date', dateBucket: 'day' },
               where: [],
               sortBy: 'label_asc',
@@ -109,7 +109,7 @@ export function defaultPersonalLaborReportDocument(): DashboardDocumentV2 {
             chartType: 'donut',
             builderQuery: {
               entity: 'time_entries',
-              measures: [{ fn: 'sum', field: 'minutes', label: 'Часы' }],
+              measures: [{ fn: 'sum', field: 'minutes', label: 'Время' }],
               groupBy: { field: 'projectId' },
               where: [],
               sortBy: 'value_desc',
@@ -130,7 +130,7 @@ export function defaultPersonalLaborReportDocument(): DashboardDocumentV2 {
             dataMode: 'builder',
             builderQuery: {
               entity: 'time_entries',
-              measures: [{ fn: 'sum', field: 'minutes', label: 'Часы' }],
+              measures: [{ fn: 'sum', field: 'minutes', label: 'Время' }],
               groupBy: { field: 'taskId' },
               where: [],
               sortBy: 'value_desc',
@@ -148,7 +148,7 @@ export function defaultPersonalLaborReportDocument(): DashboardDocumentV2 {
             layout: { x: 6, y: 10, w: 6, h: 7 },
             builderQuery: {
               entity: 'time_entries',
-              measures: [{ fn: 'sum', field: 'minutes', label: 'Часы' }],
+              measures: [{ fn: 'sum', field: 'minutes', label: 'Время' }],
               where: [],
               sortBy: 'value_desc',
               limit: 20,

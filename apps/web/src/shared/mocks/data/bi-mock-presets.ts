@@ -4,6 +4,7 @@ import type {
   LeaderboardRow,
   WidgetQueryBody,
   WidgetQueryResult,
+  WidgetValueFormat,
 } from '@nodus/contracts';
 
 import { demoLabor, demoStats } from './home.js';
@@ -17,7 +18,13 @@ export function buildMockKpiResult(
   const s = (n: number) => Math.max(1, Math.round(n * scale));
   const kpiMap: Record<
     string,
-    { value: number; prev: number | null; unit?: string; spark?: number[] }
+    {
+      value: number;
+      prev: number | null;
+      unit?: string;
+      valueFormat?: WidgetValueFormat;
+      spark?: number[];
+    }
   > = {
     employees_active: {
       value: demoStats.employeeCount,
@@ -33,16 +40,16 @@ export function buildMockKpiResult(
     tasks_overdue: { value: s(5), prev: s(8), spark: [11, 9, 8, 7, 6, 5] },
     tasks_completed: { value: s(67), prev: s(54), spark: [42, 48, 51, 58, 63, 67] },
     labor_hours_total: {
-      value: s(1420),
-      prev: s(1280),
-      unit: 'ч',
-      spark: [1080, 1140, 1210, 1290, 1360, 1420],
+      value: s(1420 * 60),
+      prev: s(1280 * 60),
+      valueFormat: 'duration_minutes',
+      spark: [1080, 1140, 1210, 1290, 1360, 1420].map((h) => h * 60),
     },
     tasks_plan_hours_total: {
-      value: s(1560),
-      prev: s(1480),
-      unit: 'ч',
-      spark: [1300, 1380, 1420, 1490, 1520, 1560],
+      value: s(1560 * 60),
+      prev: s(1480 * 60),
+      valueFormat: 'duration_minutes',
+      spark: [1300, 1380, 1420, 1490, 1520, 1560].map((h) => h * 60),
     },
     folders_issued_ratio: { value: 78.4, prev: 71.2, unit: '%', spark: [58, 63, 67, 71, 75, 78.4] },
     letters_incoming: { value: s(42), prev: s(35), spark: [28, 31, 34, 37, 39, 42] },
@@ -56,16 +63,16 @@ export function buildMockKpiResult(
       spark: [82, 84, 86, 88, 90, 91.5],
     },
     letters_spent_hours: {
-      value: s(184),
-      prev: s(162),
-      unit: 'ч',
-      spark: [130, 145, 155, 168, 176, 184],
+      value: s(184 * 60),
+      prev: s(162 * 60),
+      valueFormat: 'duration_minutes',
+      spark: [130, 145, 155, 168, 176, 184].map((h) => h * 60),
     },
     tasks_avg_stage_hours: {
-      value: 18.6,
-      prev: 21.4,
-      unit: 'ч',
-      spark: [24, 23, 22, 20, 19.5, 18.6],
+      value: 1116,
+      prev: 1284,
+      valueFormat: 'duration_minutes',
+      spark: [1440, 1380, 1320, 1200, 1170, 1116],
     },
     tasks_return_count: { value: s(9), prev: s(14), spark: [16, 15, 13, 12, 10, 9] },
     absences_today_count: { value: 2, prev: null },
@@ -91,7 +98,8 @@ export function buildMockKpiResult(
     data: {
       kind: 'kpi',
       value: item.value,
-      unit: item.unit,
+      ...(item.unit ? { unit: item.unit } : {}),
+      ...(item.valueFormat ? { valueFormat: item.valueFormat } : {}),
       previousValue: item.prev,
       deltaPercent: delta,
       // В моках отдаём спарклайн безусловно: `KpiWidget` сам решает, показывать ли его по `widget.showSparkline` (#2065).
@@ -107,44 +115,53 @@ export function buildMockLeaderboardResult(
   generatedAt: string,
 ): WidgetQueryResult {
   const s = (n: number) => Math.max(1, Math.round(n * scale));
-  const rows: LeaderboardRow[] =
-    query.metric === 'overtime_by_user' || query.metric === 'labor_by_user'
-      ? demoLabor.topOvertime.slice(0, query.limit).map((e) => ({
-          id: e.user.id,
-          label: e.user.displayName,
-          value: Math.round(e.hours * scale * 10) / 10,
-          unit: 'ч',
-          user: e.user,
-        }))
-      : query.metric === 'crm_top_counterparties'
-        ? [
-            { id: 'cp-1', label: 'УКС Мингорисполкома', value: s(14), unit: 'дог.' },
-            { id: 'cp-2', label: 'МАПИД Стройинвест', value: s(11), unit: 'дог.' },
-            { id: 'cp-3', label: 'Белэнергосетьпроект', value: s(8), unit: 'дог.' },
-            { id: 'cp-4', label: 'Минскпромстрой', value: s(6), unit: 'дог.' },
-          ]
-        : [
-            {
-              id: 'p-1',
-              label: 'ЖК «Северный берег», корпус 4',
-              value: s(36),
-              linkTo: '/projects',
-            },
-            {
-              id: 'p-2',
-              label: 'Бизнес-центр на пр. Победителей',
-              value: s(28),
-              linkTo: '/projects',
-            },
-            { id: 'p-3', label: 'Реконструкция цеха №3', value: s(21), linkTo: '/projects' },
-            {
-              id: 'p-4',
-              label: 'Школа на 1020 мест, мкр. Лошица',
-              value: s(16),
-              linkTo: '/projects',
-            },
-          ];
-  return { status: 'ok', generatedAt, data: { kind: 'leaderboard', rows } };
+  const isDurationLeaderboard =
+    query.metric === 'overtime_by_user' || query.metric === 'labor_by_user';
+  const rows: LeaderboardRow[] = isDurationLeaderboard
+    ? demoLabor.topOvertime.slice(0, query.limit).map((e) => ({
+        id: e.user.id,
+        label: e.user.displayName,
+        value: Math.round(e.hours * 60 * scale),
+        valueFormat: 'duration_minutes' as const,
+        user: e.user,
+      }))
+    : query.metric === 'crm_top_counterparties'
+      ? [
+          { id: 'cp-1', label: 'УКС Мингорисполкома', value: s(14), unit: 'дог.' },
+          { id: 'cp-2', label: 'МАПИД Стройинвест', value: s(11), unit: 'дог.' },
+          { id: 'cp-3', label: 'Белэнергосетьпроект', value: s(8), unit: 'дог.' },
+          { id: 'cp-4', label: 'Минскпромстрой', value: s(6), unit: 'дог.' },
+        ]
+      : [
+          {
+            id: 'p-1',
+            label: 'ЖК «Северный берег», корпус 4',
+            value: s(36),
+            linkTo: '/projects',
+          },
+          {
+            id: 'p-2',
+            label: 'Бизнес-центр на пр. Победителей',
+            value: s(28),
+            linkTo: '/projects',
+          },
+          { id: 'p-3', label: 'Реконструкция цеха №3', value: s(21), linkTo: '/projects' },
+          {
+            id: 'p-4',
+            label: 'Школа на 1020 мест, мкр. Лошица',
+            value: s(16),
+            linkTo: '/projects',
+          },
+        ];
+  return {
+    status: 'ok',
+    generatedAt,
+    data: {
+      kind: 'leaderboard',
+      ...(isDurationLeaderboard ? { valueFormat: 'duration_minutes' as const } : {}),
+      rows,
+    },
+  };
 }
 
 /** Генерирует мок-результат для графиков (`chart`), включая многосерийные и тренды. */
@@ -156,11 +173,25 @@ export function buildMockChartResult(
   const s = (n: number) => Math.max(1, Math.round(n * scale));
   if (query.metric === 'labor_plan_vs_fact' || query.metric === 'department_load_vs_norm') {
     const categories = ['Архитектура', 'Конструкции', 'ОВ и ВК', 'Электрика', 'Генплан'];
-    const planVals = [420, 510, 360, 290, 220].map(s);
-    const factVals = [395, 548, 330, 275, 245].map(s);
+    const planVals = [420, 510, 360, 290, 220].map((h) => s(h * 60));
+    const factVals = [395, 548, 330, 275, 245].map((h) => s(h * 60));
     const series: ChartSeries[] = [
-      { key: 'plan', label: 'План (ч)', values: planVals, tone: 'chart-1', renderAs: 'bar' },
-      { key: 'fact', label: 'Факт (ч)', values: factVals, tone: 'chart-2', renderAs: 'bar' },
+      {
+        key: 'plan',
+        label: 'План',
+        values: planVals,
+        tone: 'chart-1',
+        renderAs: 'bar',
+        valueFormat: 'duration_minutes',
+      },
+      {
+        key: 'fact',
+        label: 'Факт',
+        values: factVals,
+        tone: 'chart-2',
+        renderAs: 'bar',
+        valueFormat: 'duration_minutes',
+      },
     ];
     const points: ChartPoint[] = categories.map((label, idx) => ({
       key: `dept-${idx + 1}`,
@@ -171,11 +202,14 @@ export function buildMockChartResult(
     return {
       status: 'ok',
       generatedAt,
-      data: { kind: 'chart', unit: 'ч', points, categories, series },
+      data: { kind: 'chart', valueFormat: 'duration_minutes', points, categories, series },
     };
   }
 
-  const charts: Record<string, { unit?: string; points: ChartPoint[] }> = {
+  const charts: Record<
+    string,
+    { unit?: string; valueFormat?: WidgetValueFormat; points: ChartPoint[] }
+  > = {
     tasks_by_status: {
       points: [
         { key: 'backlog', label: 'Бэклог', value: s(18) },
@@ -248,14 +282,14 @@ export function buildMockChartResult(
       ],
     },
     labor_hours_trend: {
-      unit: 'ч',
+      valueFormat: 'duration_minutes',
       points: [
-        { key: 'w1', label: '04 ноя', value: s(310) },
-        { key: 'w2', label: '11 ноя', value: s(345) },
-        { key: 'w3', label: '18 ноя', value: s(330) },
-        { key: 'w4', label: '25 ноя', value: s(380) },
-        { key: 'w5', label: '02 дек', value: s(365) },
-        { key: 'w6', label: '09 дек', value: s(410) },
+        { key: 'w1', label: '04 ноя', value: s(310 * 60) },
+        { key: 'w2', label: '11 ноя', value: s(345 * 60) },
+        { key: 'w3', label: '18 ноя', value: s(330 * 60) },
+        { key: 'w4', label: '25 ноя', value: s(380 * 60) },
+        { key: 'w5', label: '02 дек', value: s(365 * 60) },
+        { key: 'w6', label: '09 дек', value: s(410 * 60) },
       ],
     },
   };
@@ -265,7 +299,8 @@ export function buildMockChartResult(
     generatedAt,
     data: {
       kind: 'chart',
-      unit: chosen.unit,
+      ...(chosen.unit ? { unit: chosen.unit } : {}),
+      ...(chosen.valueFormat ? { valueFormat: chosen.valueFormat } : {}),
       points: chosen.points,
       total: chosen.points.reduce((sum, p) => sum + p.value, 0),
     },

@@ -1,4 +1,5 @@
 import {
+  customFieldIdOfKey,
   normalizeNodeKindConfig,
   type AuthUser,
   type BiBuilderQuery,
@@ -26,13 +27,20 @@ function indicatorKindOf(
     if (ind.source.extract.kind === 'deadline') return 'date';
     if (ind.source.extract.kind === 'field') {
       const cf = cfDefs.get(ind.source.extract.fieldId);
-      if (cf?.type === 'number' || cf?.type === 'duration' || cf?.type === 'money') return 'number';
+      if (cf?.type === 'duration') return 'duration';
+      if (cf?.type === 'number' || cf?.type === 'money') return 'number';
       if (cf?.type === 'bool') return 'boolean';
       if (cf?.type === 'date' || cf?.type === 'datetime') return 'date';
     }
     return 'text';
   }
   if (ind.aggregate.fn === 'all' || ind.aggregate.fn === 'any') return 'boolean';
+  if (ind.aggregate.fn === 'sum' || ind.aggregate.fn === 'min' || ind.aggregate.fn === 'max') {
+    const field = ind.aggregate.field;
+    if (field === 'spentMinutes' || field === 'plannedMinutes') return 'duration';
+    const cfId = customFieldIdOfKey(field);
+    if (cfId !== null && cfDefs.get(cfId)?.type === 'duration') return 'duration';
+  }
   return 'number';
 }
 

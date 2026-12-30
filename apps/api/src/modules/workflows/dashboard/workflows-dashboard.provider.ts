@@ -206,7 +206,7 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
       const rows = await runWithBiTimeout(
         this.prisma,
         (tx) =>
-          tx.$queryRaw<{ stage_name: string; avg_hours: number }[]>`
+          tx.$queryRaw<{ stage_name: string; avg_minutes: number }[]>`
           WITH ordered AS (
             SELECT
               tr."entity_id",
@@ -218,7 +218,7 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
           )
           SELECT
             COALESCE(ws."name", 'Стадия') AS stage_name,
-            ROUND((AVG(EXTRACT(EPOCH FROM (ordered."created_at" - ordered."prev_at")) / 3600.0))::numeric, 1)::float8 AS avg_hours
+            ROUND((AVG(EXTRACT(EPOCH FROM (ordered."created_at" - ordered."prev_at")) / 60.0))::numeric)::float8 AS avg_minutes
           FROM ordered
           LEFT JOIN "workflow_stages" ws ON ws."id" = ordered."from_stage_id"
           WHERE ordered."prev_at" IS NOT NULL
@@ -231,9 +231,13 @@ export class WorkflowsDashboardProvider implements DashboardSourceProvider {
       const points: ChartPoint[] = rows.map((r) => ({
         key: r.stage_name,
         label: r.stage_name,
-        value: Number(r.avg_hours ?? 0),
+        value: Math.round(Number(r.avg_minutes ?? 0)),
       }));
-      return { status: 'ok', generatedAt, data: { kind: 'chart', unit: 'ч', points } };
+      return {
+        status: 'ok',
+        generatedAt,
+        data: { kind: 'chart', valueFormat: 'duration_minutes', points },
+      };
     }
 
     return { status: 'empty', generatedAt, data: null };

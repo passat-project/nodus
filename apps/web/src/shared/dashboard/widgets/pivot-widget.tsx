@@ -1,7 +1,7 @@
 import { ui, type DashboardWidget, type WidgetQueryPayload } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-const numFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+import { formatDashboardValue } from './dashboard-value-format.js';
 
 type PivotConfig = Extract<DashboardWidget, { kind: 'pivot' }>;
 type PivotPayload = Extract<WidgetQueryPayload, { kind: 'pivot' }>;
@@ -70,7 +70,7 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
                       key={`${rIdx}-${cIdx}`}
                       onClick={clickable ? () => onCellClick?.(rowLabel, colLabel) : undefined}
                       className={cn(
-                        'px-2 py-1.5 text-right font-mono tabular-nums transition-colors',
+                        'px-2 py-1.5 text-right font-mono whitespace-nowrap tabular-nums transition-colors',
                         val === null ? 'text-muted-foreground/50' : 'text-foreground',
                         clickable && 'cursor-pointer hover:ring-1 hover:ring-primary/40',
                       )}
@@ -82,14 +82,13 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
                           : undefined
                       }
                     >
-                      {val === null ? '—' : numFmt.format(val)}
+                      {val === null ? '—' : formatDashboardValue(val, data.valueFormat)}
                     </td>
                   );
                 })}
                 {showTotals ? (
-                  <td className="px-2 py-1.5 text-right font-mono font-semibold text-foreground tabular-nums">
-                    {numFmt.format(data.rowTotals[rIdx] ?? 0)}
-                    {data.unit ? ` ${data.unit}` : ''}
+                  <td className="px-2 py-1.5 text-right font-mono font-semibold whitespace-nowrap text-foreground tabular-nums">
+                    {formatDashboardValue(data.rowTotals[rIdx] ?? 0, data.valueFormat, data.unit)}
                   </td>
                 ) : null}
               </tr>
@@ -104,14 +103,13 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
                 {data.colTotals.map((total, idx) => (
                   <td
                     key={idx}
-                    className="px-2 py-1.5 text-right font-mono text-foreground tabular-nums"
+                    className="px-2 py-1.5 text-right font-mono whitespace-nowrap text-foreground tabular-nums"
                   >
-                    {numFmt.format(total)}
+                    {formatDashboardValue(total, data.valueFormat)}
                   </td>
                 ))}
-                <td className="px-2 py-1.5 text-right font-mono text-primary tabular-nums">
-                  {numFmt.format(data.grandTotal)}
-                  {data.unit ? ` ${data.unit}` : ''}
+                <td className="px-2 py-1.5 text-right font-mono whitespace-nowrap text-primary tabular-nums">
+                  {formatDashboardValue(data.grandTotal, data.valueFormat, data.unit)}
                 </td>
               </tr>
             </tfoot>

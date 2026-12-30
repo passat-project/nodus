@@ -1,5 +1,4 @@
-import type { EffectiveSection } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { formatDurationMinutes, ui, type EffectiveSection } from '@nodus/contracts';
 
 import {
   TimeEntryFields,
@@ -31,7 +30,7 @@ export function TimeSection({
         {section.mode === 'if_empty'
           ? ui.tasks.window.timeModeIfEmpty
           : ui.tasks.window.timeModeAlways}
-        {spentMinutes > 0 ? ` · ${ui.tasks.spent}: ${spentMinutes} ${ui.tasks.minutesShort}` : ''}
+        {spentMinutes > 0 ? ` · ${ui.tasks.spent}: ${formatDurationMinutes(spentMinutes)}` : ''}
       </p>
       <TimeEntryFields value={draft.time} onChange={setTime} disabled={disabled} error={error} />
     </div>

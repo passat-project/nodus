@@ -179,9 +179,9 @@ describe('TasksDashboardProvider (#1201)', () => {
     });
     expect(hours.data).toMatchObject({
       kind: 'kpi',
-      value: 10,
-      unit: 'ч',
-      previousValue: 5,
+      value: 600,
+      valueFormat: 'duration_minutes',
+      previousValue: 300,
       deltaPercent: 100,
     });
     expect(JSON.stringify(timeAggregate.mock.calls[0]?.[0])).toContain('"method":"manual"');
@@ -222,14 +222,22 @@ describe('TasksDashboardProvider (#1201)', () => {
     expect(overtime.status).toBe('ok');
     expect(overtime.data).toMatchObject({
       kind: 'leaderboard',
-      unit: 'ч',
+      valueFormat: 'duration_minutes',
       rows: [
-        { id: 'u1', value: 2 },
-        { id: 'u2', value: 2 },
+        { id: 'u1', value: 120 },
+        { id: 'u2', value: 120 },
       ],
     });
-    expect(laborByUser.data).toMatchObject({ kind: 'chart', unit: 'ч', total: 16 });
-    expect(trend.data).toMatchObject({ kind: 'chart', unit: 'ч', total: 16 });
+    expect(laborByUser.data).toMatchObject({
+      kind: 'chart',
+      valueFormat: 'duration_minutes',
+      total: 960,
+    });
+    expect(trend.data).toMatchObject({
+      kind: 'chart',
+      valueFormat: 'duration_minutes',
+      total: 960,
+    });
   });
 
   it('строит топ проектов (отбрасывая скрытые в refsFor, ссылка ?cards=project:) и приоритеты включая normal', async () => {
@@ -290,8 +298,8 @@ describe('TasksDashboardProvider (#1201)', () => {
     expect(JSON.stringify(topTasks)).not.toContain('p-secret');
     expect(topHours.data).toMatchObject({
       kind: 'chart',
-      unit: 'ч',
-      points: [{ key: 'p1', label: 'ЖК Северный', value: 7.5 }],
+      valueFormat: 'duration_minutes',
+      points: [{ key: 'p1', label: 'ЖК Северный', value: 450 }],
     });
     expect(byStatus.data).toMatchObject({ kind: 'chart', total: 22 });
     expect(byPriority.data).toMatchObject({

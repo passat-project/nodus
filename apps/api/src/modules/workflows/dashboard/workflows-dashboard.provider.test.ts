@@ -144,7 +144,7 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
     ];
     const { provider, txQueries, taskRefs, letterRefs, projectReader } = makeProvider({
       distinctRows,
-      metricRows: [{ stage_name: 'Согласование', avg_hours: 4.5 }],
+      metricRows: [{ stage_name: 'Согласование', avg_minutes: 270 }],
     });
 
     const chart = await provider.execute(
@@ -154,8 +154,8 @@ describe('WorkflowsDashboardProvider (#1466)', () => {
     expect(chart.status).toBe('ok');
     expect(chart.data).toMatchObject({
       kind: 'chart',
-      unit: 'ч',
-      points: [{ key: 'Согласование', value: 4.5 }],
+      valueFormat: 'duration_minutes',
+      points: [{ key: 'Согласование', value: 270 }],
     });
     expect(taskRefs.visibleForMany).toHaveBeenCalledWith([TASK_VIS, TASK_HID], VIEW_ALL_USER);
     // В итоговом WHERE переходов есть только TASK_VIS, а TASK_HID отсечён даже для TASK_VIEW_ALL.

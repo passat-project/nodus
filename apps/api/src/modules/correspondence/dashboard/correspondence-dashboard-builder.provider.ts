@@ -205,7 +205,7 @@ export async function executeLetterExtendedMetric(
     };
   }
 
-  // `letters_spent_hours` — суммарные часы поручений из проекции видимых писем.
+  // `letters_spent_hours` — суммарные трудозатраты поручений в точных минутах (#2070).
   const rows = await runWithBiTimeout(
     prisma,
     (tx) => tx.$queryRaw<{ minutes: number }[]>`
@@ -214,11 +214,17 @@ export async function executeLetterExtendedMetric(
       WHERE ${whereSql}
     `,
   );
-  const hours = Math.round(((rows[0]?.minutes ?? 0) / 60) * 10) / 10;
+  const minutes = Math.round(rows[0]?.minutes ?? 0);
   return {
     status: 'ok',
     generatedAt,
-    data: { kind: 'kpi', value: hours, unit: 'ч', previousValue: null, deltaPercent: null },
+    data: {
+      kind: 'kpi',
+      value: minutes,
+      valueFormat: 'duration_minutes',
+      previousValue: null,
+      deltaPercent: null,
+    },
   };
 }
 

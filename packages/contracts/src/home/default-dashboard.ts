@@ -56,7 +56,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
-    unit: 'ч',
+    valueFormat: 'duration_minutes',
     filterDimension: 'projectId',
   },
   {
@@ -99,14 +99,24 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     defaultChartType: 'area',
     filterDimension: 'weekStart',
   },
-  { metric: 'labor_hours_total', source: 'tasks', supportedKinds: ['kpi'], unit: 'ч' },
-  { metric: 'tasks_plan_hours_total', source: 'tasks', supportedKinds: ['kpi'], unit: 'ч' },
+  {
+    metric: 'labor_hours_total',
+    source: 'tasks',
+    supportedKinds: ['kpi'],
+    valueFormat: 'duration_minutes',
+  },
+  {
+    metric: 'tasks_plan_hours_total',
+    source: 'tasks',
+    supportedKinds: ['kpi'],
+    valueFormat: 'duration_minutes',
+  },
   {
     metric: 'labor_hours_trend',
     source: 'tasks',
     supportedKinds: ['chart'],
     defaultChartType: 'bar',
-    unit: 'ч',
+    valueFormat: 'duration_minutes',
     filterDimension: 'weekStart',
   },
   {
@@ -114,7 +124,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['chart'],
     defaultChartType: 'grouped_bar',
-    unit: 'ч',
+    valueFormat: 'duration_minutes',
     filterDimension: 'projectId',
   },
   {
@@ -122,7 +132,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
-    unit: 'ч',
+    valueFormat: 'duration_minutes',
     filterDimension: 'userId',
   },
   {
@@ -130,7 +140,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
-    unit: 'ч',
+    valueFormat: 'duration_minutes',
     filterDimension: 'userId',
   },
   {
@@ -138,7 +148,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['chart', 'leaderboard'],
     defaultChartType: 'grouped_bar',
-    unit: '%',
+    valueFormat: 'duration_minutes',
     filterDimension: 'departmentId',
   },
   // Корреспонденция
@@ -174,14 +184,19 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     defaultChartType: 'gauge',
     unit: '%',
   },
-  { metric: 'letters_spent_hours', source: 'correspondence', supportedKinds: ['kpi'], unit: 'ч' },
+  {
+    metric: 'letters_spent_hours',
+    source: 'correspondence',
+    supportedKinds: ['kpi'],
+    valueFormat: 'duration_minutes',
+  },
   // Процессы и SLA
   {
     metric: 'tasks_avg_stage_hours',
     source: 'workflows',
     supportedKinds: ['chart', 'kpi'],
     defaultChartType: 'horizontal_bar',
-    unit: 'ч',
+    valueFormat: 'duration_minutes',
   },
   {
     metric: 'tasks_return_count',

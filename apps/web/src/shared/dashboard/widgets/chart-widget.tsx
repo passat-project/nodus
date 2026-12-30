@@ -51,7 +51,8 @@ export function ChartWidget({
   const palette = useEChartsThemePalette();
   const instanceRef = useRef<ECharts | null>(null);
   const points = data.points;
-  const unit = data.unit ? ` ${data.unit}` : '';
+  const unit = data.unit ?? '';
+  const valueFormat = data.valueFormat;
   const filterDimension =
     widget.dataMode === 'builder'
       ? getBuilderGroupFilterDimension(
@@ -169,6 +170,7 @@ export function ChartWidget({
             series: data.series,
             heatmap: data.heatmap,
             unit,
+            valueFormat,
             canCrossFilter,
             activeKey,
             palette,
@@ -182,6 +184,7 @@ export function ChartWidget({
       palette,
       points,
       unit,
+      valueFormat,
       widget.chartType,
       widget.showLegend,
       widget.showValues,
@@ -206,6 +209,7 @@ export function ChartWidget({
             points={points}
             tone={widget.tone}
             unit={unit}
+            valueFormat={valueFormat}
             canCrossFilter={canCrossFilter}
             activeKey={activeKey}
             onSelectPoint={handleSelectPoint}

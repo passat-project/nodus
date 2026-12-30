@@ -62,7 +62,7 @@ export type BiCfDef = Pick<CustomFieldDefinition, 'id' | 'name' | 'type'> & {
 export interface BiIndicatorSpec {
   readonly id: string;
   readonly name: string;
-  readonly kind: 'number' | 'text' | 'date' | 'boolean';
+  readonly kind: 'number' | 'duration' | 'text' | 'date' | 'boolean';
 }
 
 /** Описание вида родительской папки (`ancestor.<kindId>`) для BI-конструктора. */
@@ -122,6 +122,8 @@ export interface ResolvedBiField {
   /** Для `multi_select`: массив JSONB для `LATERAL jsonb_array_elements_text` (C3). */
   readonly multiSelectJsonExpr?: Prisma.Sql;
   readonly scaleDivisor?: number;
+  /** Признак поля длительности (значения хранятся и агрегируются в минутах, #2070). */
+  readonly isDuration?: boolean;
   /**
    * Пост-агрегационный резолвер подписи для сгруппированного `keySql` (`cf.*` со ссылочными
    * подзапросами `project`/`user`/`department`/`enum`, #1616): выполняется только на итоговых
@@ -147,9 +149,11 @@ function invalidField(field: string, reason: string): never {
 export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBiField {
   const sys = Object.hasOwn(spec.columns, field) ? spec.columns[field] : undefined;
   if (sys) {
-    const isNum = sys.type === 'number' || sys.type === 'money';
+    const isDuration = sys.type === 'duration';
+    const isNum = sys.type === 'number' || isDuration || sys.type === 'money';
+    // Длительности агрегируем в точных минутах без деления на 60 (#2070); `scaleDivisor` сохраняем для where-фильтров в часах.
     const numericExpr = isNum
-      ? sys.scaleDivisor
+      ? !isDuration && sys.scaleDivisor
         ? Prisma.sql`((${sys.expr})::numeric / ${sys.scaleDivisor})`
         : Prisma.sql`(${sys.expr})::numeric`
       : null;
@@ -160,7 +164,8 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       expr: sys.expr,
       labelExpr: sys.labelExpr ?? sys.expr,
       numericExpr,
-      scaleDivisor: sys.scaleDivisor,
+      scaleDivisor: isDuration ? (sys.scaleDivisor ?? 60) : sys.scaleDivisor,
+      ...(isDuration ? { isDuration: true } : {}),
     };
   }
 
@@ -192,20 +197,19 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
 
     if (def.type === 'number' || def.type === 'duration') {
       const rawNum = Prisma.sql`(CASE WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`;
-      // Длительность (`duration`) хранится в минутах → в BI-отчётах переводим в часы (/ 60, #1616).
-      const num = def.type === 'duration' ? Prisma.sql`(${rawNum} / 60)` : rawNum;
+      // Длительность (`duration`) хранится и агрегируется в точных минутах (#2070); `scaleDivisor: 60` нужен для where-фильтров в часах.
       const label =
         def.type === 'duration'
-          ? Prisma.sql`COALESCE((ROUND(${num}, 2))::float8::text, '')`
-          : Prisma.sql`COALESCE((${num})::text, '')`;
+          ? Prisma.sql`COALESCE((ROUND(${rawNum}))::int::text, '')`
+          : Prisma.sql`COALESCE((${rawNum})::text, '')`;
       return {
         key: field,
         label: def.name,
         type: def.type === 'duration' ? 'duration' : 'number',
-        expr: num,
+        expr: rawNum,
         labelExpr: label,
-        numericExpr: num,
-        ...(def.type === 'duration' ? { scaleDivisor: 60 } : {}),
+        numericExpr: rawNum,
+        ...(def.type === 'duration' ? { scaleDivisor: 60, isDuration: true } : {}),
       };
     }
 
@@ -242,43 +246,20 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       };
     }
 
-    if (def.type === 'user') {
-      const labelForKeyExpr = (keySql: Prisma.Sql) =>
-        Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT u."display_name" FROM "users" u WHERE u."id" = (${keySql})::uuid), ${keySql}) ELSE NULL END)`;
+    if (def.type === 'user' || def.type === 'department' || def.type === 'enum') {
+      const labelForKeyExpr =
+        def.type === 'user'
+          ? (keySql: Prisma.Sql) =>
+              Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT u."display_name" FROM "users" u WHERE u."id" = (${keySql})::uuid), ${keySql}) ELSE NULL END)`
+          : def.type === 'department'
+            ? (keySql: Prisma.Sql) =>
+                Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT d."name" FROM "departments" d WHERE d."id" = (${keySql})::uuid), ${keySql}) ELSE NULL END)`
+            : (keySql: Prisma.Sql) =>
+                Prisma.sql`(CASE WHEN ${keySql} = '__empty__' THEN NULL WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."name" FROM "dictionary_items" di WHERE di."id" = (${keySql})::uuid), ${keySql}) ELSE ${keySql} END)`;
       return {
         key: field,
         label: def.name,
-        type: 'user',
-        expr: textVal,
-        labelExpr: labelForKeyExpr(textVal),
-        labelForKeyExpr,
-        numericExpr: null,
-        ...(isMulti ? { multiSelectJsonExpr: multiArrayExpr } : {}),
-      };
-    }
-
-    if (def.type === 'department') {
-      const labelForKeyExpr = (keySql: Prisma.Sql) =>
-        Prisma.sql`(CASE WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT d."name" FROM "departments" d WHERE d."id" = (${keySql})::uuid), ${keySql}) ELSE NULL END)`;
-      return {
-        key: field,
-        label: def.name,
-        type: 'department',
-        expr: textVal,
-        labelExpr: labelForKeyExpr(textVal),
-        labelForKeyExpr,
-        numericExpr: null,
-        ...(isMulti ? { multiSelectJsonExpr: multiArrayExpr } : {}),
-      };
-    }
-
-    if (def.type === 'enum') {
-      const labelForKeyExpr = (keySql: Prisma.Sql) =>
-        Prisma.sql`(CASE WHEN ${keySql} = '__empty__' THEN NULL WHEN ${keySql} ~ ${UUID_PG_RE} THEN COALESCE((SELECT di."name" FROM "dictionary_items" di WHERE di."id" = (${keySql})::uuid), ${keySql}) ELSE ${keySql} END)`;
-      return {
-        key: field,
-        label: def.name,
-        type: 'enum',
+        type: def.type,
         expr: textVal,
         labelExpr: labelForKeyExpr(textVal),
         labelForKeyExpr,
@@ -321,10 +302,22 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
     // Материализованный показатель папки хранится как `{ "<id>": { kind, v, ... } }` (#865).
     const rawV = Prisma.sql`(${spec.indicatorColumn} -> ${def.id} -> 'v')`;
     const textVal = Prisma.sql`(${rawV} #>> '{}')`;
-    if (def.kind === 'number') {
+    if (def.kind === 'number' || def.kind === 'duration') {
       // Числовой показатель может быть скаляром либо денежным объектом `{ amount, currencyId }`.
       const amountText = Prisma.sql`(${rawV} ->> 'amount')`;
       const num = Prisma.sql`(CASE WHEN jsonb_typeof(${rawV}) = 'object' AND ${amountText} ~ ${NUMERIC_RE} THEN (${amountText})::numeric WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`;
+      if (def.kind === 'duration') {
+        return {
+          key: field,
+          label: def.name,
+          type: 'duration',
+          expr: num,
+          labelExpr: Prisma.sql`COALESCE((ROUND(${num}))::int::text, '')`,
+          numericExpr: num,
+          scaleDivisor: 60,
+          isDuration: true,
+        };
+      }
       const curr = Prisma.sql`(CASE WHEN jsonb_typeof(${rawV}) = 'object' THEN NULLIF(btrim(${rawV} ->> 'currencyId'), '') ELSE NULL END)`;
       const currCode = currencyCodeSql(curr);
       const labelExpr = Prisma.sql`(CASE WHEN ${num} IS NULL THEN '' WHEN ${curr} IS NULL THEN (${num})::text ELSE (${num})::text || ' ' || ${currCode} END)`;

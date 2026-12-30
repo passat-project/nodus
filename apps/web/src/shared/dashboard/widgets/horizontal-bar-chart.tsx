@@ -1,4 +1,4 @@
-import type { ChartPoint, ChartTone } from '@nodus/contracts';
+import type { ChartPoint, ChartTone, WidgetValueFormat } from '@nodus/contracts';
 import {
   Tooltip,
   TooltipContent,
@@ -7,9 +7,8 @@ import {
 } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { formatDashboardValue } from './dashboard-value-format.js';
 import { chartToneVar } from './widget-icons.js';
-
-const valueFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
 const TONE_CYCLE: readonly ChartTone[] = [
   'chart-1',
@@ -24,6 +23,7 @@ interface HorizontalBarChartProps {
   points: readonly ChartPoint[];
   tone: ChartTone;
   unit: string;
+  valueFormat?: WidgetValueFormat;
   canCrossFilter: boolean;
   activeKey: string | null;
   onSelectPoint?: (point: ChartPoint, multiSelect: boolean) => void;
@@ -38,6 +38,7 @@ export function HorizontalBarChart({
   points,
   tone,
   unit,
+  valueFormat,
   canCrossFilter,
   activeKey,
   onSelectPoint,
@@ -57,7 +58,7 @@ export function HorizontalBarChart({
                 : chartToneVar(tone);
             const isSelected = activeKey !== null && point.key === activeKey;
             const isDimmed = activeKey !== null && point.key !== activeKey;
-            const formattedValue = `${valueFormatter.format(point.value)}${unit}`;
+            const formattedValue = formatDashboardValue(point.value, valueFormat, unit);
 
             return (
               <Tooltip key={point.key}>

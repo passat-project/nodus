@@ -5,6 +5,7 @@ import {
   dashboardMetricSchema,
   dashboardSourceKindSchema,
 } from './dashboard.schemas.js';
+import { widgetValueFormatSchema } from './duration-format.js';
 
 /** Измерение интерактивной кросс-фильтрации (Power BI click-to-filter, #1201, #1466). */
 export const dashboardFilterDimensionSchema = z.enum([
@@ -63,6 +64,7 @@ export const dashboardMetricMetaSchema = z.object({
   supportedKinds: z.array(z.enum(['kpi', 'chart', 'leaderboard'])),
   defaultChartType: chartTypeSchema.optional(),
   unit: z.string().optional(),
+  valueFormat: widgetValueFormatSchema.optional(),
   filterDimension: dashboardFilterDimensionSchema.optional(),
 });
 export type DashboardMetricMeta = z.infer<typeof dashboardMetricMetaSchema>;

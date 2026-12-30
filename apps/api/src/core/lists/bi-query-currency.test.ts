@@ -250,8 +250,8 @@ describe('bi-query-currency (#2040)', () => {
         ...makeMoneySpec().columns,
         spentHours: {
           key: 'spentHours',
-          label: 'Часы',
-          type: 'number',
+          label: 'Время',
+          type: 'duration',
           expr: Prisma.sql`t."spent_minutes"`,
           groupable: false,
           aggregatable: true,
@@ -260,7 +260,7 @@ describe('bi-query-currency (#2040)', () => {
       },
     };
     const rMulti = await executeBiBuilderQuery(
-      mockPrisma([[{ g_key: 'a', g_label: 'А', m_0: 5, m_1: 1000, _all_currencies: ['BYN'] }]]),
+      mockPrisma([[{ g_key: 'a', g_label: 'А', m_0: 300, m_1: 1000, _all_currencies: ['BYN'] }]]),
       {
         kind: 'chart',
         source: 'tasks',
@@ -282,7 +282,14 @@ describe('bi-query-currency (#2040)', () => {
       [],
       null,
     );
-    expect(rMulti.data).toMatchObject({ kind: 'chart', unit: 'ч' });
+    expect(rMulti.data).toMatchObject({
+      kind: 'chart',
+      series: [
+        { key: 'm_0', valueFormat: 'duration_minutes', values: [300] },
+        { key: 'm_1', values: [1000] },
+      ],
+    });
+    expect((rMulti.data as { unit?: string }).unit).toBeUndefined();
     expect((rMulti.data as { warning?: string }).warning).toBeUndefined();
 
     // _all_currencies содержит валюту группы, отрезанной LIMIT → warning срабатывает.

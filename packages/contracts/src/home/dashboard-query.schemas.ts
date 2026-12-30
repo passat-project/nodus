@@ -15,6 +15,7 @@ import {
   dashboardSourceKindSchema,
   chartToneSchema,
 } from './dashboard.schemas.js';
+import { widgetValueFormatSchema } from './duration-format.js';
 import { birthdayEntrySchema } from './home-summary.schemas.js';
 
 export * from './dashboard-drilldown.schemas.js';
@@ -130,6 +131,7 @@ export const chartSeriesSchema = z.object({
   values: z.array(z.number()),
   tone: chartToneSchema.optional(),
   renderAs: z.enum(['bar', 'line', 'area']).optional(),
+  valueFormat: widgetValueFormatSchema.optional(),
 });
 export type ChartSeries = z.infer<typeof chartSeriesSchema>;
 
@@ -149,6 +151,7 @@ export const leaderboardRowSchema = z.object({
   sublabel: z.string().optional(),
   value: z.number(),
   unit: z.string().optional(),
+  valueFormat: widgetValueFormatSchema.optional(),
   user: userRefSchema.optional(),
   linkTo: z.string().optional(),
 });
@@ -212,6 +215,7 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('kpi'),
     value: z.number(),
     unit: z.string().optional(),
+    valueFormat: widgetValueFormatSchema.optional(),
     previousValue: z.number().nullable(),
     deltaPercent: z.number().nullable(),
     hint: z.string().optional(),
@@ -221,6 +225,7 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('chart'),
     unit: z.string().optional(),
+    valueFormat: widgetValueFormatSchema.optional(),
     points: z.array(chartPointSchema),
     total: z.number().optional(),
     categories: z.array(z.string()).optional(),
@@ -231,12 +236,14 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('leaderboard'),
     unit: z.string().optional(),
+    valueFormat: widgetValueFormatSchema.optional(),
     rows: z.array(leaderboardRowSchema),
     warning: z.string().optional(),
   }),
   z.object({
     kind: z.literal('pivot'),
     unit: z.string().optional(),
+    valueFormat: widgetValueFormatSchema.optional(),
     rowLabels: z.array(z.string()),
     colLabels: z.array(z.string()),
     cells: z.array(z.array(z.number().nullable())),
@@ -247,7 +254,13 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('table'),
-    columns: z.array(z.object({ key: z.string(), label: z.string() })),
+    columns: z.array(
+      z.object({
+        key: z.string(),
+        label: z.string(),
+        format: widgetValueFormatSchema.optional(),
+      }),
+    ),
     rows: z.array(widgetTableRowSchema),
     total: z.number().int().min(0),
   }),
