@@ -22,7 +22,12 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
+import { canViewLetter } from '../access/letter-access.js';
+import {
+  canInviteLetterObservers,
+  canViewLetterForChat,
+  loadVisibleLetterIdsInProject,
+} from './letter-chat-visibility.helper.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import {
   buildLetterRosterMembers,
@@ -181,18 +186,8 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return this.letters.findIdsBySearch(query, limit);
   }
 
-  async canView(letterId: string, viewer: LetterViewer): Promise<boolean> {
-    const row = await this.letters.findDetailById(letterId);
-    // Надгробие спама невидимо никому — карточка уже 404 (Р13, #461).
-    if (!row || row.deletedAt !== null) return false;
-    // Конфиденциальное (#461) и незарегистрированное исходящее (#464):
-    // участник обсуждения/маршрута видит чат так же, как карточку.
-    const needParticipants =
-      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
-    const participants = needParticipants
-      ? new Set((await this.letters.participants(letterId)).map((item) => item.userId))
-      : undefined;
-    return canViewLetter(viewer, row, participants);
+  canView(letterId: string, viewer: LetterViewer): Promise<boolean> {
+    return canViewLetterForChat(this.letters, this.projects, letterId, viewer);
   }
 
   /** projectId живого письма (#634): канал проекта записи у шага «Написать
@@ -211,18 +206,9 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return row.projectId;
   }
 
-  /** Вправе ли сотрудник добавлять наблюдателей в письмо (#440): видимость
-   *  письма + единая матрица прав приглашения. */
-  async canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean> {
-    const row = await this.letters.findDetailById(letterId);
-    if (!row || row.deletedAt !== null) return false;
-    const needParticipants =
-      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
-    const participants = needParticipants
-      ? new Set((await this.letters.participants(letterId)).map((item) => item.userId))
-      : undefined;
-    if (!canViewLetter(viewer, row, participants)) return false;
-    return canInviteLetterParticipants(viewer, row, 'observer');
+  /** Вправе ли сотрудник добавлять наблюдателей в письмо (#440, #2038). */
+  canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean> {
+    return canInviteLetterObservers(this.letters, this.projects, letterId, viewer);
   }
 
   /** Возвращает id конфиденциальных, удалённых, отсутствующих писем ИЛИ писем секретных проектов (ADR-0050, #1250, #1709). */
@@ -252,41 +238,19 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return loadLettersForwardPrivacyStates(letterIds, tx);
   }
 
-  async visibleLetterIdsInProject(
+  visibleLetterIdsInProject(
     viewer: LetterViewer,
     projectId: string,
     onlyIds?: readonly string[],
   ): Promise<string[]> {
-    if (!this.prisma) return [];
-    if (onlyIds !== undefined && onlyIds.length === 0) return [];
-    if (this.flags && !(await this.flags.isEnabled('correspondence'))) return [];
-    const rows = await this.prisma.letter.findMany({
-      where: {
-        projectId,
-        deletedAt: null,
-        ...(onlyIds ? { id: { in: [...onlyIds] } } : {}),
-      },
-      select: {
-        id: true,
-        direction: true,
-        systemState: true,
-        registeredAt: true,
-        confidential: true,
-        createdBy: true,
-        registrarId: true,
-        addresseeId: true,
-        executorId: true,
-        resolverId: true,
-        signedById: true,
-        participants: { select: { userId: true } },
-      },
-    });
-    return rows
-      .filter((row) => {
-        const parts = new Set(row.participants.map((p) => p.userId));
-        return canViewLetter(viewer, row, parts);
-      })
-      .map((row) => row.id);
+    return loadVisibleLetterIdsInProject(
+      this.prisma,
+      this.flags,
+      this.projects,
+      viewer,
+      projectId,
+      onlyIds,
+    );
   }
 
   async letterFeedMeta(letterIds: readonly string[]): Promise<LetterFeedMeta[]> {

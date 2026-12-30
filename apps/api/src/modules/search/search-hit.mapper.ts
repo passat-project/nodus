@@ -149,14 +149,16 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
 
   switch (row.source_type as SearchSourceType) {
     case 'task': {
-      const projectId = str(row.payload['projectId']);
+      const rawProjectId = str(row.payload['projectId']);
+      const projectName = rawProjectId ? (ctx.projectNames.get(rawProjectId) ?? null) : null;
       return {
         ...base,
         type: 'task',
         meta: {
           number: num(row.payload['number']),
-          projectId,
-          projectName: projectId ? (ctx.projectNames.get(projectId) ?? null) : null,
+          // Не раскрываем UUID скрытого закрытого проекта внешнему участнику активной задачи (#2038).
+          projectId: projectName !== null ? rawProjectId : null,
+          projectName,
           deadline: str(row.payload['deadline']),
         },
       };

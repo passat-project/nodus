@@ -176,6 +176,7 @@ export class LettersMutationService {
       // видимость черновика и доступ в чат письма без чтения JSONB в SQL.
       const updatedForRouting = {
         ...fresh,
+        projectId: effectiveProjectId,
         confidential: effectiveConfidential,
         addresseeId: (data.addresseeId as string | null | undefined) ?? fresh.addresseeId,
       };

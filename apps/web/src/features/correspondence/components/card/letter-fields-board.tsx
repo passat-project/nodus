@@ -214,9 +214,11 @@ export const LetterFieldsBoard = memo(function LetterFieldsBoard({
     confidentialFieldDef({
       letter,
       editable,
+      // Приоритет у свежего справочника проектов (при переводе `secret → open` по WS
+      // старый кэш карточки не должен удерживать тумблер заблокированным, #2038).
       isSecretProject:
-        letter.project?.visibility === 'secret' ||
-        projects?.items.find((p) => p.id === letter.project?.id)?.visibility === 'secret',
+        (projects?.items.find((p) => p.id === letter.project?.id)?.visibility ??
+          letter.project?.visibility) === 'secret',
       onChange: (confidential) => save({ confidential }, { confidential }),
     }),
     ...(!isOutgoing

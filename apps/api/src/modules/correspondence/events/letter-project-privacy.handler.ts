@@ -47,19 +47,18 @@ export class LetterProjectPrivacyHandler {
       await this.handleProjectUpdated(event.payload, event.actorId ?? null);
       return;
     }
-    if (!this.textPurger) return;
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_UPDATED) {
-      await this.handleLetterUpdated(event.payload);
+      await this.handleLetterUpdated(event.payload, event.actorId ?? null);
       return;
     }
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_REGISTERED) {
-      await this.handleLetterRegistered(event.payload);
+      await this.handleLetterRegistered(event.payload, event.actorId ?? null);
     }
   }
 
   /**
    * При переводе проекта `open → secret` (или недоступности статуса — fail-closed):
-   * 1) переводит привязанные неконфиденциальные письма в `confidential: true` с публикацией `letter.updated` (#2038);
+   * 1) батчами переводит привязанные неконфиденциальные письма в `confidential: true` с `letter.updated` (#2038);
    * 2) очищает текстовый кэш всех вложений писем этого проекта.
    */
   private async handleProjectUpdated(
@@ -83,21 +82,41 @@ export class LetterProjectPrivacyHandler {
     await this.purge(fileIds, { projectId });
   }
 
-  /** Переводит открытые письма закрывшегося проекта в конфиденциальные с переиндексацией и синхронизацией чатов (#2038). */
+  /**
+   * Батчами (keyset по `id`, короткие транзакции по 25 писем) переводит открытые письма
+   * закрывшегося проекта в конфиденциальные с переиндексацией и синхронизацией чатов (#2038).
+   */
   private async markProjectLettersConfidential(
+    projectId: string,
+    actorId: string | null,
+  ): Promise<void> {
+    if (!this.letters || !this.txRunner || !this.eventBus) return;
+    if (typeof this.attachments.findNonConfidentialLetterIdsByProjectId !== 'function') return;
+    const batchSize = 25;
+    let afterId: string | undefined;
+    for (;;) {
+      const batch = await this.attachments.findNonConfidentialLetterIdsByProjectId(projectId, {
+        afterId,
+        take: batchSize,
+      });
+      if (batch.length === 0) break;
+      await this.markBatchConfidential(batch, projectId, actorId);
+      if (batch.length < batchSize) break;
+      afterId = batch[batch.length - 1];
+    }
+  }
+
+  /** Атомарно переводит один отсортированный батч писем проекта в `confidential: true`. */
+  private async markBatchConfidential(
+    letterIds: readonly string[],
     projectId: string,
     actorId: string | null,
   ): Promise<void> {
     if (!this.letters || !this.txRunner || !this.eventBus) return;
     const lettersRepo = this.letters;
     const eventBus = this.eventBus;
-    const candidateIds =
-      typeof this.attachments.findNonConfidentialLetterIdsByProjectId === 'function'
-        ? await this.attachments.findNonConfidentialLetterIdsByProjectId(projectId)
-        : [];
-    if (candidateIds.length === 0) return;
     await this.txRunner.run(async (tx) => {
-      for (const letterId of candidateIds) {
+      for (const letterId of letterIds) {
         await lettersRepo.lock(tx, letterId);
         const fresh = await lettersRepo.findDetailById(letterId, tx);
         if (!fresh || fresh.deletedAt !== null || fresh.confidential) continue;
@@ -123,8 +142,11 @@ export class LetterProjectPrivacyHandler {
     });
   }
 
-  /** При переносе письма в секретный (или недоступный — fail-closed) проект чистит кэш его вложений. */
-  private async handleLetterUpdated(payload: Record<string, unknown>): Promise<void> {
+  /** При переносе письма в секретный (или недоступный — fail-closed) проект доводит `confidential: true` и чистит кэш вложений. */
+  private async handleLetterUpdated(
+    payload: Record<string, unknown>,
+    actorId: string | null,
+  ): Promise<void> {
     const letterId = nonEmptyString(payload['letterId']);
     if (!letterId) return;
     const changes = Array.isArray(payload['changes'])
@@ -135,18 +157,25 @@ export class LetterProjectPrivacyHandler {
     const nextProjectId = nonEmptyString(projectChange.to);
     if (!nextProjectId) return;
     if (await this.isOpenProject(nextProjectId)) return;
+    await this.markBatchConfidential([letterId], nextProjectId, actorId);
+    if (!this.textPurger) return;
     const fromPayload = stringList(payload['fileIds']);
     const fileIds =
       fromPayload.length > 0 ? fromPayload : await this.attachments.findFileIdsByLetterId(letterId);
     await this.purge(fileIds, { letterId, projectId: nextProjectId });
   }
 
-  /** Defense-in-depth при регистрации письма с привязкой к секретному проекту (#1709). */
-  private async handleLetterRegistered(payload: Record<string, unknown>): Promise<void> {
+  /** Defense-in-depth при регистрации письма с привязкой к секретному проекту (#1709, #2038). */
+  private async handleLetterRegistered(
+    payload: Record<string, unknown>,
+    actorId: string | null,
+  ): Promise<void> {
     const letterId = nonEmptyString(payload['letterId']);
     const projectId = nonEmptyString(payload['projectId']);
     if (!letterId || !projectId) return;
     if (await this.isOpenProject(projectId)) return;
+    await this.markBatchConfidential([letterId], projectId, actorId);
+    if (!this.textPurger) return;
     const fileIds = await this.attachments.findFileIdsByLetterId(letterId);
     await this.purge(fileIds, { letterId, projectId });
   }

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Permission, type AuthUser } from '@nodus/contracts';
+import { CORRESPONDENCE_EVENTS, Permission, type AuthUser } from '@nodus/contracts';
 
+import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { LetterVisibilityProvider } from '../ports/letter-visibility.provider.js';
 import { resolveLetterUpdateConfidential } from './letter-mutation.helpers.js';
+import { LetterResolutionWriter } from './letter-resolution.writer.js';
 import type { LetterDetailRow } from './letter-row.js';
 import { LettersQueryService } from './letters-query.service.js';
 
@@ -115,5 +118,120 @@ describe('Письма закрытых проектов (#2038)', () => {
     await expect(query.visibleRow(OUTSIDER, LETTER_ID)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
+  });
+
+  it('LetterResolutionWriter.apply автоматически выставляет confidential=true и адресную маршрутизацию при привязке к закрытому проекту', async () => {
+    const letters = {
+      participants: vi.fn(async () => []),
+      update: vi.fn(async () => undefined),
+      fileIds: vi.fn(async () => ['f-1']),
+    };
+    const events = { emit: vi.fn(async () => undefined) };
+    const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
+    const origins = { countCreatedFrom: vi.fn(async () => 0) };
+    const projects = { assertProjectAttachable: vi.fn(async () => undefined) };
+    const validator = {
+      assertProjectAllowsType: vi.fn(async () => undefined),
+      assertSecretProjectMembers: vi.fn(async () => undefined),
+      isSecretProject: vi.fn(async () => true),
+    };
+    const press = { syncAdded: vi.fn(), syncRemoved: vi.fn() };
+    const audience = { routingFor: vi.fn(async () => ({ audience: [REGISTRAR.id] })) };
+
+    const writer = new LetterResolutionWriter(
+      letters as never,
+      events as never,
+      profiles as never,
+      origins as never,
+      projects as never,
+      validator as never,
+      press as never,
+      audience as never,
+    );
+
+    const res = await writer.apply(
+      {} as never,
+      makeRow({ confidential: false, projectId: null }),
+      { projectId: SECRET_PROJECT },
+      REGISTRAR.id,
+      REGISTRAR,
+    );
+
+    expect(res).toEqual({ confidentialChanged: true });
+    expect(letters.update).toHaveBeenCalledWith(
+      expect.anything(),
+      LETTER_ID,
+      expect.objectContaining({ projectId: SECRET_PROJECT, confidential: true }),
+    );
+    expect(audience.routingFor).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: SECRET_PROJECT, confidential: true }),
+      expect.anything(),
+      expect.any(Array),
+    );
+    expect(events.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      expect.objectContaining({
+        letterId: LETTER_ID,
+        confidential: true,
+        fileIds: ['f-1'],
+        audience: [REGISTRAR.id],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('LetterAudienceService.routingFor и LetterVisibilityProvider отсекают исключённого из закрытого проекта', async () => {
+    const memberId = '00000000-0000-4000-8000-000000000405';
+    const letters = {
+      participants: vi.fn(async () => [{ userId: OUTSIDER.id }, { userId: memberId }]),
+      visibilityRows: vi.fn(async () => [
+        makeRow({ confidential: true, projectId: SECRET_PROJECT }),
+      ]),
+      participantsOf: vi.fn(async () => [
+        { letterId: LETTER_ID, userId: OUTSIDER.id },
+        { letterId: LETTER_ID, userId: memberId },
+      ]),
+    };
+    const membership = { holdersOf: vi.fn(async () => []) };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () =>
+          new Map([[SECRET_PROJECT, { status: 'active', visibility: 'secret', name: 'Закрытый' }]]),
+      ),
+      viewScopeFor: vi.fn(async (actor: { id: string }) => ({
+        visibleProjectIds: actor.id === memberId ? [SECRET_PROJECT] : [],
+        hiddenProjectIds: actor.id === memberId ? [] : [SECRET_PROJECT],
+      })),
+    };
+    const projectChat = {
+      roster: vi.fn(async () => ({ managerId: memberId, memberIds: [memberId] })),
+    };
+
+    const audienceService = new LetterAudienceService(
+      letters as never,
+      membership as never,
+      projects as never,
+      projectChat as never,
+    );
+    const routing = await audienceService.routingFor(
+      makeRow({ confidential: false, projectId: SECRET_PROJECT }),
+    );
+    expect(routing.realtimeBroadcast).toBeUndefined();
+    expect(routing.audience).toEqual([memberId]);
+
+    const visibility = new LetterVisibilityProvider(
+      letters as never,
+      undefined,
+      projects as never,
+      projectChat as never,
+      membership as never,
+    );
+    const allowedViewers = await visibility.visibleViewerIdsForLetter(LETTER_ID, [
+      OUTSIDER,
+      { id: memberId, permissions: [] },
+    ]);
+    expect([...allowedViewers]).toEqual([memberId]);
+    expect([...(await visibility.visibleLetterIds([LETTER_ID], OUTSIDER))]).toEqual([]);
   });
 });

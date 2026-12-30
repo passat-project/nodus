@@ -374,6 +374,7 @@ export interface WorkflowEntityAdapter {
     entityId: string,
     actorId: string,
     numbers: Readonly<Record<string, string>>,
+    meta?: { targetSystemState?: string },
   ): Promise<void>;
 
   /**

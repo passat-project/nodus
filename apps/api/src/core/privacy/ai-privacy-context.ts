@@ -12,12 +12,38 @@ export interface AiPrivacyState {
 
 const storage = new AsyncLocalStorage<AiPrivacyState>();
 
+/** Запись одноразового токена с меткой истечения (защита от утечки памяти в долгоживущем процессе). */
+interface InjectTokenEntry {
+  excludeConfidential: boolean;
+  expiresAt: number;
+}
+
+/** Максимальный срок жизни неиспользованного одноразового токена `fastify.inject` (60 с). */
+const INJECT_TOKEN_TTL_MS = 60_000;
+
+/** Потолок числа одновременно активных токенов `fastify.inject` (вытеснение старейших при переполнении). */
+const INJECT_TOKENS_MAX_SIZE = 10_000;
+
 /**
  * Процессный реестр одноразовых токенов `fastify.inject` → `onRequest`.
  * Защищает от потери `AsyncLocalStorage` в ленивом thenable `light-my-request`
  * и исключает подделку заголовка внешним HTTP-клиентом (#2038).
  */
-const injectTokens = new Map<string, boolean>();
+const injectTokens = new Map<string, InjectTokenEntry>();
+
+/** Лениво удаляет просроченные токены и удерживает размер реестра ниже `INJECT_TOKENS_MAX_SIZE`. */
+function pruneInjectTokens(now: number): void {
+  for (const [key, entry] of injectTokens) {
+    if (entry.expiresAt <= now) {
+      injectTokens.delete(key);
+    } else if (injectTokens.size < INJECT_TOKENS_MAX_SIZE) {
+      // Порядок вставки в Map монотонен по expiresAt — далее записи ещё свежие.
+      break;
+    } else {
+      injectTokens.delete(key);
+    }
+  }
+}
 
 /**
  * Неподделываемый серверный контекст приватности ИИ-ассистента (ADR-0044/0050).
@@ -36,20 +62,23 @@ export const AiPrivacyContext = {
 
   /** Регистрирует одноразовый внутренний токен для проброса политики через `fastify.inject`. */
   issueInjectToken(excludeConfidential: boolean): string {
+    const now = Date.now();
+    if (injectTokens.size > 0) pruneInjectTokens(now);
     const token = randomUUID();
-    injectTokens.set(token, excludeConfidential);
+    injectTokens.set(token, { excludeConfidential, expiresAt: now + INJECT_TOKEN_TTL_MS });
     return token;
   },
 
   /**
-   * Потребляет одноразовый токен из заголовка `onRequest` (возвращает `undefined` для чужих/поддельных значений).
+   * Потребляет одноразовый токен из заголовка `onRequest` (возвращает `undefined` для чужих/просроченных значений).
    */
   consumeInjectToken(raw: unknown): boolean | undefined {
     if (typeof raw !== 'string' || raw.length === 0) return undefined;
-    const value = injectTokens.get(raw);
-    if (value === undefined) return undefined;
+    const entry = injectTokens.get(raw);
+    if (entry === undefined) return undefined;
     injectTokens.delete(raw);
-    return value;
+    if (entry.expiresAt <= Date.now()) return undefined;
+    return entry.excludeConfidential;
   },
 
   /** Отзывает неиспользованный токен в `finally` (если запрос оборвался до `onRequest`). */

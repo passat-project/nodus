@@ -24,13 +24,14 @@ export async function canViewProjectConversation(
   actorOrUserId: string | TaskChatActor,
   known?: { type: string; projectId: string | null },
 ): Promise<boolean> {
-  if (typeof projectChat?.canView !== 'function') return true;
   const conv =
     known ??
     (typeof conversations.findTypeAndPermissions === 'function'
       ? await conversations.findTypeAndPermissions(conversationId)
       : null);
   if (!conv || !conv.projectId || !PROJECT_CONVERSATION_TYPES.has(conv.type)) return true;
+  // Fail-closed (#2038): для проектных бесед отсутствие порта проекта закрывает доступ.
+  if (typeof projectChat?.canView !== 'function') return false;
   const actor = normalizeTaskChatActor(actorOrUserId);
   return projectChat.canView(conv.projectId, actor);
 }
@@ -56,5 +57,18 @@ export async function assertProjectConversationAccess(
     ))
   ) {
     throw DomainException.notFound('Conversation not found');
+  }
+}
+
+/** Проверяет доступ ко всем переданным беседам (для пересылки сообщений, #2038). */
+export async function assertProjectConversationsAccess(
+  conversations: Partial<Pick<ConversationsRepository, 'findTypeAndPermissions'>>,
+  projectChat: Partial<Pick<ProjectChatReader, 'canView'>> | undefined,
+  conversationIds: readonly string[],
+  actorOrUserId: string | TaskChatActor,
+): Promise<void> {
+  const unique = [...new Set(conversationIds)];
+  for (const id of unique) {
+    await assertProjectConversationAccess(conversations, projectChat, id, actorOrUserId);
   }
 }

@@ -156,7 +156,7 @@ describe('MessagesService', () => {
         applyForwardCopies: vi.fn(async () => {}),
       } as never,
       { enqueue: vi.fn(async () => undefined) } as never,
-      { canPost: vi.fn(async () => true) } as never,
+      { canView: vi.fn(async () => true), canPost: vi.fn(async () => true) } as never,
     );
   });
 

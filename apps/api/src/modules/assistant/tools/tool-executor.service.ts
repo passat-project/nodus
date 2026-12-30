@@ -283,44 +283,44 @@ export class ToolExecutorService {
     // Одноразовый процессный токен пробрасывает `AiPrivacyContext` через ленивый
     // `light-my-request` в Fastify `onRequest` без возможности подделки снаружи (#2038).
     const privacyToken = AiPrivacyContext.issueInjectToken(excludeConfidential);
-    // Пробрасываем реальный IP клиента в fastify.inject, чтобы при продовом ADMIN_ALLOWED_CIDRS
-    // без loopback вызов инструмента ассистента не подменял IP на 127.0.0.1 (#2018).
-    const remoteAddress = RequestSecurityContext.current()?.clientIp ?? undefined;
-    const call = AiPrivacyContext.run(excludeConfidential, () =>
-      fastify.inject({
-        method: (options.method ?? 'GET') as 'GET',
-        url,
-        ...(remoteAddress ? { remoteAddress } : {}),
-        headers: {
-          authorization,
-          accept: 'application/json',
-          // Вызовы поиска из ИИ-ассистента идут со средним приоритетом GPU (уступают Ctrl+K, обгоняют фон, #1386).
-          [AI_SEARCH_PRIORITY_HEADER]: 'assistant',
-          [AI_PRIVACY_INJECT_HEADER]: privacyToken,
-          ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
-        },
-        ...(options.body !== undefined ? { payload: options.body as object } : {}),
-        // Отмена прогона рвёт и запрос в API, а не только поток провайдера.
-        signal,
-      }),
-    );
     let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), TOOL_TIMEOUT_MS);
-      timer.unref?.();
-    });
-    // Отмена — отдельный исход: не «ошибка инструмента», а остановка прогона.
     let onAbort: (() => void) | undefined;
-    const abortedPromise = new Promise<'aborted'>((resolve) => {
-      if (signal.aborted) {
-        resolve('aborted');
-        return;
-      }
-      onAbort = () => resolve('aborted');
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
     let settled: { statusCode: number; body: string } | 'timeout' | 'aborted';
     try {
+      // Пробрасываем реальный IP клиента в fastify.inject, чтобы при продовом ADMIN_ALLOWED_CIDRS
+      // без loopback вызов инструмента ассистента не подменял IP на 127.0.0.1 (#2018).
+      const remoteAddress = RequestSecurityContext.current()?.clientIp ?? undefined;
+      const call = AiPrivacyContext.run(excludeConfidential, () =>
+        fastify.inject({
+          method: (options.method ?? 'GET') as 'GET',
+          url,
+          ...(remoteAddress ? { remoteAddress } : {}),
+          headers: {
+            authorization,
+            accept: 'application/json',
+            // Вызовы поиска из ИИ-ассистента идут со средним приоритетом GPU (уступают Ctrl+K, обгоняют фон, #1386).
+            [AI_SEARCH_PRIORITY_HEADER]: 'assistant',
+            [AI_PRIVACY_INJECT_HEADER]: privacyToken,
+            ...(options.idempotencyKey ? { 'idempotency-key': options.idempotencyKey } : {}),
+          },
+          ...(options.body !== undefined ? { payload: options.body as object } : {}),
+          // Отмена прогона рвёт и запрос в API, а не только поток провайдера.
+          signal,
+        }),
+      );
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), TOOL_TIMEOUT_MS);
+        timer.unref?.();
+      });
+      // Отмена — отдельный исход: не «ошибка инструмента», а остановка прогона.
+      const abortedPromise = new Promise<'aborted'>((resolve) => {
+        if (signal.aborted) {
+          resolve('aborted');
+          return;
+        }
+        onAbort = () => resolve('aborted');
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
       settled = await Promise.race([call.catch(() => 'aborted' as const), timeout, abortedPromise]);
     } finally {
       AiPrivacyContext.revokeInjectToken(privacyToken);

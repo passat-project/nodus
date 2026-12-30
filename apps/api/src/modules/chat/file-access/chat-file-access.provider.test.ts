@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ROLE_MEMBERSHIP_READER } from '../../../core/ports/role-membership.port.js';
+import { PROJECT_CHAT_READER } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER } from '../../tasks/ports/task-chat-reader.port.js';
 import { ChatFileAccess } from './chat-file-access.provider.js';
 import type { ChatFileConversationRow } from './chat-file-access.repository.js';
@@ -20,6 +21,10 @@ function setup(opts: {
   memberOf?: string[];
   claimed?: boolean;
   taskCanView?: (taskId: string, actor: { id: string; permissions: readonly string[] }) => boolean;
+  projectCanView?: (
+    projectId: string,
+    actor: { id: string; permissions: readonly string[] },
+  ) => boolean;
   permissions?: readonly string[];
   useModuleRef?: boolean;
 }) {
@@ -45,6 +50,12 @@ function setup(opts: {
         ),
       }
     : undefined;
+  const projectChat = {
+    canView: vi.fn(
+      async (projectId: string, actor: { id: string; permissions: readonly string[] }) =>
+        opts.projectCanView ? opts.projectCanView(projectId, actor) : true,
+    ),
+  };
   const roles =
     opts.permissions !== undefined
       ? { effectivePermissions: vi.fn(async () => [...opts.permissions!]) }
@@ -53,6 +64,7 @@ function setup(opts: {
     ? {
         get: vi.fn((token: unknown) => {
           if (token === TASK_CHAT_READER) return taskChat;
+          if (token === PROJECT_CHAT_READER) return projectChat;
           if (token === ROLE_MEMBERSHIP_READER) return roles;
           throw new Error('Unknown token');
         }),
@@ -65,6 +77,7 @@ function setup(opts: {
       opts.useModuleRef ? undefined : (taskChat as never),
       opts.useModuleRef ? undefined : (roles as never),
       moduleRef as never,
+      opts.useModuleRef ? undefined : (projectChat as never),
     ),
     repo,
     taskChat,

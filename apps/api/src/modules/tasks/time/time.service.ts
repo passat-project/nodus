@@ -141,6 +141,7 @@ export class TimeService {
     actorId: string,
     task: { id: string; projectId: string | null },
     body: TimeEntryCreateBody,
+    opts?: { effectiveSystemState?: string },
   ): Promise<TimeEntryRow> {
     assertWorkDateNotInFuture(body.date);
     const comment = body.comment?.trim() ? body.comment.trim() : null;
@@ -158,6 +159,7 @@ export class TimeService {
       method: 'manual',
       entryMinutes: created.minutes,
       entryUserId: actorId,
+      effectiveSystemState: opts?.effectiveSystemState,
     });
     return created;
   }
@@ -489,10 +491,20 @@ export class TimeService {
       entryMinutes?: number;
       entryUserId?: string;
       deleted?: boolean;
+      effectiveSystemState?: string;
     },
   ) {
     const task = await this.repo.recalcSpentMinutes(tx, taskId);
-    const audience = await filterActiveTaskAudience(this.projects, task, audienceIds(task), tx);
+    const { effectiveSystemState, ...payloadMeta } = meta ?? {};
+    const audienceTask = effectiveSystemState
+      ? { ...task, systemState: effectiveSystemState }
+      : task;
+    const audience = await filterActiveTaskAudience(
+      this.projects,
+      audienceTask,
+      audienceIds(task),
+      tx,
+    );
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.TIME_LOGGED,
@@ -505,7 +517,7 @@ export class TimeService {
         minutes: delta,
         spentMinutes: task.spentMinutes,
         ...(task.parentId ? { parentId: task.parentId } : {}),
-        ...meta,
+        ...payloadMeta,
       },
       { actorId, aggregateType: 'task', aggregateId: taskId },
     );

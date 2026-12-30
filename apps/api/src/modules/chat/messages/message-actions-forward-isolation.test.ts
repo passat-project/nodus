@@ -150,7 +150,7 @@ function setup(opts: {
     { findRefs: vi.fn(async () => []), filterActiveUserIds: vi.fn(async () => []) } as never,
     { upsert: vi.fn() } as never,
     { applyForwardCopies: vi.fn(async () => undefined) } as never,
-    { canPost: vi.fn(async () => true) } as never,
+    { canView: vi.fn(async () => true), canPost: vi.fn(async () => true) } as never,
     undefined,
     taskChat as never,
     undefined,

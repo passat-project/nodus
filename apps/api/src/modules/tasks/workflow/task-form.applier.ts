@@ -235,12 +235,14 @@ export class TaskFormApplier {
         // следующий GET несут свежие значения (обработчик опаздывает на
         // цикл диспетчера — карточка «отстаёт на шаг»).
         if (written.customFieldChanges.length > 0) {
-          await this.formulas.recalcOwnAfterValuesChange(
-            tx,
-            actor.id,
-            taskId,
-            written.customFieldChanges.map((change) => change.fieldId),
-          );
+          const fieldIds = written.customFieldChanges.map((change) => change.fieldId);
+          if (meta?.targetSystemState) {
+            await this.formulas.recalcOwnAfterValuesChange(tx, actor.id, taskId, fieldIds, {
+              effectiveSystemState: meta.targetSystemState,
+            });
+          } else {
+            await this.formulas.recalcOwnAfterValuesChange(tx, actor.id, taskId, fieldIds);
+          }
         }
         // Пересчёт скрытого автоназвания после правки полей в окне перехода (#1616).
         if (this.catalog && this.titleEvaluator) {
@@ -296,12 +298,12 @@ export class TaskFormApplier {
       if (!access.canLogTime && !meta?.pressCompletion) {
         throw DomainException.forbidden('Time logging not allowed');
       }
-      const entry = await this.time.addManualInTx(
-        tx,
-        actor.id,
-        { id: task.id, projectId: task.projectId },
-        input.time,
-      );
+      const taskTarget = { id: task.id, projectId: task.projectId };
+      const entry = meta?.targetSystemState
+        ? await this.time.addManualInTx(tx, actor.id, taskTarget, input.time, {
+            effectiveSystemState: meta.targetSystemState,
+          })
+        : await this.time.addManualInTx(tx, actor.id, taskTarget, input.time);
       timeEntryId = entry.id;
     }
 

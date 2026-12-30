@@ -1,6 +1,7 @@
 import { PROJECT_AUDIENCE_EVENTS, PROJECT_EVENTS as PROJECT_EVENT_NAMES } from '@nodus/contracts';
 
 import { counterpartyRelationsKeys } from '../api/counterparty-relations.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { counterpartiesKeys } from '../counterparties/keys.js';
@@ -75,6 +76,11 @@ export function pushProjectKeys(
     batcher.push(tasksKeys.listPages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');
     batcher.push(tasksKeys.timer(), 'list');
+    // Смена видимости или состава закрытого проекта влияет на доступность писем и блокировку
+    // тумблера «Конфиденциально» в открытой карточке письма — обновляем без F5 (#2038).
+    batcher.push(lettersKeys.detailsAll(), 'list');
+    batcher.push(lettersKeys.lists(), 'list');
+    batcher.push(lettersKeys.counters(), 'list');
   } else if (fields.some((field) => typeof field === 'string' && field.startsWith('cf.'))) {
     batcher.push(tasksKeys.listPages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');

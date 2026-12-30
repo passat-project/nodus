@@ -377,6 +377,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       pick.t,
       opts,
       actor,
+      target.systemState,
     );
     const recordId = randomUUID();
     const fromStage =

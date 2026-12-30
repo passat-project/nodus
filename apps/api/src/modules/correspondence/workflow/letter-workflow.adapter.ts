@@ -1,6 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  CORRESPONDENCE_EVENTS,
   ErrorCode,
   sameCustomFieldValue,
   type CustomFieldValue,
@@ -49,8 +48,7 @@ import {
 import { letterRolePeople, letterRolesOf, selectActivePressWaiting } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
 
-/** Пачка фонового переноса писем (как у задач: своя транзакция на пачку). */
-const MIGRATION_BATCH = 50;
+import { applyLetterNumbers, migrateLetterStage } from './letter-workflow-adapter.helper.js';
 
 /**
  * Адаптер письма для движка «Процессы» (#55, Р1/Р6, ADR-0024): движок не
@@ -215,7 +213,17 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       const before = await this.letters.participants(letterId, tx);
       recordResolutionDiff(formFields, fresh, before, change);
       const opts = { skipPressAutoComplete: true };
-      await this.resolution.apply(tx, fresh, change, actor.id, actor, opts);
+      const appliedResolution = await this.resolution.apply(
+        tx,
+        fresh,
+        change,
+        actor.id,
+        actor,
+        opts,
+      );
+      if (appliedResolution?.confidentialChanged) {
+        formFields.confidential = { from: false, to: true };
+      }
     }
     // Атрибуты окна — штатный писатель значений письма (#632, Р4): замок
     // строки, слияние по ключам и событие `letter_updated` с `cf.<id>`.
@@ -292,37 +300,12 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
   }
 
   /** Перенос писем архивированной стадии (публикация/смена группы стадии). */
-  async migrateStage(fromStageId: string, toStage: WorkflowEntityStage): Promise<number> {
-    let moved = 0;
-    let afterId: string | null = null;
-    for (;;) {
-      const batch = await this.letters.byStagePage(fromStageId, afterId, MIGRATION_BATCH);
-      if (batch.length === 0) return moved;
-      for (const row of batch) {
-        const movedRow = await this.txRunner.run(async (tx) => {
-          // Блокируем письмо на время миграции стадии (DATA-08), чтобы параллельный
-          // переход пользователя не потерял историю и раунды сбора.
-          await this.letters.lock(tx, row.id);
-          const letter = await this.letters.findDetailById(row.id, tx);
-          if (!letter || letter.deletedAt != null || letter.stageId !== fromStageId) return false;
-          // Имя исходной стадии не передаём: у миграции его нет под рукой,
-          // а UUID в поле имени попал бы в историю (код-ревью #55).
-          await this.mover.apply(tx, letter, toStage, null, {
-            transitionId: null,
-            cause: 'workflow_migration',
-            transitionName: 'Перенос статуса',
-          });
-          // Перенесённое письмо могло попасть в стадию с коллективной
-          // кнопкой — раунд стартует так же, как при обычном переходе (#463).
-          await this.press.ensureForStage(tx, 'letter', letter.id);
-          return true;
-        });
-        // #1151: пропущенное письмо (ушло со стадии/удалено) не считается.
-        if (movedRow) moved += 1;
-      }
-      afterId = batch[batch.length - 1]!.id;
-      if (batch.length < MIGRATION_BATCH) return moved;
-    }
+  migrateStage(fromStageId: string, toStage: WorkflowEntityStage): Promise<number> {
+    return migrateLetterStage(
+      { txRunner: this.txRunner, letters: this.letters, mover: this.mover, press: this.press },
+      fromStageId,
+      toStage,
+    );
   }
 
   restateStage(stageId: string, systemState: string): Promise<number> {
@@ -339,31 +322,18 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     return resolveLetterNumberTarget(this.projects, letter, tx, actor);
   }
 
-  async applyNumbers(
+  applyNumbers(
     tx: TransactionClient,
     letterId: string,
     actorId: string,
     numbers: Readonly<Record<string, string>>,
   ): Promise<void> {
-    const letter = await this.letters.findDetailById(letterId, tx);
-    if (!letter || letter.deletedAt != null) return;
-    const next = { ...((letter.customFields ?? {}) as Record<string, unknown>), ...numbers };
-    await this.letters.update(tx, letterId, { customFields: next as never });
-    const changes = Object.entries(numbers).map(([fieldId, display]) => ({
-      field: `cf.${fieldId}`,
-      from: null,
-      to: display,
-    }));
-    const routing = this.audience ? await this.audience.routingFor(letter, tx) : {};
-    await this.events.emit(
+    return applyLetterNumbers(
+      { letters: this.letters, events: this.events, audience: this.audience },
       tx,
-      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-      { letterId, changes, ...routing },
-      {
-        actorId,
-        aggregateType: 'letter',
-        aggregateId: letterId,
-      },
+      letterId,
+      actorId,
+      numbers,
     );
   }
 }

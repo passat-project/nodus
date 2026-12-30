@@ -253,6 +253,7 @@ export class TaskFormulaService {
     actorId: string | null,
     taskId: string,
     fieldIds: readonly string[],
+    opts?: { effectiveSystemState?: string },
   ): Promise<void> {
     const numbers: number[] = [];
     let sourceDepth = 0;
@@ -272,12 +273,14 @@ export class TaskFormulaService {
     if (all.length > 0 && all.length <= SYNC_RECALC_LIMIT) {
       await this.recalcOwn(tx, actorId, taskId, all, sourceDepth + 1, {
         includeActor: true,
+        ...(opts?.effectiveSystemState ? { effectiveSystemState: opts.effectiveSystemState } : {}),
       });
     }
     // BIZ-08: синхронная материализация формул привязки типа в той же транзакции PATCH.
     await this.recalcWriter.materializeBindings?.(tx, actorId, taskId, {
       includeActor: true,
       depth: sourceDepth + 1,
+      ...(opts?.effectiveSystemState ? { effectiveSystemState: opts.effectiveSystemState } : {}),
     });
   }
 
@@ -348,7 +351,7 @@ export class TaskFormulaService {
     taskId: string,
     cells: readonly FormulaCellRef[],
     depth: number,
-    opts: { includeActor?: boolean } = {},
+    opts: { includeActor?: boolean; effectiveSystemState?: string } = {},
   ): Promise<void> {
     return this.recalcWriter.recalcOwn(tx, actorId, taskId, cells, depth, opts);
   }

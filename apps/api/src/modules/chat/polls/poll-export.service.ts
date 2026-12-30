@@ -9,9 +9,14 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { safeFileName } from '../../../core/http/safe-file-name.js';
 import { companyTimeZone } from '../../../core/time/company-time.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
+import { assertProjectConversationAccess } from '../messages/project-conversation-access.helper.js';
 import {
   assertTaskConversationAccess,
   normalizeTaskChatActor,
@@ -38,6 +43,8 @@ export class PollExportService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     // #1714: синхронная проверка видимости задачи для бесед `type === 'task'`.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    // #2038: синхронная проверка видимости проекта для проектных бесед.
+    @Optional() @Inject(PROJECT_CHAT_READER) private readonly projectChat?: ProjectChatReader,
   ) {}
 
   async build(
@@ -50,6 +57,12 @@ export class PollExportService {
     const membership = await this.conversations.findMembership(conversationId, userId);
     if (!membership) throw DomainException.notFound('Conversation not found');
     await assertTaskConversationAccess(this.conversations, this.taskChat, conversationId, actor);
+    await assertProjectConversationAccess(
+      this.conversations,
+      this.projectChat,
+      conversationId,
+      actor,
+    );
     const message = await this.messages.findByIdInConversation(conversationId, messageId);
     if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
     const snapshot = await this.polls.snapshotForMessage(messageId);

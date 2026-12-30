@@ -199,4 +199,66 @@ describe('LetterProjectPrivacyHandler (#1709)', () => {
     );
     expect(textPurger.purgeByFileIds).toHaveBeenCalledWith(FILE_IDS);
   });
+
+  it('при переводе проекта с > 25 письмами обрабатывает их отдельными keyset-батчами (#2038)', async () => {
+    const batch1 = Array.from(
+      { length: 25 },
+      (_, idx) => `22222222-2222-4222-8222-${String(idx + 1).padStart(12, '0')}`,
+    );
+    const batch2 = ['22222222-2222-4222-8222-000000000099'];
+    const findNonConfidentialLetterIdsByProjectId = vi
+      .fn()
+      .mockResolvedValueOnce(batch1)
+      .mockResolvedValueOnce(batch2);
+    const attachments = {
+      findFileIdsByProjectId: vi.fn(async () => []),
+      findFileIdsByLetterId: vi.fn(async () => []),
+      findNonConfidentialLetterIdsByProjectId,
+    };
+    const logger = { setContext: vi.fn(), info: vi.fn() };
+    const projects = {
+      knowledgeStates: vi.fn(
+        async () => new Map([[PROJECT_ID, { status: 'active', visibility: 'secret', name: 'П' }]]),
+      ),
+    };
+    const letters = {
+      lock: vi.fn(async () => undefined),
+      findDetailById: vi.fn(async (id: string) => ({
+        id,
+        projectId: PROJECT_ID,
+        confidential: false,
+        deletedAt: null,
+        registeredAt: new Date('2026-12-20T10:00:00.000Z'),
+      })),
+      update: vi.fn(async () => undefined),
+      fileIds: vi.fn(async () => []),
+    };
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<void>) => fn({})) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+
+    const handler = new LetterProjectPrivacyHandler(
+      attachments as never,
+      logger as never,
+      projects as never,
+      undefined,
+      letters as never,
+      txRunner as never,
+      eventBus as never,
+    );
+
+    await handler.handle(
+      makeEvent(PROJECT_EVENTS.UPDATED, { projectId: PROJECT_ID, fields: ['visibility'] }),
+    );
+
+    expect(txRunner.run).toHaveBeenCalledTimes(2);
+    expect(findNonConfidentialLetterIdsByProjectId).toHaveBeenNthCalledWith(1, PROJECT_ID, {
+      afterId: undefined,
+      take: 25,
+    });
+    expect(findNonConfidentialLetterIdsByProjectId).toHaveBeenNthCalledWith(2, PROJECT_ID, {
+      afterId: batch1[batch1.length - 1],
+      take: 25,
+    });
+    expect(letters.update).toHaveBeenCalledTimes(26);
+  });
 });

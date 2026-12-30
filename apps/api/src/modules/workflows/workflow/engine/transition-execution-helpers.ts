@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- помощники выполнения перехода движка (окно, нумерация, гейты, #2038) */
 import { ErrorCode, lockFieldFilled, windowWritableKeys } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
@@ -181,11 +182,14 @@ export function resolveFormTargetSystemState(
   stages: readonly { id: string; systemState: string }[],
   t: TransitionDef,
 ): string | undefined {
-  const closedIds = new Set(stages.filter((s) => s.systemState === 'closed').map((s) => s.id));
-  if (closedIds.has(t.toStageId)) return 'closed';
-  return t.rules.steps.some((s) => s.kind === 'route_if' && closedIds.has(s.toStageId))
-    ? 'closed'
-    : undefined;
+  const closed = new Set(stages.filter((s) => s.systemState === 'closed').map((s) => s.id));
+  if (
+    closed.has(t.toStageId) ||
+    t.rules.steps.some((s) => s.kind === 'route_if' && closed.has(s.toStageId))
+  ) {
+    return 'closed';
+  }
+  return undefined;
 }
 
 /** Окно перехода (#380): одна граница у перехода и действия — состав ввода
@@ -351,11 +355,13 @@ export async function issueButtonNumbers(
   t: TransitionDef,
   opts: { confirmEmptyNumberParts?: boolean },
   actor: WorkflowActor,
+  targetSystemState?: string,
 ): Promise<Record<string, string>> {
   const plan = await planTransitionNumbers(tx, numberIssue, adapter, entityId, t, opts, actor);
   const assigned = plan.ok ? await plan.issue(tx, entityId) : {};
   if (plan.ok && Object.keys(assigned).length > 0) {
-    await adapter.applyNumbers?.(tx, entityId, actor.id, assigned);
+    const meta = targetSystemState ? { targetSystemState } : undefined;
+    await adapter.applyNumbers?.(tx, entityId, actor.id, assigned, meta);
   }
   return assigned;
 }

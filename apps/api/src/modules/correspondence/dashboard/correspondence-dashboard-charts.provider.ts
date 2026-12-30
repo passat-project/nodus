@@ -3,6 +3,7 @@ import type { ChartPoint, WidgetQueryResult } from '@nodus/contracts';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { weekBucketStart } from '../../../core/ports/dashboard-period.js';
+import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 
 /** Вычисляет понедельный тренд регистрации писем (`letters_trend`, лимит 10k строк). */
 export async function computeLettersTrend(
@@ -52,6 +53,37 @@ export async function computeLettersByDirection(
     label: r.direction === 'incoming' ? 'Входящие' : 'Исходящие',
     value: r._count._all,
   }));
+  return {
+    status: 'ok',
+    generatedAt,
+    data: { kind: 'chart', points, total: points.reduce((a, b) => a + b.value, 0) },
+  };
+}
+
+/** График распределения писем по этапам маршрута (`letters_by_stage`, #1919). */
+export async function computeLettersByStage(
+  prisma: PrismaService,
+  catalog: ProcessCatalogReader,
+  base: Prisma.LetterWhereInput,
+  from: Date | null,
+  to: Date,
+  generatedAt: string,
+): Promise<WidgetQueryResult> {
+  const grouped = await prisma.letter.groupBy({
+    by: ['stageId'],
+    where: { AND: [base, ...(from ? [{ registeredAt: { gte: from, lte: to } }] : [])] },
+    _count: { _all: true },
+  });
+  if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
+  const stages = await catalog.stagesByIds(grouped.map((g) => g.stageId));
+  const nameById = new Map(stages.map((s) => [s.id, s.name]));
+  const points: ChartPoint[] = grouped
+    .map((row) => ({
+      key: row.stageId,
+      label: nameById.get(row.stageId) ?? 'Статус',
+      value: row._count._all,
+    }))
+    .sort((a, b) => b.value - a.value);
   return {
     status: 'ok',
     generatedAt,

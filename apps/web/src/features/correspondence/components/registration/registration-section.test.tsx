@@ -10,7 +10,16 @@ import { RegistrationSection } from './registration-section.js';
 
 const h = vi.hoisted(() => ({
   methods: [] as DictionaryItem[],
+  projects: [] as Array<{ id: string; visibility: 'open' | 'secret' }>,
   lastInvalidKeys: {} as Partial<Record<LetterRegistrationField, string>>,
+}));
+
+vi.mock('../../../../shared/api/projects-available.js', () => ({
+  projectsAvailable: () => true,
+}));
+
+vi.mock('../../../../shared/api/projects-list.js', () => ({
+  useProjectsList: () => ({ data: { items: h.projects } }),
 }));
 
 vi.mock('../../api/letters-queries.js', () => ({
@@ -140,6 +149,7 @@ function makeLetter(overrides: Partial<LetterDetail> = {}): LetterDetail {
 afterEach(() => {
   cleanup();
   h.methods = [];
+  h.projects = [];
   h.lastInvalidKeys = {};
 });
 
@@ -219,5 +229,23 @@ describe('RegistrationSection (W2-27)', () => {
       />,
     );
     expect(screen.getByText(ui.letters.form.invalid)).toBeTruthy();
+  });
+
+  it('синхронизирует confidential=true в setRegistration для письма закрытого проекта (#2038)', () => {
+    const ctl = makeCtl();
+    h.methods = [EMAIL_METHOD];
+    const secretProjectId = '50000000-0000-4000-8000-000000000099';
+    h.projects = [{ id: secretProjectId, visibility: 'secret' }];
+    const letter = makeLetter({
+      confidential: false,
+      project: { id: secretProjectId, code: 'SEC', name: 'Закрытый', visibility: 'open' } as never,
+    });
+    render(<RegistrationSection letter={letter} ctl={ctl} serverIssue={null} />);
+    expect(ctl.setRegistration).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        projectId: secretProjectId,
+        confidential: true,
+      }),
+    );
   });
 });

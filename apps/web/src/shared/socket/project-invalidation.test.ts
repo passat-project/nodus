@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { counterpartyRelationsKeys } from '../api/counterparty-relations.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { counterpartiesKeys } from '../counterparties/keys.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
@@ -112,5 +113,10 @@ describe('pushProjectKeys — адресные события проекта (#6
     expect(vis.keys).toContain(branchKey);
     expect(vis.keys).toContain(relationsKey);
     expect(vis.keys).toContain(timerKey);
+    expect(vis.keys).toContain(JSON.stringify(lettersKeys.detailsAll()));
+    expect(vis.keys).toContain(JSON.stringify(lettersKeys.lists()));
+    expect(vis.keys).toContain(JSON.stringify(lettersKeys.counters()));
+    expect(part.keys).toContain(JSON.stringify(lettersKeys.detailsAll()));
+    expect(roster.keys).toContain(JSON.stringify(lettersKeys.lists()));
   });
 });

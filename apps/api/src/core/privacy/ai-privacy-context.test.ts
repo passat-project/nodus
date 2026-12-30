@@ -1,5 +1,5 @@
 import Fastify from 'fastify';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AI_PRIVACY_INJECT_HEADER, AiPrivacyContext } from './ai-privacy-context.js';
 
@@ -83,5 +83,16 @@ describe('AiPrivacyContext', () => {
     } finally {
       await fastify.close();
     }
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('отклоняет просроченный одноразовый токен после истечения TTL (#2038)', () => {
+    vi.useFakeTimers();
+    const token = AiPrivacyContext.issueInjectToken(true);
+    vi.advanceTimersByTime(61_000);
+    expect(AiPrivacyContext.consumeInjectToken(token)).toBeUndefined();
   });
 });

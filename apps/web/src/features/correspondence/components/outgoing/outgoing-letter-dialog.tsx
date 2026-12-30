@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { projectsAvailable } from '../../../../shared/api/projects-available.js';
 import { useProjectsList } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FormFieldShell } from '../../../../shared/forms/form-grid.js';
@@ -148,12 +149,12 @@ export function OutgoingLetterDialog({
   const submitting = createOutgoing.isPending || uploadingFiles;
 
   /** Закрытие диалога: заблокировано на время создания черновика и загрузки файлов. */
-  const { data: projectsData } = useProjectsList({ enabled: open });
-  // Письмо в закрытом проекте всегда конфиденциально (#2038).
-  const isSecretProject = Boolean(
-    projectId && projectsData?.items.find((p) => p.id === projectId)?.visibility === 'secret',
-  );
-  const lockedConfidential = Boolean(selectedReplyTo?.confidential) || isSecretProject;
+  const { data: projectsData } = useProjectsList({ enabled: open && projectsAvailable('letters') });
+  // Письмо в закрытом проекте всегда конфиденциально (#2038); до загрузки списка фолбэк из replyTo.
+  const projectVis =
+    (projectId ? projectsData?.items.find((p) => p.id === projectId)?.visibility : undefined) ??
+    (replyTo?.project?.id === projectId ? replyTo?.project?.visibility : undefined);
+  const lockedConfidential = Boolean(selectedReplyTo?.confidential) || projectVis === 'secret';
 
   function handleOpenChange(next: boolean) {
     if (!next && (submitting || submittingRef.current)) return;

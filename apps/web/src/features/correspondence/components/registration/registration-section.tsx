@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { LetterDetail, LetterRegistrationField } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { projectsAvailable } from '../../../../shared/api/projects-available.js';
+import { useProjectsList } from '../../../../shared/api/projects-list.js';
 import type { WindowSectionControl } from '../../../../shared/workflow/transition-window/window-sections.js';
 import { useReceiptMethods } from '../../api/letters-queries.js';
 import { todayIso } from '../../lib/letter-format.js';
@@ -39,15 +41,28 @@ export function RegistrationSection({
   attempted?: boolean;
 }) {
   const { data: methods = [] } = useReceiptMethods();
+  const { data: projectsData } = useProjectsList({ enabled: projectsAvailable('letters') });
   const [draft, setDraft] = useState<RegistrationDraft>(() => initialDraft(letter, methods));
-  // Справочник мог прийти позже черновика — умолчание способа по источнику (Р14).
-  const value = useMemo(
-    () =>
+  // Справочник мог прийти позже черновика — умолчание способа по источнику (Р14),
+  // а при закрытом проекте всегда фиксируем `confidential: true` в отправляемом черновике (#2038).
+  const value = useMemo(() => {
+    const listedProject = draft.projectId
+      ? projectsData?.items.find((p) => p.id === draft.projectId)
+      : undefined;
+    const isSecretProject =
+      (listedProject?.visibility ??
+        (letter.project?.id === draft.projectId ? letter.project?.visibility : undefined)) ===
+      'secret';
+    const nextReceiptMethodId =
       draft.receiptMethodId === null && methods.length > 0
-        ? { ...draft, receiptMethodId: defaultReceiptMethodId(letter.source, methods) }
-        : draft,
-    [draft, letter.source, methods],
-  );
+        ? defaultReceiptMethodId(letter.source, methods)
+        : draft.receiptMethodId;
+    const nextConfidential = isSecretProject ? true : draft.confidential;
+    if (nextReceiptMethodId === draft.receiptMethodId && nextConfidential === draft.confidential) {
+      return draft;
+    }
+    return { ...draft, receiptMethodId: nextReceiptMethodId, confidential: nextConfidential };
+  }, [draft, letter.project?.id, letter.project?.visibility, letter.source, methods, projectsData]);
   // Ключ выбранного основного документа — синхронизирует форму после клика по звёздочке.
   const mainDocumentId = letter.body.kind === 'document' ? letter.body.attachmentId : null;
   const { setRegistration } = ctl;

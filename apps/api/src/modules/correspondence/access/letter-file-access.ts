@@ -68,10 +68,15 @@ export class LetterFileAccess implements FileAccessContributor {
     if (
       !canViewConfidential({ permissions }) &&
       alive.some((letter) => Boolean(letter.projectId)) &&
-      this.projects?.viewScopeFor
+      this.projects
     ) {
-      const scope = await this.projects.viewScopeFor({ id: userId, permissions });
-      hiddenProjects = new Set(scope.hiddenProjectIds);
+      const scope =
+        typeof this.projects.freshViewScopeFor === 'function'
+          ? await this.projects.freshViewScopeFor({ id: userId, permissions })
+          : typeof this.projects.viewScopeFor === 'function'
+            ? await this.projects.viewScopeFor({ id: userId, permissions })
+            : null;
+      hiddenProjects = new Set(scope?.hiddenProjectIds ?? []);
     }
     const visible = alive.some(
       (letter) =>

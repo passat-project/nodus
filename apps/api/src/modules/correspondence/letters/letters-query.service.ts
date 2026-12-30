@@ -54,12 +54,8 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import {
-  canRegisterLetters,
-  canViewConfidential,
-  canViewLetter,
-  letterAccessOf,
-} from '../access/letter-access.js';
+import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
+import { isLetterHiddenBySecretProject } from '../access/letter-secret-project-access.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 import { resolveLetterDefaultTabs } from './letter-default-tabs.helper.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
@@ -256,11 +252,8 @@ export class LettersQueryService {
         throw DomainException.notFound('Letter not found');
       }
     }
-    if (row.projectId && !canViewConfidential(user) && this.projects?.viewScopeFor) {
-      const scope = await this.projects.viewScopeFor(user, tx);
-      if (scope.hiddenProjectIds.includes(row.projectId)) {
-        throw DomainException.notFound('Letter not found');
-      }
+    if (await isLetterHiddenBySecretProject(user, row.projectId, this.projects, tx, true)) {
+      throw DomainException.notFound('Letter not found');
     }
     const needMembers = row.confidential || row.direction === 'outgoing';
     const participants = needMembers

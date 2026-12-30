@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   assertProjectConversationAccess,
+  assertProjectConversationsAccess,
   canViewProjectConversation,
 } from './project-conversation-access.helper.js';
 
@@ -50,5 +51,20 @@ describe('project-conversation-access.helper (#2038)', () => {
       await canViewProjectConversation(conversations as never, projectChat, CONV_ID, ACTOR),
     ).toBe(true);
     expect(projectChat.canView).not.toHaveBeenCalled();
+  });
+
+  it('действует fail-closed для проектной беседы без порта projectChat и проверяет пачку бесед', async () => {
+    const conversations = {
+      findTypeAndPermissions: vi.fn(async () => ({
+        type: 'project_chat',
+        projectId: PROJECT_ID,
+      })),
+    };
+    expect(
+      await canViewProjectConversation(conversations as never, undefined, CONV_ID, ACTOR),
+    ).toBe(false);
+    await expect(
+      assertProjectConversationsAccess(conversations as never, undefined, [CONV_ID], ACTOR),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

@@ -351,7 +351,7 @@ export class LetterFieldsValidator {
 
   /**
    * Проверяет, является ли проект закрытым (`visibility !== 'open'`, fail-closed при отсутствии порта, #2038).
-   * Используется для автоматического включения грифа `confidential` при привязке письма к закрытому проекту.
+   * При передаче `tx` берёт `FOR SHARE` на строке проекта, исключая TOCTOU-гонку с переводом `open → secret`.
    */
   async isSecretProject(
     projectId: string | null | undefined,
@@ -359,7 +359,11 @@ export class LetterFieldsValidator {
   ): Promise<boolean> {
     if (!projectId) return false;
     if (!this.projects) return true;
-    const states = await this.projects.knowledgeStates([projectId], tx);
+    const states = await this.projects.knowledgeStates(
+      [projectId],
+      tx,
+      tx ? { lockForShare: true } : undefined,
+    );
     return states.get(projectId)?.visibility !== 'open';
   }
 }
