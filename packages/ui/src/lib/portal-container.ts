@@ -29,6 +29,16 @@ export function usePortalContainer(): HTMLElement | undefined {
 }
 
 /**
+ * Верхняя кромка, под которую не должны заходить порталы этой области:
+ * CSS-переменная `--tab-portal-top` на контейнере порталов вкладки/просмотрщика
+ * (высота панели безрамочной оболочки, #2035). В браузере и в глобальном слое
+ * переменная не задана — 0.
+ */
+export function portalTopInset(container: HTMLElement | undefined): number {
+  return (container && parseFloat(container.style.getPropertyValue('--tab-portal-top'))) || 0;
+}
+
+/**
  * Возвращает `true`, если портал принадлежит конкретной вкладке (а не глобальному
  * слою `data-global-overlay` и не `document.body`). Используется в `Dialog`/`Sheet`,
  * чтобы клик по полосе вкладок или открытие глобального `Ctrl+K` не закрывали

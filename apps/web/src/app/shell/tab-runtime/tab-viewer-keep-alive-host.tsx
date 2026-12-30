@@ -100,6 +100,7 @@ function TabViewerSlot({ tab, isActive }: { tab: PortalTab; isActive: boolean })
         inert={!isActive || undefined}
         style={{
           top: SHELL_PANEL_HEIGHT,
+          ['--tab-portal-top' as string]: `${SHELL_PANEL_HEIGHT}px`,
           visibility: isActive ? 'visible' : 'hidden',
           zIndex: isActive ? 80 : -1,
         }}

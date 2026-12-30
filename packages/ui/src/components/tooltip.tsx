@@ -3,7 +3,28 @@ import { Tooltip as TooltipPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { useScopedOverlayOpen } from '#lib/overlay-scope';
-import { usePortalContainer } from '#lib/portal-container';
+import { portalTopInset, usePortalContainer } from '#lib/portal-container';
+
+type TooltipCollisionPadding = React.ComponentProps<
+  typeof TooltipPrimitive.Content
+>['collisionPadding'];
+
+/**
+ * Поднимает верхний `collisionPadding` подсказки до кромки панели оболочки
+ * (`topInset`): Radix сам сдвинет/перевернёт подсказку вниз, не заходя под
+ * верхнюю панель окна (#2035). Остальные стороны и браузерный режим — без изменений.
+ */
+export function mergeTooltipTopPadding(
+  padding: TooltipCollisionPadding,
+  topInset: number,
+): TooltipCollisionPadding {
+  if (topInset <= 0) return padding;
+  const sides =
+    typeof padding === 'number'
+      ? { top: padding, right: padding, bottom: padding, left: padding }
+      : padding;
+  return { ...sides, top: Math.max(sides?.top ?? 0, topInset) };
+}
 
 function TooltipProvider({
   delayDuration = 0,
@@ -47,17 +68,23 @@ function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimiti
 function TooltipContent({
   className,
   sideOffset = 0,
+  collisionPadding,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
   const portalContainer = usePortalContainer();
+  // Слои вкладки/просмотрщика в десктоп-оболочке лежат НИЖЕ панели окна
+  // (`--tab-portal-top`), поэтому подсказка у верхней кромки не должна уходить
+  // под неё — Radix сдвигает/переворачивает её вниз (#2035).
+  const topInset = portalTopInset(portalContainer);
   return (
     <TooltipPrimitive.Portal container={portalContainer}>
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
+        collisionPadding={mergeTooltipTopPadding(collisionPadding, topInset)}
         className={cn(
-          'pointer-events-auto z-[70] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          'pointer-events-auto z-[90] inline-flex w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           className,
         )}
         {...props}

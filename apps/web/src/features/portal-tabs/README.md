@@ -13,7 +13,9 @@
   и фоновый `GlobalVoiceMiniPlayer` монтируются 1 раз на окно. Каждая «тёплая» вкладка из
   `mountedIds` рендерится в React 19.3 `<Activity mode={isActive ? 'visible' : 'hidden'}>`
   с внешними провайдерами (`TabContextProvider`, `OverlayScope`, `SurfaceVisibilityProvider`,
-  защёлкнутый `PortalContainerProvider` `z-[70]`) **до** собственного `<RouterProvider router={tabRouter} />`.
+  защёлкнутый `PortalContainerProvider` `z-[70]` с `--tab-portal-top: 40px` для верхнего отступа
+  подсказок (`TooltipContent`) и задников `Dialog`/`Sheet` под панелью окна, #2035)
+  **до** собственного `<RouterProvider router={tabRouter} />`.
 - **Per-tab `MemoryRouter` (`tab-router-factory.ts`, `app/router-routes.ts`):** каждая вкладка
   получает свежий экземпляр `routeTree` (`buildShellChildRoutes`) и `createMemoryHistory`.
   Кнопки `◀ ▶` вызывают `activeTabRouter.history.back()/forward()`, а `history.subscribe`
@@ -23,7 +25,8 @@
   мультиселект, прыжок/вспышка, докрутка, открытие беседы, редактор маршрута (`useRouteDocStore`)
   и `cardClosing`/`lastSource` (`card-motion-store.ts`) изолированы по `tabId`.
 - **Keep-alive просмотрщик файлов (`TabViewerKeepAliveHost`):** живёт ВНЕ `<Activity>` со своим
-  `PortalContainerProvider` на слот (`z-[80]`). При уходе со вкладки слот получает
+  `PortalContainerProvider` на слот (`z-[80]`, `--tab-portal-top: 40px` — подсказки в шапке
+  просмотрщика остаются под панелью окна, #2035). При уходе со вкладки слот получает
   `visibility: hidden`, `zIndex: -1`, `inert` и `data-tab-hidden="true"` без `display: none`
   и без размонтирования iframe ONLYOFFICE (возврат за 0 мс); видео/аудио ставятся на паузу,
   смена прав пользователя (`permissions`) закрывает просмотрщики всех вкладок.

@@ -146,6 +146,7 @@ describe('Пакет 2: изоляция per-tab сторов и TabViewerKeepAl
     const slot1 = document.querySelector<HTMLElement>('[data-tab-viewer-slot="t1"]')!;
     const slot2 = document.querySelector<HTMLElement>('[data-tab-viewer-slot="t2"]')!;
     expect(slot1.style.visibility).toBe('visible');
+    expect(slot1.style.getPropertyValue('--tab-portal-top')).toBe('40px');
     expect(slot1.getAttribute('data-tab-hidden')).toBeNull();
     expect(slot1.querySelector('[data-testid="viewer-body-f1"]')).toBeTruthy();
     expect(slot2.querySelector('[data-testid="viewer-body-f1"]')).toBeNull();
