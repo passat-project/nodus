@@ -52,7 +52,7 @@ export interface ChatMessageAccess {
   /** Батч-подсчёт непрочитанных пользователем сообщений в чатах задач (#2028):
    *  учитываются живые `text`/`poll` сообщения ленты (`seq > last_feed_read_seq`) и
    *  наблюдаемых тредов (`seq > thread_participants.last_read_seq`), кроме собственных
-   *  и системных строк; отложенные (`snoozed`) беседы возвращают `0`. */
+   *  и системных строк; отметка «Посмотреть позже» (`snoozed`) счётчик не подавляет (#1960). */
   taskUnreadCounts?(
     taskIds: readonly string[],
     userId: string,

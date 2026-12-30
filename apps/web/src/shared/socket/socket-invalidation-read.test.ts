@@ -190,7 +190,7 @@ describe('socket-invalidation-read: адресная доставка квита
     useAuthStore.setState({ user: null });
   });
 
-  it('чужой chat.message_sent с taskId патчит кэш и обновляет my_unread, но пропускает snoozed (#2028)', () => {
+  it('чужой chat.message_sent с taskId патчит кэш и обновляет my_unread (#2028)', () => {
     vi.useFakeTimers();
     const me = '00000000-0000-4000-8000-000000000001';
     useAuthStore.setState({
@@ -235,7 +235,7 @@ describe('socket-invalidation-read: адресная доставка квита
     useAuthStore.setState({ user: null });
   });
 
-  it('чужой chat.message_sent в snoozed-беседу задачи не гадает +1, а дотягивает задачу с сервера (#2028)', () => {
+  it('чужой chat.message_sent в snoozed-беседу задачи тоже прибавляет +1 — отметка счётчик не подавляет (#2028, #1960)', () => {
     vi.useFakeTimers();
     const me = '00000000-0000-4000-8000-000000000001';
     useAuthStore.setState({
@@ -283,12 +283,11 @@ describe('socket-invalidation-read: адресная доставка квита
       ts: '2026-12-25T11:46:15.000Z',
     });
     vi.advanceTimersByTime(1_500);
-    // При snoozed=true локальный +1 не делается — витрина с задачей и counters перечитываются с сервера.
-    expect(client.setQueriesData).not.toHaveBeenCalled();
+    // При snoozed=true задача тоже непрочитана — локальный +1 и инвалидация «Требует внимания».
+    expect(client.setQueriesData).toHaveBeenCalled();
     const keys = invalidateQueries.mock.calls.map((c) => JSON.stringify(c[0].queryKey));
     expect(keys).toContain(JSON.stringify(['tasks', 'counters']));
     expect(keys).toContain(JSON.stringify(['tasks', 'kanban', 'board:my_unread', 'stage-1']));
-    expect(keys).toContain(JSON.stringify(['tasks', 'kanban', 'board:all_mine', 'stage-1']));
     invalidator.dispose();
     vi.useRealTimers();
     useAuthStore.setState({ user: null });

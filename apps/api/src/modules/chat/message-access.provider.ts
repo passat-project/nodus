@@ -163,7 +163,6 @@ export class MessageAccessProvider implements ChatMessageAccess {
             AND cm.user_id = ${userId}::uuid
           WHERE c.type = 'task'
             AND c.task_id = ANY(${unique}::uuid[])
-            AND NOT cm.snoozed
         ),
         thread_unread AS (
           SELECT c.id AS conversation_id, count(*)::int AS cnt
@@ -224,7 +223,6 @@ export class MessageAccessProvider implements ChatMessageAccess {
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id
       WHERE cm.user_id = ${userId}::uuid
-        AND NOT cm.snoozed
         AND c.type = 'task'
         AND c.task_id IS NOT NULL
         AND c.entity_closed = false
@@ -253,7 +251,6 @@ export class MessageAccessProvider implements ChatMessageAccess {
       JOIN conversation_members cm
         ON cm.conversation_id = c.id
         AND cm.user_id = ${userId}::uuid
-        AND NOT cm.snoozed
       WHERE tp.user_id = ${userId}::uuid
         AND EXISTS (
           SELECT 1
