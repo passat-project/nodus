@@ -462,7 +462,7 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
       expect(detail.observers.map((entry) => entry.id)).toContain(carol.id);
 
       const removed = await fx.api(alice, 'DELETE', `/projects/${open.id}/members/${carol.id}`);
-      expect(removed.status).toBe(200);
+      expect(removed.status).toBe(204);
     });
   });
 
