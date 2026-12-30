@@ -13,8 +13,9 @@
   и фоновый `GlobalVoiceMiniPlayer` монтируются 1 раз на окно. Каждая «тёплая» вкладка из
   `mountedIds` рендерится в React 19.3 `<Activity mode={isActive ? 'visible' : 'hidden'}>`
   с внешними провайдерами (`TabContextProvider`, `OverlayScope`, `SurfaceVisibilityProvider`,
-  защёлкнутый `PortalContainerProvider` `z-[70]` с `--tab-portal-top: 40px` для отступа подсказок
-  и поповеров под панелью окна, #2035) **до** собственного `<RouterProvider router={tabRouter} />`.
+  защёлкнутый `PortalContainerProvider` `z-[70]` с `--tab-portal-top: 40px` для верхнего отступа
+  подсказок (`TooltipContent`) и задников `Dialog`/`Sheet` под панелью окна, #2035)
+  **до** собственного `<RouterProvider router={tabRouter} />`.
 - **Per-tab `MemoryRouter` (`tab-router-factory.ts`, `app/router-routes.ts`):** каждая вкладка
   получает свежий экземпляр `routeTree` (`buildShellChildRoutes`) и `createMemoryHistory`.
   Кнопки `◀ ▶` вызывают `activeTabRouter.history.back()/forward()`, а `history.subscribe`
