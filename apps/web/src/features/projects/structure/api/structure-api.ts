@@ -105,6 +105,7 @@ export function useCreateNode(projectId: string) {
             parentId: body.parentId ?? null,
             kindId: body.kindId,
             name: body.name,
+            description: body.description ?? '',
             code: body.code ?? null,
             customFields: body.customFields ?? {},
             rollup: { ...zeroRollup },
@@ -156,6 +157,7 @@ export function useBatchCreateNodes(projectId: string) {
             parentId: body.parentId ?? null,
             kindId: body.kindId,
             name,
+            description: '',
             code: null,
             customFields: body.customFields ?? {},
             rollup: { ...zeroRollup },
@@ -220,6 +222,9 @@ export function useUpdateNode(projectId: string) {
               ? {
                   ...node,
                   ...(vars.name !== undefined ? { name: vars.name } : {}),
+                  ...(vars.description !== undefined
+                    ? { description: vars.description ?? '' }
+                    : {}),
                   ...(vars.code !== undefined ? { code: vars.code } : {}),
                   ...(vars.kindId !== undefined ? { kindId: vars.kindId } : {}),
                   ...(vars.customFields !== undefined

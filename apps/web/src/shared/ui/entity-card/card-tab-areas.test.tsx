@@ -211,6 +211,51 @@ describe('CardTabAreas: клик, клавиатура, меню (WCAG 2.5.7)', 
     }
   });
 
+  it('при открытии и закрытии правой панели в чате левая область («О проекте») не меняет ширину (#2068)', () => {
+    // Открытие правой панели: solver уже уменьшил правую колонку чата [360, 740] (sum=1100),
+    // но во время анимации контейнер ещё 1400px — левая область остаётся 360px, весь остаток в чате.
+    const spyOpen = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    try {
+      const { container } = render(
+        <CardTabAreas
+          label="Вкладки"
+          tabs={TABS}
+          state={twoGroups()}
+          onStateChange={vi.fn()}
+          renderPanel={(id) => <div>{id}</div>}
+          groupW={[360, 740]}
+        />,
+      );
+      const groups = [...container.querySelectorAll<HTMLElement>('[data-card-tab-group]')];
+      expect(Number.parseInt(groups[0]!.style.width, 10)).toBe(360);
+      expect(Number.parseInt(groups[1]!.style.width, 10)).toBe(1040);
+    } finally {
+      spyOpen.mockRestore();
+      cleanup();
+    }
+
+    // Закрытие правой панели: solver уже расширил чат [360, 1040] (sum=1400),
+    // но контейнер ещё 1100px — левая область остаётся ровно 360px, чат плавно растёт с 740px.
+    const spyClose = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1100);
+    try {
+      const { container } = render(
+        <CardTabAreas
+          label="Вкладки"
+          tabs={TABS}
+          state={twoGroups()}
+          onStateChange={vi.fn()}
+          renderPanel={(id) => <div>{id}</div>}
+          groupW={[360, 1040]}
+        />,
+      );
+      const groups = [...container.querySelectorAll<HTMLElement>('[data-card-tab-group]')];
+      expect(Number.parseInt(groups[0]!.style.width, 10)).toBe(360);
+      expect(Number.parseInt(groups[1]!.style.width, 10)).toBe(740);
+    } finally {
+      spyClose.mockRestore();
+    }
+  });
+
   it('округляет дробную ширину borderBoxSize (DPR 1.25 / zoom 110%) при dblclick по разделителю (#1917)', () => {
     const onGroupWidthsChange = vi.fn();
     const roCallbacks: ResizeObserverCallback[] = [];

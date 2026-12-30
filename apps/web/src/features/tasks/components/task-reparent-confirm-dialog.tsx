@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { taskHierarchyStrings, ui, type TaskDetail, type TaskListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -175,6 +176,60 @@ export function TaskReparentConfirmDialog({
           </Button>
           <Button type="button" size="default" disabled={submitting} onClick={onConfirm}>
             {h.reparentMoveConfirm}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Единый диалог подтверждения отвязки критичной связи задачи по крестику `×`
+ * (поле «Проект» или «Родительская задача», защита от случайного сброса, #2068).
+ */
+export function TaskDetachConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel,
+  submitting = false,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  description: ReactNode;
+  confirmLabel: string;
+  submitting?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription asChild>
+            <div className="flex flex-col gap-2 text-sm text-muted-foreground">{description}</div>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="ghost" size="default" onClick={onCancel}>
+            {ui.common.cancel}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            size="default"
+            disabled={submitting}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

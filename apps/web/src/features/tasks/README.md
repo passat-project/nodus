@@ -84,8 +84,8 @@
   Старый API без `customFields` терпится (`customFieldValuesOf`) — блок живёт
   пустым, карточка не падает.
 
-- Контракты: `TaskListItem` (+`parentId`, +`primaryAction`, +`unreadCommentsCount`), `TaskDetail`
-  (+`chain`, +`attachments: TaskAttachment[]`, +`externalParticipantIds?: string[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired, unreadMessages, overdue, buckets, byRole }`), `TaskChainNode`,
+- Контракты: `TaskListItem` (+`parentId`, +`primaryAction`, +`unreadCommentsCount`, +`unreadCommentsBuckets` — приоритетные счётчики и статичная аура `card-urgent-aura` при `urgent > 0`, #2068), `TaskDetail`
+  (+`chain`, +`nodePath` с монохромными иконками видов для адаптивных хлебных крошек `TaskFolderBreadcrumbs`, +`attachments: TaskAttachment[]`, +`externalParticipantIds?: string[]`), `TaskAttachment`, `TaskStage` (+`color: StageColor`), `TaskCounters` (`{ actionRequired, unreadMessages, overdue, buckets, byRole }`), `TaskChainNode`,
   `TaskBranch` (дерево ветки навигатора),
   `CreateTaskBody` (+поля экспресс-формы: description/assigneeId/deadline/
   checklist), `ChecklistItemCreate/UpdateBody`,

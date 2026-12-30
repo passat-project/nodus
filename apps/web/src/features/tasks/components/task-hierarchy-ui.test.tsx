@@ -123,7 +123,7 @@ afterEach(() => {
 });
 
 describe('TaskParentField (#1965)', () => {
-  it('показывает ссылку на родителя, открывает переход заменой и открепляет по клику на крестик', () => {
+  it('показывает ссылку на родителя, открывает переход заменой и открепляет по крестику через подтверждение', () => {
     const onOpenTask = vi.fn();
     const onReparented = vi.fn();
     renderWithQuery(
@@ -138,6 +138,11 @@ describe('TaskParentField (#1965)', () => {
     expect(onOpenTask).toHaveBeenCalledWith('t-parent');
 
     fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.parentDetach }));
+    // Случайный клик по крестику запрашивает подтверждение перед откреплением (#2068).
+    expect(mockApi.reparentMutate).not.toHaveBeenCalled();
+    expect(screen.getByText(taskHierarchyStrings.detachParentTitle)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: taskHierarchyStrings.detachParentConfirm }));
     expect(mockApi.reparentMutate).toHaveBeenCalledWith({
       taskId: 't-1',
       parentId: null,

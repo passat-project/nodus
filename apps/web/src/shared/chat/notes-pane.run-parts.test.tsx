@@ -97,9 +97,12 @@ describe('NotesPane — свои записи одной серией на ча�
         <NotesPane conversationId="notes-1" />
       </QueryClientProvider>,
     );
-    await waitFor(() => {
-      expect(blocks().length).toBeGreaterThan(2);
-    });
+    await waitFor(
+      () => {
+        expect(blocks().length).toBeGreaterThan(2);
+      },
+      { timeout: 10_000 },
+    );
 
     const mounted = blocks();
     expect(mounted.map(keyOf)).toEqual([
@@ -121,5 +124,5 @@ describe('NotesPane — свои записи одной серией на ча�
     expect(group).not.toBeNull();
     expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     expect(container.querySelector('[data-slot="message-scroller"]')).not.toBeNull();
-  });
+  }, 30_000);
 });

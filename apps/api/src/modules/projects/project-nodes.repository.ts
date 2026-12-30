@@ -14,6 +14,7 @@ export const nodeSelect = {
   kindId: true,
   treeNodeId: true,
   name: true,
+  description: true,
   customFields: true,
   indicatorValues: true,
   order: true,
@@ -28,12 +29,16 @@ export interface NewProjectNode {
   kindId: string;
   treeNodeId?: string | null;
   name: string;
+  /** Системное описание папки (#2068). */
+  description?: string;
   order: string;
   customFields: Prisma.InputJsonValue;
 }
 
 export interface ProjectNodePatch {
   name?: string;
+  /** Системное описание папки (#2068). */
+  description?: string;
   kindId?: string;
   treeNodeId?: string | null;
   customFields?: Prisma.InputJsonValue;
@@ -84,6 +89,7 @@ export class ProjectNodesRepository {
         id: true,
         projectId: true,
         name: true,
+        description: true,
         code: true,
         customFields: true,
         project: { select: { name: true } },
@@ -104,6 +110,7 @@ export class ProjectNodesRepository {
       projectId: row.projectId,
       projectName: row.project.name,
       name: row.name,
+      description: row.description ?? '',
       code: effectiveCode,
       kindName: row.kind?.name ?? null,
       kindIcon: (row.kind?.icon ?? null) as ProjectNodePreview['kindIcon'],

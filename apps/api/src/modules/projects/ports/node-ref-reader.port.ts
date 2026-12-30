@@ -1,5 +1,5 @@
 import type { InjectionToken } from '@nestjs/common';
-import type { ProjectNodePreview } from '@nodus/contracts';
+import type { NodeKindIcon, ProjectNodePreview } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { FilterTreeEvalCapability } from '../../../core/ports/filter-tree-eval.port.js';
@@ -22,10 +22,22 @@ export interface NodeRefInfo {
   projectId?: string;
 }
 
+/** Звено пути папок от корня проекта до целевой папки (для хлебных крошек, #2068). */
+export interface NodePathSegment {
+  id: string;
+  name: string;
+  /** Иконка вида папки (`NodeKind.icon`) для монохромного отображения в крошках. */
+  icon?: NodeKindIcon | null;
+}
+
 export interface NodeRefReader extends FilterTreeEvalCapability {
   /** Узлы по id (удалённого нет — пусто в ответе). При передаче `tx`
    *  читает в рамках текущей транзакции. */
   refs(nodeIds: readonly string[], tx?: TransactionClient): Promise<NodeRefInfo[]>;
+
+  /** Полный путь папок от корня проекта до узла `nodeId` включительно (#2068).
+   *  Пустой массив — если папка не найдена. */
+  pathOf?(nodeId: string, tx?: TransactionClient): Promise<NodePathSegment[]>;
 
   /** Живой вид папки по точному имени (#665): системные типы «Комплект» и
    *  «Изменение» привязываются к виду «Комплект» при посеве. null — нет вида. */

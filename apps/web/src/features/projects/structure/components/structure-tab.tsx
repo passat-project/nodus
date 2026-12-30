@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- вкладка структуры: единый экран
    (дерево + диалоги + панель свойств), логика вынесена в lib/ (модель, DnD, панели) */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { ProjectNode } from '@nodus/contracts';
@@ -8,7 +8,6 @@ import { isCustomFieldValueFilled, Permission, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
-import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.js';
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { allowedNodeKinds } from '@nodus/contracts';
 import { useAuthStore } from '../../../../shared/auth-store.js';
@@ -40,9 +39,14 @@ import { useTableColumnLayout } from '../../../../shared/views/use-table-column-
 import { structureKeys, useMoveNode } from '../api/structure-api.js';
 import { useMoveTaskNode, useSetTasksNode } from '../api/structure-task-mutations.js';
 import { useProjectDetail } from '../../api/projects-api.js';
+import { isProjectParticipant } from '../../components/project-chat.js';
 import { useStructureModel } from '../lib/use-structure-model.js';
 import { useStructurePanels } from '../lib/use-structure-panels.js';
 import { useStructureDnd } from '../lib/use-structure-dnd.js';
+import {
+  useStructureFolderChat,
+  useStructureFolderReveal,
+} from '../lib/use-structure-folder-extras.js';
 import { filterVisibleRows } from '../lib/structure-tree.js';
 import { StructureBulkIsland } from './structure-bulk-island.js';
 import { StructureDragPlate } from './structure-drag-plate.js';
@@ -112,15 +116,8 @@ export function StructureTab({
   );
   const [dialog, setDialog] = useState<StructureDialog | null>(null);
   const { propertiesId, setPropertiesId, activeNodeId, setActiveNodeId } = useStructurePanels();
-  // При переходе к папке проекта из гейта или закрытой задачи открываем её свойства (#557).
-  useEffect(
-    () =>
-      subscribeProjectFolderFocus(projectId, (focusNodeId) => {
-        setPropertiesId(focusNodeId);
-        setActiveNodeId(focusNodeId);
-      }),
-    [projectId, setPropertiesId, setActiveNodeId],
-  );
+  const isParticipant = project.data?.myMembership ? isProjectParticipant(project.data) : false;
+  const folderChat = useStructureFolderChat(projectId, isParticipant, openCard);
   const [hovered, setHovered] = useState(false);
   const moveNode = useMoveNode(projectId);
   const moveTask = useMoveTaskNode(projectId);
@@ -195,6 +192,16 @@ export function StructureTab({
   const treeRows = attributeView ?? model.treeRows;
   const noNodeRow = attributeView ? null : model.noNodeRow;
   const noNodeTasks = attributeView ? [] : model.noNodeTasks;
+
+  useStructureFolderReveal({
+    projectId,
+    nodes: model.nodes,
+    treeRows,
+    setCollapsed: model.setCollapsed,
+    setPropertiesId,
+    setActiveNodeId,
+    containerRef,
+  });
 
   // Единая раскладка, ручной ресайз (в т.ч. Shift+drag) и Excel-автоподбор (#937, #1490, #1836).
   const { layoutFields, onResizeStart, onResize, onResizeEnd, onAutoFit } = useTableColumnLayout({
@@ -273,6 +280,7 @@ export function StructureTab({
     createInside: (node) => setDialog({ kind: 'create', parent: node }),
     addTask: addTaskToNode,
     properties: (node) => setPropertiesId(node.id),
+    ...(folderChat.canOpenChat ? { openChat: folderChat.openFolderChat } : {}),
     moveNode: (node) => setDialog({ kind: 'moveNode', node }),
     deleteNode: (node) => setDialog({ kind: 'delete', node }),
   };
@@ -425,6 +433,9 @@ export function StructureTab({
                       scrollRef={containerRef}
                       loadingMoreTasks={model.isLoadingMoreTasks}
                       onRunFolderAction={folderActionRunner.run}
+                      nodeChatSummaryById={folderChat.summaryByNodeId}
+                      canOpenChat={folderChat.canOpenChat}
+                      onOpenNodeChat={folderChat.openFolderChat}
                     />
                   </div>
                 )}
@@ -485,6 +496,9 @@ export function StructureTab({
         definitions={definitions.data ?? []}
         refs={model.customFieldRefs}
         canEdit={canEdit}
+        chatSummary={propertiesNode ? folderChat.summaryByNodeId.get(propertiesNode.id) : undefined}
+        canOpenChat={folderChat.canOpenChat}
+        onOpenChat={folderChat.openFolderChat}
         onClose={() => setPropertiesId(null)}
         onOpenTask={(id) => openCard({ kind: 'task', id })}
       />

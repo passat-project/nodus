@@ -46,6 +46,7 @@ import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.servi
 import { nodeToDto } from './project-structure.mapper.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
 import {
+  applyScalarNodePatch,
   assertCreateBatchLimits,
   buildNodeUpdatedPayload,
   mergeValuesForNumberPlan,
@@ -165,6 +166,7 @@ export class ProjectStructureService {
       kindId: body.kindId,
       treeNodeId: body.treeNodeId ?? null,
       names: [body.name],
+      description: body.description,
       code: body.code,
       customFields: body.customFields,
       confirmEmptyNumberParts: body.confirmEmptyNumberParts,
@@ -183,6 +185,8 @@ export class ProjectStructureService {
       kindId: string;
       treeNodeId?: string | null;
       names: string[];
+      /** Системное описание папки (#2068). */
+      description?: string;
       code?: string;
       customFields?: CustomFieldValues;
       confirmEmptyNumberParts?: true;
@@ -255,6 +259,7 @@ export class ProjectStructureService {
           kindId: kind.id,
           treeNodeId: resolvedTreeNodeId,
           name,
+          ...(body.description !== undefined ? { description: body.description } : {}),
           order: orderKeyFor(orders, null, 'end'),
           customFields: values as Prisma.InputJsonValue,
         });
@@ -376,6 +381,7 @@ export class ProjectStructureService {
         : await kindOf(this.kinds, tx, node.kindId);
       const patch: {
         name?: string;
+        description?: string;
         kindId?: string;
         treeNodeId?: string | null;
         customFields?: Prisma.InputJsonValue;
@@ -429,15 +435,13 @@ export class ProjectStructureService {
         changes = prepared.changes;
         fields.push(...changes.map((change) => nodeFormKey(change.fieldId)));
       }
-      if (body.name !== undefined) {
-        patch.name = body.name;
-        fields.push('name');
-      }
-      if (kindChanged) {
-        patch.kindId = kind.id;
-        if (nextTreeNodeId !== undefined) patch.treeNodeId = nextTreeNodeId;
-        fields.push('kindId');
-      }
+      applyScalarNodePatch(patch, fields, node, {
+        name: body.name,
+        description: body.description,
+        kindId: kind.id,
+        kindChanged,
+        nextTreeNodeId,
+      });
       if (numberPlan?.ok) {
         const numbers = await numberPlan.issue(tx, node.id);
         if (Object.keys(numbers).length > 0) {

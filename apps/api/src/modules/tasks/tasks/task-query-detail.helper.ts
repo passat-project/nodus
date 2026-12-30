@@ -204,8 +204,24 @@ export async function assembleTaskDetail(
     return isLockableKey(k) && (cfId === null || boundFieldIds.has(cfId));
   });
   const visibleNodeId = visibleProjectId ? row.nodeId : null;
-  const nodeRefInfo =
-    visibleNodeId && deps.nodeRefs ? (await deps.nodeRefs.refs([visibleNodeId]))[0] : undefined;
+  // Загружаем полный путь папок с иконками видов одним рекурсивным запросом (с фолбэком на refs в тестах, #2068).
+  let nodePath: TaskDetail['nodePath'];
+  let nodeRefInfo: TaskDetail['nodeRef'];
+  if (visibleNodeId && deps.nodeRefs) {
+    if (typeof deps.nodeRefs.pathOf === 'function') {
+      const path = await deps.nodeRefs.pathOf(visibleNodeId);
+      if (path.length > 0) {
+        nodePath = path;
+        nodeRefInfo = path[path.length - 1];
+      }
+    } else {
+      const ref = (await deps.nodeRefs.refs([visibleNodeId]))[0];
+      if (ref) {
+        nodeRefInfo = { id: ref.id, name: ref.name };
+        nodePath = [nodeRefInfo];
+      }
+    }
+  }
   // Гидратация живых вложений задачи (#495): удалённые в корзину файлы автоматически фильтруются.
   const attachments: TaskAttachment[] = [];
   if (attachmentRows.length > 0 && deps.fileReader && deps.signedUrls) {
@@ -313,6 +329,7 @@ export async function assembleTaskDetail(
     ),
     ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
     nodeRef: visibleNodeId && nodeRefInfo ? { id: nodeRefInfo.id, name: nodeRefInfo.name } : null,
+    ...(nodePath && nodePath.length > 0 ? { nodePath } : {}),
     access,
     attachments,
     press,

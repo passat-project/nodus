@@ -24,6 +24,7 @@ import {
 } from './structure-row-props.js';
 import { StructureContextMenu } from './structure-menus.js';
 import { FolderRowActionSplit } from './folder-row-action-split.js';
+import { NodeRowQuickActions } from './structure-row-actions.js';
 
 /** Строки таблицы структуры: узел-папка, задача-лист и секция «Без узла».
  *  Вложенность — отступами в ячейке названия (как в проводнике), без
@@ -62,6 +63,10 @@ function StructureNodeRowInner({
   stickyLayout,
   projectId,
   onRunFolderAction,
+  chatSummary,
+  canOpenChat = false,
+  onOpenChat,
+  onOpenProperties,
 }: StructureNodeRowProps) {
   const drag = useDraggable({
     id: `node:${row.node.id}`,
@@ -92,9 +97,7 @@ function StructureNodeRowInner({
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('button,a,input,[role=button]')) return;
           onSelect();
-        }}
-        onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).closest('button,a,input,[role=button]')) return;
+          // Одиночный клик по ветке раскрывает/сворачивает её, не открывая панель свойств (#2068).
           if (row.hasChildren) onToggle();
         }}
         onKeyDown={(e) => {
@@ -109,6 +112,7 @@ function StructureNodeRowInner({
         }}
         style={style}
         className={cn(
+          'group/row',
           rowBase,
           structureRowHeightClass(wrapText),
           'bg-muted/25 hover:bg-accent/30',
@@ -156,6 +160,12 @@ function StructureNodeRowInner({
                       +{row.descendantCount}
                     </span>
                   ) : null}
+                  <NodeRowQuickActions
+                    chatSummary={chatSummary}
+                    canOpenChat={canOpenChat}
+                    onOpenChat={onOpenChat}
+                    onOpenProperties={onOpenProperties}
+                  />
                   {!readOnly &&
                   projectId &&
                   onRunFolderAction &&

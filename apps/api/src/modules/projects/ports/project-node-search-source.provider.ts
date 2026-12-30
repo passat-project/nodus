@@ -1,6 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { SYSTEM_FIELD_IDS, systemFieldValue } from '@nodus/contracts';
+import { SYSTEM_FIELD_IDS, stripRichTextToPlain, systemFieldValue } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -20,6 +20,7 @@ const projectNodeSelect = {
   id: true,
   projectId: true,
   name: true,
+  description: true,
   code: true,
   customFields: true,
   createdAt: true,
@@ -158,7 +159,7 @@ export class ProjectNodeSearchSourceProvider implements SearchSourceProvider {
         type: 'project_node',
         id: row.id,
         title: row.name,
-        body: '',
+        body: stripRichTextToPlain(row.description ?? ''),
         keywords,
         projectId: row.projectId,
         conversationId: null,

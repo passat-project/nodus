@@ -14,13 +14,18 @@ import { useSurfaceVisible } from '../../../../shared/lib/surface-visibility.js'
 export function useNodePanelEscape({
   enabled,
   pendingKind,
+  editingDescription = false,
   onClose,
   resetKind,
+  resetDescription,
 }: {
   enabled: boolean;
   pendingKind: boolean;
+  /** Активен ли встроенный редактор описания — первый Esc отменяет правку, не закрывая панель (#2068). */
+  editingDescription?: boolean;
   onClose: () => void;
   resetKind: () => void;
+  resetDescription?: () => void;
 }): void {
   const surfaceVisible = useSurfaceVisible();
   useEffect(() => {
@@ -31,10 +36,19 @@ export function useNodePanelEscape({
       if (hasOpenPopperLayer() || isModalLayerOpen()) return;
       event.preventDefault();
       event.stopPropagation();
-      if (pendingKind) resetKind();
+      if (editingDescription && resetDescription) resetDescription();
+      else if (pendingKind) resetKind();
       else onClose();
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [enabled, surfaceVisible, pendingKind, onClose, resetKind]);
+  }, [
+    enabled,
+    surfaceVisible,
+    pendingKind,
+    editingDescription,
+    onClose,
+    resetKind,
+    resetDescription,
+  ]);
 }

@@ -1021,8 +1021,75 @@
 }
 [data-board-parent-highlight='active']
   [data-board-card]:not([data-parent-highlighted='true'])
-  .card-timer-aura {
+  .card-timer-aura,
+[data-board-parent-highlight='active']
+  [data-board-card]:not([data-parent-highlighted='true'])
+  .card-urgent-aura {
   opacity: 0.2;
+}
+
+/* Статичное фирменное круговое свечение вокруг карточки канбана со срочным непрочитанным
+   сообщением (`urgent > 0`, #2068): палитра как у подсветки родителя, но без вращения. */
+@utility card-urgent-aura {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-xl);
+  opacity: 1;
+  transition: opacity 280ms ease-out;
+  @starting-style {
+    opacity: 0;
+  }
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    border-radius: inherit;
+    background: conic-gradient(
+      from 35deg,
+      color-mix(in oklch, var(--primary) 28%, transparent) 0deg,
+      var(--primary) 75deg,
+      var(--tone-violet) 150deg,
+      var(--file-doc) 225deg,
+      color-mix(in oklch, var(--tone-violet) 55%, transparent) 295deg,
+      color-mix(in oklch, var(--primary) 28%, transparent) 360deg
+    );
+  }
+  &::before {
+    inset: -4px;
+    filter: blur(9px);
+    opacity: 0.7;
+  }
+  &::after {
+    inset: -10px;
+    filter: blur(18px);
+    opacity: 0.46;
+  }
+  [data-theme='dark'] & {
+    &::before,
+    &::after {
+      background: conic-gradient(
+        from 35deg,
+        color-mix(in oklch, var(--primary) 24%, transparent) 0deg,
+        var(--primary) 75deg,
+        var(--tone-violet) 145deg,
+        color-mix(in oklch, var(--tone-cyan) 82%, var(--primary-foreground) 18%) 215deg,
+        color-mix(in oklch, var(--tone-violet) 58%, transparent) 290deg,
+        color-mix(in oklch, var(--primary) 24%, transparent) 360deg
+      );
+    }
+    &::before {
+      inset: -5px;
+      filter: blur(11px);
+      opacity: 0.8;
+    }
+    &::after {
+      inset: -12px;
+      filter: blur(22px);
+      opacity: 0.52;
+    }
+  }
 }
 
 /* Мягкая пульсация зелёной REC-точки активного таймера (#1974). */

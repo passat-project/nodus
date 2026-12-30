@@ -11,6 +11,9 @@ import {
 } from '../workflows/workflow-primitives.schemas.js';
 import { pressEntryStateSchema } from '../workflows/press.js';
 import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
+import { nodeKindIconSchema } from '../projects/node-kind.schemas.js';
+
+export { unreadBucketsSchema };
 
 /**
  * Схемы доски, стадий, счётчиков и режимов раздела «Задачи» (#378, #438).
@@ -170,3 +173,12 @@ export const taskBranchNodeSchema: z.ZodType<TaskBranchNode> = z.lazy(() =>
 /** Корневая обёртка дерева ветки задачи. */
 export const taskBranchSchema = z.object({ root: taskBranchNodeSchema });
 export type TaskBranch = z.infer<typeof taskBranchSchema>;
+
+/** Краткая ссылка на папку структуры проекта в карточке задачи (#557, #2068). */
+export const taskNodeRefSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+  /** Монохромная иконка вида папки (`NodeKind.icon`) для хлебных крошек (#2068). */
+  icon: nodeKindIconSchema.nullable().optional(),
+});
+export type TaskNodeRef = z.infer<typeof taskNodeRefSchema>;

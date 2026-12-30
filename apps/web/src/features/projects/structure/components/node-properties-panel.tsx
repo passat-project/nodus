@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
   CustomFieldValue,
   NodeKind,
   ProjectNode,
+  ProjectNodeSummaryItem,
 } from '@nodus/contracts';
 import { effectiveNodeForm, missingNodeFields, ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import {
   Select,
@@ -20,6 +19,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useFrameReady } from '../../../../shared/ui/use-frame-ready.js';
+import { usePaneWidth } from '../../../../shared/ui/use-pane-width.js';
 import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import {
   DRAWER_WIDTH_TRANSITION,
@@ -30,13 +30,19 @@ import { CommitInput } from '../../../../shared/ui/panel/commit-field.js';
 import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { FolderIndicatorCell } from '../../../../shared/views/folder-indicator-cell.js';
 import { useFolderActions } from '../api/folder-actions-api.js';
 import { useUpdateNode } from '../api/structure-api.js';
 import { useFolderActionRunner } from './folder-action-runner.js';
 import { FolderPanelActions } from './folder-row-action-split.js';
+import { NodeDescriptionField } from './node-description-field.js';
 import { NodeKindChangeStep } from './node-kind-change-step.js';
 import { NodePanelFields } from './node-form-fields.js';
+import {
+  FolderChatPanelButton,
+  NodeIndicatorsSection,
+  NodePropertiesHeader,
+  NodePropertiesResizeHandle,
+} from './structure-row-actions.js';
 
 /**
  * Правая панель «Свойства папки» (#556, В5, §4c): вталкивающая колонка
@@ -56,6 +62,9 @@ export function NodePropertiesPanel({
   definitions,
   refs,
   canEdit,
+  chatSummary,
+  canOpenChat = false,
+  onOpenChat,
   onClose,
   onOpenTask,
 }: {
@@ -66,24 +75,44 @@ export function NodePropertiesPanel({
   definitions: readonly CustomFieldDefinition[];
   refs: readonly CustomFieldRef[];
   canEdit: boolean;
+  /** Сводка чата выбранной папки (сообщения и непрочитанные, #2068). */
+  chatSummary?: ProjectNodeSummaryItem;
+  /** Доступен ли текущему пользователю чат папки (участник проекта, #2068). */
+  canOpenChat?: boolean;
+  /** Открыть чат папки в Мессенджере поверх карточки проекта (#2068). */
+  onOpenChat?: (node: ProjectNode) => void;
   onClose: () => void;
   onOpenTask?: (taskId: string) => void;
 }) {
   const isMobile = useIsMobile();
   const ready = useFrameReady();
+  const paneRef = useRef<HTMLDivElement>(null);
+  // Ширина правой панели свойств с перегородкой и памятью localStorage (канон `usePaneWidth`, #2068).
+  const { width, onDividerDown, dragging } = usePaneWidth({
+    storeKey: 'nodus-node-props-w-v1',
+    defaultW: 340,
+    minW: 300,
+    maxW: 640,
+    paneRef,
+    edge: 'left',
+  });
   // Удерживаем папку на время схлопывания ширины — панель уезжает с
   // содержимым, а не пустой рамкой (#1266).
   const shownNode = usePresenceValue(node);
   const update = useUpdateNode(projectId);
   const [pendingKindId, setPendingKindId] = useState<string | null>(null);
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [descCancelSignal, setDescCancelSignal] = useState(0);
   // Смена выбранной папки сбрасывает незавершённый шаг смены вида.
   useEffect(() => setPendingKindId(null), [node?.id]);
 
   useNodePanelEscape({
     enabled: node !== null,
     pendingKind: pendingKindId !== null,
+    editingDescription,
     onClose,
     resetKind: () => setPendingKindId(null),
+    resetDescription: () => setDescCancelSignal((n) => n + 1),
   });
 
   const kind = shownNode ? kinds.find((entry) => entry.id === shownNode.kindId) : undefined;
@@ -121,65 +150,37 @@ export function NodePropertiesPanel({
     else setPendingKindId(next.id);
   }
 
+  const desktopOpen = !isMobile && node !== null && ready;
+
   return (
     <div
+      ref={paneRef}
       data-no-swipe=""
       aria-hidden={node === null}
       inert={node === null}
+      style={isMobile ? undefined : { width: desktopOpen ? width : 0 }}
       className={cn(
         isMobile
           ? node
             ? 'absolute inset-0 z-30 h-full w-full'
             : 'hidden'
-          : cn(
-              'h-full shrink-0 overflow-hidden',
-              DRAWER_WIDTH_TRANSITION,
-              node && ready ? 'w-80' : 'w-0',
-            ),
+          : cn('relative h-full shrink-0 overflow-hidden', !dragging && DRAWER_WIDTH_TRANSITION),
       )}
     >
+      {desktopOpen ? <NodePropertiesResizeHandle onPointerDown={onDividerDown} /> : null}
       <aside
+        style={isMobile ? undefined : { width: dragging ? '100%' : width }}
         className={cn(
           'flex h-full flex-col bg-card',
-          isMobile ? 'w-full' : 'w-80 border-l border-border',
+          isMobile ? 'w-full' : 'border-l border-border',
         )}
       >
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
-          {isMobile ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="-ml-1 size-11 shrink-0 text-muted-foreground"
-              aria-label={ui.common.close}
-              onClick={onClose}
-            >
-              <ArrowLeft className="size-5" />
-            </Button>
-          ) : null}
-          {kind ? <NodeKindTile icon={kind.icon} color={kind.color} /> : null}
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {shownNode?.displayTitle ?? shownNode?.name ?? ui.structure.propertiesEmpty}
-          </span>
-          {/* Код в шапке — только когда он ДОБАВЛЯЕТ информацию: у папки
-              «ОВ1.1» с кодом «ОВ1.1» он дублировал название (замечание
-              владельца). Правится ниже — слотом атрибута «Код». */}
-          {shownNode?.code && shownNode.code !== shownNode.name ? (
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">
-              {shownNode.code}
-            </span>
-          ) : null}
-          {!isMobile ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="shrink-0 text-muted-foreground"
-              aria-label={ui.common.close}
-              onClick={onClose}
-            >
-              <X className="size-4" />
-            </Button>
-          ) : null}
-        </div>
+        <NodePropertiesHeader
+          shownNode={shownNode}
+          kind={kind}
+          isMobile={isMobile}
+          onClose={onClose}
+        />
 
         {shownNode ? (
           <div
@@ -260,6 +261,22 @@ export function NodePropertiesPanel({
                 два ответа на один вопрос в одной панели). */}
             {targetKind ? null : (
               <>
+                {canOpenChat && onOpenChat ? (
+                  <FolderChatPanelButton
+                    chatSummary={chatSummary}
+                    onClick={() => onOpenChat(shownNode)}
+                  />
+                ) : null}
+
+                <NodeDescriptionField
+                  nodeId={shownNode.id}
+                  description={shownNode.description ?? ''}
+                  canEdit={canEdit}
+                  cancelSignal={descCancelSignal}
+                  onEditingChange={setEditingDescription}
+                  onSave={(description) => update.mutate({ nodeId: shownNode.id, description })}
+                />
+
                 <FolderPanelActions
                   actions={folderActions.data ?? []}
                   canEdit={canEdit}
@@ -267,32 +284,12 @@ export function NodePropertiesPanel({
                   onRun={(action) => actionRunner.run(shownNode, action)}
                 />
 
-                {indicators.length > 0 ? (
-                  <section className="flex flex-col gap-2">
-                    <NodeLabel label={ui.nodeKinds.indicators.sectionTitle} />
-                    <div className="flex flex-col gap-2">
-                      {indicators.map((ind) => (
-                        <div
-                          key={ind.id}
-                          className="flex flex-col gap-1 rounded-lg border border-border/70 bg-background/60 px-2.5 py-2"
-                        >
-                          <span className="text-xs text-muted-foreground">{ind.name}</span>
-                          <FolderIndicatorCell
-                            value={shownNode.indicatorValues?.[ind.id]}
-                            def={ind}
-                            fieldDef={
-                              ind.kind === 'pointer' && ind.source.extract.kind === 'field'
-                                ? indicatorFieldById.get(ind.source.extract.fieldId)
-                                : undefined
-                            }
-                            variant="panel"
-                            onOpenTask={onOpenTask}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
+                <NodeIndicatorsSection
+                  shownNode={shownNode}
+                  indicators={indicators}
+                  indicatorFieldById={indicatorFieldById}
+                  onOpenTask={onOpenTask}
+                />
 
                 <section className="flex flex-col gap-1">
                   <NodeLabel label={ui.structure.propertiesAttributes} />

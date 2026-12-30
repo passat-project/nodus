@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderKanban, Search } from 'lucide-react';
+import { FolderKanban, Search, X } from 'lucide-react';
 import {
   taskHierarchyStrings,
   ui,
@@ -167,51 +167,61 @@ export function TaskPickerDialog({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={h.pickerSearchPlaceholder}
               aria-label={h.pickerSearchPlaceholder}
-              className="h-8 pl-8 text-sm"
-            />
-          </div>
-          {projectId || showRelationKind ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {showRelationKind ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">{h.relationKindLabel}:</span>
-                  <Select
-                    value={relationKind}
-                    onValueChange={(v) => setRelationKind(v as TaskRelationKind)}
-                  >
-                    <SelectTrigger className="h-8 w-44 text-xs" aria-label={h.relationKindLabel}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {RELATION_KIND_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : (
-                <span />
+              className={cn(
+                'h-8 pl-8 text-sm',
+                projectId ? (query ? 'pr-40' : 'pr-36') : query ? 'pr-8' : 'pr-3',
               )}
-              {projectId ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={onlyCurrentProject}
-                  onClick={() => setOnlyCurrentProject((v) => !v)}
-                  className={cn(
-                    'h-8 gap-1.5 rounded-md border px-2.5 text-xs font-medium',
-                    onlyCurrentProject
-                      ? 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/15'
-                      : 'border-border text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <FolderKanban className="size-[0.8rem]" strokeWidth={1.75} aria-hidden />
-                  {h.pickerCurrentProject}
-                </Button>
-              ) : null}
+            />
+            {query || projectId ? (
+              <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5">
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    aria-label={ui.filters.reset}
+                    className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-4" strokeWidth={1.75} />
+                  </button>
+                ) : null}
+                {projectId ? (
+                  // Компактный фильтр внутри поисковой строки (эталон `UnreadFilterToggle`, #2068).
+                  <button
+                    type="button"
+                    aria-pressed={onlyCurrentProject}
+                    onClick={() => setOnlyCurrentProject((v) => !v)}
+                    className={cn(
+                      'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] leading-none font-medium transition-colors',
+                      onlyCurrentProject
+                        ? 'bg-primary/15 text-primary hover:bg-primary/20'
+                        : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                    )}
+                  >
+                    <FolderKanban className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                    <span>{h.pickerCurrentProject}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {showRelationKind ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">{h.relationKindLabel}:</span>
+              <Select
+                value={relationKind}
+                onValueChange={(v) => setRelationKind(v as TaskRelationKind)}
+              >
+                <SelectTrigger className="h-8 w-44 text-xs" aria-label={h.relationKindLabel}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {RELATION_KIND_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           ) : null}
         </div>

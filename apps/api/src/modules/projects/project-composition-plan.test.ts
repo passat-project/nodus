@@ -60,6 +60,7 @@ function row(
     projectId: PROJ_ID,
     parentId: null,
     treeNodeId: null,
+    description: '',
     customFields: {},
     indicatorValues: {},
     order: 'a0',

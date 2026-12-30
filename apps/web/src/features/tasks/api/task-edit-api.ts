@@ -159,7 +159,7 @@ function applyDetailPatch(
     ...(resolvedProject !== undefined
       ? {
           project: resolvedProject,
-          ...(projectChanged ? { nodeId: null, nodeRef: null } : {}),
+          ...(projectChanged ? { nodeId: null, nodeRef: null, nodePath: undefined } : {}),
         }
       : {}),
   };

@@ -50,6 +50,7 @@ export function nodeToDto(
     kindId: row.kindId,
     treeNodeId: row.treeNodeId ?? null,
     name: row.name,
+    description: row.description ?? '',
     ...(displayTitle !== undefined ? { displayTitle } : {}),
     code,
     customFields: values,

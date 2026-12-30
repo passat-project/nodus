@@ -9,13 +9,16 @@ import {
   resolveChatTab,
   stageMessengerConversation,
   stageMessengerNavigation,
+  stageMessengerProjectFolder,
   stageMessengerThread,
   subscribeMessengerConversation,
   subscribeMessengerNavigation,
+  subscribeMessengerProjectFolder,
   subscribeMessengerTargetOpen,
   subscribeMessengerThread,
   takeMessengerConversation,
   takeMessengerNavigation,
+  takeMessengerProjectFolder,
   takeMessengerThread,
 } from './messenger-nav.js';
 
@@ -183,5 +186,17 @@ describe('messenger-nav', () => {
     disposeTabResources('tab-leak-check');
     notifyMessengerTargetOpen('c-2', null, 'tab-leak-check');
     expect(hits).toEqual(['c-1']);
+  });
+
+  it('stageMessengerProjectFolder / takeMessengerProjectFolder одноразовые и привязаны к projectId (#2068)', () => {
+    const fn = vi.fn();
+    const unsub = subscribeMessengerProjectFolder(fn);
+    expect(takeMessengerProjectFolder('p-1')).toBeNull();
+    stageMessengerProjectFolder('p-1', 'n-1');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(takeMessengerProjectFolder('p-other')).toBeNull();
+    expect(takeMessengerProjectFolder('p-1')).toBe('n-1');
+    expect(takeMessengerProjectFolder('p-1')).toBeNull();
+    unsub();
   });
 });

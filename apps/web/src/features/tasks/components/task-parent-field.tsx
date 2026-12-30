@@ -18,6 +18,7 @@ import {
 import { TaskPickerDialog } from './task-picker-dialog.js';
 import {
   resolveReparentConfirmation,
+  TaskDetachConfirmDialog,
   TaskReparentConfirmDialog,
   type PendingReparentMove,
 } from './task-reparent-confirm-dialog.js';
@@ -43,6 +44,7 @@ export function TaskParentField({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [pendingMove, setPendingMove] = useState<PendingReparentMove | null>(null);
+  const [confirmDetach, setConfirmDetach] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
 
@@ -114,6 +116,7 @@ export function TaskParentField({
   }
 
   function handleDetach() {
+    setConfirmDetach(false);
     reparent.mutate({
       taskId: task.id,
       parentId: null,
@@ -162,6 +165,21 @@ export function TaskParentField({
             previousParentId: pendingMove.previousParentId,
           });
         }}
+      />
+      <TaskDetachConfirmDialog
+        open={confirmDetach && Boolean(task.parentId)}
+        title={h.detachParentTitle}
+        confirmLabel={h.detachParentConfirm}
+        submitting={reparent.isPending}
+        onCancel={() => setConfirmDetach(false)}
+        onConfirm={handleDetach}
+        description={
+          <p>
+            {h.detachParentPrefix}{' '}
+            <strong className="font-medium text-foreground">«{parentLabel}»</strong>{' '}
+            {h.detachParentSuffix}
+          </p>
+        }
       />
     </>
   );
@@ -227,7 +245,7 @@ export function TaskParentField({
           aria-label={h.parentDetach}
           title={h.parentDetach}
           disabled={reparent.isPending}
-          onClick={handleDetach}
+          onClick={() => setConfirmDetach(true)}
           className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <X className="size-[0.6rem]" strokeWidth={1.75} />

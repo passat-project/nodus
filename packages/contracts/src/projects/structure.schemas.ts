@@ -34,6 +34,8 @@ export const NODE_LIMITS = {
   batch: 50,
   nameLength: 200,
   codeLength: 64,
+  /** Максимальная длина системного описания папки (#2068). */
+  descriptionLength: 5000,
 } as const;
 
 /** Агрегаты ПРЯМЫХ задач узла (группировка по node_id на сервере, порт
@@ -66,6 +68,8 @@ export const projectNodeSchema = z.object({
   /** Узел дерева папок проекта, по которому создана эта папка (#468, ADR-0065 п.1). */
   treeNodeId: z.string().min(1).max(64).nullable().optional(),
   name: z.string().min(1).max(NODE_LIMITS.nameLength),
+  /** Системное описание папки (markdown / rich-text, #2068). */
+  description: z.string().optional(),
   /** Код папки — производная атрибута «Код» (nullable — не задан;
    *  уникальность снята В2 #631). */
   code: z.string().min(1).max(NODE_LIMITS.codeLength).nullable(),
@@ -110,6 +114,8 @@ export const createProjectNodeBodySchema = z.object({
   /** Узел дерева папок типа проекта (#468 п.3), если у типа собрано дерево. */
   treeNodeId: z.string().trim().min(1).max(64).nullable().optional(),
   name: z.string().trim().min(1).max(NODE_LIMITS.nameLength),
+  /** Системное описание папки (необязательно при создании, #2068). */
+  description: z.string().trim().max(NODE_LIMITS.descriptionLength).optional(),
   code: z.string().trim().min(1).max(NODE_LIMITS.codeLength).optional(),
   /** Значения атрибутов формы вида (#556): проверяет сервер (порт реестра).
    *  Значения counter-полей отбрасываются молча (номер выдаёт процесс, #630). */
@@ -151,6 +157,8 @@ export type BatchCreateProjectNodesResponse = z.infer<typeof batchCreateProjectN
 export const updateProjectNodeBodySchema = z
   .object({
     name: z.string().trim().min(1).max(NODE_LIMITS.nameLength).optional(),
+    /** Системное описание папки (`null` или `""` очищает, #2068). */
+    description: z.string().trim().max(NODE_LIMITS.descriptionLength).nullable().optional(),
     code: z.string().trim().min(1).max(NODE_LIMITS.codeLength).nullable().optional(),
     /** Смена вида на вид с номером «при создании» выдаёт номер (#630,
      *  вердикт 08.11); нет нужного места — 409, вид не меняется. */
@@ -183,6 +191,8 @@ export const projectNodePreviewSchema = z.object({
   projectId: z.uuid(),
   projectName: z.string(),
   name: z.string(),
+  /** Системное описание папки (#2068). */
+  description: z.string().optional(),
   code: z.string().nullable(),
   kindName: z.string().nullable(),
   kindIcon: nodeKindIconSchema.nullable(),

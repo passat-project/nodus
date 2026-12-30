@@ -44,8 +44,10 @@ import {
 import {
   TASK_TITLE_MAX_LENGTH,
   taskListModeSchema,
+  taskNodeRefSchema,
   taskPrimaryActionSchema,
   taskStageSchema,
+  unreadBucketsSchema,
 } from './task-board.schemas.js';
 
 export * from './task-board.schemas.js';
@@ -119,6 +121,8 @@ export const taskListItemSchema = z.object({
   commentsCount: z.number().int().min(0),
   /** Количество непрочитанных текущим пользователем сообщений в чате задачи (#2028). */
   unreadCommentsCount: z.number().int().min(0).optional(),
+  /** Разбивка непрочитанных сообщений чата задачи по 4 уровням важности (#2068). */
+  unreadCommentsBuckets: unreadBucketsSchema.optional(),
   /** Количество живых файлов карточки (`scope = 'card'`, `detachedAt = null`) для счётчика на канбане. */
   attachmentsCount: z.number().int().min(0).optional(),
   checklistDone: z.number().int().min(0),
@@ -242,11 +246,8 @@ export const taskDetailSchema = taskListItemSchema.extend({
   fieldLocks: z.array(taskFieldLockSchema).max(40),
   /** Поля «только чтение» на текущем статусе маршрута (системные ключи и `cf.<uuid>`, #557). */
   stageReadOnlyKeys: z.array(z.string()).max(60).optional(),
-  /** Ссылка на папку структуры проекта, в которой лежит задача (#557). */
-  nodeRef: z
-    .object({ id: z.uuid(), name: z.string().min(1) })
-    .nullable()
-    .optional(),
+  nodeRef: taskNodeRefSchema.nullable().optional(),
+  nodePath: z.array(taskNodeRefSchema).max(10).optional(),
   /** Активный/последний раунд сбора отметок (#434): прогресс, моя отметка,
    *  права и настройка. null/нет — сбора нет. */
   press: pressRoundViewSchema.nullable().optional(),

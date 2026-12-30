@@ -148,6 +148,7 @@ export function ProjectSpace({
   );
 
   useProjectSpaceTargetNav({
+    projectId: isVirtual ? null : project.id,
     targetConversationId,
     targetConversation,
     targetThreadRootId,

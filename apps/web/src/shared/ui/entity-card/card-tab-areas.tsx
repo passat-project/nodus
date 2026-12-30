@@ -11,7 +11,7 @@ import {
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { CARD_TAB_WIDTH } from './card-tabs-width.js';
+import { CARD_TAB_WIDTH, fitGroupWidthsToArea } from './card-tabs-width.js';
 import { CardTabDndLayer } from './card-tab-dnd-layer.js';
 import { CardWidthHint } from './card-width-hint.js';
 import { CardTabPanelLayer } from './card-tab-panel-layer.js';
@@ -159,22 +159,10 @@ export function CardTabAreas({
       const index = state.groups.findIndex((entry) => entry.id === group.id);
       return index >= 0 ? (groupW[index] ?? 0) : 0;
     });
-    const sum = raw.reduce((acc, value) => acc + value, 0);
-    if (!width) return raw.map(() => 0);
-    if (sum <= 0) return raw.map(() => Math.floor(width / Math.max(1, raw.length)));
-    // Во время плавного выезда/закрытия боковых панелей фактическая ширина
-    // рабочей зоны (`width`) меняется покадрово, а solver уже отдал целевую
-    // сумму (`sum`). Пропорционально вписываем 2 области в текущую `width`,
-    // чтобы их сумма всегда равнялась `width`: при открытии вторая область не
-    // раздувается, а при закрытии контент и кнопки не вываливаются за край.
-    let allocated = 0;
-    return raw.map((value, index) => {
-      if (index === raw.length - 1) return Math.max(0, width - allocated);
-      const part = Math.round((value / sum) * width);
-      allocated += part;
-      return part;
-    });
-  }, [collapsed, dragWidths, groupW, groups, state.groups, width]);
+    const lastGroup = groups[groups.length - 1];
+    const minRight = lastGroup && groupMin ? groupMin(lastGroup) : CARD_TAB_WIDTH.groupMin;
+    return fitGroupWidthsToArea(raw, width, minRight);
+  }, [collapsed, dragWidths, groupMin, groupW, groups, state.groups, width]);
 
   const geometry = useCardTabGeometry({ rootRef, groups, stripEls });
 

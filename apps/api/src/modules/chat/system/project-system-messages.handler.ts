@@ -248,6 +248,9 @@ export class ProjectSystemMessagesHandler {
     if (p.fields.includes('name') && p.name) {
       items.push({ label: labels.name, to: truncateInline(p.name, 60), source: 'field' });
     }
+    if (p.fields.includes('description')) {
+      items.push({ label: labels.description, source: 'field' });
+    }
     if (p.fields.includes('code')) {
       items.push({
         label: labels.code,

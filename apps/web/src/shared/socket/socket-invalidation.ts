@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { isQuietUnreadSystemBlock, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
+import { useAuthStore } from '../auth-store.js';
 import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
@@ -185,6 +186,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           const msgDto = payload.message as
             | {
                 kind?: string;
+                urgent?: boolean;
                 block?: { kind?: string; event?: string } | null;
                 text?: string;
                 attachments?: unknown[];
@@ -232,16 +234,25 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           }
           const own = isOwnEvent(envelope.actorId ?? null);
           if (!own) pushRows(batcher, conversationId);
-          // Живой счётчик непрочитанных задачи и очередь «Требует внимания» (#2028):
-          // отметка «Посмотреть позже» (`snoozed`) счётчик не подавляет, поэтому чужое
-          // обычное сообщение всегда прибавляет +1 (#1960).
+          // Живой счётчик непрочитанных задачи и очередь «Требует внимания» (#2028, #2068):
+          // обновляем и общее число, и бакет важности (`urgent`/`important`/`normal`) без F5.
           if (!own && isRegularMessage && eventTaskId) {
             const messageId = typeof payload.messageId === 'string' ? payload.messageId : '';
+            const meId = useAuthStore.getState().user?.id ?? '';
+            const mentions = msgDto?.mentionedUserIds ?? [];
+            const bump: 'urgent' | 'important' | 'normal' = msgDto?.urgent
+              ? 'urgent'
+              : mentions.includes(meId) ||
+                  mentions.includes('all') ||
+                  (msgDto?.replyToId != null && msgDto?.reply?.author?.id === meId)
+                ? 'important'
+                : 'normal';
             patchTaskUnreadInCache(
               queryClient,
               eventTaskId,
               (prev) => prev + 1,
               messageId ? `sent:${messageId}` : undefined,
+              { bump },
             );
             pushTaskUnreadInvalidations(queryClient, batcher);
           }

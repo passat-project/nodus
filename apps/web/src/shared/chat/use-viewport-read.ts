@@ -130,7 +130,13 @@ function useReadReceiptScheduler(
             if (cachedConv?.task?.id) {
               const b = receipt.unread;
               const remaining = b ? b.urgent + b.important + b.normal : 0;
-              patchTaskUnreadInCache(queryClient, cachedConv.task.id, () => remaining);
+              patchTaskUnreadInCache(
+                queryClient,
+                cachedConv.task.id,
+                () => remaining,
+                undefined,
+                b ? { set: b } : undefined,
+              );
               if (remaining === 0) {
                 invalidateTaskUnreadViewsNow(queryClient);
               }

@@ -55,6 +55,20 @@ describe('NodeRefReaderProvider.refs (Р5 #631)', () => {
       { id: N2, name: 'Комплект 2', deleted: false },
     ]);
   });
+
+  it('pathOf возвращает цепочку папок с иконками видов от корня до целевой одним запросом (#2068)', async () => {
+    const queryRaw = vi.fn(async () => [
+      { id: N1, name: 'Вторая очередь', icon: 'route' },
+      { id: N2, name: 'Сметы', icon: 'listTree' },
+    ]);
+    const prisma = { $queryRaw: queryRaw };
+    const provider = new NodeRefReaderProvider(prisma as never, {} as never);
+    expect(await provider.pathOf(N2)).toEqual([
+      { id: N1, name: 'Вторая очередь', icon: 'route' },
+      { id: N2, name: 'Сметы', icon: 'listTree' },
+    ]);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('NodeRefReaderProvider.kindIdByName (#665)', () => {

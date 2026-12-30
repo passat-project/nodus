@@ -41,12 +41,21 @@ export function PriorityCountBadge({
   unread,
   size = 'sm',
   importantTone = 'danger',
+  showQuietDot = true,
+  prefix,
+  max,
   className,
 }: {
   unread: UnreadBuckets | null | undefined;
   size?: CountBadgeSize;
   /** Тон важного счётчика (`danger` по умолчанию). */
   importantTone?: Extract<CountBadgeTone, 'danger' | 'dangerOutline'>;
+  /** Показывать ли тихую точку для `quiet` (false в папках структуры и задачах, #2068). */
+  showQuietDot?: boolean;
+  /** Необязательный префикс перед числом (например, `+` в счётчике чата задачи). */
+  prefix?: string;
+  /** Потолок отображения числа (`null` — без обрезки, по умолчанию — стандарт `CountBadge`). */
+  max?: number | null;
   className?: string;
 }) {
   if (!unread) return null;
@@ -67,14 +76,32 @@ export function PriorityCountBadge({
     );
   }
   if (unread.important > 0) {
+    const count = max != null ? Math.min(unread.important, max) : unread.important;
     return (
-      <CountBadge count={unread.important} tone={importantTone} size={size} className={className} />
+      <CountBadge
+        count={count}
+        max={max !== undefined ? null : undefined}
+        prefix={prefix}
+        tone={importantTone}
+        size={size}
+        className={className}
+      />
     );
   }
   if (unread.normal > 0) {
-    return <CountBadge count={unread.normal} tone="muted" size={size} className={className} />;
+    const count = max != null ? Math.min(unread.normal, max) : unread.normal;
+    return (
+      <CountBadge
+        count={count}
+        max={max !== undefined ? null : undefined}
+        prefix={prefix}
+        tone="muted"
+        size={size}
+        className={className}
+      />
+    );
   }
-  if (unread.quiet > 0) {
+  if (showQuietDot && unread.quiet > 0) {
     return (
       <span
         data-slot="quiet-unread-dot"

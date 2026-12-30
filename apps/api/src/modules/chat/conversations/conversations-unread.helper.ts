@@ -105,3 +105,48 @@ export async function queryUnreadBucketsFor(
       }
     : { ...EMPTY_UNREAD_BUCKETS };
 }
+
+/** Батчевый подсчёт 4-уровневых непрочитанных (`urgent/important/normal/quiet`) чатов задач (#2068). */
+export async function queryTaskUnreadBuckets(
+  client: RawSqlClient,
+  taskIds: readonly string[],
+  userId: string,
+): Promise<Map<string, UnreadBuckets>> {
+  const unique = [...new Set(taskIds)];
+  if (unique.length === 0) return new Map();
+  const rows = await client.$queryRaw<
+    Array<{
+      task_id: string;
+      unread_urgent: number;
+      unread_important: number;
+      unread_normal: number;
+      unread_quiet: number;
+    }>
+  >(Prisma.sql`
+    SELECT c.task_id, ub.unread_urgent, ub.unread_important, ub.unread_normal, ub.unread_quiet
+    FROM conversations c
+    JOIN conversation_members cm
+      ON cm.conversation_id = c.id
+      AND cm.user_id = ${userId}::uuid
+    ${UNREAD_BUCKETS_LATERAL(userId)}
+    WHERE c.type = 'task'
+      AND c.task_id = ANY(${unique}::uuid[])
+  `);
+  const map = new Map<string, UnreadBuckets>();
+  for (const r of rows) {
+    if (
+      r.unread_urgent > 0 ||
+      r.unread_important > 0 ||
+      r.unread_normal > 0 ||
+      r.unread_quiet > 0
+    ) {
+      map.set(r.task_id, {
+        urgent: r.unread_urgent,
+        important: r.unread_important,
+        normal: r.unread_normal,
+        quiet: r.unread_quiet,
+      });
+    }
+  }
+  return map;
+}

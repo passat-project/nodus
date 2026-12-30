@@ -94,6 +94,7 @@ const CONTENT_FADE_MS = 100;
  */
 export function SliderPanel({
   title,
+  subtitle,
   headerContent,
   headerActions,
   cardTopbar = false,
@@ -110,6 +111,8 @@ export function SliderPanel({
    *  владельца: не внутри карточки, где сливается с описанием). Крошек нет.
    *  ReactNode — чтобы нести маркер-идентичность сущности рядом с именем. */
   title?: ReactNode;
+  /** Компактная подстрока под названием внутри `h-14` (хлебные крошки пути папок, #2068). */
+  subtitle?: ReactNode;
   /** Замена заголовка в хроме (полноэкранная карточка мессенджера: вкладки
    *  Чаты/Чаты задач/Настройка с портами `data-tab-port` вместо названия). */
   headerContent?: ReactNode;
@@ -439,6 +442,7 @@ export function SliderPanel({
             <SliderPanelHeader
               id={id}
               title={title}
+              subtitle={subtitle}
               headerContent={headerContent}
               headerActions={headerActions}
               cardTopbar={cardTopbar}

@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { ConversationListItem, ProjectNodesSummary } from '@nodus/contracts';
 
+import {
+  subscribeMessengerProjectFolder,
+  takeMessengerProjectFolder,
+} from '../../../../shared/chat/messenger-nav.js';
 import type { ProjectSpaceTabId } from './project-space.js';
 
 /** Локальный прыжок из «Поиска по проекту» или витрины «О проекте» (#1510). */
@@ -84,6 +88,8 @@ function resolveAndNavigate(opts: {
  * никогда не откатывал пользователя обратно на старый внешний `targetConversationId`.
  */
 export function useProjectSpaceTargetNav(opts: {
+  /** Идентификатор текущего проекта (null для виртуального «Без проекта», #2068). */
+  projectId?: string | null;
   targetConversationId?: string;
   targetConversation?: ConversationListItem | null;
   targetThreadRootId?: string | null;
@@ -105,6 +111,7 @@ export function useProjectSpaceTargetNav(opts: {
   const appliedExternalRef = useRef<string | null>(null);
   const appliedLocalRef = useRef<number | null>(null);
   const {
+    projectId,
     targetConversationId,
     targetConversation,
     targetThreadRootId,
@@ -121,10 +128,35 @@ export function useProjectSpaceTargetNav(opts: {
     onLocalJumpApplied,
   } = opts;
 
+  // Отложенный переход в чат конкретной папки (включая пустую ленивую) из «Структуры» (#2068):
+  // обрабатывается с приоритетом над якорным `targetConversationId` общего чата/канала проекта.
+  useEffect(() => {
+    if (!projectId) return;
+    const consume = () => {
+      const folderId = takeMessengerProjectFolder(projectId);
+      if (!folderId) return;
+      if (targetConversationId) {
+        appliedExternalRef.current = `${targetConversationId}:${targetThreadRootId ?? ''}:${targetNavNonce}`;
+      }
+      onSelectFolder(folderId);
+    };
+    consume();
+    return subscribeMessengerProjectFolder(consume);
+  }, [projectId, targetConversationId, targetThreadRootId, targetNavNonce, onSelectFolder]);
+
   useEffect(() => {
     const externalKey = targetConversationId
       ? `${targetConversationId}:${targetThreadRootId ?? ''}:${targetNavNonce}`
       : null;
+
+    if (projectId) {
+      const stagedFolderId = takeMessengerProjectFolder(projectId);
+      if (stagedFolderId) {
+        if (externalKey) appliedExternalRef.current = externalKey;
+        onSelectFolder(stagedFolderId);
+        return;
+      }
+    }
 
     if (localJump && appliedLocalRef.current !== localJump.nonce) {
       const ok = resolveAndNavigate({
@@ -177,6 +209,7 @@ export function useProjectSpaceTargetNav(opts: {
     onSelectGeneral,
     onSelectLetter,
     onSelectTask,
+    projectId,
     targetConversation,
     targetConversationId,
     targetNavNonce,

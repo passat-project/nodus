@@ -264,6 +264,18 @@ describe('BoardTaskCard: В1 непрочитанные и адаптивная 
     expect(container.querySelector('[data-card-meta]')?.textContent).toContain('0:45');
   });
 
+  it('подсвечивает карточку статичной аурой card-urgent-aura при срочном непрочитанном сообщении (#2068)', () => {
+    const { container } = renderCard({
+      task: taskOf({
+        unreadCommentsCount: 1,
+        unreadCommentsBuckets: { urgent: 1, important: 0, normal: 0, quiet: 0 },
+      }),
+      showStageBadge: true,
+    });
+    expect(container.querySelector('[data-urgent-aura]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="urgent-unread-badge"]')).not.toBeNull();
+  });
+
   it('рендерит строку активности с чек-листом при checklistTotal > 0', () => {
     const { container } = renderCard({
       task: taskOf({ checklistDone: 2, checklistTotal: 5, spentMinutes: 90 }),
