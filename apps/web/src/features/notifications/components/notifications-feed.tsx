@@ -85,6 +85,7 @@ export function NotificationsFeed({
   const removeTab = useNotificationTabsStore((s) => s.removeTab);
   const hideSystemTab = useNotificationTabsStore((s) => s.hideSystemTab);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const openNotification = useOpenNotification({ fromList: true });
   const markGroupRead = useMarkNotificationGroupRead();
 
@@ -164,6 +165,9 @@ export function NotificationsFeed({
               onHide={
                 t.system !== null && t.system !== 'all' ? () => hideSystemTab(t.system!) : undefined
               }
+              onManageTabs={
+                t.system !== null && t.system !== 'all' ? () => setManageOpen(true) : undefined
+              }
             />
           ))}
           <Button
@@ -179,7 +183,12 @@ export function NotificationsFeed({
           </Button>
         </div>
 
-        <TabsManagePopover onCreateTab={onCreateTab} onEditTab={onEditTab} />
+        <TabsManagePopover
+          open={manageOpen}
+          onOpenChange={setManageOpen}
+          onCreateTab={onCreateTab}
+          onEditTab={onEditTab}
+        />
       </div>
 
       {/* Тело списка занимает всю оставшуюся высоту окна (без прыжков). */}

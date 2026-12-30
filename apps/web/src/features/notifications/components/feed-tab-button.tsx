@@ -1,4 +1,5 @@
-import { EyeOff, Pencil, Trash2 } from 'lucide-react';
+import { useRef } from 'react';
+import { EyeOff, Pencil, Settings2, Trash2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
   ContextMenu,
@@ -12,8 +13,8 @@ import type { FeedTab } from '../model/feed-tabs.js';
 
 /**
  * Вкладка-фильтр Центра уведомлений (#189, #2072): «Все» — защищена (без ПКМ);
- * системная («Задачи», «Чаты задач», «Упоминания», «Срочные», «Важные») — «Скрыть»;
- * пользовательская — «Настроить» (название и фильтры) и «Удалить».
+ * системная («Задачи», «Чаты задач», «Упоминания», «Срочные», «Важные») — «Скрыть»
+ * и «Настроить вкладки»; пользовательская — «Настроить» и «Удалить».
  */
 export function FeedTabButton({
   tab,
@@ -23,6 +24,7 @@ export function FeedTabButton({
   onEdit,
   onDelete,
   onHide,
+  onManageTabs,
 }: {
   tab: FeedTab;
   active: boolean;
@@ -32,7 +34,12 @@ export function FeedTabButton({
   onEdit?: () => void;
   onDelete?: () => void;
   onHide?: () => void;
+  onManageTabs?: () => void;
 }) {
+  // Флаг подавления возврата фокуса на вкладку при переходе из ПКМ-меню в поповер управления,
+  // иначе `onCloseAutoFocus` контекстного меню перебивает фокус открытого `Popover` и закрывает его.
+  const skipFocusRestoreRef = useRef(false);
+
   const button = (
     <button
       type="button"
@@ -50,11 +57,18 @@ export function FeedTabButton({
       ) : null}
     </button>
   );
-  if (onEdit === undefined && onHide === undefined) return button;
+  if (onEdit === undefined && onHide === undefined && onManageTabs === undefined) return button;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-      <ContextMenuContent>
+      <ContextMenuContent
+        onCloseAutoFocus={(event) => {
+          if (skipFocusRestoreRef.current) {
+            skipFocusRestoreRef.current = false;
+            event.preventDefault();
+          }
+        }}
+      >
         {onEdit !== undefined ? (
           <ContextMenuItem onSelect={onEdit}>
             <Pencil />
@@ -71,6 +85,18 @@ export function FeedTabButton({
           <ContextMenuItem onSelect={onHide}>
             <EyeOff />
             {ui.notifications.tabsHide}
+          </ContextMenuItem>
+        ) : null}
+        {onManageTabs !== undefined ? (
+          <ContextMenuItem
+            onSelect={() => {
+              skipFocusRestoreRef.current = true;
+              // Открываем поповер на следующем кадре после завершения закрытия ContextMenu.
+              requestAnimationFrame(() => onManageTabs());
+            }}
+          >
+            <Settings2 />
+            {ui.notifications.tabsManage}
           </ContextMenuItem>
         ) : null}
       </ContextMenuContent>

@@ -243,7 +243,7 @@ export function TabEditorPanel({
                 <div
                   key={category}
                   className={cn(
-                    'flex min-h-8 items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors',
+                    'flex min-h-8 items-center rounded-lg pl-2 text-sm transition-colors',
                     isActive
                       ? 'bg-accent font-medium text-foreground'
                       : 'text-foreground/85 hover:bg-accent/50',
@@ -252,6 +252,7 @@ export function TabEditorPanel({
                   <Checkbox
                     checked={checked}
                     aria-label={ui.notifications.categoryLabels[category]}
+                    className="after:-inset-1.5"
                     onCheckedChange={() => {
                       toggleKindsBatch(categoryKinds);
                       setActiveCategory(category);
@@ -263,7 +264,7 @@ export function TabEditorPanel({
                       setActiveCategory(category);
                       if (searchQuery.length > 0) setSearchQuery('');
                     }}
-                    className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                    className="relative flex min-w-0 flex-1 items-center justify-between gap-2 self-stretch py-1.5 pr-2 pl-2 text-left"
                   >
                     <span className="leading-snug">
                       {ui.notifications.categoryLabels[category]}

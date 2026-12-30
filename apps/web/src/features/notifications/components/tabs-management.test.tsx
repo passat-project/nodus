@@ -125,6 +125,33 @@ describe('Управление вкладками Центра уведомле�
     expect(useNotificationTabsStore.getState().custom).toHaveLength(0);
   });
 
+  it('кнопка «Сбросить» появляется при перестановке двух пользовательских вкладок и ПКМ системной открывает управление', async () => {
+    mockEmptyNotificationsApi();
+    const firstId = useNotificationTabsStore.getState().addTab('Письма', ['letter.arrived'], []);
+    const secondId = useNotificationTabsStore
+      .getState()
+      .addTab('Каналы', ['chat.channel_post'], []);
+    // Меняем порядок только двух своих вкладок, не трогая системные.
+    useNotificationTabsStore
+      .getState()
+      .setOrder(['tasks', 'task_chats', 'mentions', 'urgent', 'high', secondId, firstId]);
+
+    useNotificationDetailStore.getState().openCenter();
+    renderWithQuery(<NotificationsCenterDialog />);
+
+    // Открываем ПКМ-меню на системной вкладке «Задачи» и жмём «Настроить вкладки».
+    const tasksTab = await screen.findByRole('tab', {
+      name: new RegExp(`^${ui.notifications.pillTasks}`),
+    });
+    fireEvent.contextMenu(tasksTab);
+    fireEvent.click(await screen.findByText(ui.notifications.tabsManage));
+
+    // Поповер открылся и кнопка «Сбросить» видна из-за изменённого порядка своих вкладок.
+    const resetBtn = await screen.findByRole('button', { name: ui.notifications.tabsManageReset });
+    fireEvent.click(resetBtn);
+    expect(useNotificationTabsStore.getState().order).toEqual([]);
+  });
+
   it('вложенный Dialog (overlay=false) и Popover останавливают wheel, а Checkbox поддерживает indeterminate', () => {
     const outerWheelNested = vi.fn();
     const { rerender } = render(

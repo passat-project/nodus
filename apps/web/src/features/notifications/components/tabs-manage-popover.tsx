@@ -26,19 +26,21 @@ import { cn } from '@nodus/ui/lib/utils';
 import {
   MOVABLE_SYSTEM_TAB_IDS,
   resolveOrderedTabEntries,
+  type CustomFeedTab,
   type ManagedTabEntry,
 } from '../model/feed-tabs.js';
 import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
 
-/** Проверяет, отличается ли текущий состав/порядок от настроек по умолчанию. */
+/** Проверяет, совпадает ли текущий состав и полный порядок вкладок (включая свои) с дефолтным. */
 function isDefaultLayout(
   entries: readonly ManagedTabEntry[],
   hiddenSystemCount: number,
-  customCount: number,
+  custom: readonly CustomFeedTab[],
 ): boolean {
   if (hiddenSystemCount > 0) return false;
-  if (entries.length !== MOVABLE_SYSTEM_TAB_IDS.length + customCount) return false;
-  return MOVABLE_SYSTEM_TAB_IDS.every((id, index) => entries[index]?.id === id);
+  const defaultIds = [...MOVABLE_SYSTEM_TAB_IDS, ...custom.map((tab) => tab.id)];
+  if (entries.length !== defaultIds.length) return false;
+  return defaultIds.every((id, index) => entries[index]?.id === id);
 }
 
 /** Сортируемая строка вкладки внутри поповера управления (#2072). */
@@ -75,7 +77,7 @@ function SortableManagedTabRow({
         {...listeners}
         aria-label={`${entry.label}: ${ui.notifications.tabsManageDragHandle}`}
         title={ui.notifications.tabsManageDragHandle}
-        className="flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing"
+        className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing"
       >
         <GripVertical className="size-4" strokeWidth={1.75} aria-hidden />
       </button>
@@ -129,13 +131,20 @@ function SortableManagedTabRow({
  * удалять пользовательские вкладки и переходить к созданию новой вкладки.
  */
 export function TabsManagePopover({
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
   onCreateTab,
   onEditTab,
 }: {
+  /** Управляемое открытие поповера (например, из ПКМ-меню системной вкладки). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onCreateTab: () => void;
   onEditTab: (tabId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = controlledOnOpenChange ?? setInternalOpen;
   const custom = useNotificationTabsStore((s) => s.custom);
   const hiddenSystem = useNotificationTabsStore((s) => s.hiddenSystem);
   const order = useNotificationTabsStore((s) => s.order);
@@ -150,7 +159,7 @@ export function TabsManagePopover({
     [custom, hiddenSystem, order],
   );
   const entryIds = useMemo(() => entries.map((e) => e.id), [entries]);
-  const showReset = !isDefaultLayout(entries, hiddenSystem.length, custom.length);
+  const showReset = !isDefaultLayout(entries, hiddenSystem.length, custom);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),

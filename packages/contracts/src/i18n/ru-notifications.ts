@@ -28,7 +28,6 @@ export const notificationsStrings = {
   tabsNamePlaceholder: 'Например: Только письма',
   tabsPrioritiesLabel: 'Приоритеты',
   tabsPrioritiesHint: 'Не выбрано — любые',
-  tabsKindsLabel: 'События во вкладке',
   tabsEventsSearchPlaceholder: 'Найти тип события',
   tabsEventsSelectAll: 'Выбрать все',
   tabsEventsClearAll: 'Снять все',

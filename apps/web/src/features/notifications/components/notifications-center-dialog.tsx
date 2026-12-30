@@ -126,15 +126,18 @@ export function NotificationsCenterDialog() {
         mobileSheet={false}
         showCloseButton={false}
         onInteractOutside={(event) => {
-          // Когда открыт конструктор вкладки с вводимыми данными, клик мимо окна не закрывает Центр.
-          if (tabEditor !== null) event.preventDefault();
+          // Когда именно конструктор вкладки виден пользователю, клик мимо окна не закрывает Центр.
+          if (notificationId === null && !settingsOpen && tabEditor !== null) {
+            event.preventDefault();
+          }
         }}
         onEscapeKeyDown={(event) => {
-          // Если пользователь открыл ридер, настройки или конструктор вкладки из списка Центра,
-          // первый Esc возвращает к списку, а повторный закрывает окно.
-          if (tabEditor !== null) {
-            event.preventDefault();
-            setTabEditor(null);
+          // Порядок совпадает с приоритетом рендера: ридер → настройки → конструктор вкладки.
+          if (notificationId !== null) {
+            if (openedFromList) {
+              event.preventDefault();
+              backToList();
+            }
             return;
           }
           if (settingsOpen) {
@@ -142,9 +145,9 @@ export function NotificationsCenterDialog() {
             setSettingsOpen(false);
             return;
           }
-          if (notificationId !== null && openedFromList) {
+          if (tabEditor !== null) {
             event.preventDefault();
-            backToList();
+            setTabEditor(null);
           }
         }}
         className={cn(
