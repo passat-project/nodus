@@ -76,8 +76,10 @@ export class UserEmailChangedHandler implements DomainEventHandler<UserEmailChan
         await this.revokedUsers.revokeSession(sid);
         await this.revokedUsers.setAdminModeOff(sid);
       }
-      // marginSeconds: 0 закрывает 1-секундное окно для старого JWT с прежним email.
-      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: 0 });
+      // marginSeconds: -1 (как в changePassword): чужие сессии уже заблокированы по `sid`,
+      // потеря `ADMIN_SUPERVISION_EMAILS` идёт без `keepSessionId`, а немедленный `tryRefresh()`
+      // текущей сессии в ту же секунду `eventAt` не попадает под само-отзыв `iat <= revokedBefore`.
+      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: -1 });
       return;
     }
 

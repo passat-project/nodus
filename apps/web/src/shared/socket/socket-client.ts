@@ -247,7 +247,9 @@ export function connectChatSocket(queryClient: QueryClient): void {
       pendingReauthReason = null;
       reauthSlot.clear();
       const minDelay =
-        reauthReason === 'role_access_changed' || reauthReason === 'password_changed'
+        reauthReason === 'role_access_changed' ||
+        reauthReason === 'password_changed' ||
+        reauthReason === 'email_changed'
           ? REAUTH_JITTER_MIN_MS
           : 0;
       const reauthDelay = minDelay + Math.floor(Math.random() * REAUTH_JITTER_MAX_MS);

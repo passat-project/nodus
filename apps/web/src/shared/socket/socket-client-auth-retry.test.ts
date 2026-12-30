@@ -254,4 +254,20 @@ describe('socket-client: повтор хендшейка после refresh', ()
     expect(calls).toBe(2);
     fakeSocket.connected = false;
   });
+
+  it('auth:reauth с причиной email_changed (#2043) выдерживает REAUTH_JITTER_MIN_MS до переподключения', async () => {
+    auth.tryRefresh.mockResolvedValueOnce(true);
+    handlers.get('auth:reauth')!({ reason: 'email_changed' });
+    handlers.get('disconnect')!('io server disconnect');
+
+    // До истечения 1 с переподключение не запускается.
+    vi.advanceTimersByTime(900);
+    expect(auth.tryRefresh).not.toHaveBeenCalled();
+    expect(fakeSocket.connect).not.toHaveBeenCalled();
+
+    // После REAUTH_JITTER_MIN_MS + джиттера (0.5 * 2000 = 1000 мс) выполняется refresh + connect.
+    vi.advanceTimersByTime(1_200);
+    await vi.waitFor(() => expect(auth.tryRefresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fakeSocket.connect).toHaveBeenCalledTimes(1));
+  });
 });

@@ -72,8 +72,9 @@ export function routeRevocationEvent(
       const eventSec = Math.floor(Date.parse(envelope.ts) / 1000) || Math.floor(Date.now() / 1000);
       if (typeof payload.keepSessionId === 'string' && payload.keepSessionId.length > 0) {
         // Смена собственного логина: чужие сессии (если есть) рвёт `USER_SESSIONS_REVOKED`,
-        // а текущая сессия получает мягкий `auth:reauth` для перевыпуска JWT с новым email.
-        localRevocations?.markUserRevoked(payload.userId, eventSec);
+        // а текущая сессия получает мягкий `auth:reauth` для перевыпуска JWT с новым email;
+        // `eventSec - 1` синхронизирован с `marginSeconds: -1`, чтобы свежий JWT в ту же секунду не отклонялся.
+        localRevocations?.markUserRevoked(payload.userId, eventSec - 1);
         const sidRoom = sessionRoom(payload.keepSessionId);
         io.to(sidRoom).emit('auth:reauth', { reason: 'email_changed' });
         io.in(sidRoom).disconnectSockets(true);

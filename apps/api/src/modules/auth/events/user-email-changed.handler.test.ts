@@ -119,7 +119,7 @@ describe('UserEmailChangedHandler (#2043)', () => {
     );
     expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sid-other-1');
     expect(revokedUsers.setAdminModeOff).toHaveBeenCalledWith('sid-other-1');
-    expect(revokedUsers.revoke).toHaveBeenCalledWith('u-1', expectedAt, { marginSeconds: 0 });
+    expect(revokedUsers.revoke).toHaveBeenCalledWith('u-1', expectedAt, { marginSeconds: -1 });
 
     // Вторая попытка (ретрай после сбоя Redis): дубль USER_SESSIONS_REVOKED не пишется, но Redis-отзыв дозаписывается.
     await handler.handle(
