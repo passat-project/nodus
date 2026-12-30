@@ -9,8 +9,11 @@ import { sanitizeClipboardHtml } from './rich-text-clipboard.js';
 /** Текст пункта уже начинается с нумерации (`10. ` / `1) `) или маркера (`- `, `• `). */
 const EXISTING_ORDERED_PREFIX_RE = /^\s*\d{1,9}[.)]\s/u;
 const EXISTING_BULLET_PREFIX_RE = /^\s*(?:[-*+•–—])\s/u;
-/** Предельная глубина рекурсии при развороте вложенных списков. */
+/** Предельная глубина рекурсии при развороте вложенных списков и верхний порог внешнего HTML. */
 const MAX_LIST_DEPTH = 8;
+export const MAX_EXTERNAL_HTML_CHARS = 256_000;
+const INLINE_UNDERLINE_RE = /text-decoration(?:-line)?\s*:[^;:]{0,120}underline/i;
+const INLINE_STRIKE_RE = /text-decoration(?:-line)?\s*:[^;:]{0,120}line-through/i;
 
 /** Нормализует инлайн-стили Word / Google Docs в семантические HTML-теги до allowlist-санитайза. */
 function normalizeExternalInlineStyles(root: Element, doc: Document): void {
@@ -31,8 +34,8 @@ function normalizeExternalInlineStyles(root: Element, doc: Document): void {
     if (tag !== 'SPAN') continue;
     const isBold = /font-weight\s*:\s*(?:bold|[6-9]00)/i.test(style);
     const isItalic = /font-style\s*:\s*italic/i.test(style);
-    const isUnderline = /text-decoration[^;]*underline/i.test(style);
-    const isStrike = /text-decoration[^;]*line-through/i.test(style);
+    const isUnderline = INLINE_UNDERLINE_RE.test(style);
+    const isStrike = INLINE_STRIKE_RE.test(style);
     if (!isBold && !isItalic && !isUnderline && !isStrike) continue;
 
     const frag = doc.createDocumentFragment();
@@ -128,7 +131,7 @@ function flattenListElement(listEl: Element, doc: Document, depth: number): Docu
 
 /** Очищает внешний HTML (Word/Google Docs/браузер) и возвращает безопасный HTML без чужих стилей. */
 export function sanitizeExternalHtml(html: string): string | null {
-  if (!html) return null;
+  if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) return null;
   const parsed = new DOMParser().parseFromString(html, 'text/html');
   normalizeExternalInlineStyles(parsed.body, parsed);
   return sanitizeClipboardHtml(parsed.body);
@@ -137,9 +140,21 @@ export function sanitizeExternalHtml(html: string): string | null {
 /** Разворачивает внешние HTML-списки (`<ul>`/`<ol>`) в обычные абзацы-строки с сохранением
  *  номеров `start` и всего инлайн-форматирования (`strong`/`em`/`u`/`s`/`a`/`code`) (#2042). */
 export function flattenExternalHtmlLists(html: string): string | null {
-  if (!html) return null;
+  return normalizeExternalListHtml(html).flattened;
+}
+
+/** За один проход `DOMParser` + `normalizeExternalInlineStyles` получает оба представления
+ *  внешнего списка: очищенный исходник со списками (`originalListHtml`) и развёрнутые строки (`flattened`). */
+export function normalizeExternalListHtml(html: string): {
+  flattened: string | null;
+  originalListHtml: string | null;
+} {
+  if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) {
+    return { flattened: null, originalListHtml: null };
+  }
   const parsed = new DOMParser().parseFromString(html, 'text/html');
   normalizeExternalInlineStyles(parsed.body, parsed);
+  const originalListHtml = sanitizeClipboardHtml(parsed.body);
 
   const lists = Array.from(parsed.body.querySelectorAll('ul, ol')).filter(
     (el) => !el.parentElement?.closest('ul, ol'),
@@ -148,5 +163,5 @@ export function flattenExternalHtmlLists(html: string): string | null {
     const replacement = flattenListElement(listEl, parsed, 0);
     listEl.parentNode?.replaceChild(replacement, listEl);
   }
-  return sanitizeClipboardHtml(parsed.body);
+  return { flattened: sanitizeClipboardHtml(parsed.body), originalListHtml };
 }

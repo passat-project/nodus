@@ -9,12 +9,12 @@ import {
   handleSmartRichPaste,
   NodusOrderedList,
 } from './rich-text-extensions.js';
-import { flattenExternalHtmlLists, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
+import { normalizeExternalListHtml, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
 import { registerPasteNormalizer } from './rich-text-paste.js';
 import { handleRichChatKeyDown } from '../chat/rich-chat-keydown.js';
 import { RichTextView } from './rich-text-view.js';
 
-registerPasteNormalizer({ flattenExternalHtmlLists, sanitizeExternalHtml });
+registerPasteNormalizer({ normalizeExternalListHtml, sanitizeExternalHtml });
 
 afterEach(() => {
   cleanup();

@@ -18,7 +18,10 @@ import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
 
 /** Контракт лениво подгружаемого нормализатора внешнего HTML (`rich-text-paste-normalize.ts`). */
 export interface ExternalHtmlNormalizer {
-  flattenExternalHtmlLists: (html: string) => string | null;
+  normalizeExternalListHtml: (html: string) => {
+    flattened: string | null;
+    originalListHtml: string | null;
+  };
   sanitizeExternalHtml: (html: string) => string | null;
 }
 
@@ -30,17 +33,23 @@ export function registerPasteNormalizer(normalizer: ExternalHtmlNormalizer): voi
   cachedNormalizer = normalizer;
 }
 
-/** Лениво прогревает нормализатор внешнего HTML вне стартового чанка приложения. */
+/** Лениво прогревает нормализатор внешнего HTML вне стартового чанка; при ошибке сбрасывает
+ *  кэш промиса, чтобы сетевой сбой или деплой не «отравили» вставку до F5 (#2042). */
 export function preloadPasteNormalizer(): Promise<ExternalHtmlNormalizer> {
   if (cachedNormalizer) return Promise.resolve(cachedNormalizer);
   if (!normalizerPromise) {
-    normalizerPromise = import('./rich-text-paste-normalize.js').then((mod) => {
-      cachedNormalizer = {
-        flattenExternalHtmlLists: mod.flattenExternalHtmlLists,
-        sanitizeExternalHtml: mod.sanitizeExternalHtml,
-      };
-      return cachedNormalizer;
-    });
+    normalizerPromise = import('./rich-text-paste-normalize.js')
+      .then((mod) => {
+        cachedNormalizer = {
+          normalizeExternalListHtml: mod.normalizeExternalListHtml,
+          sanitizeExternalHtml: mod.sanitizeExternalHtml,
+        };
+        return cachedNormalizer;
+      })
+      .catch((err) => {
+        normalizerPromise = null;
+        throw err;
+      });
   }
   return normalizerPromise;
 }
@@ -48,11 +57,13 @@ export function preloadPasteNormalizer(): Promise<ExternalHtmlNormalizer> {
 /** Признак HTML-списка (`<ol>`/`<ul>`) и HTML-таблицы (`<table>`). */
 const HTML_LIST_TAG_RE = /<(?:ol|ul)[\s>]/iu;
 const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
-/** Признак смысловых тегов или inline-стилей форматирования во внешнем HTML. */
+/** Верхний лимит размера внешнего HTML (защита главного потока браузера от многомегабайтного Word-HTML). */
+export const MAX_EXTERNAL_HTML_CHARS = 256_000;
+/** Линейные (без ReDoS) детекторы смысловых тегов и inline-стилей во внешнем HTML. */
 const EXTERNAL_RICH_TAG_RE =
-  /<(?:strong|b|em|i|u|s|del|code|pre|blockquote|mark|h[1-6]|a\s+[^>]*href=)/iu;
+  /<(?:strong|b|em|i|u|s|del|code|pre|blockquote|mark|h[1-6]|a\s+[^<>]{0,2048}href=)/iu;
 const EXTERNAL_RICH_STYLE_RE =
-  /(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-style\s*:\s*italic|text-decoration[^;"]*?(?:underline|line-through))/iu;
+  /(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-style\s*:\s*italic|text-decoration(?:-line)?\s*:[^;":]{0,120}(?:underline|line-through))/iu;
 
 /** Верхние границы безопасности при распознавании сырого Markdown. */
 const MAX_MARKDOWN_PASTE_CHARS = 32_000;
@@ -101,7 +112,7 @@ export function isExternalHtmlListPaste(html: string, plain: string): boolean {
 
 /** Проверяет, содержит ли внешний HTML (не из Nodus) реальные признаки форматирования. */
 export function hasExternalRichFormatting(html: string): boolean {
-  if (!html) return false;
+  if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) return false;
   return EXTERNAL_RICH_TAG_RE.test(html) || EXTERNAL_RICH_STYLE_RE.test(html);
 }
 
@@ -161,30 +172,44 @@ export function handleSmartRichPaste(
   if (html && isNodusClipboardHtml(html)) return false;
   if (html && HTML_TABLE_TAG_RE.test(html)) return false;
 
+  // Сверхкрупный внешний HTML (многостраничный Word/ведомость): сразу откатываемся на чистый текст
+  // без запуска регекспов и синхронного `DOMParser` (защита главного потока браузера).
+  if (html && html.length > MAX_EXTERNAL_HTML_CHARS) {
+    if (!plain) return false;
+    event.preventDefault();
+    editor.chain().focus().insertContent(plainTextToParagraphNodes(plain)).run();
+    return true;
+  }
+
+  /** Безопасный откат на plain-текст при сетевом отказе загрузки ленивого чанка нормализатора. */
+  const fallbackInsertPlain = () => {
+    if (editor.isDestroyed || !plain) return;
+    editor.chain().focus().insertContent(plainTextToParagraphNodes(plain)).run();
+  };
+
   if (html && HTML_LIST_TAG_RE.test(html)) {
     event.preventDefault();
     const applyExternalList = (norm: ExternalHtmlNormalizer) => {
       if (editor.isDestroyed) return;
-      const flattened = norm.flattenExternalHtmlLists(html);
-      const originalSanitized = norm.sanitizeExternalHtml(html);
+      const { flattened, originalListHtml } = norm.normalizeExternalListHtml(html);
       const range = flattened
         ? insertAndMeasure(editor, flattened)
         : plain
           ? insertAndMeasure(editor, plainTextToParagraphNodes(plain))
           : null;
-      if (range && onOffer && (originalSanitized || plain)) {
+      if (range && onOffer && (originalListHtml || plain)) {
         onOffer({
           id: nextPasteOfferId++,
           kind: 'external-list',
           from: range.from,
           to: range.to,
           plain,
-          ...(originalSanitized ? { originalListHtml: originalSanitized } : {}),
+          ...(originalListHtml ? { originalListHtml } : {}),
         });
       }
     };
     if (cachedNormalizer) applyExternalList(cachedNormalizer);
-    else void preloadPasteNormalizer().then(applyExternalList);
+    else void preloadPasteNormalizer().then(applyExternalList, fallbackInsertPlain);
     return true;
   }
 
@@ -209,7 +234,7 @@ export function handleSmartRichPaste(
       }
     };
     if (cachedNormalizer) applyExternalRich(cachedNormalizer);
-    else void preloadPasteNormalizer().then(applyExternalRich);
+    else void preloadPasteNormalizer().then(applyExternalRich, fallbackInsertPlain);
     return true;
   }
 

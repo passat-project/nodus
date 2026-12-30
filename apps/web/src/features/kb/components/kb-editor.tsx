@@ -203,6 +203,7 @@ export function KbEditor({
   const handleModeChange = (nextMode: 'visual' | 'markdown') => {
     if (nextMode === mode || !editor || editor.isDestroyed) return;
     setSlashState(null);
+    pasteOffer.dismissOffer();
     if (nextMode === 'markdown') {
       const md = normalizeKbEditorMarkdown(editor.getMarkdown(), allAttachments);
       latestMarkdownRef.current = md;

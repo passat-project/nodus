@@ -30,6 +30,9 @@ const DROPPED_CLIPBOARD_TAGS = new Set(
 
 /** Строгий белый список допустимых URL-схем для `<a href>` в буфере обмена. */
 const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|tel:|\/(?![/\\]|%5c|%2f)|\?cards=|#)/i;
+/** Пределы обхода DOM при санитайзе HTML (защита от переполнения стека и зависания на больших документах). */
+const MAX_CLIPBOARD_DOM_DEPTH = 48;
+const MAX_CLIPBOARD_DOM_NODES = 20_000;
 
 /** Блочные теги, на границе которых при извлечении plain-текста из фрагмента нужен перенос строки. */
 const BLOCK_TEXT_TAGS = new Set('P DIV LI BLOCKQUOTE H1 H2 H3 H4 H5 H6 TR PRE HR'.split(' '));
@@ -51,6 +54,13 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
+/** Единая проверка безопасности `href` для буфера обмена и Markdown-вставки (отсекает
+ *  управляющие ASCII-символы, `javascript:`, `file:///`, protocol-relative и `/%5c`/`/%2f`). */
+export function isSafeClipboardHref(raw: string): boolean {
+  const trimmed = raw.trim();
+  return Boolean(trimmed) && !hasControlChars(trimmed) && SAFE_HREF_RE.test(trimmed);
+}
+
 /** Проверяет, создан ли HTML буфера обмена внутри Nodus (редактором Tiptap или просмотрщиком). */
 export function isNodusClipboardHtml(html: string): boolean {
   return Boolean(html) && NODUS_CLIPBOARD_HTML_RE.test(html);
@@ -69,17 +79,27 @@ export function wrapNodusClipboardHtml(html: string): string {
   return `<${tag} ${NODUS_CLIPBOARD_MARKER_ATTR}="1">${trimmed}</${tag}>`;
 }
 
-/** Рекурсивно очищает клонированное поддерево DOM для безопасной записи в `text/html`. */
-function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
+/** Рекурсивно очищает клонированное поддерево DOM для безопасной записи в `text/html`
+ *  с потолком глубины и числа узлов (защита от DoS/переполнения стека на внешнем HTML). */
+function cleanNodeForClipboard(
+  node: Node,
+  targetDoc: Document,
+  depth: number,
+  budget: { remaining: number },
+): Node | null {
+  if (budget.remaining <= 0) return null;
+  budget.remaining -= 1;
+
   if (node.nodeType === Node.TEXT_NODE) {
     return targetDoc.createTextNode(node.textContent ?? '');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return null;
+  if (depth > MAX_CLIPBOARD_DOM_DEPTH) {
+    return targetDoc.createTextNode(node.textContent ?? '');
+  }
 
   const el = node as Element;
   const tag = el.tagName.toUpperCase();
-  // Чип упоминания (`<button data-slot="mention-chip">`) хранит имя сотрудника / `@all`:
-  // не теряем его при санитайзе HTML (превращаем в безопасный `<span>` с текстом).
   if (tag === 'BUTTON' && el.getAttribute('data-slot') === 'mention-chip') {
     const span = targetDoc.createElement('span');
     span.textContent = el.textContent ?? '';
@@ -90,7 +110,8 @@ function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
   if (!SAFE_CLIPBOARD_TAGS.has(tag)) {
     const fragment = targetDoc.createDocumentFragment();
     for (const child of el.childNodes) {
-      const cleaned = cleanNodeForClipboard(child, targetDoc);
+      if (budget.remaining <= 0) break;
+      const cleaned = cleanNodeForClipboard(child, targetDoc, depth + 1, budget);
       if (cleaned) fragment.appendChild(cleaned);
     }
     return fragment;
@@ -99,7 +120,7 @@ function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
   const out = targetDoc.createElement(tag.toLowerCase());
   if (tag === 'A') {
     const href = el.getAttribute('href')?.trim() ?? '';
-    if (href && !hasControlChars(href) && SAFE_HREF_RE.test(href)) {
+    if (isSafeClipboardHref(href)) {
       out.setAttribute('href', href);
     }
   } else if (tag === 'SPAN') {
@@ -122,7 +143,8 @@ function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
   }
 
   for (const child of el.childNodes) {
-    const cleaned = cleanNodeForClipboard(child, targetDoc);
+    if (budget.remaining <= 0) break;
+    const cleaned = cleanNodeForClipboard(child, targetDoc, depth + 1, budget);
     if (cleaned) out.appendChild(cleaned);
   }
   return out;
@@ -131,9 +153,11 @@ function cleanNodeForClipboard(node: Node, targetDoc: Document): Node | null {
 /** Возвращает безопасный HTML из узла или DocumentFragment (либо null, если разметки нет). */
 export function sanitizeClipboardHtml(source: Node): string | null {
   const wrapper = document.createElement('div');
+  const budget = { remaining: MAX_CLIPBOARD_DOM_NODES };
   if (source.nodeType === Node.ELEMENT_NODE || source.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
     for (const child of source.childNodes) {
-      const cleaned = cleanNodeForClipboard(child, document);
+      if (budget.remaining <= 0) break;
+      const cleaned = cleanNodeForClipboard(child, document, 0, budget);
       if (cleaned) wrapper.appendChild(cleaned);
     }
   } else {
@@ -224,7 +248,9 @@ export function copyPayloadFromContainer(
   fallbackMarkdown: string,
   hostSelector?: string,
 ): ClipboardPayload {
-  const host = (hostSelector ? container?.querySelector(hostSelector) : container) ?? container;
+  // При заданном `hostSelector` НЕ откатываемся на весь `container`, чтобы не захватить
+  // `sr-only`-автора и служебную мету времени соседних пузырей (ревью #2042).
+  const host = hostSelector ? (container?.querySelector(hostSelector) ?? null) : container;
   if (host) {
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {

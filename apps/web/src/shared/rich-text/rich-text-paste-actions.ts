@@ -6,14 +6,14 @@
 import type { Editor, JSONContent } from '@tiptap/react';
 import type { Schema } from '@tiptap/pm/model';
 
+import { isSafeClipboardHref } from './rich-text-clipboard.js';
 import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
 import type { PasteOffer, PasteOfferAction } from './rich-text-paste.js';
 
-/** Белый список URL-схем для ссылок после парсинга Markdown (отсекает `javascript:`/`file:///`). */
-const SAFE_LINK_HREF_RE = /^(?:https?:\/\/|mailto:|tel:|\/(?![/\\])|\?cards=|#)/i;
-/** Верхние границы безопасности при парсинге сырого Markdown. */
+/** Верхние границы безопасности при парсинге сырого Markdown и обходе JSON-дерева. */
 const MAX_MARKDOWN_PASTE_CHARS = 32_000;
 const DEEP_QUOTE_RE = /^(?:[ \t]*>){13,}/mu;
+const MAX_JSON_DEPTH = 32;
 
 /** Добавляет марку `bold` к инлайн-узлам (для превращения `### Заголовок` в жирный абзац в чате). */
 function applyBoldToInline(nodes: JSONContent[] | undefined, schema: Schema): JSONContent[] {
@@ -58,8 +58,9 @@ export function wrapTopLevelInlineNodes(
 export function sanitizeJsonNodesForSchema(
   nodes: readonly JSONContent[] | undefined,
   schema: Schema,
+  depth = 0,
 ): JSONContent[] {
-  if (!Array.isArray(nodes)) return [];
+  if (!Array.isArray(nodes) || depth > MAX_JSON_DEPTH) return [];
   const out: JSONContent[] = [];
 
   for (const node of nodes) {
@@ -74,8 +75,8 @@ export function sanitizeJsonNodesForSchema(
         ? rawMarks.filter((m) => {
             if (!m || typeof m.type !== 'string' || !schema.marks[m.type]) return false;
             if (m.type === 'link') {
-              const href = typeof m.attrs?.href === 'string' ? m.attrs.href.trim() : '';
-              return SAFE_LINK_HREF_RE.test(href);
+              const href = typeof m.attrs?.href === 'string' ? m.attrs.href : '';
+              return isSafeClipboardHref(href);
             }
             return true;
           })
@@ -93,7 +94,7 @@ export function sanitizeJsonNodesForSchema(
     }
 
     if (node.type === 'heading' && !schema.nodes.heading) {
-      const inner = sanitizeJsonNodesForSchema(node.content, schema);
+      const inner = sanitizeJsonNodesForSchema(node.content, schema, depth + 1);
       if (inner.length > 0) {
         out.push({ type: 'paragraph', content: applyBoldToInline(inner, schema) });
       }
@@ -101,25 +102,25 @@ export function sanitizeJsonNodesForSchema(
     }
 
     if (node.type === 'taskList' && !schema.nodes.taskList && schema.nodes.bulletList) {
-      const items = sanitizeJsonNodesForSchema(node.content, schema);
+      const items = sanitizeJsonNodesForSchema(node.content, schema, depth + 1);
       if (items.length > 0) out.push({ type: 'bulletList', content: items });
       continue;
     }
     if (node.type === 'taskItem' && !schema.nodes.taskItem && schema.nodes.listItem) {
-      const content = sanitizeJsonNodesForSchema(node.content, schema);
+      const content = sanitizeJsonNodesForSchema(node.content, schema, depth + 1);
       if (content.length > 0) out.push({ type: 'listItem', content });
       continue;
     }
 
     if (!schema.nodes[node.type]) {
       if (Array.isArray(node.content)) {
-        out.push(...sanitizeJsonNodesForSchema(node.content, schema));
+        out.push(...sanitizeJsonNodesForSchema(node.content, schema, depth + 1));
       }
       continue;
     }
 
     let safeChildren = Array.isArray(node.content)
-      ? sanitizeJsonNodesForSchema(node.content, schema)
+      ? sanitizeJsonNodesForSchema(node.content, schema, depth + 1)
       : undefined;
 
     if ((node.type === 'listItem' || node.type === 'blockquote') && safeChildren) {

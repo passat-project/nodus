@@ -122,4 +122,49 @@ describe('AssistantMessageMenu: контекстное меню', () => {
     expect(htmlText).toContain('<strong>Итог</strong>');
     expect(htmlText).toContain('<ul><li>Пункт 1</li></ul>');
   });
+
+  it('для вопроса сотрудника копирует чистый текст без sr-only автора, метки времени и HTML (#2042)', async () => {
+    const write = vi.fn(async () => undefined);
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('ClipboardItem', class {});
+    vi.stubGlobal('navigator', { clipboard: { write, writeText } });
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.setPointerCapture ??= () => undefined;
+    Element.prototype.releasePointerCapture ??= () => undefined;
+    Element.prototype.scrollIntoView ??= () => undefined;
+
+    const userMessage = toChatMessage(
+      {
+        id: '00000000-0000-4000-8000-000000000003',
+        role: 'user',
+        text: 'размер 2*3*4',
+        reasoning: null,
+        createdAt: '2026-12-30T09:05:00.000Z',
+        runId: null,
+        streaming: false,
+        errorCode: null,
+        toolCalls: [],
+        notes: [],
+        workMs: null,
+        actions: [],
+        actionBatch: null,
+      },
+      null,
+    );
+    render(
+      <AssistantMessageMenu message={userMessage}>
+        <div data-testid="user-bubble">
+          <span className="sr-only">Иван Петров: </span>
+          <span data-slot="message-text">размер 2*3*4</span>
+          <span>15:42</span>
+          <span>15:42</span>
+        </div>
+      </AssistantMessageMenu>,
+    );
+
+    fireEvent.contextMenu(screen.getByTestId('user-bubble'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.chat.menu.copy }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('размер 2*3*4'));
+    expect(write).not.toHaveBeenCalled();
+  });
 });

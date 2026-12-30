@@ -6,7 +6,11 @@ import { ui } from '@nodus/contracts';
 
 import { isNodusClipboardHtml, wrapNodusClipboardHtml } from './rich-text-clipboard.js';
 import { applyPasteOfferAction } from './rich-text-paste-actions.js';
-import { flattenExternalHtmlLists, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
+import {
+  flattenExternalHtmlLists,
+  normalizeExternalListHtml,
+  sanitizeExternalHtml,
+} from './rich-text-paste-normalize.js';
 import {
   handleSmartRichPaste,
   hasExplicitMarkdownFormatting,
@@ -19,7 +23,7 @@ import {
   RichTextPasteBar,
 } from './rich-text-extensions.js';
 
-registerPasteNormalizer({ flattenExternalHtmlLists, sanitizeExternalHtml });
+registerPasteNormalizer({ normalizeExternalListHtml, sanitizeExternalHtml });
 import { RichTextView } from './rich-text-view.js';
 
 afterEach(() => {

@@ -1,6 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { Editor } from '@tiptap/react';
+import type { Node as PMNode } from '@tiptap/pm/model';
 
+import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
 import {
   preloadPasteNormalizer,
   type PasteOffer,
@@ -30,6 +42,29 @@ const NOOP_PASTE_CONTROL: RichTextPasteControl = {
   consumePlainPasteIntent: () => false,
 };
 
+/** Локальный предохранитель: отказ загрузки ленивого 2 КБ чанка плашки после деплоя
+ *  просто скрывает подсказку и никогда не роняет хост-редактор с черновиком (#2042). */
+class PasteBarErrorBoundary extends Component<
+  { resetKey: number; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentDidUpdate(prevProps: { resetKey: number }) {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
+  }
+
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 /** Создаёт стабильный ref-мост, объявляемый до `useEditor` и связываемый в `useRichTextPasteOffer`. */
 export function useRichTextPasteControlRef() {
   return useRef<RichTextPasteControl>(NOOP_PASTE_CONTROL);
@@ -37,10 +72,12 @@ export function useRichTextPasteControlRef() {
 
 /**
  * Хук состояния компактной плашки переключения режима вставки (`RichTextPasteBar`, #2042).
- * - Автоматически скрывает плашку через 8 с и мгновенно — при любом следующем изменении текста;
- * - Отслеживает `Ctrl+Shift+V` (в т.ч. на русской раскладке по `event.code === 'KeyV'`)
- *   для принудительной вставки чистого текста без форматирования;
- * - Лениво подгружает обработчик применения действия, чтобы не утяжелять стартовый бандл.
+ * - Подписан на `transaction` (а не `update`), поэтому мгновенно скрывает плашку при любых
+ *   изменениях документа — включая отправку по `Enter`, смену черновика (`emitUpdate: false`),
+ *   переключение режимов БЗ и пересоздание редактора под `<Activity>`;
+ * - Фиксирует иммутабельный `editor.state.doc` момента вставки, чтобы асинхронный `applyOffer`
+ *   никогда не перезаписал устаревший или чужой документ;
+ * - Отслеживает `Ctrl+Shift+V` (в т.ч. на русской раскладке по `event.code === 'KeyV'`).
  */
 export function useRichTextPasteOffer(
   editor: Editor | null,
@@ -48,12 +85,17 @@ export function useRichTextPasteOffer(
 ) {
   const [offer, setOfferState] = useState<PasteOffer | null>(null);
   const plainPasteAtRef = useRef<number>(0);
+  const expectedDocRef = useRef<PMNode | null>(null);
+  const editorRef = useRef<Editor | null>(editor);
+  editorRef.current = editor;
 
   const dismissOffer = useCallback(() => {
+    expectedDocRef.current = null;
     setOfferState(null);
   }, []);
 
   const showOffer = useCallback((next: PasteOffer) => {
+    expectedDocRef.current = editorRef.current?.state.doc ?? null;
     setOfferState(next);
   }, []);
 
@@ -82,39 +124,67 @@ export function useRichTextPasteOffer(
 
   const applyOffer = useCallback(
     (action: PasteOfferAction) => {
-      if (!offer || !editor) return;
+      if (!offer || !editor || editor.isDestroyed) return;
       const currentOffer = offer;
+      const expectedDoc = expectedDocRef.current;
+      expectedDocRef.current = null;
       setOfferState(null);
-      void import('./rich-text-paste-actions.js').then(({ applyPasteOfferAction }) => {
-        applyPasteOfferAction(editor, currentOffer, action);
-      });
+      if (expectedDoc && editor.state.doc !== expectedDoc) return;
+
+      void import('./rich-text-paste-actions.js')
+        .then(({ applyPasteOfferAction }) => {
+          if (editor.isDestroyed) return;
+          if (expectedDoc && editor.state.doc !== expectedDoc) return;
+          applyPasteOfferAction(editor, currentOffer, action);
+        })
+        .catch(() => {
+          if (action !== 'plain' || editor.isDestroyed) return;
+          if (expectedDoc && editor.state.doc !== expectedDoc) return;
+          const maxPos = editor.state.doc.content.size;
+          const from = Math.max(0, Math.min(currentOffer.from, maxPos));
+          const to = Math.max(from, Math.min(currentOffer.to, maxPos));
+          if (to > from) {
+            editor
+              .chain()
+              .focus()
+              .insertContentAt({ from, to }, plainTextToParagraphNodes(currentOffer.plain))
+              .run();
+          }
+        });
     },
     [editor, offer],
   );
 
-  // Ленивый прогрев нормализатора внешнего HTML после монтирования редактора (не тормозит старт).
+  // Ленивый прогрев нормализатора внешнего HTML после монтирования редактора (с подавлением сетевого отказа).
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    void preloadPasteNormalizer();
+    void preloadPasteNormalizer().catch(() => undefined);
   }, [editor]);
 
   // Автозакрытие плашки по таймауту.
   useEffect(() => {
     if (!offer) return;
-    const timer = window.setTimeout(() => setOfferState(null), PASTE_OFFER_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      expectedDocRef.current = null;
+      setOfferState(null);
+    }, PASTE_OFFER_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [offer]);
 
-  // Мгновенно скрываем плашку, как только пользователь продолжил редактировать документ.
+  // Сбрасываем плашку при любой мутации документа (включая `setContent(..., { emitUpdate: false })`)
+  // и при смене/размонтировании самого экземпляра `editor`.
   useEffect(() => {
+    expectedDocRef.current = null;
+    setOfferState(null);
     if (!editor || editor.isDestroyed) return;
-    const onUpdate = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+    const onTransaction = ({ transaction }: { transaction: { docChanged: boolean } }) => {
       if (!transaction.docChanged) return;
+      expectedDocRef.current = null;
       setOfferState((current) => (current ? null : current));
     };
-    editor.on('update', onUpdate);
+    editor.on('transaction', onTransaction);
     return () => {
-      editor.off('update', onUpdate);
+      editor.off('transaction', onTransaction);
     };
   }, [editor]);
 
@@ -132,7 +202,7 @@ export function useRichTextPasteOffer(
 
 /**
  * Компактная ненавязчивая плашка переключения режима только что вставленного фрагмента (#2042).
- * При `offer === null` ничего не рендерит и не грузит ленивый чанк `RichTextPasteBarView`.
+ * При `offer === null` ничего не рендерит; обёрнута в `PasteBarErrorBoundary` для изоляции редактора.
  */
 export function RichTextPasteBar({
   offer,
@@ -149,14 +219,16 @@ export function RichTextPasteBar({
 }) {
   if (!offer) return null;
   return (
-    <Suspense fallback={null}>
-      <LazyPasteBarView
-        offer={offer}
-        onApply={onApply}
-        onDismiss={onDismiss}
-        anchorRef={anchorRef}
-        className={className}
-      />
-    </Suspense>
+    <PasteBarErrorBoundary resetKey={offer.id}>
+      <Suspense fallback={null}>
+        <LazyPasteBarView
+          offer={offer}
+          onApply={onApply}
+          onDismiss={onDismiss}
+          anchorRef={anchorRef}
+          className={className}
+        />
+      </Suspense>
+    </PasteBarErrorBoundary>
   );
 }
