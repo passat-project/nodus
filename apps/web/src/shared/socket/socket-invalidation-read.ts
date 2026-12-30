@@ -101,11 +101,25 @@ export function dispatchMessageReadInvalidation({
           : '';
     if (taskId) {
       const buckets = payload.unread as
-        { urgent?: number; important?: number; normal?: number } | undefined;
-      const remaining = buckets
-        ? (buckets.urgent ?? 0) + (buckets.important ?? 0) + (buckets.normal ?? 0)
+        { urgent?: number; important?: number; normal?: number; quiet?: number } | undefined;
+      const normalized = buckets
+        ? {
+            urgent: buckets.urgent ?? 0,
+            important: buckets.important ?? 0,
+            normal: buckets.normal ?? 0,
+            quiet: buckets.quiet ?? 0,
+          }
+        : undefined;
+      const remaining = normalized
+        ? normalized.urgent + normalized.important + normalized.normal
         : 0;
-      patchTaskUnreadInCache(queryClient, taskId, () => remaining);
+      patchTaskUnreadInCache(
+        queryClient,
+        taskId,
+        () => remaining,
+        undefined,
+        normalized ? { set: normalized } : undefined,
+      );
       if (remaining === 0) {
         pushTaskUnreadInvalidations(queryClient, batcher);
       }

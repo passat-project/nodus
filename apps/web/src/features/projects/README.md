@@ -213,6 +213,22 @@ localStorage-кэш на пользователя + серверный GET/PUT).
   `nodeId` (`useMoveTaskNode`), bulk `set_node` — для мультиселекта.
   «Задача» на узле — пресет окна создания
   (`TaskCreatePrefill.nodeId` + contextLabel, поля «Узел» в форме нет).
+  В #2068 добавлены: системное поле описания папки (`ProjectNode.description`,
+  inline rich-text редактор `NodeDescriptionField` с каскадом `Escape` в
+  `useNodePanelEscape`), ресайзабельная правая панель `NodePropertiesPanel`
+  (`usePaneWidth`, `nodus-node-props-w-v1`, 300–640 px, статичный заголовок
+  «Свойства папки» без тройного дублирования имени), сворачивание/раскрытие
+  ветки одиночным кликом без выдёргивания панели свойств, значок облачка чата
+  папки с приоритетным бейджем (`PriorityCountBadge` с `showQuietDot={false}`,
+  без счётчика прочитанных) и кнопка свойств (`structure-row-actions.tsx`),
+  пункт ПКМ «Открыть чат папки» и кнопка «Чат папки» (открывают Мессенджер
+  поверх проекта на вкладке «Папки», включая пустые ленивые папки — хук
+  `useStructureFolderChat` в `use-structure-folder-extras.ts`), а также
+  авто-раскрытие предков и прокрутка к целевой папке при переходе из хлебных
+  крошек карточки задачи (`useStructureFolderReveal`).
+  Правка имени/вида и перенос папки (`useUpdateNode`/`useMoveNode`, WS
+  `project.node_updated`/`project.node_moved`) инвалидируют `tasksKeys.detailsAll()`,
+  чтобы хлебные крошки пути в открытых задачах обновлялись без F5.
 - **Канал** (`project-channel-tab.tsx`, `project-chat.tsx`):
   `GET /chat/conversations/by-project/:id` (find-or-create; не участнику —
   404). Композер гасится для тех, кому нельзя публиковать
@@ -444,9 +460,14 @@ rollup по прямым задачам; часть задач демо-стор
   мета строки и сводка «Какие папки здесь бывают»),
   `structure/lib/structure-tree.test.ts` (сборка дерева, агрегаты поддерева,
   «Без узла», сворачивание, перенос якорей),
-  `shared/api/projects-available.test.ts` (миры/флаг),
-  `shared/views/portfolio-filter-fields.test.tsx` (фильтр «Портфель» в списках
-  задач и писем), `app/shell/nav-registry.test.ts` (в «Автоматизации»
+  `structure/lib/use-structure-folder-extras.test.tsx` (открытие чата существующей
+  и пустой ленивой папки без `stale closure`, авто-раскрытие предков при фокусе),
+  `structure/components/structure-row-actions.test.tsx` (кнопка чата с приоритетным
+  бейджем без `quiet`, ручка ресайза и шапка «Свойства папки`),
+`structure/components/node-description-field.test.tsx`(инлайн-правка и сохранение
+описания папки, каскад`Escape`),
+`shared/api/projects-available.test.ts`(миры/флаг),`shared/views/portfolio-filter-fields.test.tsx`(фильтр «Портфель» в списках
+задач и писем),`app/shell/nav-registry.test.ts` (в «Автоматизации»
   портфелей-разделов нет).
 - Живая проверка — песочница live-stack `:4173` (навык `nodus-dev-testing`);
   визуальный вкус — владелец живым взглядом.

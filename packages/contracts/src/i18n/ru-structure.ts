@@ -108,6 +108,16 @@ export const structureStrings = {
   properties: 'Свойства',
   propertiesTitle: 'Свойства папки',
   propertiesEmpty: 'Папка не выбрана',
+  /** Системное описание папки (#2068). */
+  nodeDescription: 'Описание',
+  nodeDescriptionPlaceholder: 'Добавить описание папки',
+  nodeDescriptionEmpty: 'Описания пока нет',
+  /** Пункт меню / кнопка открытия чата папки в Мессенджере (#2068). */
+  openChat: 'Открыть чат папки',
+  folderChat: 'Чат папки',
+  /** Доступная подпись хлебных крошек пути папок в карточке задачи (#2068). */
+  folderPath: 'Путь папок',
+  hiddenFolders: 'Промежуточные папки',
   propertiesAttributes: 'Атрибуты',
   propertiesAttributesEmpty: 'У этого типа папки нет атрибутов',
   /** Шаг смены типа папки: каких обязательных полей нового типа не хватает. */

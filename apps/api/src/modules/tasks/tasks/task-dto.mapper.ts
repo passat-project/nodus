@@ -10,6 +10,7 @@ import type {
   TaskSource,
   TaskStage,
   TaskSystemState,
+  UnreadBuckets,
   UserRef,
   ProjectRef,
 } from '@nodus/contracts';
@@ -190,13 +191,20 @@ export class TaskDtoMapper {
       openTaskIds.length > 0 && this.press?.openRoundsAwaitingBatch
         ? this.press.openRoundsAwaitingBatch(tx, 'task', openTaskIds)
         : Promise.resolve(new Map<string, OpenRoundAwaitingBatchItem>());
+    const unreadBucketsPromise =
+      actor && taskIds.length > 0 && this.chatAccess?.taskUnreadBuckets
+        ? this.chatAccess.taskUnreadBuckets(taskIds, actor.id, tx)
+        : Promise.resolve<Map<string, UnreadBuckets> | null>(null);
     const unreadPromise =
-      actor && taskIds.length > 0 && this.chatAccess?.taskUnreadCounts
+      actor &&
+      taskIds.length > 0 &&
+      !this.chatAccess?.taskUnreadBuckets &&
+      this.chatAccess?.taskUnreadCounts
         ? this.chatAccess.taskUnreadCounts(taskIds, actor.id, tx)
         : Promise.resolve(new Map<string, number>());
     // Параллелим `catalogOf`, `projects` и `unreadCounts` с цепочкой `openRounds → refs`, чтобы не
     // добавлять последовательный RTT на горячем пути канбана и таблиц задач (#2018, #2028).
-    const [roundsAndRefs, catalog, projectMap, unreadMap] = await Promise.all([
+    const [roundsAndRefs, catalog, projectMap, unreadBucketsMap, unreadMap] = await Promise.all([
       openRoundsPromise.then(async (openRounds) => {
         const pressUserIds: string[] = [];
         for (const round of openRounds.values()) {
@@ -214,20 +222,26 @@ export class TaskDtoMapper {
             : this.projects.refsFor(actor, projectIds)
           ).then((refs) => new Map(refs.map((ref) => [ref.id, ref])))
         : Promise.resolve(new Map<string, ProjectRef>()),
+      unreadBucketsPromise,
       unreadPromise,
     ]);
     const { openRounds, map } = roundsAndRefs;
-    return rows.map((r) =>
-      this.toListItem(
+    return rows.map((r) => {
+      const buckets = unreadBucketsMap?.get(r.id);
+      const count = buckets
+        ? buckets.urgent + buckets.important + buckets.normal
+        : (unreadMap.get(r.id) ?? 0);
+      return this.toListItem(
         r,
         map,
         catalog,
         projectMap,
         visibleParentIds,
         openRounds.get(r.id) ?? null,
-        unreadMap.get(r.id) ?? 0,
-      ),
-    );
+        count,
+        buckets,
+      );
+    });
   }
 
   toListItem(
@@ -238,6 +252,7 @@ export class TaskDtoMapper {
     visibleParentIds?: ReadonlySet<string>,
     pressRound?: OpenRoundAwaitingBatchItem | null,
     unreadCommentsCount = 0,
+    unreadCommentsBuckets?: UnreadBuckets,
   ): TaskListItem {
     const project = r.projectId ? (projects.get(r.projectId) ?? null) : null;
     // Внешний участник задачи закрытого проекта (`accessible === false`) не видит
@@ -303,6 +318,7 @@ export class TaskDtoMapper {
       plannedMinutes: r.plannedMinutes,
       commentsCount: r.commentsCount,
       unreadCommentsCount,
+      ...(unreadCommentsBuckets ? { unreadCommentsBuckets } : {}),
       attachmentsCount: countRow?.attachments ?? 0,
       checklistDone: r.checklistDone,
       checklistTotal: r.checklistTotal,

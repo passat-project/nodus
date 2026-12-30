@@ -4,7 +4,11 @@ import { ErrorCode, NODE_LIMITS } from '@nodus/contracts';
 import type { ProjectNodeRow } from './project-nodes.repository.js';
 import { assertNodeRemovable } from './project-structure.guards.js';
 import type { TreeNodeLike } from './project-structure.tree.js';
-import { assertCreateBatchLimits, mergeValuesForNumberPlan } from './project-structure.values.js';
+import {
+  applyScalarNodePatch,
+  assertCreateBatchLimits,
+  mergeValuesForNumberPlan,
+} from './project-structure.values.js';
 
 const NODE_ID = '00000000-0000-4000-8000-000000000001';
 const PARENT_ID = '00000000-0000-4000-8000-000000000002';
@@ -80,6 +84,42 @@ describe('project-structure.values', () => {
       f2: 'удалится',
       f3: 10,
     });
+  });
+
+  it('applyScalarNodePatch: применяет name, description (только при изменении) и kindId (#2068)', () => {
+    const patch: Record<string, unknown> = {};
+    const fields: string[] = [];
+    applyScalarNodePatch(
+      patch as never,
+      fields,
+      { description: 'Старое' },
+      {
+        name: 'Сметы',
+        description: 'Новое описание',
+        kindId: 'k-2',
+        kindChanged: true,
+        nextTreeNodeId: 'tn-1',
+      },
+    );
+    expect(patch).toEqual({
+      name: 'Сметы',
+      description: 'Новое описание',
+      kindId: 'k-2',
+      treeNodeId: 'tn-1',
+    });
+    expect(fields).toEqual(['name', 'description', 'kindId']);
+
+    // Совпадающее описание не добавляется в diff.
+    const samePatch: Record<string, unknown> = {};
+    const sameFields: string[] = [];
+    applyScalarNodePatch(
+      samePatch as never,
+      sameFields,
+      { description: '' },
+      { description: null, kindChanged: false },
+    );
+    expect(samePatch).toEqual({});
+    expect(sameFields).toEqual([]);
   });
 });
 

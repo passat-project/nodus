@@ -137,6 +137,42 @@ export function buildNodeUpdatedPayload(input: {
   };
 }
 
+/** Применяет скалярные поля (`name`, `description`, `kindId`, `treeNodeId`) в патч обновления папки (#2068). */
+export function applyScalarNodePatch(
+  patch: {
+    name?: string;
+    description?: string;
+    kindId?: string;
+    treeNodeId?: string | null;
+  },
+  fields: string[],
+  node: { description?: string | null },
+  input: {
+    name?: string;
+    description?: string | null;
+    kindId?: string;
+    kindChanged: boolean;
+    nextTreeNodeId?: string | null;
+  },
+): void {
+  if (input.name !== undefined) {
+    patch.name = input.name;
+    fields.push('name');
+  }
+  if (input.description !== undefined) {
+    const nextDescription = input.description ?? '';
+    if (nextDescription !== (node.description ?? '')) {
+      patch.description = nextDescription;
+      fields.push('description');
+    }
+  }
+  if (input.kindChanged && input.kindId) {
+    patch.kindId = input.kindId;
+    if (input.nextTreeNodeId !== undefined) patch.treeNodeId = input.nextTreeNodeId;
+    fields.push('kindId');
+  }
+}
+
 /** Проверяет лимиты пакетного создания папок и возвращает список соседей под родителем. */
 export function assertCreateBatchLimits<T extends TreeNodeLike>(
   tree: readonly T[],

@@ -120,8 +120,10 @@ export function nodeCell(
     case 'name': {
       const treeIndicators = (kind?.indicators ?? []).filter((ind) => ind.showInTree);
       const shownName = row.node.displayTitle ?? row.node.name;
+      // Без `flex-1`, чтобы бейдж чата и быстрые действия стояли прямо справа от названия папки
+      // и не уезжали за правую границу таблицы при открытой панели свойств (#2068).
       return (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden
             className={cn(

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail, TaskFieldLock } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { taskHierarchyStrings, ui } from '@nodus/contracts';
 
 const { openCardMock, updateMock, fetchMembersMock } = vi.hoisted(() => ({
   openCardMock: vi.fn(),
@@ -132,8 +132,8 @@ describe('TaskProjectField', () => {
     );
   });
 
-  it('у задачи с проектом позволяет сменить проект и отвязать его, если поле не обязательно', () => {
-    render(<TaskProjectField task={makeTask()} />);
+  it('у задачи с проектом позволяет сменить проект и отвязать его через подтверждение, если поле не обязательно', () => {
+    render(<TaskProjectField task={makeTask({ nodeRef: { id: 'n-1', name: 'Сметы' } })} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'pick-project-2' }));
     expect(updateMock).toHaveBeenCalledWith(
@@ -143,7 +143,16 @@ describe('TaskProjectField', () => {
       }),
     );
 
+    updateMock.mockClear();
     fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
+    // Клик по крестику без подтверждения не отвязывает проект и папку (#2068).
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(screen.getByText(taskHierarchyStrings.detachProjectTitle)).toBeTruthy();
+    expect(screen.getByText(/«Сметы»/)).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: taskHierarchyStrings.detachProjectConfirm }),
+    );
     expect(updateMock).toHaveBeenLastCalledWith({ projectId: null, optimisticProject: null });
   });
 

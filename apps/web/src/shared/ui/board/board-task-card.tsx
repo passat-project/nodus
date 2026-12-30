@@ -91,7 +91,11 @@ function BoardTaskCardInner({
   const showPriority = isVisible('priority') && priority !== null;
   const showTopRow = isVisible('number') || showSource || showDeadline || showPriority;
 
-  const unreadCount = task.unreadCommentsCount ?? 0;
+  const unreadBuckets = task.unreadCommentsBuckets;
+  const unreadCount = unreadBuckets
+    ? unreadBuckets.urgent + unreadBuckets.important + unreadBuckets.normal
+    : (task.unreadCommentsCount ?? 0);
+  const hasUrgentUnread = !overlay && (unreadBuckets?.urgent ?? 0) > 0;
   const showUnread = isVisible('comments') && unreadCount > 0;
   const showProject = isVisible('project') && Boolean(task.project);
   const unreadInStageRow = showUnread && (showStageBadge || !showProject);
@@ -150,14 +154,22 @@ function BoardTaskCardInner({
       data-board-card-id={!overlay ? task.id : undefined}
       data-parent-highlighted={isTargetParent ? 'true' : undefined}
       data-subtask-source={isSourceChild ? 'true' : undefined}
+      data-urgent-unread={hasUrgentUnread ? 'true' : undefined}
       data-timer-active={timerState ?? undefined}
       className={cn(
         'relative isolate w-full transition-opacity duration-300 ease-out',
-        isTargetParent ? 'z-20' : isSourceChild ? 'z-[15]' : timerState !== null && 'z-10',
+        isTargetParent
+          ? 'z-20'
+          : isSourceChild
+            ? 'z-[15]'
+            : (hasUrgentUnread || timerState !== null) && 'z-10',
       )}
     >
       {isTargetParent ? <span aria-hidden className="card-parent-shadow-wave" /> : null}
-      {!isTargetParent && timerState ? (
+      {!isTargetParent && hasUrgentUnread ? (
+        <span aria-hidden data-urgent-aura="" className="card-urgent-aura" />
+      ) : null}
+      {!isTargetParent && !hasUrgentUnread && timerState ? (
         <span aria-hidden data-timer-state={timerState} className="card-timer-aura" />
       ) : null}
 
@@ -187,6 +199,7 @@ function BoardTaskCardInner({
             'pointer-events-none absolute inset-0 z-[5] rounded-[inherit] border border-[var(--card-border)] transition-colors group-hover/bcard:border-[var(--card-border-hover)]',
             timerState === 'running' && '!border-success/75 group-hover/bcard:!border-success',
             timerState === 'paused' && '!border-warning/75 group-hover/bcard:!border-warning',
+            hasUrgentUnread && '!border-primary/50 group-hover/bcard:!border-primary/75',
             overlay && '!border-input',
             placeholder && '!border-dashed !border-border group-hover/bcard:!border-input',
           )}

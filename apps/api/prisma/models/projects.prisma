@@ -260,6 +260,8 @@ model ProjectNode {
   /// Узел дерева папок проекта, по которому создана эта папка (#468, ADR-0065 п.1); null для старых/свободных папок.
   treeNodeId      String?  @map("tree_node_id")
   name            String
+  /// Системное описание папки (rich-text / markdown, #2068): памятка, пути, правила работы.
+  description     String   @default("")
   code            String?
   order           String
   /// Кастомные атрибуты папки (#556, ADR-0029; #631 — без областей): значения

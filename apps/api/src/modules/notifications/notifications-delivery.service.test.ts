@@ -67,7 +67,9 @@ describe('NotificationsService: пакетный гейт и защита кэш
       {} as never,
     );
 
-    await expect(batchSvc.shouldDeliver(HIT_DND, 'high')).resolves.toBe(false);
+    // Детерминированное время, чтобы тест не падал в 23:59 по локальной TZ (граница [00:00, 23:59)).
+    const midday = new Date('2026-12-01T12:00:00Z');
+    await expect(batchSvc.shouldDeliver(HIT_DND, 'high', midday)).resolves.toBe(false);
 
     batchRepo.readSettingsBatch.mockImplementationOnce(async () => {
       await batchSvc.updateSettings(HIT_DND, { dndEnabled: true });
@@ -78,7 +80,7 @@ describe('NotificationsService: пакетный гейт и защита кэш
         { userId: HIT_DND, priority: 'high' },
         { userId: MISS_U, priority: 'high' },
       ],
-      new Date('2026-12-01T12:00:00Z'),
+      midday,
     );
     expect(flags).toEqual([false, true]);
   });

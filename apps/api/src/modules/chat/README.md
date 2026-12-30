@@ -104,7 +104,8 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 для векторной индексации `search_chunks` (#1269) — read-порт `CHAT_EPISODE_READER`
 (проверяет конфиденциальность/удаление родительских писем и задач по ADR-0050);
 непрочитанные сообщения чатов задач для карточек, списков и режима «Требует внимания»
-(`mode=my_unread`, #2028) — read-методы `taskUnreadCounts(taskIds, userId, tx)` и
+(`mode=my_unread`, #2028, #2068) — read-методы `taskUnreadBuckets(taskIds, userId, tx)`
+(`queryTaskUnreadBuckets` через `UNREAD_BUCKETS_LATERAL`), `taskUnreadCounts(taskIds, userId, tx)` и
 `unreadTaskIds(userId, tx)` порта `CHAT_MESSAGE_ACCESS` (учитывают живые несистемные
 сообщения ленты и наблюдаемых тредов, кроме своих; отметка «Посмотреть позже» счётчик
 не подавляет, #1960), а события

@@ -119,4 +119,43 @@ describe('pushProjectKeys — адресные события проекта (#6
     expect(part.keys).toContain(JSON.stringify(lettersKeys.detailsAll()));
     expect(roster.keys).toContain(JSON.stringify(lettersKeys.lists()));
   });
+
+  it('переименование/смена вида/перенос папки обновляют детали задач (хлебные крошки #2068), а правка description — нет', () => {
+    const detailsKey = JSON.stringify(tasksKeys.detailsAll());
+
+    const renamed = batcherOf();
+    pushProjectKeys(renamed.batcher, 'project.node_updated', {
+      projectId: 'p1',
+      nodeId: 'n1',
+      fields: ['name'],
+    });
+    expect(renamed.keys).toContain(detailsKey);
+
+    const rekind = batcherOf();
+    pushProjectKeys(rekind.batcher, 'project.node_updated', {
+      projectId: 'p1',
+      nodeId: 'n1',
+      fields: ['kindId'],
+    });
+    expect(rekind.keys).toContain(detailsKey);
+
+    const moved = batcherOf();
+    pushProjectKeys(moved.batcher, 'project.node_moved', { projectId: 'p1', nodeId: 'n1' });
+    expect(moved.keys).toContain(detailsKey);
+
+    const projRenamed = batcherOf();
+    pushProjectKeys(projRenamed.batcher, 'project.updated', {
+      projectId: 'p1',
+      fields: ['name'],
+    });
+    expect(projRenamed.keys).toContain(detailsKey);
+
+    const descOnly = batcherOf();
+    pushProjectKeys(descOnly.batcher, 'project.node_updated', {
+      projectId: 'p1',
+      nodeId: 'n1',
+      fields: ['description'],
+    });
+    expect(descOnly.keys).not.toContain(detailsKey);
+  });
 });

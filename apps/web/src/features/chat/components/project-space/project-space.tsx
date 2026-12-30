@@ -109,12 +109,10 @@ export function ProjectSpace({
     [closeChannelThread],
   );
 
+  const showFoldersTab = !isVirtual && (project.hasFolders || subTarget?.tab === 'folders');
   const { data: channelConv } = useProjectConversation(project.id, !isVirtual);
   const { data: generalConv } = useProjectChatConversation(project.id, !isVirtual);
-  const { data: nodesSummary } = useProjectNodesSummary(
-    project.id,
-    !isVirtual && project.hasFolders,
-  );
+  const { data: nodesSummary } = useProjectNodesSummary(project.id, showFoldersTab);
   const { data: spaceSummary } = useProjectSpaceSummary(project.id, true);
   const { data: localJumpConv } = useConversationById(
     localJump?.conversationId ?? null,
@@ -148,6 +146,7 @@ export function ProjectSpace({
   );
 
   useProjectSpaceTargetNav({
+    projectId: isVirtual ? null : project.id,
     targetConversationId,
     targetConversation,
     targetThreadRootId,
@@ -181,7 +180,7 @@ export function ProjectSpace({
     () =>
       buildProjectSpaceTabs({
         isVirtual,
-        hasFolders: project.hasFolders,
+        hasFolders: showFoldersTab,
         showLettersTab,
         channelUnread: channelConv?.unread,
         generalUnread: generalConv?.unread,
@@ -195,7 +194,7 @@ export function ProjectSpace({
       generalConv?.unread,
       isVirtual,
       lettersUnread,
-      project.hasFolders,
+      showFoldersTab,
       showLettersTab,
       tasksUnread,
     ],

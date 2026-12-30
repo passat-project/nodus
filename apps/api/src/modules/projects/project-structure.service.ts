@@ -46,6 +46,7 @@ import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.servi
 import { nodeToDto } from './project-structure.mapper.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
 import {
+  applyScalarNodePatch,
   assertCreateBatchLimits,
   buildNodeUpdatedPayload,
   mergeValuesForNumberPlan,
@@ -165,6 +166,7 @@ export class ProjectStructureService {
       kindId: body.kindId,
       treeNodeId: body.treeNodeId ?? null,
       names: [body.name],
+      description: body.description,
       code: body.code,
       customFields: body.customFields,
       confirmEmptyNumberParts: body.confirmEmptyNumberParts,
@@ -183,6 +185,8 @@ export class ProjectStructureService {
       kindId: string;
       treeNodeId?: string | null;
       names: string[];
+      /** Системное описание папки (#2068). */
+      description?: string;
       code?: string;
       customFields?: CustomFieldValues;
       confirmEmptyNumberParts?: true;
@@ -255,6 +259,7 @@ export class ProjectStructureService {
           kindId: kind.id,
           treeNodeId: resolvedTreeNodeId,
           name,
+          ...(body.description !== undefined ? { description: body.description } : {}),
           order: orderKeyFor(orders, null, 'end'),
           customFields: values as Prisma.InputJsonValue,
         });
@@ -376,6 +381,7 @@ export class ProjectStructureService {
         : await kindOf(this.kinds, tx, node.kindId);
       const patch: {
         name?: string;
+        description?: string;
         kindId?: string;
         treeNodeId?: string | null;
         customFields?: Prisma.InputJsonValue;
@@ -429,15 +435,13 @@ export class ProjectStructureService {
         changes = prepared.changes;
         fields.push(...changes.map((change) => nodeFormKey(change.fieldId)));
       }
-      if (body.name !== undefined) {
-        patch.name = body.name;
-        fields.push('name');
-      }
-      if (kindChanged) {
-        patch.kindId = kind.id;
-        if (nextTreeNodeId !== undefined) patch.treeNodeId = nextTreeNodeId;
-        fields.push('kindId');
-      }
+      applyScalarNodePatch(patch, fields, node, {
+        name: body.name,
+        description: body.description,
+        kindId: kind.id,
+        kindChanged,
+        nextTreeNodeId,
+      });
       if (numberPlan?.ok) {
         const numbers = await numberPlan.issue(tx, node.id);
         if (Object.keys(numbers).length > 0) {
@@ -448,52 +452,53 @@ export class ProjectStructureService {
           } as Prisma.InputJsonValue;
         }
       }
-      await this.nodes.update(tx, node.id, patch);
-      for (const childUpdate of subtreeUpdates) {
-        await this.nodes.update(tx, childUpdate.id, { treeNodeId: childUpdate.treeNodeId });
-      }
-      // Формульная блокировка по фактическому (возможно новому) виду папки.
-      await assertNodeCellsWritable(this.formulas, tx, nodeId, pendingLockCheck);
-      if (changes.length > 0) {
-        await this.formulaRecalc.recalcNodeAfterValuesChange(
-          tx,
-          user.id,
-          projectId,
-          node.id,
-          changes.map((change) => change.fieldId),
-        );
-      } else if (patch.kindId !== undefined && patch.kindId !== node.kindId) {
-        // Смена вида без правки значений: материализуем формулы привязки нового вида.
-        await this.formulaRecalc.materializeBindings(
-          tx,
-          user.id,
-          'node',
-          projectId,
-          node.id,
-          patch.kindId,
-        );
-      }
       let updatedIndicators: Record<string, unknown> | undefined;
-      if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
-        const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
-          emitEvent: false,
-          stageData,
-        });
-        updatedIndicators = res.values as Record<string, unknown>;
+      if (Object.keys(patch).length > 0 || fields.length > 0 || subtreeUpdates.length > 0) {
+        await this.nodes.update(tx, node.id, patch);
+        for (const u of subtreeUpdates)
+          await this.nodes.update(tx, u.id, { treeNodeId: u.treeNodeId });
+        // Формульная блокировка по фактическому (возможно новому) виду папки.
+        await assertNodeCellsWritable(this.formulas, tx, nodeId, pendingLockCheck);
+        if (changes.length > 0) {
+          await this.formulaRecalc.recalcNodeAfterValuesChange(
+            tx,
+            user.id,
+            projectId,
+            node.id,
+            changes.map((change) => change.fieldId),
+          );
+        } else if (patch.kindId !== undefined && patch.kindId !== node.kindId) {
+          // Смена вида без правки значений: материализуем формулы привязки нового вида.
+          await this.formulaRecalc.materializeBindings(
+            tx,
+            user.id,
+            'node',
+            projectId,
+            node.id,
+            patch.kindId,
+          );
+        }
+        if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
+          const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
+            emitEvent: false,
+            stageData,
+          });
+          updatedIndicators = res.values as Record<string, unknown>;
+        }
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.NODE_UPDATED,
+          buildNodeUpdatedPayload({
+            projectId,
+            nodeId: node.id,
+            fields,
+            audience: await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id),
+            patch,
+            changes,
+          }),
+          { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
+        );
       }
-      await this.eventBus.emit(
-        tx,
-        PROJECT_EVENTS.NODE_UPDATED,
-        buildNodeUpdatedPayload({
-          projectId,
-          nodeId: node.id,
-          fields,
-          audience: await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id),
-          patch,
-          changes,
-        }),
-        { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
-      );
       // Формульное состояние папки для DTO по актуальному виду (значок fx и бейдж ошибки, Р9).
       const effectiveKindId = patch.kindId ?? node.kindId;
       const formulas = (

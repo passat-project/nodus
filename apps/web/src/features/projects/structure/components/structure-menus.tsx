@@ -1,4 +1,13 @@
-import { ArrowRightLeft, Files, FolderPlus, Plus, Settings2, Trash2, Zap } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Files,
+  FolderPlus,
+  MessageSquare,
+  Plus,
+  Settings2,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import { Fragment, useState } from 'react';
 import type { FolderAvailableAction, ProjectNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -23,24 +32,34 @@ export interface StructureMenuActions {
   addTask: (node: ProjectNode) => void;
   /** «Свойства» — правая панель; доступна всем, кто видит структуру. */
   properties: (node: ProjectNode) => void;
+  /** «Открыть чат папки» — Мессенджер поверх проекта (доступно участникам проекта, #2068). */
+  openChat?: (node: ProjectNode) => void;
   moveNode: (node: ProjectNode) => void;
   deleteNode: (node: ProjectNode) => void;
 }
 
-/** Пункты меню папки: неруководству — только «Свойства» (просмотр, В5);
- *  руководству — создание внутри, задача, свойства, перенос и удаление. */
+/** Пункты меню папки: неруководству — «Свойства» и «Открыть чат папки» (если участник);
+ *  руководству — создание внутри, задача, чат, свойства, перенос и удаление. */
 export function nodeMenuItems(
   node: ProjectNode,
   a: StructureMenuActions,
   canManage: boolean,
 ): RowMenuItem[] {
+  const openChatItem: RowMenuItem | null = a.openChat
+    ? {
+        id: 'open-chat',
+        icon: <MessageSquare className="size-3.5" />,
+        label: ui.structure.openChat,
+        onSelect: () => a.openChat?.(node),
+      }
+    : null;
   const properties = {
     id: 'properties',
     icon: <Settings2 className="size-3.5" />,
     label: ui.structure.properties,
     onSelect: () => a.properties(node),
   };
-  if (!canManage) return [properties];
+  if (!canManage) return openChatItem ? [openChatItem, properties] : [properties];
   return [
     {
       id: 'create-inside',
@@ -54,10 +73,20 @@ export function nodeMenuItems(
       label: ui.structure.addTask,
       onSelect: () => a.addTask(node),
     },
-    {
-      ...properties,
-      separatorBefore: true,
-    },
+    ...(openChatItem
+      ? [
+          {
+            ...openChatItem,
+            separatorBefore: true,
+          },
+          properties,
+        ]
+      : [
+          {
+            ...properties,
+            separatorBefore: true,
+          },
+        ]),
     {
       id: 'move',
       icon: <ArrowRightLeft className="size-3.5" />,

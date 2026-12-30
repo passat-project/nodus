@@ -4,6 +4,7 @@ import type {
   FolderAvailableAction,
   NodeKind,
   ProjectNode,
+  ProjectNodeSummaryItem,
 } from '@nodus/contracts';
 import type { RowSelection } from '../../../../shared/views/use-row-selection.js';
 import type { StickyColumnsLayout } from '../../../../shared/views/table-sticky.js';
@@ -62,6 +63,9 @@ export function StructureRowList({
   stickyLayout,
   projectId,
   onRunFolderAction,
+  nodeChatSummaryById,
+  canOpenChat = false,
+  onOpenNodeChat,
   scrollRef,
   loadingMoreTasks = false,
 }: {
@@ -93,6 +97,12 @@ export function StructureRowList({
   stickyLayout?: StickyColumnsLayout;
   projectId?: string;
   onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
+  /** Сводка чатов папок по `nodeId` (#2068). */
+  nodeChatSummaryById?: ReadonlyMap<string, ProjectNodeSummaryItem>;
+  /** Доступен ли чат папок текущему пользователю (#2068). */
+  canOpenChat?: boolean;
+  /** Открыть чат папки в Мессенджере (#2068). */
+  onOpenNodeChat?: (node: ProjectNode) => void;
   /** Контейнер прокрутки таблицы для виртуализации крупных деревьев (#2053). */
   scrollRef?: RefObject<HTMLElement | null>;
   /** Идёт фоновая догрузка следующих страниц задач проекта (#2053). */
@@ -234,6 +244,10 @@ export function StructureRowList({
           stickyLayout={stickyLayout}
           projectId={projectId}
           onRunFolderAction={onRunFolderAction}
+          chatSummary={nodeChatSummaryById?.get(entry.row.node.id)}
+          canOpenChat={canOpenChat}
+          onOpenChat={onOpenNodeChat ? () => onOpenNodeChat(entry.row.node) : undefined}
+          onOpenProperties={() => actions.properties(entry.row.node)}
         />
       ) : (
         renderTask(entry.row, entry.inStructure)

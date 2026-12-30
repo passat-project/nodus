@@ -1,16 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  NODE_LIMITS,
   SYSTEM_FIELD_IDS,
   systemFieldValue,
   type CustomFieldValues,
   type FilterGroup,
+  type NodeKindIcon,
   type ProjectNodePreview,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { FilterTreeEvalContext } from '../../../core/ports/filter-tree-eval.port.js';
-import type { NodeRefInfo, NodeRefReader } from './node-ref-reader.port.js';
+import type { NodePathSegment, NodeRefInfo, NodeRefReader } from './node-ref-reader.port.js';
 import { countMatchingNodes, filterMatchingNodeIds } from './project-filter-match.js';
 import { PROJECT_READER, type ProjectActor, type ProjectReader } from './project-reader.port.js';
 
@@ -38,6 +41,55 @@ export class NodeRefReaderProvider implements NodeRefReader {
       name: row.name,
       deleted: false,
       projectId: row.projectId,
+    }));
+  }
+
+  /**
+   * Полная цепочка папок от корня проекта до целевого узла `nodeId` включительно (#2068):
+   * один рекурсивный запрос вверх по `parent_id` со строгой изоляцией `project_id`,
+   * защитой от циклов (`visited_ids`) и лимитом глубины `NODE_LIMITS.depth`.
+   */
+  async pathOf(nodeId: string, tx?: TransactionClient): Promise<NodePathSegment[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<
+      Array<{ id: string; name: string; icon: string | null }>
+    >(
+      Prisma.sql`
+        WITH RECURSIVE chain AS (
+          SELECT
+            n.id,
+            n.name,
+            n.kind_id,
+            n.parent_id,
+            n.project_id,
+            0 AS depth,
+            ARRAY[n.id] AS visited_ids
+          FROM project_nodes n
+          WHERE n.id = ${nodeId}::uuid
+          UNION ALL
+          SELECT
+            p.id,
+            p.name,
+            p.kind_id,
+            p.parent_id,
+            p.project_id,
+            c.depth + 1,
+            c.visited_ids || p.id
+          FROM project_nodes p
+          JOIN chain c ON p.id = c.parent_id
+          WHERE p.project_id = c.project_id
+            AND c.depth < ${NODE_LIMITS.depth - 1}
+            AND NOT (p.id = ANY(c.visited_ids))
+        )
+        SELECT c.id, c.name, k.icon
+        FROM chain c
+        LEFT JOIN node_kinds k ON k.id = c.kind_id
+        ORDER BY c.depth DESC
+      `,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      icon: (row.icon ?? null) as NodeKindIcon | null,
     }));
   }
 
@@ -89,6 +141,7 @@ export class NodeRefReaderProvider implements NodeRefReader {
         id: true,
         projectId: true,
         name: true,
+        description: true,
         code: true,
         customFields: true,
         project: { select: { name: true } },
@@ -111,6 +164,7 @@ export class NodeRefReaderProvider implements NodeRefReader {
       projectId: row.projectId,
       projectName: row.project.name,
       name: row.name,
+      description: row.description ?? '',
       code: effectiveCode,
       kindName: row.kind?.name ?? null,
       kindIcon: (row.kind?.icon ?? null) as ProjectNodePreview['kindIcon'],

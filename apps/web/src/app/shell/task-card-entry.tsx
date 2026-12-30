@@ -5,6 +5,7 @@ import {
   type TaskDraftGuardApi,
 } from '../../shared/tasks/task-draft-guard.js';
 import { UnsavedDraftDialog } from '../../shared/ui/unsaved-draft-dialog.js';
+import { TaskFolderBreadcrumbs } from '../../features/tasks/components/task-folder-breadcrumbs.js';
 import { TaskTitle } from '../../features/tasks/components/task-title.js';
 import { LazyTaskCard } from './card-stack-lazy.js';
 import { SliderPanel, type SliderPanelHandle, type SourceRect } from './slider-panel.js';
@@ -61,6 +62,7 @@ export function TaskCardEntry({
         ref={panelRef}
         closeGuard={closeGuard}
         title={<TaskTitle key={id} taskId={id} />}
+        subtitle={<TaskFolderBreadcrumbs key={id} taskId={id} />}
         onClose={onClose}
         sourceRect={source}
         fadeContent={false}

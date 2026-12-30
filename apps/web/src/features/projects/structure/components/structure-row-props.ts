@@ -3,6 +3,7 @@ import type {
   FolderAvailableAction,
   NodeKind,
   ProjectNode,
+  ProjectNodeSummaryItem,
 } from '@nodus/contracts';
 
 import type { RowMenuItem } from '../../../../shared/views/row-menu.js';
@@ -54,6 +55,14 @@ export interface StructureNodeRowProps {
   stickyLayout?: StickyColumnsLayout;
   projectId?: string;
   onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
+  /** Сводка чата папки (сообщения и непрочитанные, #2068). */
+  chatSummary?: ProjectNodeSummaryItem;
+  /** Доступен ли пользователю чат папки (участник проекта, #2068). */
+  canOpenChat?: boolean;
+  /** Открыть чат папки в Мессенджере поверх карточки проекта (#2068). */
+  onOpenChat?: () => void;
+  /** Открыть правую панель свойств папки (#2068). */
+  onOpenProperties?: () => void;
 }
 
 export interface StructureTaskRowProps {
@@ -121,6 +130,8 @@ export const sameNodeRowProps = (
   (prev.wrapText ?? false) === (next.wrapText ?? false) &&
   sameSticky(prev.stickyLayout, next.stickyLayout) &&
   sameGrid(prev.grid, next.grid) &&
+  prev.chatSummary === next.chatSummary &&
+  (prev.canOpenChat ?? false) === (next.canOpenChat ?? false) &&
   menuSignature(prev.items) === menuSignature(next.items);
 
 /** Сравнение пропсов строки задачи: то же плюс содержимое payload переноса. */

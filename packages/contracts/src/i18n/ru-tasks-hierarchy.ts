@@ -49,6 +49,18 @@ export const taskHierarchyStrings = {
   reparentMoveExternalNote: 'В закрытый проект будут привлечены внешние участники:',
   reparentMoveConfirm: 'Перенести и привязать',
 
+  /** Подтверждение отвязки от проекта или родительской задачи по крестику (защита от случайного клика, #2068). */
+  detachProjectTitle: 'Отвязать задачу от проекта?',
+  detachProjectPrefix: 'Задача будет отвязана от проекта',
+  detachProjectFolderSuffix: 'и убрана из папки',
+  detachProjectNoFolderSuffix: 'и станет внепроектной.',
+  detachProjectSubtasksNote: 'Все её подзадачи также будут отвязаны от проекта и папок.',
+  detachProjectConfirm: 'Отвязать',
+  detachParentTitle: 'Открепить от родительской задачи?',
+  detachParentPrefix: 'Задача перестанет быть подзадачей',
+  detachParentSuffix: 'и станет самостоятельной. Её проект и папка сохранятся.',
+  detachParentConfirm: 'Открепить',
+
   /** Блок и вкладка «Связанные задачи». */
   relationsTitle: 'Связанные задачи',
   relationAddShort: 'Связать',

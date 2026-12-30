@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Lock, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { TaskDetail, TaskFieldLock } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { taskHierarchyStrings, ui } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import {
@@ -16,6 +16,7 @@ import { ExternalInviteConfirmDialog } from '../../../shared/tasks/external-invi
 import { identityTone } from '../../../shared/ui/identity-tone.js';
 import { ProjectPicker } from '../../../shared/ui/project-picker.js';
 import { useUpdateTask } from '../api/task-edit-api.js';
+import { TaskDetachConfirmDialog } from './task-reparent-confirm-dialog.js';
 
 /**
  * Поле «Проект» в карточке задачи: клик по названию проекта открывает карточку
@@ -44,18 +45,20 @@ export function TaskProjectField({
     projectName: string;
     externalNames: string[];
   } | null>(null);
+  const [confirmDetach, setConfirmDetach] = useState(false);
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setConfirmDetach(false);
+    setPendingMove(null);
+    return () => {
       // Отменяем незавершённый запрос состава при смене карточки или размонтировании (#1794).
       requestSeqRef.current += 1;
       abortRef.current?.abort();
       abortRef.current = null;
-    },
-    [task.id],
-  );
+    };
+  }, [task.id]);
 
   /** Выполняет перепривязку задачи с учётом замка поля и оптимистично передаёт метаданные проекта (I4, #1968). */
   function commitProjectChange(next: string | null) {
@@ -93,6 +96,11 @@ export function TaskProjectField({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    if (next === null && task.project) {
+      // Защита от случайного сброса проекта (вместе с папкой и хлебными крошками, #2068).
+      setConfirmDetach(true);
+      return;
+    }
     if (next) {
       const target = projects?.items.find((entry) => entry.id === next);
       if (target?.visibility === 'secret') {
@@ -131,20 +139,52 @@ export function TaskProjectField({
     commitProjectChange(next);
   }
 
+  const h = taskHierarchyStrings;
+  const folderName = task.nodeRef?.name ?? task.nodePath?.[task.nodePath.length - 1]?.name ?? null;
   const moveConfirmDialog = (
-    <ExternalInviteConfirmDialog
-      open={pendingMove !== null}
-      names={pendingMove?.externalNames ?? []}
-      projectName={pendingMove?.projectName ?? ''}
-      confirmLabel={ui.tasks.externalInviteMoveConfirm}
-      onCancel={() => setPendingMove(null)}
-      onConfirm={() => {
-        if (!pendingMove) return;
-        const nextId = pendingMove.projectId;
-        setPendingMove(null);
-        commitProjectChange(nextId);
-      }}
-    />
+    <>
+      <ExternalInviteConfirmDialog
+        open={pendingMove !== null}
+        names={pendingMove?.externalNames ?? []}
+        projectName={pendingMove?.projectName ?? ''}
+        confirmLabel={ui.tasks.externalInviteMoveConfirm}
+        onCancel={() => setPendingMove(null)}
+        onConfirm={() => {
+          if (!pendingMove) return;
+          const nextId = pendingMove.projectId;
+          setPendingMove(null);
+          commitProjectChange(nextId);
+        }}
+      />
+      <TaskDetachConfirmDialog
+        open={confirmDetach && task.project !== null}
+        title={h.detachProjectTitle}
+        confirmLabel={h.detachProjectConfirm}
+        submitting={update.isPending}
+        onCancel={() => setConfirmDetach(false)}
+        onConfirm={() => {
+          setConfirmDetach(false);
+          commitProjectChange(null);
+        }}
+        description={
+          <>
+            <p>
+              {h.detachProjectPrefix}{' '}
+              <strong className="font-medium text-foreground">«{task.project?.name}»</strong>{' '}
+              {folderName ? (
+                <>
+                  {h.detachProjectFolderSuffix}{' '}
+                  <strong className="font-medium text-foreground">«{folderName}»</strong>.
+                </>
+              ) : (
+                h.detachProjectNoFolderSuffix
+              )}
+            </p>
+            {(task.subtasks?.length ?? 0) > 0 ? <p>{h.detachProjectSubtasksNote}</p> : null}
+          </>
+        }
+      />
+    </>
   );
 
   // Внешний участник задачи закрытого проекта (`accessible === false`):

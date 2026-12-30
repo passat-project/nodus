@@ -248,3 +248,63 @@ export function groupRatios(result: SolveCardWidthsResult): number[] {
 export function panelIsWhole(result: SolveCardWidthsResult, expected: number): boolean {
   return result.panelW === 0 || result.panelW >= expected;
 }
+
+/**
+ * Вписывает целевые ширины областей solver'а (`raw`) в текущую фактическую ширину
+ * рабочей зоны (`width`) во время покадровой анимации выезда/закрытия боковых панелей (#2068).
+ *
+ * Всю временную разницу `width - sum` поглощает последняя (правая) область, примыкающая
+ * к боковой панели, чтобы левая область (например, «О проекте») не раздувалась и не
+ * дёргалась при открытии/закрытии панели «О проекте» / поиска во вкладке «Чат».
+ * Левые области уступают только тогда, когда правая уже дошла до своего минимума.
+ */
+export function fitGroupWidthsToArea(
+  raw: readonly number[],
+  width: number,
+  minRight: number = CARD_TAB_WIDTH.groupMin,
+): number[] {
+  if (raw.length === 0) return [];
+  if (!width) return raw.map(() => 0);
+  if (raw.length === 1) return [width];
+  const sum = raw.reduce((acc, value) => acc + value, 0);
+  if (sum <= 0) {
+    const base = Math.floor(width / raw.length);
+    return raw.map((_, index) =>
+      index === raw.length - 1 ? width - base * (raw.length - 1) : base,
+    );
+  }
+
+  const lastIdx = raw.length - 1;
+  const lastTarget = raw[lastIdx]!;
+  if (width >= sum) {
+    // Открытие правой панели: контейнер ещё шире целевой суммы — держим левые области
+    // на целевых ширинах, а временный остаток отдаём последней (правой) области.
+    let allocated = 0;
+    return raw.map((value, index) => {
+      if (index === lastIdx) return Math.max(0, width - allocated);
+      allocated += value;
+      return value;
+    });
+  }
+
+  // Закрытие правой панели / сужение: сначала уступает правая область до минимума,
+  // и только оставшийся дефицит делят левые области.
+  const deficit = sum - width;
+  const rightFloor = Math.min(lastTarget, Math.max(0, minRight), width);
+  const rightW = Math.max(rightFloor, lastTarget - deficit);
+  const leftBudget = Math.max(0, width - rightW);
+  const leftSum = sum - lastTarget;
+
+  let allocated = 0;
+  return raw.map((value, index) => {
+    if (index === lastIdx) return Math.max(0, width - allocated);
+    const part =
+      leftSum > 0
+        ? index === lastIdx - 1
+          ? Math.max(0, leftBudget - allocated)
+          : Math.round((value / leftSum) * leftBudget)
+        : 0;
+    allocated += part;
+    return part;
+  });
+}

@@ -1,3 +1,5 @@
+import type { UnreadBuckets } from '@nodus/contracts';
+
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
 /**
@@ -58,6 +60,12 @@ export interface ChatMessageAccess {
     userId: string,
     tx?: TransactionClient,
   ): Promise<Map<string, number>>;
+  /** Батч-подсчёт непрочитанных сообщений чатов задач по 4 уровням важности (`UNREAD_BUCKETS_LATERAL`, #2068). */
+  taskUnreadBuckets?(
+    taskIds: readonly string[],
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<Map<string, UnreadBuckets>>;
   /** Идентификаторы незакрытых задач, в чатах которых у пользователя есть
    *  хотя бы одно непрочитанное обычное сообщение (`text`/`poll`, не своё, #2028). */
   unreadTaskIds?(userId: string, tx?: TransactionClient): Promise<string[]>;

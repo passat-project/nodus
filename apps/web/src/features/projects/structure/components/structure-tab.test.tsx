@@ -412,12 +412,17 @@ describe('StructureTab: дерево папок с задачами и филь�
     // Атрибутные колонки (#632) скрыты по умолчанию — значения в таблице нет.
     expect(screen.queryByText('Фасад — навесной')).toBeNull();
 
-    // Клик по папке — только визуальный выбор строки, панель не открывается
-    // (#731): свойства — командой ПКМ-меню.
+    // Клик по папке с детьми — визуально выбирает строку и сворачивает/разворачивает ветку,
+    // панель свойств не открывается (#731, #2068): свойства — командой ПКМ-меню.
     fireEvent.click(screen.getByText('Здание 1'));
     const nodeRow = screen.getByText('Здание 1').closest('[role="row"]')!;
     expect(nodeRow.getAttribute('data-active')).toBe('true');
     expect(screen.queryByLabelText(ui.structure.nodeName)).toBeNull();
+    expect(screen.queryByText('Раздел АР')).toBeNull();
+    // Повторный клик по ветке раскрывает её обратно.
+    fireEvent.click(screen.getByText('Здание 1'));
+    expect(screen.getByText('Раздел АР')).toBeTruthy();
+
     fireEvent.contextMenu(nodeRow);
     fireEvent.click(await screen.findByText(ui.structure.properties));
     await waitFor(() =>
@@ -426,13 +431,17 @@ describe('StructureTab: дерево папок с задачами и филь�
       ),
     );
 
-    // Выбор другой папки не подменяет открытую панель (#731).
+    // Выбор другой папки не подменяет открытую панель (#731, #2068);
+    // повторный клик возвращает дочернюю задачу в видимую область.
     fireEvent.click(screen.getByText('Раздел АР'));
     expect((screen.getByLabelText(ui.structure.nodeName) as HTMLInputElement).value).toBe(
       'Здание 1',
     );
     const otherRow = screen.getByText('Раздел АР').closest('[role="row"]')!;
     expect(otherRow.getAttribute('data-active')).toBe('true');
+    expect(screen.queryByText('Согласовать АР')).toBeNull();
+    fireEvent.click(screen.getByText('Раздел АР'));
+    expect(screen.getByText('Согласовать АР')).toBeTruthy();
 
     // Клавиатура: пробел на строке — тот же выбор строки, панель не трогает.
     fireEvent.keyDown(nodeRow, { key: ' ' });

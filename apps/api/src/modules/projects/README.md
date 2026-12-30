@@ -134,7 +134,7 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 лимитов/циклов и записи). Компактное превью папки для инлайн-ссылок чата и
 `HoverCard` — `GET /projects/nodes/:nodeId` (`ProjectNodePreviewController`,
 регистрируется до `ProjectsController`, секретный проект даёт 404 без оракула, #1395);
-поисковый источник папок — `ProjectNodeSearchSourceProvider` (`project_node`, #1395).
+системное описание папки `project_nodes.description` (markdown, ≤ `NODE_LIMITS.descriptionLength`, #2068) отдаётся в DTO/превью и индексируется через `stripRichTextToPlain` в `ProjectNodeSearchSourceProvider` (`project_node`, #1395, #2068). Порт `NODE_REF_READER` включает `pathOf(nodeId)` — рекурсивный запрос полной цепочки предков от корня проекта до папки (с изоляцией `project_id`, защитой от циклов и глубиной ≤ `NODE_LIMITS.depth`, #2068).
 
 - **Вид папки** (`node_kinds`, #556) — настраиваемый тип: ярлык (значок +
   цвет) и `config` — форма создания (слоты атрибутов в состояниях

@@ -1,5 +1,5 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
-import type { Paginated, TaskListItem } from '@nodus/contracts';
+import type { Paginated, TaskListItem, UnreadBuckets } from '@nodus/contracts';
 
 import { invalidateNow } from '../api/task-invalidate.js';
 import { tasksKeys } from '../api/tasks-keys.js';
@@ -51,11 +51,40 @@ export function isMyUnreadListQueryKey(queryKey: readonly unknown[]): boolean {
   return false;
 }
 
-/** Возвращает обновлённый массив элементов, если у `taskId` изменилось `unreadCommentsCount`, иначе исходную ссылку. */
+/** Патч бакетов приоритета непрочитанных задачи для кэша TanStack Query (#2068). */
+export type TaskUnreadBucketPatch =
+  { set: UnreadBuckets } | { bump: 'urgent' | 'important' | 'normal' };
+
+/** Вычисляет обновлённые бакеты непрочитанных задачи при патче кэша. */
+function nextTaskBuckets(
+  item: TaskListItem,
+  prevCount: number,
+  nextCount: number,
+  bucketPatch?: TaskUnreadBucketPatch,
+): UnreadBuckets | undefined {
+  if (bucketPatch && 'set' in bucketPatch) return bucketPatch.set;
+  const base: UnreadBuckets = item.unreadCommentsBuckets ?? {
+    urgent: 0,
+    important: 0,
+    normal: prevCount,
+    quiet: 0,
+  };
+  if (bucketPatch && 'bump' in bucketPatch) {
+    return { ...base, [bucketPatch.bump]: base[bucketPatch.bump] + 1 };
+  }
+  if (nextCount <= 0) return { urgent: 0, important: 0, normal: 0, quiet: 0 };
+  if (nextCount > prevCount) {
+    return { ...base, normal: base.normal + (nextCount - prevCount) };
+  }
+  return item.unreadCommentsBuckets;
+}
+
+/** Возвращает обновлённый массив элементов, если у `taskId` изменилось `unreadCommentsCount`/`unreadCommentsBuckets`. */
 function patchTaskItems(
   items: TaskListItem[] | undefined,
   taskId: string,
   updater: (prev: number) => number,
+  bucketPatch?: TaskUnreadBucketPatch,
 ): TaskListItem[] | null {
   if (!Array.isArray(items) || items.length === 0) return null;
   let changed = false;
@@ -63,24 +92,36 @@ function patchTaskItems(
     if (item.id !== taskId) return item;
     const prev = item.unreadCommentsCount ?? 0;
     const updated = Math.max(0, updater(prev));
-    if (updated === prev) return item;
+    const nextBuckets = nextTaskBuckets(item, prev, updated, bucketPatch);
+    const bucketsChanged =
+      nextBuckets !== item.unreadCommentsBuckets &&
+      ((nextBuckets?.urgent ?? 0) !== (item.unreadCommentsBuckets?.urgent ?? 0) ||
+        (nextBuckets?.important ?? 0) !== (item.unreadCommentsBuckets?.important ?? 0) ||
+        (nextBuckets?.normal ?? 0) !== (item.unreadCommentsBuckets?.normal ?? 0) ||
+        (nextBuckets?.quiet ?? 0) !== (item.unreadCommentsBuckets?.quiet ?? 0));
+    if (updated === prev && !bucketsChanged) return item;
     changed = true;
-    return { ...item, unreadCommentsCount: updated };
+    return {
+      ...item,
+      unreadCommentsCount: updated,
+      ...(nextBuckets ? { unreadCommentsBuckets: nextBuckets } : {}),
+    };
   });
   return changed ? next : null;
 }
 
 /**
- * Точечно обновляет `unreadCommentsCount` задачи прямо в кэшах TanStack Query
- * (`tasksKeys.listPages()` и `tasksKeys.kanbanAll()`), без отдельного Zustand-оверлея (#2028):
- * любой последующий рефетч с сервера автоматически перезаписывает кэш истинным значением
- * (нет двойного счёта `2 + 2 = 4` и нет «заморозки» после WS-реконнекта или смены аккаунта).
+ * Точечно обновляет `unreadCommentsCount` и `unreadCommentsBuckets` задачи прямо в кэшах
+ * TanStack Query (`tasksKeys.listPages()` и `tasksKeys.kanbanAll()`), без отдельного
+ * Zustand-оверлея (#2028, #2068): любой последующий рефетч с сервера автоматически
+ * перезаписывает кэш истинным значением.
  */
 export function patchTaskUnreadInCache(
   queryClient: QueryClient,
   taskId: string,
   updater: (prev: number) => number,
   dedupeKey?: string,
+  bucketPatch?: TaskUnreadBucketPatch,
 ): void {
   if (!taskId) return;
   if (dedupeKey) {
@@ -97,7 +138,7 @@ export function patchTaskUnreadInCache(
       if (!old?.pages) return old;
       let changed = false;
       const pages = old.pages.map((page) => {
-        const nextItems = patchTaskItems(page?.items, taskId, updater);
+        const nextItems = patchTaskItems(page?.items, taskId, updater, bucketPatch);
         if (!nextItems) return page;
         changed = true;
         return { ...page, items: nextItems };
@@ -109,7 +150,7 @@ export function patchTaskUnreadInCache(
   queryClient.setQueriesData<Paginated<TaskListItem>>(
     { queryKey: tasksKeys.kanbanAll() },
     (old) => {
-      const nextItems = patchTaskItems(old?.items, taskId, updater);
+      const nextItems = patchTaskItems(old?.items, taskId, updater, bucketPatch);
       return nextItems && old ? { ...old, items: nextItems } : old;
     },
   );
@@ -117,7 +158,7 @@ export function patchTaskUnreadInCache(
   queryClient.setQueriesData<Paginated<TaskListItem>>(
     { queryKey: userRelationsKeys.tasksAll() },
     (old) => {
-      const nextItems = patchTaskItems(old?.items, taskId, updater);
+      const nextItems = patchTaskItems(old?.items, taskId, updater, bucketPatch);
       return nextItems && old ? { ...old, items: nextItems } : old;
     },
   );

@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import type { UnreadBuckets } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import { queryTaskUnreadBuckets } from './conversations/conversations-unread.helper.js';
 import type { ChatMessageAccess, ChatMessageSnapshot } from './message-access.port.js';
 
 const EXCERPT_MAX = 160;
@@ -210,6 +212,15 @@ export class MessageAccessProvider implements ChatMessageAccess {
       if (row.unread_count > 0) map.set(row.task_id, row.unread_count);
     }
     return map;
+  }
+
+  /** Батчевый подсчёт 4-уровневых непрочитанных чатов задач через `UNREAD_BUCKETS_LATERAL` (#2068). */
+  taskUnreadBuckets(
+    taskIds: readonly string[],
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<Map<string, UnreadBuckets>> {
+    return queryTaskUnreadBuckets(this.client(tx), taskIds, userId);
   }
 
   /**

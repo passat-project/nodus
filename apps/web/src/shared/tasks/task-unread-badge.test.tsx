@@ -20,17 +20,55 @@ describe('TaskUnreadBadge и кэш непрочитанных (#2028)', () => {
     resetTaskUnreadDedupe();
   });
 
-  it('скрыт при 0, показывает +N до 999 точным числом без +99+', () => {
+  it('скрыт при 0 и при одних только quiet-сообщениях (точку не показываем), цвет по приоритету (#2028, #2068)', () => {
     const { container, rerender } = render(
       <TaskUnreadBadge task={{ id: 't-zero', unreadCommentsCount: 0 }} />,
     );
     expect(container.querySelector('[data-task-unread-badge]')).toBeNull();
 
+    // Только quiet-сообщения — бейдж скрыт, тихую точку не рисуем.
+    rerender(
+      <TaskUnreadBadge
+        task={{
+          id: 't-quiet',
+          unreadCommentsCount: 0,
+          unreadCommentsBuckets: { urgent: 0, important: 0, normal: 0, quiet: 3 },
+        }}
+      />,
+    );
+    expect(container.querySelector('[data-task-unread-badge]')).toBeNull();
+    expect(container.querySelector('[data-slot="quiet-unread-dot"]')).toBeNull();
+
+    // Обычная переписка (normal) — серый счётчик до 999 точным числом.
     rerender(<TaskUnreadBadge task={{ id: 't-124', unreadCommentsCount: 124 }} />);
     expect(screen.getByText('+124')).toBeTruthy();
 
     rerender(<TaskUnreadBadge task={{ id: 't-big', unreadCommentsCount: 1500 }} />);
     expect(screen.getByText('+999')).toBeTruthy();
+
+    // Важные (упоминание/ответ) — красный счётчик `important`.
+    rerender(
+      <TaskUnreadBadge
+        task={{
+          id: 't-imp',
+          unreadCommentsCount: 5,
+          unreadCommentsBuckets: { urgent: 0, important: 2, normal: 3, quiet: 0 },
+        }}
+      />,
+    );
+    expect(screen.getByText('+2')).toBeTruthy();
+
+    // Срочные (`urgent`) — фирменная молния.
+    rerender(
+      <TaskUnreadBadge
+        task={{
+          id: 't-urg',
+          unreadCommentsCount: 3,
+          unreadCommentsBuckets: { urgent: 1, important: 2, normal: 0, quiet: 0 },
+        }}
+      />,
+    );
+    expect(container.querySelector('[data-slot="urgent-unread-badge"]')).toBeTruthy();
   });
 
   it('patchTaskUnreadInCache обновляет listPages и kanbanAll, дедуплицирует ключ и не удваивает после рефетча', () => {
