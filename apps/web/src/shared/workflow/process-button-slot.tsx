@@ -142,11 +142,13 @@ export function ProcessButtonSlot({
     <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
       <div
         ref={groupRef}
+        data-bar-slot={main ? 'primary' : 'secondary'}
         className={cn(
-          // min-w-0 (#1356): в тесном баре вторичный слот сжимается до
-          // перехода в компактный режим; главная кнопка не сжимается (#1539).
+          // overflow-hidden + min-w-[4rem] (#2067): фон и иконка вторичной split-кнопки
+          // никогда не сжимаются меньше квадрата иконки (`w-9`) + стрелки (`w-7`) и не ломаются.
           // При внешнем блокере (#1441) обе половины split-кнопки в едином спокойном тоне без opacity-50.
-          'inline-flex min-w-0 items-stretch rounded-md',
+          'inline-flex items-stretch overflow-hidden rounded-md',
+          main || compact ? 'shrink-0' : 'min-w-[4rem]',
           !first.pressNode &&
             (first.blocked
               ? 'border border-border/80 bg-muted/40'
@@ -234,6 +236,7 @@ function SlotButton({
       type="button"
       disabled={Boolean(item.running)}
       data-action-primary={main ? '' : undefined}
+      data-bar-slot={attached ? undefined : main ? 'primary' : 'secondary'}
       aria-busy={item.running || undefined}
       data-blocked={item.blocked || undefined}
       aria-label={item.name}
@@ -252,10 +255,9 @@ function SlotButton({
         // На мобильном (ряд с «Ещё») длинное название усекается, чтобы не
         // выталкивать соседние кнопки за край экрана.
         main && (isMobile ? 'min-w-0' : 'shrink-0'),
-        !main && 'min-w-0',
-        iconOnly && 'px-2',
-        // Без shrink-0 у вторичных (#1356): в тесном баре подпись усекается до
-        // перехода в компактный режим; слот не вылезает за границу колонки.
+        !main && (iconOnly ? 'w-9 shrink-0 justify-center gap-0 px-0' : 'min-w-9 overflow-hidden'),
+        // Вторичная кнопка не сжимается ниже квадрата иконки `w-9` (#2067):
+        // при нехватке ширины сжимается только `.truncate`, без наезда на фон и иконку.
         attached ? 'rounded-l-md' : 'rounded-md',
         'disabled:cursor-wait disabled:opacity-70',
         item.blocked

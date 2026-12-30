@@ -29,16 +29,21 @@ const makeItem = (
 });
 
 describe('ProcessButtonSlot: геометрия меню split-кнопки (#1360)', () => {
-  it('кнопка сжимаема в тесном баре: min-w-0 без shrink-0, подпись truncate (#1356)', () => {
+  it('кнопка сжимаема до иконки без поломки фона: min-w-9, overflow-hidden, подпись truncate (#1356, #2067)', () => {
     render(
       <ProcessButtonSlot
         items={[makeItem('issue', 'Выдать в печать'), makeItem('move', 'Перенести')]}
         slotLabel="Ещё действия"
       />,
     );
+    const group = screen.getByRole('group', { name: 'Ещё действия' });
+    expect(group.className).toContain('min-w-[4rem]');
+    expect(group.className).toContain('overflow-hidden');
     const button = screen.getByRole('button', { name: 'Выдать в печать' });
-    // Сжимаемость (#1356): слот не вылезает за границу панели данных на минимуме.
-    expect(button.className).toContain('min-w-0');
+    // Сжимаемость (#1356, #2067): текст ужимается через truncate, но сама кнопка
+    // не сжимается ниже квадрата иконки `min-w-9`, сохраняя фон и геометрию.
+    expect(button.className).toContain('min-w-9');
+    expect(button.className).toContain('overflow-hidden');
     expect(button.className).not.toContain('shrink-0');
     const label = button.querySelector('span');
     expect(label?.className).toContain('min-w-0');
@@ -103,7 +108,9 @@ describe('ProcessButtonSlot: геометрия меню split-кнопки (#13
     const secondary = screen.getByRole('button', { name: 'Выдать в печать' });
     expect(secondary.textContent).toBe('');
     expect(secondary.getAttribute('title')).toBe('Выдать в печать');
-    expect(secondary.className).toContain('px-2');
+    expect(secondary.className).toContain('w-9');
+    expect(secondary.className).toContain('shrink-0');
+    expect(secondary.className).toContain('px-0');
 
     const main = screen.getByRole('button', { name: 'Согласовать' });
     expect(main.textContent).toContain('Согласовать');

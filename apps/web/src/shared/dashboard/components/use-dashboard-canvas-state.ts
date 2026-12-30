@@ -25,6 +25,7 @@ import {
   resolveEffectiveWidthMode,
 } from '../model/responsive-layout.js';
 import { useDashboardEditor } from '../model/use-dashboard-editor.js';
+import { useDashboardLiveSync } from '../model/use-dashboard-live-sync.js';
 import { useWidthPreference } from '../model/use-width-preference.js';
 import { normalizeDashboardTexts } from '../model/widget-metric-text.js';
 import type { DashboardHeaderActions } from './dashboard-canvas.js';
@@ -220,6 +221,20 @@ export function useDashboardCanvasState({
     }),
     [customRange, globalFilterValues, runtime],
   );
+
+  // Единый срез полотна при смене фильтров/периода и фоновая свежесть живых трудозатрат (#2065).
+  useDashboardLiveSync({
+    resetKey,
+    queryPrefix: runtime.queryPrefix,
+    scopeContext: runtime.scopeContext,
+    widgets: activeWidgets,
+    isEditing,
+    queriesEnabled: runtime.queriesEnabled,
+    globalPeriod,
+    customRange,
+    globalFilterValues,
+    crossFilters,
+  });
 
   const rightPanelOpen = Boolean((isEditing && editor.selectedWidget) || (!isEditing && drilldown));
   const containerMaxWidth = resolveDashboardContainerMaxWidth(effectiveWidthMode, rightPanelOpen);
