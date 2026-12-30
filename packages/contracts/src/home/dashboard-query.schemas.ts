@@ -216,6 +216,7 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
     deltaPercent: z.number().nullable(),
     hint: z.string().optional(),
     sparkline: z.array(z.number()).optional(),
+    warning: z.string().optional(),
   }),
   z.object({
     kind: z.literal('chart'),
@@ -231,6 +232,7 @@ export const widgetQueryPayloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('leaderboard'),
     unit: z.string().optional(),
     rows: z.array(leaderboardRowSchema),
+    warning: z.string().optional(),
   }),
   z.object({
     kind: z.literal('pivot'),

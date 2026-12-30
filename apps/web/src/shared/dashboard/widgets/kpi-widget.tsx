@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, ExternalLink } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, ExternalLink } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
 import {
   ui,
@@ -99,7 +99,11 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
   const deltaPositive = delta !== null && delta > 0;
   const deltaNegative = delta !== null && delta < 0;
   const isCompact = widget.layout.h <= 2;
-  const thresholdTone = resolveThresholdTone(data.value, widget.thresholds);
+  const mixedCurrencies = data.warning === 'mixed_currencies';
+  // При смешении разных валют не красим светофор и не считаем % цели по бессмысленной сумме (#2040).
+  const thresholdTone = mixedCurrencies
+    ? null
+    : resolveThresholdTone(data.value, widget.thresholds);
   const accentColor =
     thresholdTone === 'success'
       ? 'var(--success)'
@@ -110,7 +114,7 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
           : chartToneVar(widget.tone);
 
   const targetPct =
-    widget.targetValue !== undefined && widget.targetValue > 0
+    !mixedCurrencies && widget.targetValue !== undefined && widget.targetValue > 0
       ? Math.max(0, Math.min(100, Math.round((data.value / widget.targetValue) * 100)))
       : null;
 
@@ -127,7 +131,11 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
       }}
       className={cn(
         '@container flex h-full flex-col',
-        isCompact ? 'justify-center' : 'justify-between gap-1.5 @min-[230px]:gap-2',
+        isCompact
+          ? mixedCurrencies
+            ? 'justify-center gap-1'
+            : 'justify-center'
+          : 'justify-between gap-1.5 @min-[230px]:gap-2',
         clickable && 'cursor-pointer focus:outline-none',
       )}
     >
@@ -145,9 +153,9 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
                 thresholdTone === null && 'text-foreground',
               )}
             >
-              {numberFormatter.format(data.value)}
+              {mixedCurrencies ? '—' : numberFormatter.format(data.value)}
             </span>
-            {data.unit ? (
+            {!mixedCurrencies && data.unit ? (
               <span className="font-mono text-xs font-medium text-muted-foreground @min-[215px]:text-sm">
                 {data.unit}
               </span>
@@ -227,7 +235,9 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
               ) : null}
             </span>
           ) : (
-            <span className="truncate text-muted-foreground">{data.hint ?? ''}</span>
+            <span className="truncate text-muted-foreground">
+              {mixedCurrencies ? '' : (data.hint ?? '')}
+            </span>
           )}
           <div className="flex shrink-0 items-center gap-1.5">
             {widget.showSparkline && data.sparkline && data.sparkline.length >= 2 ? (
@@ -239,6 +249,20 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
               </span>
             ) : null}
           </div>
+        </div>
+      ) : null}
+
+      {/* Предупреждение о смешении разных валют видно в любом режиме KPI — включая компактный и с целью (#2040). */}
+      {mixedCurrencies ? (
+        <div
+          role="status"
+          data-testid="kpi-mixed-currencies-warning"
+          className="flex shrink-0 items-start gap-1 text-[11px] leading-tight text-warning"
+        >
+          <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 whitespace-normal">
+            {ui.reports.builder.mixedCurrenciesWarning}
+          </span>
         </div>
       ) : null}
     </div>

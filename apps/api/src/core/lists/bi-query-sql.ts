@@ -11,6 +11,7 @@ import {
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../errors/domain-exception.js';
+import { currencyCodeSql } from './bi-query-currency.js';
 import { safeIsoDateExpr } from './bi-query-date-sql.js';
 
 export {
@@ -175,12 +176,15 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       const amountText = Prisma.sql`(${jsonVal} ->> 'amount')`;
       const num = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'object' AND ${amountText} ~ ${NUMERIC_RE} THEN (${amountText})::numeric ELSE NULL END)`;
       const curr = Prisma.sql`(CASE WHEN jsonb_typeof(${jsonVal}) = 'object' THEN NULLIF(btrim(${jsonVal} ->> 'currencyId'), '') ELSE NULL END)`;
+      // В таблицах выводим сумму вместе с кодом валюты (`1500 BYN`), чтобы не терять единицу (#2040).
+      const currCode = currencyCodeSql(curr);
+      const labelExpr = Prisma.sql`(CASE WHEN ${num} IS NULL THEN '' WHEN ${curr} IS NULL THEN (${num})::text ELSE (${num})::text || ' ' || ${currCode} END)`;
       return {
         key: field,
         label: def.name,
         type: 'money',
         expr: num,
-        labelExpr: Prisma.sql`COALESCE((${num})::text, '')`,
+        labelExpr,
         numericExpr: num,
         currencyExpr: curr,
       };
@@ -322,12 +326,14 @@ export function resolveBiField(field: string, spec: BiEntitySqlSpec): ResolvedBi
       const amountText = Prisma.sql`(${rawV} ->> 'amount')`;
       const num = Prisma.sql`(CASE WHEN jsonb_typeof(${rawV}) = 'object' AND ${amountText} ~ ${NUMERIC_RE} THEN (${amountText})::numeric WHEN ${textVal} ~ ${NUMERIC_RE} THEN (${textVal})::numeric ELSE NULL END)`;
       const curr = Prisma.sql`(CASE WHEN jsonb_typeof(${rawV}) = 'object' THEN NULLIF(btrim(${rawV} ->> 'currencyId'), '') ELSE NULL END)`;
+      const currCode = currencyCodeSql(curr);
+      const labelExpr = Prisma.sql`(CASE WHEN ${num} IS NULL THEN '' WHEN ${curr} IS NULL THEN (${num})::text ELSE (${num})::text || ' ' || ${currCode} END)`;
       return {
         key: field,
         label: def.name,
         type: 'number',
         expr: num,
-        labelExpr: Prisma.sql`COALESCE((${num})::text, '')`,
+        labelExpr,
         numericExpr: num,
         currencyExpr: curr,
       };

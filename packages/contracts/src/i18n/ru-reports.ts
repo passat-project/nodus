@@ -129,7 +129,7 @@ export const reportsStrings = {
     dateFieldLabel: 'Поле даты для периода',
     dateFieldDefault: 'По умолчанию (дата создания)',
     incompleteHint: 'Настройте источник и показатель в панели справа',
-    mixedCurrenciesWarning: 'Обнаружены разные валюты — данные показаны без смешивания',
+    mixedCurrenciesWarning: 'Обнаружены разные валюты — отфильтруйте по одной валюте',
     timeoutError: 'Превышено время расчёта виджета',
     entities: {
       tasks: 'Задачи',

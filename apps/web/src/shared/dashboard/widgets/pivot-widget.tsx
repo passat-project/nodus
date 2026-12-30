@@ -20,11 +20,15 @@ interface PivotWidgetProps {
 export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidgetProps) {
   const flatValues = data.cells.flat().filter((v): v is number => typeof v === 'number');
   const maxVal = Math.max(1, ...flatValues);
+  // При разных валютах не рисуем суммарные столбцы/строку «Итого», чтобы не складывать BYN и USD (#2040).
+  const showTotals = widget.showTotals && data.warning !== 'mixed_currencies';
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {data.warning === 'mixed_currencies' ? (
-        <p className="mb-1 text-[11px] text-warning">{ui.reports.builder.mixedCurrenciesWarning}</p>
+        <p role="status" className="mb-1 shrink-0 text-[11px] leading-tight text-warning">
+          {ui.reports.builder.mixedCurrenciesWarning}
+        </p>
       ) : null}
       <div className="min-h-0 flex-1 overflow-auto border-t border-border/70 pt-1">
         <table className="w-full border-collapse text-xs">
@@ -41,7 +45,7 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
                   {col}
                 </th>
               ))}
-              {widget.showTotals ? (
+              {showTotals ? (
                 <th className="sticky top-0 bg-card px-2 py-1.5 text-right font-semibold text-foreground whitespace-nowrap">
                   {ui.reports.labels.pivotTotal}
                 </th>
@@ -82,7 +86,7 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
                     </td>
                   );
                 })}
-                {widget.showTotals ? (
+                {showTotals ? (
                   <td className="px-2 py-1.5 text-right font-mono font-semibold text-foreground tabular-nums">
                     {numFmt.format(data.rowTotals[rIdx] ?? 0)}
                     {data.unit ? ` ${data.unit}` : ''}
@@ -91,7 +95,7 @@ export function PivotWidget({ widget, data, isEditing, onCellClick }: PivotWidge
               </tr>
             ))}
           </tbody>
-          {widget.showTotals && data.rowLabels.length > 0 ? (
+          {showTotals && data.rowLabels.length > 0 ? (
             <tfoot>
               <tr className="border-t border-border bg-muted/40 font-semibold">
                 <td className="sticky left-0 bg-muted/40 px-2 py-1.5 text-foreground">

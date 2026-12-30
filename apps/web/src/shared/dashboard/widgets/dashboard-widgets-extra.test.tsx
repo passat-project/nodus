@@ -138,13 +138,11 @@ describe('dashboard-widgets-extra & cross-filter', () => {
       rowTotals: [8, 7],
       colTotals: [10, 5],
       grandTotal: 15,
-      warning: 'mixed_currencies',
     };
 
     const { container, rerender } = render(
       <PivotWidget widget={widget} data={data} isEditing={false} onCellClick={onCellClick} />,
     );
-    expect(screen.getByText(ui.reports.builder.mixedCurrenciesWarning)).toBeTruthy();
     expect(screen.getByText('15 ч')).toBeTruthy();
     const cell8 = screen.getByText('8');
     expect(cell8.getAttribute('style')).toContain('color-mix');

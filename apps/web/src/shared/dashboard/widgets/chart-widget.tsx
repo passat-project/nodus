@@ -192,7 +192,9 @@ export function ChartWidget({
 
   const warningBanner =
     data.warning === 'mixed_currencies' ? (
-      <p className="mb-1 text-[11px] text-warning">{ui.reports.builder.mixedCurrenciesWarning}</p>
+      <p role="status" className="mb-1 shrink-0 text-[11px] leading-tight text-warning">
+        {ui.reports.builder.mixedCurrenciesWarning}
+      </p>
     ) : null;
 
   if (widget.chartType === 'horizontal_bar') {
