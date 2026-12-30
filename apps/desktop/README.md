@@ -166,8 +166,9 @@ tao 0.37.1 `WM_DISPLAYCHANGE` не пробрасывает — поэтому �
 следующая фаза навесит панель в шапку портала с тем же DOM-id кнопки
 максимизации `portal-window-maximize`. Высота строки — контракт
 `SHELL_PANEL_HEIGHT = 40` px (contracts, px — не масштабируется
-`--ui-scale`). Пустое место строки: pointerdown левой → перетаскивание,
-двойной клик → развернуть/восстановить.
+`--ui-scale`). Пустое место строки: `mousedown` левой кнопкой (`detail === 1`) →
+перетаскивание, второй клик двойного (`detail === 2`) → развернуть/восстановить
+(как в штатной drag-зоне Tauri, без отдельного `dblclick`).
 
 - Кнопки окна — команды моста (`window_minimize`, `window_toggle_maximize`,
   `window_close`, `window_start_dragging`, `window_is_maximized`,
