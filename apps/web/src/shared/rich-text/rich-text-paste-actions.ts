@@ -4,7 +4,7 @@
  * Загружается лениво только при появлении `RichTextPasteBar`, не раздувая стартовый чанк web.
  */
 import type { Editor, JSONContent } from '@tiptap/react';
-import type { Schema } from '@tiptap/pm/model';
+import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 
 import { isSafeClipboardHref } from './rich-text-clipboard.js';
 import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
@@ -158,6 +158,30 @@ export function sanitizeJsonNodesForSchema(
   return out;
 }
 
+/** Заменяет диапазон `[from, to]` на чистый текст без наследования марок и без разрыва абзаца
+ *  для одноабзацных вставок (одна транзакция → один `Ctrl+Z`, #2042). */
+function replaceRangeWithPlain(editor: Editor, from: number, to: number, plain: string): boolean {
+  const paragraphs = plainTextToParagraphNodes(plain);
+  if (paragraphs.length === 1) {
+    return editor
+      .chain()
+      .focus()
+      .command(({ tr, state }) => {
+        const schema = state.schema;
+        const lines = plain.replace(/\r\n?/gu, '\n').split('\n');
+        const nodes: PMNode[] = [];
+        lines.forEach((line, idx) => {
+          if (idx > 0 && schema.nodes.hardBreak) nodes.push(schema.nodes.hardBreak.create());
+          if (line.length > 0) nodes.push(schema.text(line));
+        });
+        tr.replaceWith(from, to, nodes);
+        return true;
+      })
+      .run();
+  }
+  return editor.chain().focus().insertContentAt({ from, to }, paragraphs).run();
+}
+
 /** Применяет выбранное на плашке действие к ранее вставленному диапазону одной транзакцией
  *  (одно нажатие `Ctrl+Z` полностью откатывает переключение). */
 export function applyPasteOfferAction(
@@ -172,11 +196,8 @@ export function applyPasteOfferAction(
   if (to <= from) return false;
 
   if (action === 'plain') {
-    return editor
-      .chain()
-      .focus()
-      .insertContentAt({ from, to }, plainTextToParagraphNodes(offer.plain))
-      .run();
+    if (!offer.plain) return false;
+    return replaceRangeWithPlain(editor, from, to, offer.plain);
   }
 
   if (action === 'keep-list' && offer.originalListHtml) {
@@ -203,7 +224,21 @@ export function applyPasteOfferAction(
       if (safeNodes.length === 0) return false;
       const validated = editor.state.schema.nodeFromJSON({ type: 'doc', content: safeNodes });
       if (!validated.textContent.trim()) return false;
-      return editor.chain().focus().insertContentAt({ from, to }, safeNodes).run();
+      const $from = editor.state.doc.resolve(from);
+      const $to = editor.state.doc.resolve(to);
+      const inlineOnly =
+        safeNodes.length === 1 &&
+        safeNodes[0]?.type === 'paragraph' &&
+        Array.isArray(safeNodes[0].content) &&
+        safeNodes[0].content.length > 0 &&
+        $from.sameParent($to) &&
+        $from.parent.type.name === 'paragraph' &&
+        $from.parent.content.size > to - from;
+      return editor
+        .chain()
+        .focus()
+        .insertContentAt({ from, to }, inlineOnly ? safeNodes[0]!.content! : safeNodes)
+        .run();
     } catch {
       return false;
     }

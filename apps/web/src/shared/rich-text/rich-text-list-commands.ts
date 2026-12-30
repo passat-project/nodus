@@ -33,6 +33,19 @@ export function plainTextToParagraphNodes(plain: string): JSONContent[] {
   });
 }
 
+/**
+ * Преобразует plain-text для вставки в редактор без разрыва текущего абзаца (#2042):
+ * одноабзацный текст (без `\n\n`) возвращается инлайн-узлами (`text` + `hardBreak`),
+ * многоабзацный — массивом `paragraph`.
+ */
+export function plainTextToPasteContent(plain: string): JSONContent[] {
+  const paragraphs = plainTextToParagraphNodes(plain);
+  if (paragraphs.length === 1 && paragraphs[0]?.content && paragraphs[0].content.length > 0) {
+    return paragraphs[0].content;
+  }
+  return paragraphs;
+}
+
 /** Разбивает содержимое абзаца на логические строки по узлам `hardBreak`. */
 function splitParagraphByHardBreaks(paragraph: PMNode, paraPos: number): LineSegment[] {
   const segments: LineSegment[] = [];

@@ -79,7 +79,7 @@ export function RichTextPasteBarView({
             <Sparkles className="size-[0.6rem] shrink-0" strokeWidth={1.75} aria-hidden />
             {t.pasteApplyMarkdown}
           </Button>
-        ) : (
+        ) : offer.plain ? (
           <Button
             type="button"
             variant="ghost"
@@ -91,7 +91,7 @@ export function RichTextPasteBarView({
             <RemoveFormatting className="size-[0.6rem] shrink-0" strokeWidth={1.75} aria-hidden />
             {t.pasteAsPlain}
           </Button>
-        )}
+        ) : null}
 
         <Button
           type="button"

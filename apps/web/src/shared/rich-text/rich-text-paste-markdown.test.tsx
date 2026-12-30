@@ -154,4 +154,42 @@ describe('Применение сырого Markdown, AppSec-границы и �
       host.remove();
     }
   });
+
+  it('однострочная вставка (Ctrl+Shift+V / «Только текст») в середине абзаца не рвёт строку и снимает марки', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: '<p>Привет мир</p>',
+    });
+    try {
+      editor.commands.setTextSelection(8);
+      handleSmartRichPaste(editor, { preventDefault: vi.fn() }, 'срочно ', '', { plainOnly: true });
+      expect(editor.getHTML()).toBe('<p>Привет срочно мир</p>');
+
+      // Откат на «Только текст» после инлайн-форматирования не рвёт абзац и снимает <strong>.
+      editor.commands.setContent('<p>Привет <strong>срочно</strong> мир</p>');
+      expect(
+        applyPasteOfferAction(
+          editor,
+          { id: 1, kind: 'external-rich', from: 8, to: 14, plain: 'срочно' },
+          'plain',
+        ),
+      ).toBe(true);
+      expect(editor.getHTML()).toBe('<p>Привет срочно мир</p>');
+
+      // При пустом `offer.plain` действие `plain` безопасно отклоняется, не стирая документ.
+      expect(
+        applyPasteOfferAction(
+          editor,
+          { id: 2, kind: 'external-list', from: 1, to: 10, plain: '' },
+          'plain',
+        ),
+      ).toBe(false);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+  });
 });

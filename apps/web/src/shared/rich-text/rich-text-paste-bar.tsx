@@ -12,7 +12,7 @@ import {
 import type { Editor } from '@tiptap/react';
 import type { Node as PMNode } from '@tiptap/pm/model';
 
-import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
+import { plainTextToPasteContent } from './rich-text-list-commands.js';
 import {
   preloadPasteNormalizer,
   type PasteOffer,
@@ -138,7 +138,7 @@ export function useRichTextPasteOffer(
           applyPasteOfferAction(editor, currentOffer, action);
         })
         .catch(() => {
-          if (action !== 'plain' || editor.isDestroyed) return;
+          if (action !== 'plain' || !currentOffer.plain || editor.isDestroyed) return;
           if (expectedDoc && editor.state.doc !== expectedDoc) return;
           const maxPos = editor.state.doc.content.size;
           const from = Math.max(0, Math.min(currentOffer.from, maxPos));
@@ -147,7 +147,7 @@ export function useRichTextPasteOffer(
             editor
               .chain()
               .focus()
-              .insertContentAt({ from, to }, plainTextToParagraphNodes(currentOffer.plain))
+              .insertContentAt({ from, to }, plainTextToPasteContent(currentOffer.plain))
               .run();
           }
         });

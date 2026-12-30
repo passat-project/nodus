@@ -14,7 +14,7 @@
 import type { Content, Editor } from '@tiptap/react';
 
 import { isNodusClipboardHtml } from './rich-text-clipboard.js';
-import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
+import { plainTextToPasteContent } from './rich-text-list-commands.js';
 
 /** Контракт лениво подгружаемого нормализатора внешнего HTML (`rich-text-paste-normalize.ts`). */
 export interface ExternalHtmlNormalizer {
@@ -61,7 +61,7 @@ const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
 export const MAX_EXTERNAL_HTML_CHARS = 256_000;
 /** Линейные (без ReDoS) детекторы смысловых тегов и inline-стилей во внешнем HTML. */
 const EXTERNAL_RICH_TAG_RE =
-  /<(?:strong|b|em|i|u|s|del|code|pre|blockquote|mark|h[1-6]|a\s+[^<>]{0,2048}href=)/iu;
+  /<(?:strong|b|em|i|u|s|del|code|pre|blockquote|mark|h[1-6]|a\s[^<>]{0,2048}href=)/iu;
 const EXTERNAL_RICH_STYLE_RE =
   /(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-style\s*:\s*italic|text-decoration(?:-line)?\s*:[^;":]{0,120}(?:underline|line-through))/iu;
 
@@ -165,7 +165,7 @@ export function handleSmartRichPaste(
   if (plainOnly) {
     if (!plain) return false;
     event.preventDefault();
-    editor.chain().focus().insertContent(plainTextToParagraphNodes(plain)).run();
+    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
     return true;
   }
 
@@ -177,25 +177,27 @@ export function handleSmartRichPaste(
   if (html && html.length > MAX_EXTERNAL_HTML_CHARS) {
     if (!plain) return false;
     event.preventDefault();
-    editor.chain().focus().insertContent(plainTextToParagraphNodes(plain)).run();
+    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
     return true;
   }
 
+  const expectedDoc = editor.state.doc;
+
   /** Безопасный откат на plain-текст при сетевом отказе загрузки ленивого чанка нормализатора. */
   const fallbackInsertPlain = () => {
-    if (editor.isDestroyed || !plain) return;
-    editor.chain().focus().insertContent(plainTextToParagraphNodes(plain)).run();
+    if (editor.isDestroyed || editor.state.doc !== expectedDoc || !plain) return;
+    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
   };
 
   if (html && HTML_LIST_TAG_RE.test(html)) {
     event.preventDefault();
-    const applyExternalList = (norm: ExternalHtmlNormalizer) => {
-      if (editor.isDestroyed) return;
+    const applyExternalList = (norm: ExternalHtmlNormalizer, checkDoc: boolean) => {
+      if (editor.isDestroyed || (checkDoc && editor.state.doc !== expectedDoc)) return;
       const { flattened, originalListHtml } = norm.normalizeExternalListHtml(html);
       const range = flattened
         ? insertAndMeasure(editor, flattened)
         : plain
-          ? insertAndMeasure(editor, plainTextToParagraphNodes(plain))
+          ? insertAndMeasure(editor, plainTextToPasteContent(plain))
           : null;
       if (range && onOffer && (originalListHtml || plain)) {
         onOffer({
@@ -208,20 +210,20 @@ export function handleSmartRichPaste(
         });
       }
     };
-    if (cachedNormalizer) applyExternalList(cachedNormalizer);
-    else void preloadPasteNormalizer().then(applyExternalList, fallbackInsertPlain);
+    if (cachedNormalizer) applyExternalList(cachedNormalizer, false);
+    else void preloadPasteNormalizer().then((n) => applyExternalList(n, true), fallbackInsertPlain);
     return true;
   }
 
   if (html && hasExternalRichFormatting(html)) {
     event.preventDefault();
-    const applyExternalRich = (norm: ExternalHtmlNormalizer) => {
-      if (editor.isDestroyed) return;
+    const applyExternalRich = (norm: ExternalHtmlNormalizer, checkDoc: boolean) => {
+      if (editor.isDestroyed || (checkDoc && editor.state.doc !== expectedDoc)) return;
       const sanitized = norm.sanitizeExternalHtml(html);
       const range = sanitized
         ? insertAndMeasure(editor, sanitized)
         : plain
-          ? insertAndMeasure(editor, plainTextToParagraphNodes(plain))
+          ? insertAndMeasure(editor, plainTextToPasteContent(plain))
           : null;
       if (range && onOffer && plain && sanitized) {
         onOffer({
@@ -233,14 +235,14 @@ export function handleSmartRichPaste(
         });
       }
     };
-    if (cachedNormalizer) applyExternalRich(cachedNormalizer);
-    else void preloadPasteNormalizer().then(applyExternalRich, fallbackInsertPlain);
+    if (cachedNormalizer) applyExternalRich(cachedNormalizer, false);
+    else void preloadPasteNormalizer().then((n) => applyExternalRich(n, true), fallbackInsertPlain);
     return true;
   }
 
   if (!html && plain && hasExplicitMarkdownFormatting(plain)) {
     event.preventDefault();
-    const range = insertAndMeasure(editor, plainTextToParagraphNodes(plain));
+    const range = insertAndMeasure(editor, plainTextToPasteContent(plain));
     if (range && onOffer) {
       onOffer({
         id: nextPasteOfferId++,
