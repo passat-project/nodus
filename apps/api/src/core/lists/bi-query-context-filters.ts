@@ -251,12 +251,13 @@ export function buildBiEntitySchema(spec: BiEntitySqlSpec): BiBuilderEntitySchem
     });
   }
   for (const ind of spec.indicatorDefs?.values() ?? []) {
+    const isNum = ind.kind === 'number' || ind.kind === 'duration';
     fields.push({
       key: `ind.${ind.id}`,
       label: ind.name,
       valueKind: ind.kind,
-      groupable: ind.kind !== 'number',
-      aggregatable: ind.kind === 'number',
+      groupable: !isNum,
+      aggregatable: isNum,
       filterable: true,
       group: 'indicator',
     });

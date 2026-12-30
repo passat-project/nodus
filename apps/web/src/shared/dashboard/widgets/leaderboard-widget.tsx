@@ -17,9 +17,8 @@ import {
   getMetricFilterDimension,
   type ActiveCrossFilter,
 } from '../model/cross-filter.js';
+import { formatDashboardValue } from './dashboard-value-format.js';
 import { isInternalPortalPath } from './widget-icons.js';
-
-const numberFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
 type LeaderboardConfig = Extract<DashboardWidget, { kind: 'leaderboard' }>;
 type LeaderboardPayload = Extract<WidgetQueryPayload, { kind: 'leaderboard' }>;
@@ -89,7 +88,11 @@ export function LeaderboardWidget({
               }
             };
 
-            const formattedValue = `${numberFormatter.format(row.value)}${(row.unit ?? data.unit) ? ` ${row.unit ?? data.unit}` : ''}`;
+            const formattedValue = formatDashboardValue(
+              row.value,
+              row.valueFormat ?? data.valueFormat,
+              row.unit ?? data.unit,
+            );
 
             return (
               <Tooltip key={row.id}>

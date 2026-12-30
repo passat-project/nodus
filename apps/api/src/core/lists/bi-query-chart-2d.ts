@@ -1,4 +1,9 @@
-import type { BiBuilderQuery, DashboardCrossFilters, WidgetQueryResult } from '@nodus/contracts';
+import type {
+  BiBuilderQuery,
+  DashboardCrossFilters,
+  WidgetQueryResult,
+  WidgetValueFormat,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
@@ -8,10 +13,11 @@ import {
   extractCurrencyIds,
   isMoneyAggregation,
   resolveBiCurrencySummary,
+  type BiCurrencySummary,
 } from './bi-query-currency.js';
 import { BI_EMPTY_LABEL, buildDimSql, buildUnnestSql } from './bi-query-drilldown.js';
 import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
-import { buildBiChart2dResult } from './bi-query-pivot.js';
+import { accumulateBiCellMap, isDurationAggregation, roundBi2 } from './bi-query-pivot.js';
 import {
   buildMeasureSql,
   resolveBiField,
@@ -124,7 +130,10 @@ export async function executeBiChart2d(
   const currencySummary = moneyAgg
     ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rows))
     : {};
-  const defaultUnit = resolvedField?.scaleDivisor === 60 ? 'ч' : undefined;
+  const valueFormat = isDurationAggregation(m0.fn, resolvedField)
+    ? ('duration_minutes' as const)
+    : undefined;
+  const defaultUnit = m0.fn === 'share_pct' ? '%' : undefined;
   return buildBiChart2dResult(
     rows,
     m0.fn,
@@ -135,5 +144,92 @@ export async function executeBiChart2d(
     generatedAt,
     currencySummary,
     defaultUnit,
+    valueFormat,
   );
+}
+
+/** Собирает 2D-результат графика (`chart` с `seriesBy`) из агрегированных строк SQL. */
+export function buildBiChart2dResult(
+  rows: readonly { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[],
+  measureFn: BiBuilderQuery['measures'][number]['fn'],
+  sortBy: BiBuilderQuery['sortBy'],
+  isDateBucket: boolean,
+  limit: number,
+  maxSeries: number,
+  generatedAt: string,
+  currency?: BiCurrencySummary,
+  defaultUnit?: string,
+  valueFormat?: WidgetValueFormat,
+): WidgetQueryResult {
+  const isDuration = valueFormat === 'duration_minutes';
+  const cellMap = accumulateBiCellMap(
+    rows,
+    (r) => `${r.g_label}\u0000${r.s_label}`,
+    (r) => r.val,
+    (r) => r.cnt ?? 1,
+    measureFn,
+    isDuration,
+  );
+  const catTotals = accumulateBiCellMap(
+    rows,
+    (r) => r.g_label,
+    (r) => r.val,
+    (r) => r.cnt ?? 1,
+    measureFn,
+    isDuration,
+  );
+  const catStats = new Map<string, { key: string; label: string; total: number }>();
+  for (const r of rows) {
+    if (!catStats.has(r.g_label)) {
+      catStats.set(r.g_label, {
+        key: r.g_key,
+        label: r.g_label,
+        total: catTotals.get(r.g_label) ?? 0,
+      });
+    }
+  }
+  const sortedCats = [...catStats.values()]
+    .sort((a, b) => {
+      if (sortBy === 'value_asc') return a.total - b.total;
+      if (sortBy === 'label_asc') {
+        return isDateBucket ? a.key.localeCompare(b.key) : a.label.localeCompare(b.label, 'ru');
+      }
+      if (sortBy === 'label_desc') {
+        return isDateBucket ? b.key.localeCompare(a.key) : b.label.localeCompare(a.label, 'ru');
+      }
+      return b.total - a.total;
+    })
+    .slice(0, limit);
+  const categories = sortedCats.map((c) => c.label);
+  const seriesNames = [...new Set(rows.map((r) => r.s_label))].slice(0, maxSeries);
+  const series = seriesNames.map((label) => ({
+    key: label,
+    label,
+    values: categories.map((cat) => cellMap.get(`${cat}\u0000${label}`) ?? 0),
+    ...(isDuration ? { valueFormat: 'duration_minutes' as const } : {}),
+  }));
+  const points = sortedCats.map((cat, idx) => ({
+    key: cat.key,
+    label: cat.label,
+    // При смешении разных валют не складываем серии разных валют в общую сумму (#2040).
+    value: currency?.warning
+      ? 0
+      : isDuration
+        ? Math.round(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0))
+        : roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
+  }));
+  const unit = currency?.warning ? undefined : (currency?.unit ?? defaultUnit);
+  return {
+    status: 'ok',
+    generatedAt,
+    data: {
+      kind: 'chart',
+      ...(unit ? { unit } : {}),
+      ...(!currency?.warning && valueFormat ? { valueFormat } : {}),
+      ...(currency?.warning ? { warning: currency.warning } : {}),
+      points,
+      categories,
+      series,
+    },
+  };
 }

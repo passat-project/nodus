@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  formatDurationMinutes,
   listsStrings,
   type AuthUser,
   type CustomFieldDefinition,
@@ -300,7 +301,10 @@ export class LetterListExportSource implements ListExportSource {
         receiptMethod: row.receiptMethodId ? (dictNames.get(row.receiptMethodId) ?? null) : null,
         sendMethod: row.sendMethodId ? (dictNames.get(row.sendMethodId) ?? null) : null,
         assignmentsCount: row.assignmentsTotal,
-        spentMinutes: row.assignmentsSpentMinutes,
+        spentMinutes:
+          row.assignmentsSpentMinutes > 0
+            ? formatDurationMinutes(row.assignmentsSpentMinutes)
+            : null,
         type: typeNames.get(row.typeId) ?? null,
         project: row.projectId ? (projectNames.get(row.projectId) ?? null) : null,
         stage: stageNames.get(row.stageId) ?? null,

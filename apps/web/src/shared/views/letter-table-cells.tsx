@@ -1,6 +1,6 @@
 import { CalendarClock, MessageSquare } from 'lucide-react';
 import type { LetterRef, TaskSystemState } from '@nodus/contracts';
-import { isOpenState, ui } from '@nodus/contracts';
+import { formatDurationMinutes, isOpenState, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatIsoDate, toIsoDate } from '../custom-fields/value-format.js';
@@ -8,12 +8,10 @@ import { monoCell } from '../ui/person-cell.js';
 
 export const dash = <span className={monoCell}>—</span>;
 
-/** Форматирует списанные минуты по поручениям письма в читаемые часы/минуты (#465). */
+/** Форматирует списанные минуты по поручениям письма и итогам списков в точный вид «Ч ч М м» (#465, #2070). */
 export function formatSpentHours(minutes: number): string {
   if (!Number.isFinite(minutes) || minutes <= 0) return '';
-  if (minutes < 60) return `${Math.round(minutes)} ${ui.tasks.minutesShort}`;
-  const hours = minutes / 60;
-  return `${hours.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ${ui.tasks.hoursShort}`;
+  return formatDurationMinutes(minutes);
 }
 
 /** Реквизиты документа корреспондента: «01-12/345 от 20.10.2026». */

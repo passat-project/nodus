@@ -1,9 +1,19 @@
-import { ui, type ChartHeatmap, type ChartPoint, type ChartTone } from '@nodus/contracts';
+import {
+  ui,
+  type ChartHeatmap,
+  type ChartPoint,
+  type ChartTone,
+  type WidgetValueFormat,
+} from '@nodus/contracts';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
+import {
+  buildDurationYAxis,
+  dashboardNumberFormatter,
+  formatDashboardValue,
+  resolveTargetForFormat,
+} from './dashboard-value-format.js';
 import type { EChartsThemePalette } from './echarts-canvas.js';
-
-const valueFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
 /** Экранирует HTML-спецсимволы в тултипе ECharts. */
 export function escapeChartHtml(raw: string): string {
@@ -29,6 +39,7 @@ export interface AdvancedChartContext {
   readonly points: readonly ChartPoint[];
   readonly heatmap?: ChartHeatmap;
   readonly unit: string;
+  readonly valueFormat?: WidgetValueFormat;
   readonly activeKey: string | null;
   readonly targetValue?: number;
 }
@@ -38,20 +49,34 @@ export function buildAdvancedChartOption(
   chartType: 'gauge' | 'funnel' | 'heatmap' | 'treemap' | 'scatter',
   ctx: AdvancedChartContext,
 ): ECBasicOption {
-  const { primaryColor, cursor, palette, baseTooltip, axisLabelStyle, points, unit, activeKey } =
-    ctx;
+  const {
+    primaryColor,
+    cursor,
+    palette,
+    baseTooltip,
+    axisLabelStyle,
+    points,
+    unit,
+    valueFormat,
+    activeKey,
+  } = ctx;
+  const formatVal = (raw: number) => formatDashboardValue(raw, valueFormat, unit);
 
   if (chartType === 'gauge') {
     const first = points[0];
     const currentVal = first?.value ?? 0;
+    const effectiveTarget = resolveTargetForFormat(ctx.targetValue, valueFormat);
+    const defaultMinMax = valueFormat === 'duration_minutes' ? 60 : 100;
     const maxVal =
-      ctx.targetValue && ctx.targetValue > 0 ? ctx.targetValue : Math.max(100, currentVal);
+      effectiveTarget && effectiveTarget > 0
+        ? effectiveTarget
+        : Math.max(defaultMinMax, currentVal);
     return {
       animationDuration: 320,
       tooltip: {
         ...baseTooltip,
         formatter: () =>
-          `<div style="font-weight:600">${escapeChartHtml(first?.label ?? ui.reports.labels.chartMetric)}</div><div>${valueFormatter.format(currentVal)}${escapeChartHtml(unit)}</div>`,
+          `<div style="font-weight:600">${escapeChartHtml(first?.label ?? ui.reports.labels.chartMetric)}</div><div>${escapeChartHtml(formatVal(currentVal))}</div>`,
       },
       series: [
         {
@@ -77,11 +102,11 @@ export function buildAdvancedChartOption(
           detail: {
             valueAnimation: true,
             offsetCenter: [0, '-4%'],
-            fontSize: 24,
+            fontSize: valueFormat === 'duration_minutes' ? 20 : 24,
             fontWeight: 600,
             color: palette.foreground,
             fontFamily: palette.fontFamily,
-            formatter: (v: number) => `${valueFormatter.format(v)}${unit}`,
+            formatter: (v: number) => formatVal(v),
           },
           data: [{ value: currentVal, name: first?.label ?? '' }],
         },
@@ -96,7 +121,7 @@ export function buildAdvancedChartOption(
         ...baseTooltip,
         trigger: 'item',
         formatter: (params: { name?: string; value?: number }) =>
-          `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>${valueFormatter.format(Number(params.value ?? 0))}${escapeChartHtml(unit)}</div>`,
+          `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>${escapeChartHtml(formatVal(Number(params.value ?? 0)))}</div>`,
       },
       series: [
         {
@@ -117,7 +142,7 @@ export function buildAdvancedChartOption(
             fontFamily: palette.fontFamily,
             fontSize: 11,
             formatter: (p: { name?: string; value?: number }) =>
-              `${p.name}: ${valueFormatter.format(Number(p.value ?? 0))}`,
+              `${p.name}: ${formatVal(Number(p.value ?? 0))}`,
           },
           itemStyle: { borderColor: palette.card, borderWidth: 1, borderRadius: 4 },
           data: points.map((p, idx) => ({
@@ -146,7 +171,7 @@ export function buildAdvancedChartOption(
         position: 'top',
         formatter: (params: { value?: [number, number, number] }) => {
           const [xi = 0, yi = 0, val = 0] = params.value ?? [];
-          return `<div style="font-weight:600">${escapeChartHtml(yLabels[yi] ?? '')} · ${escapeChartHtml(xLabels[xi] ?? '')}</div><div>${valueFormatter.format(val)}${escapeChartHtml(unit)}</div>`;
+          return `<div style="font-weight:600">${escapeChartHtml(yLabels[yi] ?? '')} · ${escapeChartHtml(xLabels[xi] ?? '')}</div><div>${escapeChartHtml(formatVal(val))}</div>`;
         },
       },
       grid: {
@@ -181,7 +206,13 @@ export function buildAdvancedChartOption(
         {
           type: 'heatmap',
           data: cells,
-          label: { show: cells.length <= 42, fontSize: 11, color: palette.foreground },
+          label: {
+            show: cells.length <= 42,
+            fontSize: 11,
+            color: palette.foreground,
+            formatter: (params: { value?: [number, number, number] }) =>
+              formatVal(Number(params.value?.[2] ?? 0)),
+          },
           itemStyle: { borderColor: palette.card, borderWidth: 2, borderRadius: 4 },
         },
       ],
@@ -194,7 +225,7 @@ export function buildAdvancedChartOption(
       tooltip: {
         ...baseTooltip,
         formatter: (params: { name?: string; value?: number }) =>
-          `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>${valueFormatter.format(Number(params.value ?? 0))}${escapeChartHtml(unit)}</div>`,
+          `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>${escapeChartHtml(formatVal(Number(params.value ?? 0)))}</div>`,
       },
       series: [
         {
@@ -228,6 +259,15 @@ export function buildAdvancedChartOption(
   }
 
   // `scatter` (точечная / пузырьковая диаграмма).
+  const maxScatterY = Math.max(0, ...points.map((p) => p.value));
+  const scatterYAxis =
+    valueFormat === 'duration_minutes'
+      ? buildDurationYAxis(maxScatterY, axisLabelStyle, palette.border)
+      : {
+          type: 'value' as const,
+          splitLine: { lineStyle: { color: palette.border, type: 'dashed' as const } },
+          axisLabel: axisLabelStyle,
+        };
   return {
     animationDuration: 260,
     tooltip: {
@@ -235,9 +275,9 @@ export function buildAdvancedChartOption(
       trigger: 'item',
       formatter: (params: { name?: string; value?: number[] }) => {
         const vals = params.value ?? [];
-        const x = valueFormatter.format(Number(vals[0] ?? 0));
-        const y = valueFormatter.format(Number(vals[1] ?? 0));
-        return `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>X: ${x}, Y: ${y}${escapeChartHtml(unit)}</div>`;
+        const x = dashboardNumberFormatter.format(Number(vals[0] ?? 0));
+        const y = escapeChartHtml(formatVal(Number(vals[1] ?? 0)));
+        return `<div style="font-weight:600">${escapeChartHtml(String(params.name ?? ''))}</div><div>X: ${x}, Y: ${y}</div>`;
       },
     },
     grid: {
@@ -253,11 +293,7 @@ export function buildAdvancedChartOption(
       splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },
       axisLabel: axisLabelStyle,
     },
-    yAxis: {
-      type: 'value',
-      splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },
-      axisLabel: axisLabelStyle,
-    },
+    yAxis: scatterYAxis,
     series: [
       {
         type: 'scatter',

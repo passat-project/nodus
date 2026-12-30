@@ -1,7 +1,14 @@
-import { ui, type ChartPoint, type ChartSeries, type ChartTone } from '@nodus/contracts';
+import {
+  ui,
+  type ChartPoint,
+  type ChartSeries,
+  type ChartTone,
+  type WidgetValueFormat,
+} from '@nodus/contracts';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
-import { chartToneIndex } from './chart-options-advanced.js';
+import { chartToneIndex, escapeChartHtml } from './chart-options-advanced.js';
+import { buildDurationYAxis, formatDashboardValue } from './dashboard-value-format.js';
 import type { EChartsThemePalette } from './echarts-canvas.js';
 
 export interface ExtendedChartContext {
@@ -13,6 +20,8 @@ export interface ExtendedChartContext {
   readonly crispState: { duration: number; easing: 'cubicOut' };
   readonly legendConfig: (visible: boolean) => Record<string, unknown>;
   readonly points: readonly ChartPoint[];
+  readonly unit: string;
+  readonly valueFormat?: WidgetValueFormat;
   readonly showLegend?: boolean;
   readonly showValues?: boolean;
   readonly activeKey: string | null;
@@ -107,6 +116,8 @@ export function buildMultiSeriesChartOption(
     crispState,
     legendConfig,
     points,
+    unit,
+    valueFormat,
     tone,
     categories,
     series,
@@ -150,6 +161,33 @@ export function buildMultiSeriesChartOption(
       )
     : [];
   const legendVisible = showLegend ?? effectiveSeries.length > 1;
+  const maxY = isStacked
+    ? Math.max(
+        0,
+        ...xCats.map((_, idx) =>
+          effectiveSeries.reduce((sum, s) => sum + Math.max(0, s.values[idx] ?? 0), 0),
+        ),
+      )
+    : Math.max(0, ...effectiveSeries.flatMap((s) => s.values));
+
+  const yAxisOption = isPct
+    ? {
+        type: 'value' as const,
+        max: 100,
+        splitLine: { lineStyle: { color: palette.border, type: 'dashed' as const } },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { ...axisLabelStyle, formatter: '{value}%' },
+      }
+    : valueFormat === 'duration_minutes'
+      ? buildDurationYAxis(maxY, axisLabelStyle, palette.border)
+      : {
+          type: 'value' as const,
+          splitLine: { lineStyle: { color: palette.border, type: 'dashed' as const } },
+          axisLine: { show: false },
+          axisTick: { show: false },
+          axisLabel: axisLabelStyle,
+        };
 
   return {
     animationDuration: 260,
@@ -158,6 +196,41 @@ export function buildMultiSeriesChartOption(
       ...baseTooltip,
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
+      formatter: (params: unknown) => {
+        const list = (Array.isArray(params) ? params : [params]) as Array<{
+          axisValueLabel?: string;
+          name?: string;
+          marker?: string;
+          seriesName?: string;
+          seriesIndex?: number;
+          dataIndex?: number;
+          value?: number;
+        }>;
+        const first = list[0];
+        if (!first) return '';
+        const header = escapeChartHtml(String(first.axisValueLabel ?? first.name ?? ''));
+        const lines = list.map((item) => {
+          const sIdx = item.seriesIndex ?? 0;
+          const dIdx = item.dataIndex ?? 0;
+          const sMeta = effectiveSeries[sIdx];
+          const serFormat = sMeta?.valueFormat ?? valueFormat;
+          const serName = escapeChartHtml(String(item.seriesName ?? sMeta?.label ?? ''));
+          const valNum = Number(item.value ?? 0);
+          let valText: string;
+          if (isPct) {
+            const rawVal = sMeta?.values[dIdx];
+            const rawFormatted =
+              rawVal !== undefined
+                ? ` (${escapeChartHtml(formatDashboardValue(rawVal, serFormat, unit))})`
+                : '';
+            valText = `${valNum}%${rawFormatted}`;
+          } else {
+            valText = escapeChartHtml(formatDashboardValue(valNum, serFormat, unit));
+          }
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span>${item.marker ?? ''}${serName}</span><strong>${valText}</strong></div>`;
+        });
+        return `<div style="font-weight:600;margin-bottom:4px">${header}</div>${lines.join('')}`;
+      },
     },
     legend: legendConfig(legendVisible),
     // outerBoundsContain (#1538): подписи осей внутри границ сетки при малой
@@ -177,14 +250,7 @@ export function buildMultiSeriesChartOption(
       axisTick: { show: false },
       axisLabel: { ...axisLabelStyle, interval: 0, overflow: 'truncate', width: 84 },
     },
-    yAxis: {
-      type: 'value',
-      max: isPct ? 100 : undefined,
-      splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: isPct ? { ...axisLabelStyle, formatter: '{value}%' } : axisLabelStyle,
-    },
+    yAxis: yAxisOption,
     series: effectiveSeries.map((s, idx) => {
       const color = s.tone
         ? (palette.charts[chartToneIndex(s.tone)] ?? primaryColor)
@@ -196,6 +262,7 @@ export function buildMultiSeriesChartOption(
       const vals = isPct
         ? s.values.map((v, i) => Math.round((Math.max(0, v) / (colTotals[i] ?? 1)) * 1000) / 10)
         : s.values;
+      const serFormat = s.valueFormat ?? valueFormat;
       return isLine
         ? {
             name: s.label,
@@ -218,7 +285,16 @@ export function buildMultiSeriesChartOption(
               borderRadius: isStacked ? [0, 0, 0, 0] : [5, 5, 0, 0],
             },
             label: showValues
-              ? { show: true, position: 'top', fontSize: 10, color: palette.mutedForeground }
+              ? {
+                  show: true,
+                  position: 'top',
+                  fontSize: 10,
+                  color: palette.mutedForeground,
+                  formatter: (p: { value?: number }) =>
+                    isPct
+                      ? `${p.value ?? 0}%`
+                      : formatDashboardValue(Number(p.value ?? 0), serFormat, unit),
+                }
               : undefined,
             data: vals,
           };

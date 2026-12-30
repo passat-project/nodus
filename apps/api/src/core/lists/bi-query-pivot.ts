@@ -10,9 +10,14 @@ import {
   resolveBiCurrencySummary,
   type BiCurrencySummary,
 } from './bi-query-currency.js';
+import { BI_EMPTY_LABEL, buildDimSql, buildUnnestSql } from './bi-query-drilldown.js';
 import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
-import { BI_EMPTY_LABEL, buildDimSql, buildUnnestSql, roundBi2 } from './bi-query-drilldown.js';
-import { buildMeasureSql, resolveBiField, type BiEntitySqlSpec } from './bi-query-sql.js';
+import {
+  buildMeasureSql,
+  resolveBiField,
+  type BiEntitySqlSpec,
+  type ResolvedBiField,
+} from './bi-query-sql.js';
 
 const MAX_BUCKETS = 50;
 const MAX_SERIES = 20;
@@ -20,6 +25,21 @@ const MAX_SERIES = 20;
 interface CellAccumulator {
   val: number;
   weight: number;
+}
+
+/** Округляет числовое значение BI до 2 знаков после запятой. */
+export function roundBi2(value: number): number {
+  return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+/** Возвращает `true`, если агрегация возвращает длительность в минутах (не `count`/`filled`/`share_pct`, #2070). */
+export function isDurationAggregation(
+  fn: BiBuilderQuery['measures'][number]['fn'],
+  field: ResolvedBiField | null | undefined,
+): boolean {
+  return Boolean(
+    field?.isDuration && (fn === 'sum' || fn === 'avg' || fn === 'min' || fn === 'max'),
+  );
 }
 
 /**
@@ -32,6 +52,7 @@ export function accumulateBiCellMap<T>(
   valOf: (row: T) => number,
   cntOf: (row: T) => number,
   fn: BiBuilderQuery['measures'][number]['fn'],
+  roundInt = false,
 ): Map<string, number> {
   const isWeightedAvg = fn === 'avg' || fn === 'share_pct';
   const acc = new Map<string, CellAccumulator>();
@@ -57,87 +78,10 @@ export function accumulateBiCellMap<T>(
   }
   const result = new Map<string, number>();
   for (const [k, item] of acc) {
-    result.set(k, roundBi2(isWeightedAvg ? item.val / item.weight : item.val));
+    const raw = isWeightedAvg ? item.val / item.weight : item.val;
+    result.set(k, roundInt ? Math.round(raw) : roundBi2(raw));
   }
   return result;
-}
-
-/** Собирает 2D-результат графика (`chart` с `seriesBy`) из агрегированных строк SQL. */
-export function buildBiChart2dResult(
-  rows: readonly { g_key: string; g_label: string; s_label: string; val: number; cnt?: number }[],
-  measureFn: BiBuilderQuery['measures'][number]['fn'],
-  sortBy: BiBuilderQuery['sortBy'],
-  isDateBucket: boolean,
-  limit: number,
-  maxSeries: number,
-  generatedAt: string,
-  currency?: BiCurrencySummary,
-  defaultUnit?: string,
-): WidgetQueryResult {
-  const cellMap = accumulateBiCellMap(
-    rows,
-    (r) => `${r.g_label}\u0000${r.s_label}`,
-    (r) => r.val,
-    (r) => r.cnt ?? 1,
-    measureFn,
-  );
-  const catTotals = accumulateBiCellMap(
-    rows,
-    (r) => r.g_label,
-    (r) => r.val,
-    (r) => r.cnt ?? 1,
-    measureFn,
-  );
-  const catStats = new Map<string, { key: string; label: string; total: number }>();
-  for (const r of rows) {
-    if (!catStats.has(r.g_label)) {
-      catStats.set(r.g_label, {
-        key: r.g_key,
-        label: r.g_label,
-        total: catTotals.get(r.g_label) ?? 0,
-      });
-    }
-  }
-  const sortedCats = [...catStats.values()]
-    .sort((a, b) => {
-      if (sortBy === 'value_asc') return a.total - b.total;
-      if (sortBy === 'label_asc') {
-        return isDateBucket ? a.key.localeCompare(b.key) : a.label.localeCompare(b.label, 'ru');
-      }
-      if (sortBy === 'label_desc') {
-        return isDateBucket ? b.key.localeCompare(a.key) : b.label.localeCompare(a.label, 'ru');
-      }
-      return b.total - a.total;
-    })
-    .slice(0, limit);
-  const categories = sortedCats.map((c) => c.label);
-  const seriesNames = [...new Set(rows.map((r) => r.s_label))].slice(0, maxSeries);
-  const series = seriesNames.map((label) => ({
-    key: label,
-    label,
-    values: categories.map((cat) => cellMap.get(`${cat}\u0000${label}`) ?? 0),
-  }));
-  const points = sortedCats.map((cat, idx) => ({
-    key: cat.key,
-    label: cat.label,
-    // При смешении разных валют не складываем серии разных валют в общую сумму (#2040).
-    value: currency?.warning
-      ? 0
-      : roundBi2(series.reduce((sum, s) => sum + (s.values[idx] ?? 0), 0)),
-  }));
-  const unit = currency?.warning ? undefined : (currency?.unit ?? defaultUnit);
-  return {
-    status: 'ok',
-    generatedAt,
-    data: {
-      kind: 'chart',
-      ...(unit ? { unit } : {}),
-      ...(currency?.warning ? { warning: currency.warning } : {}),
-      points,
-      categories,
-      series,
-    },
-  };
 }
 
 /** Выполняет KPI-запрос BI-конструктора (с контролем смешения валют и делением `SUM` по множественным фильтрам). */
@@ -167,14 +111,15 @@ export async function executeBiKpi(
     WHERE ${whereSql}
   `;
   const row = rows[0];
-  const value = roundBi2(Number(row?.val ?? 0));
+  const isDuration = isDurationAggregation(m0.fn, resolvedField);
+  const value = isDuration ? Math.round(Number(row?.val ?? 0)) : roundBi2(Number(row?.val ?? 0));
   const mixedCurrencies = (row?.currencies ?? 0) > 1;
   const currencySummary: BiCurrencySummary = mixedCurrencies
     ? { warning: 'mixed_currencies' }
     : row?.currencies === 1 && row.single_curr
       ? await resolveBiCurrencySummary(tx, [row.single_curr])
       : {};
-  const defaultUnit = resolvedField?.scaleDivisor === 60 ? 'ч' : undefined;
+  const defaultUnit = m0.fn === 'share_pct' ? '%' : undefined;
   const unit = currencySummary.warning ? undefined : (currencySummary.unit ?? defaultUnit);
   return {
     status: 'ok',
@@ -183,6 +128,9 @@ export async function executeBiKpi(
       kind: 'kpi',
       value,
       ...(unit ? { unit } : {}),
+      ...(!currencySummary.warning && isDuration
+        ? { valueFormat: 'duration_minutes' as const }
+        : {}),
       previousValue: null,
       deltaPercent: null,
       hint: mixedCurrencies ? 'Обнаружены разные валюты' : undefined,
@@ -278,7 +226,8 @@ export async function executeBiPivot(
     ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rawRows))
     : {};
   const mixed = currencySummary.warning === 'mixed_currencies';
-  const defaultUnit = resolvedField?.scaleDivisor === 60 ? 'ч' : undefined;
+  const isDuration = isDurationAggregation(m0.fn, resolvedField);
+  const defaultUnit = m0.fn === 'share_pct' ? '%' : undefined;
   const unit = mixed ? undefined : (currencySummary.unit ?? defaultUnit);
 
   const rowOrder = [...new Set(rawRows.map((r) => r.r_label))].slice(0, MAX_BUCKETS);
@@ -289,21 +238,23 @@ export async function executeBiPivot(
     (r) => r.val,
     (r) => r.cnt ?? 1,
     m0.fn,
+    isDuration,
   );
 
   const values: (number | null)[][] = rowOrder.map((r) =>
     colOrder.map((c) => lookup.get(`${r}\u0000${c}`) ?? 0),
   );
   // При разных валютах не складываем разные валюты в общие итоги (`rowTotals`/`colTotals`/`grandTotal`, #2040).
+  const roundTotal = (v: number) => (isDuration ? Math.round(v) : roundBi2(v));
   const rowTotals = mixed
     ? rowOrder.map(() => 0)
-    : values.map((row) => roundBi2(row.reduce<number>((a, b) => a + (b ?? 0), 0)));
+    : values.map((row) => roundTotal(row.reduce<number>((a, b) => a + (b ?? 0), 0)));
   const colTotals = mixed
     ? colOrder.map(() => 0)
     : colOrder.map((_, cIdx) =>
-        roundBi2(values.reduce<number>((a, row) => a + (row[cIdx] ?? 0), 0)),
+        roundTotal(values.reduce<number>((a, row) => a + (row[cIdx] ?? 0), 0)),
       );
-  const grandTotal = mixed ? 0 : roundBi2(rowTotals.reduce<number>((a, b) => a + b, 0));
+  const grandTotal = mixed ? 0 : roundTotal(rowTotals.reduce<number>((a, b) => a + b, 0));
 
   return {
     status: 'ok',
@@ -311,6 +262,7 @@ export async function executeBiPivot(
     data: {
       kind: 'pivot',
       ...(unit ? { unit } : {}),
+      ...(!mixed && isDuration ? { valueFormat: 'duration_minutes' as const } : {}),
       ...(currencySummary.warning ? { warning: currencySummary.warning } : {}),
       rowLabels: rowOrder,
       colLabels: colOrder,

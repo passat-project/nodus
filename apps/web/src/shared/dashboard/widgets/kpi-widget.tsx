@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, ExternalLink } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  splitDurationMinutes,
   ui,
   type DashboardWidget,
   type KpiThresholds,
@@ -9,13 +10,16 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
+  dashboardNumberFormatter,
+  formatDashboardValue,
+  resolveTargetForFormat,
+} from './dashboard-value-format.js';
+import {
   WIDGET_ICON_MAP,
   chartToneVar,
   isInternalPortalPath,
   isSafeExternalHttpUrl,
 } from './widget-icons.js';
-
-const numberFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
 type KpiWidgetConfig = Extract<DashboardWidget, { kind: 'kpi' }>;
 type KpiPayload = Extract<WidgetQueryPayload, { kind: 'kpi' }>;
@@ -100,10 +104,20 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
   const deltaNegative = delta !== null && delta < 0;
   const isCompact = widget.layout.h <= 2;
   const mixedCurrencies = data.warning === 'mixed_currencies';
+  const isDuration = data.valueFormat === 'duration_minutes';
+  // Пороги светофора и цель для длительностей в настройках виджета хранятся в часах — приводим к минутам (#2070).
+  const effectiveThresholds: KpiThresholds | undefined =
+    widget.thresholds && isDuration
+      ? {
+          ...widget.thresholds,
+          good: Math.round(widget.thresholds.good * 60),
+          warn: Math.round(widget.thresholds.warn * 60),
+        }
+      : widget.thresholds;
   // При смешении разных валют не красим светофор и не считаем % цели по бессмысленной сумме (#2040).
   const thresholdTone = mixedCurrencies
     ? null
-    : resolveThresholdTone(data.value, widget.thresholds);
+    : resolveThresholdTone(data.value, effectiveThresholds);
   const accentColor =
     thresholdTone === 'success'
       ? 'var(--success)'
@@ -113,10 +127,21 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
           ? 'var(--danger)'
           : chartToneVar(widget.tone);
 
+  const effectiveTarget = resolveTargetForFormat(widget.targetValue, data.valueFormat);
   const targetPct =
-    !mixedCurrencies && widget.targetValue !== undefined && widget.targetValue > 0
-      ? Math.max(0, Math.min(100, Math.round((data.value / widget.targetValue) * 100)))
+    !mixedCurrencies && effectiveTarget !== undefined && effectiveTarget > 0
+      ? Math.max(0, Math.min(100, Math.round((data.value / effectiveTarget) * 100)))
       : null;
+  const durationParts = isDuration ? splitDurationMinutes(data.value) : null;
+  const valueToneClass =
+    thresholdTone === 'success'
+      ? 'text-success'
+      : thresholdTone === 'warning'
+        ? 'text-warning'
+        : thresholdTone === 'danger'
+          ? 'text-danger'
+          : 'text-foreground';
+  const unitClass = 'font-mono text-xs font-medium text-muted-foreground @min-[215px]:text-sm';
 
   return (
     <div
@@ -143,23 +168,48 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
         className={cn('flex justify-between gap-1.5', isCompact ? 'items-center' : 'items-start')}
       >
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <div className="flex items-baseline gap-1">
-            <span
-              className={cn(
-                'font-mono text-[22px] leading-none font-semibold tabular-nums @min-[215px]:text-2xl @min-[250px]:text-stat',
-                thresholdTone === 'success' && 'text-success',
-                thresholdTone === 'warning' && 'text-warning',
-                thresholdTone === 'danger' && 'text-danger',
-                thresholdTone === null && 'text-foreground',
-              )}
-            >
-              {mixedCurrencies ? '—' : numberFormatter.format(data.value)}
-            </span>
-            {!mixedCurrencies && data.unit ? (
-              <span className="font-mono text-xs font-medium text-muted-foreground @min-[215px]:text-sm">
-                {data.unit}
+          <div className="flex items-baseline gap-1 whitespace-nowrap">
+            {mixedCurrencies ? (
+              <span className="font-mono text-[22px] leading-none font-semibold text-foreground tabular-nums @min-[215px]:text-2xl @min-[250px]:text-stat">
+                —
               </span>
-            ) : null}
+            ) : durationParts ? (
+              <span
+                className={cn(
+                  'inline-flex items-baseline font-mono text-[20px] leading-none font-semibold tabular-nums @min-[215px]:text-2xl @min-[260px]:text-stat',
+                  valueToneClass,
+                )}
+              >
+                {durationParts.negative ? '−' : null}
+                {durationParts.hours > 0 ? (
+                  <>
+                    <span>{durationParts.hours}</span>
+                    <span className={cn('ml-0.5', unitClass)}> {ui.tasks.hoursShort}</span>
+                  </>
+                ) : null}
+                {durationParts.hours === 0 || durationParts.minutes > 0 ? (
+                  <>
+                    <span className={durationParts.hours > 0 ? 'ml-2' : undefined}>
+                      {durationParts.hours > 0 ? ' ' : null}
+                      {durationParts.minutes}
+                    </span>
+                    <span className={cn('ml-0.5', unitClass)}> {ui.tasks.minutesShort}</span>
+                  </>
+                ) : null}
+              </span>
+            ) : (
+              <>
+                <span
+                  className={cn(
+                    'font-mono text-[22px] leading-none font-semibold tabular-nums @min-[215px]:text-2xl @min-[250px]:text-stat',
+                    valueToneClass,
+                  )}
+                >
+                  {dashboardNumberFormatter.format(data.value)}
+                </span>
+                {data.unit ? <span className={unitClass}>{data.unit}</span> : null}
+              </>
+            )}
           </div>
           {(isCompact || targetPct !== null) && delta !== null ? (
             <span
@@ -192,12 +242,12 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
         </span>
       </div>
 
-      {!isCompact && targetPct !== null && widget.targetValue !== undefined ? (
+      {!isCompact && targetPct !== null && effectiveTarget !== undefined ? (
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
-              {ui.reports.kpi2.targetPrefix} {numberFormatter.format(widget.targetValue)}
-              {data.unit ? ` ${data.unit}` : ''}
+              {ui.reports.kpi2.targetPrefix}{' '}
+              {formatDashboardValue(effectiveTarget, data.valueFormat, data.unit)}
             </span>
             <span className="font-mono font-medium text-foreground tabular-nums">{targetPct}%</span>
           </div>

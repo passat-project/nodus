@@ -127,6 +127,11 @@ function isMoneyFilterValue(v: unknown): v is { amount: number; currencyId: stri
   );
 }
 
+/** Переводит числовое значение `where`-фильтра для полей длительности из часов в минуты (#2070). */
+function scaleFilterNumber(field: ResolvedBiField, value: number): number {
+  return field.isDuration && field.scaleDivisor ? value * field.scaleDivisor : value;
+}
+
 /** Переводит массив пользовательских фильтров `ConditionPredicate[]` в параметризованный `Prisma.Sql[]`. */
 export function buildBiFilterClausesSql(
   clauses: readonly ConditionPredicate[],
@@ -205,7 +210,7 @@ export function buildBiFilterClausesSql(
           typeof clause.value === 'number' &&
           Number.isFinite(clause.value)
         ) {
-          parts.push(Prisma.sql`${field.numericExpr} = ${clause.value}`);
+          parts.push(Prisma.sql`${field.numericExpr} = ${scaleFilterNumber(field, clause.value)}`);
         } else if (!field.numericExpr || (clause.value !== undefined && clause.value !== '')) {
           parts.push(Prisma.sql`${asText} = ${String(clause.value ?? '')}`);
         }
@@ -221,7 +226,7 @@ export function buildBiFilterClausesSql(
           Number.isFinite(clause.value)
         ) {
           parts.push(
-            Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${clause.value})`,
+            Prisma.sql`(${field.numericExpr} IS NULL OR ${field.numericExpr} <> ${scaleFilterNumber(field, clause.value)})`,
           );
         } else if (!field.numericExpr || (clause.value !== undefined && clause.value !== '')) {
           parts.push(
@@ -268,7 +273,9 @@ export function buildBiFilterClausesSql(
           typeof clause.value === 'number' &&
           Number.isFinite(clause.value)
         ) {
-          parts.push(Prisma.sql`${field.numericExpr} ${opSql} ${clause.value}`);
+          parts.push(
+            Prisma.sql`${field.numericExpr} ${opSql} ${scaleFilterNumber(field, clause.value)}`,
+          );
         } else if (!field.numericExpr) {
           parts.push(Prisma.sql`${asText} ${opSql} ${String(clause.value ?? '')}`);
         }

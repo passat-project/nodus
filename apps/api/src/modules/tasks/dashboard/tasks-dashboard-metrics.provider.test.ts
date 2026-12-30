@@ -93,9 +93,9 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
     expect(aggregate).toHaveBeenCalledTimes(2);
     expect(withPrev.data).toEqual({
       kind: 'kpi',
-      value: 1.5,
-      unit: 'ч',
-      previousValue: 1,
+      value: 90,
+      valueFormat: 'duration_minutes',
+      previousValue: 60,
       deltaPercent: 50,
     });
 
@@ -110,7 +110,7 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
     expect(allRes.data).toEqual({
       kind: 'kpi',
       value: 0,
-      unit: 'ч',
+      valueFormat: 'duration_minutes',
       previousValue: null,
       deltaPercent: null,
     });
@@ -165,8 +165,8 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
     const planRes = await executeTasksExtendedMetric({ ...base, metric: 'tasks_plan_hours_total' });
     expect(planRes?.data).toEqual({
       kind: 'kpi',
-      value: 2.5,
-      unit: 'ч',
+      value: 150,
+      valueFormat: 'duration_minutes',
       previousValue: null,
       deltaPercent: null,
     });
@@ -175,7 +175,7 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
     expect(zeroRes?.data).toEqual({
       kind: 'kpi',
       value: 0,
-      unit: 'ч',
+      valueFormat: 'duration_minutes',
       previousValue: null,
       deltaPercent: null,
     });
@@ -223,11 +223,12 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
     const chartRes = await executeTasksExtendedMetric(base);
     expect(chartRes?.status).toBe('ok');
     if (chartRes?.data?.kind === 'chart') {
+      expect(chartRes.data.valueFormat).toBe('duration_minutes');
       expect(chartRes.data.points).toHaveLength(8);
       expect(chartRes.data.categories?.[0]).toBe('Лидер');
       expect(chartRes.data.categories?.[1]).toBe('Сотрудник');
-      expect(chartRes.data.series?.[0]?.values[0]).toBe(11);
-      expect(chartRes.data.series?.[1]?.values[0]).toBe(6);
+      expect(chartRes.data.series?.[0]?.values[0]).toBe(660);
+      expect(chartRes.data.series?.[1]?.values[0]).toBe(360);
     }
   });
 
@@ -266,9 +267,10 @@ describe('tasks-dashboard-metrics.provider (#1466)', () => {
     expect(res?.status).toBe('ok');
     if (res?.data?.kind === 'chart') {
       // При bounds.days=null берётся 30 дней -> workDays = Math.round(30*5/7) = 21.
+      expect(res.data.valueFormat).toBe('duration_minutes');
       expect(res.data.categories).toEqual(['ГИП', 'Без подразделения']);
-      expect(res.data.series?.[0]?.values).toEqual([15, 2]);
-      expect(res.data.series?.[1]?.values).toEqual([252, 168]);
+      expect(res.data.series?.[0]?.values).toEqual([900, 120]);
+      expect(res.data.series?.[1]?.values).toEqual([15120, 10080]);
     }
   });
 });

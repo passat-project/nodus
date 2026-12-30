@@ -227,7 +227,7 @@ export function defaultLaborReportDocument(): DashboardDocumentV2 {
             layout: { x: 0, y: 10, w: 12, h: 7 },
             builderQuery: {
               entity: 'time_entries',
-              measures: [{ fn: 'sum', field: 'minutes', label: 'Часы' }],
+              measures: [{ fn: 'sum', field: 'minutes', label: 'Время' }],
               groupBy: { field: 'departmentId' },
               seriesBy: { field: 'date', dateBucket: 'week' },
               where: [],

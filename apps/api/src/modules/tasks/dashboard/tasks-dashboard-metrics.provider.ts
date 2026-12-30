@@ -18,7 +18,6 @@ import {
   buildTaskPlanRlsWhere,
   type TimeEntriesAccessScope,
 } from './tasks-dashboard-filters.js';
-import { minutesToHours } from './tasks-dashboard-labor.js';
 import {
   loadOpenTimerRows,
   mergeMinutesByUser,
@@ -106,10 +105,10 @@ export async function computeLaborHoursKpi(params: {
       buildClosedTimeWhere(laborTaskWhere, from, to, userId, deptUserIds, timeAccess, opts),
       buildOpenTimeWhere(laborTaskWhere, from, to, userId, deptUserIds, timeAccess, opts),
     );
-  const current = minutesToHours(await sumPeriod(bounds.from, bounds.to));
+  const current = Math.round(await sumPeriod(bounds.from, bounds.to));
   let previous: number | null = null;
   if (bounds.prevFrom && bounds.prevTo) {
-    previous = minutesToHours(
+    previous = Math.round(
       await sumPeriod(bounds.prevFrom, bounds.prevTo, { ...timeFilterOpts, exclusiveEnd: true }),
     );
   }
@@ -119,7 +118,7 @@ export async function computeLaborHoursKpi(params: {
     data: {
       kind: 'kpi',
       value: current,
-      unit: 'ч',
+      valueFormat: 'duration_minutes',
       previousValue: previous,
       deltaPercent: computeDeltaPercent(current, previous),
     },
@@ -191,8 +190,8 @@ export async function executeTasksExtendedMetric(params: {
       generatedAt,
       data: {
         kind: 'kpi',
-        value: minutesToHours(agg._sum.plannedMinutes ?? 0),
-        unit: 'ч',
+        value: Math.round(agg._sum.plannedMinutes ?? 0),
+        valueFormat: 'duration_minutes',
         previousValue: null,
         deltaPercent: null,
       },
@@ -235,8 +234,8 @@ export async function executeTasksExtendedMetric(params: {
     const refs = await params.profiles.findRefs(sorted.map(([id]) => id));
     const nameMap = new Map(refs.map((r) => [r.id, r.displayName]));
     const categories = sorted.map(([id]) => nameMap.get(id) ?? 'Сотрудник');
-    const planValues = sorted.map(([, v]) => minutesToHours(v.plan));
-    const factValues = sorted.map(([, v]) => minutesToHours(v.fact));
+    const planValues = sorted.map(([, v]) => Math.round(v.plan));
+    const factValues = sorted.map(([, v]) => Math.round(v.fact));
     const points: ChartPoint[] = categories.map((label, i) => ({
       key: sorted[i]![0],
       label,
@@ -247,12 +246,12 @@ export async function executeTasksExtendedMetric(params: {
       generatedAt,
       data: {
         kind: 'chart',
-        unit: 'ч',
+        valueFormat: 'duration_minutes',
         points,
         categories,
         series: [
-          { key: 'plan', label: 'План (ч)', values: planValues },
-          { key: 'fact', label: 'Факт (ч)', values: factValues },
+          { key: 'plan', label: 'План', values: planValues, valueFormat: 'duration_minutes' },
+          { key: 'fact', label: 'Факт', values: factValues, valueFormat: 'duration_minutes' },
         ],
       },
     };
@@ -283,8 +282,8 @@ export async function executeTasksExtendedMetric(params: {
       const deptId = u.department?.id ?? 'no-department';
       const deptName = u.department?.name ?? 'Без подразделения';
       const curr = deptMap.get(deptId) ?? { name: deptName, fact: 0, norm: 0 };
-      curr.fact += minutesToHours(minutesByUser.get(u.id) ?? 0);
-      curr.norm += Math.round(workDays * 8 * Number(u.workRate ?? 1));
+      curr.fact += minutesByUser.get(u.id) ?? 0;
+      curr.norm += Math.round(workDays * 480 * Number(u.workRate ?? 1));
       deptMap.set(deptId, curr);
     }
     const sorted = [...deptMap.entries()].sort((a, b) => b[1].fact - a[1].fact).slice(0, 8);
@@ -292,23 +291,29 @@ export async function executeTasksExtendedMetric(params: {
     const points: ChartPoint[] = sorted.map(([id, v]) => ({
       key: id,
       label: v.name,
-      value: Math.round(v.fact * 10) / 10,
+      value: Math.round(v.fact),
     }));
     return {
       status: 'ok',
       generatedAt,
       data: {
         kind: 'chart',
-        unit: 'ч',
+        valueFormat: 'duration_minutes',
         points,
         categories,
         series: [
           {
             key: 'fact',
-            label: 'Факт (ч)',
-            values: sorted.map(([, v]) => Math.round(v.fact * 10) / 10),
+            label: 'Факт',
+            values: sorted.map(([, v]) => Math.round(v.fact)),
+            valueFormat: 'duration_minutes',
           },
-          { key: 'norm', label: 'Норма (ч)', values: sorted.map(([, v]) => v.norm) },
+          {
+            key: 'norm',
+            label: 'Норма',
+            values: sorted.map(([, v]) => Math.round(v.norm)),
+            valueFormat: 'duration_minutes',
+          },
         ],
       },
     };

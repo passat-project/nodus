@@ -255,6 +255,22 @@ export function xlsxNumberCell(value: number, fill?: string): Cell {
   return { value, type: Number, align: 'right', backgroundColor: fill };
 }
 
+/**
+ * Ячейка длительности в нативном формате Excel `[h]:mm` (#2070):
+ * хранит долю суток (`minutes / 1440`), поэтому Excel отображает часы и минуты
+ * без сброса через 24 часа и поддерживает формулы `СУММ()`.
+ */
+export function xlsxDurationCell(minutes: number, fill?: string): Cell {
+  const safe = Number.isFinite(minutes) ? Math.round(minutes) : 0;
+  return {
+    value: safe / 1440,
+    type: Number,
+    format: '[h]:mm',
+    align: 'right',
+    backgroundColor: fill,
+  };
+}
+
 /** Ячейка таблицы с тонкой границей (текст). */
 export function xlsxTableTextCell(
   value: string,
@@ -266,6 +282,11 @@ export function xlsxTableTextCell(
 /** Ячейка таблицы с тонкой границей (число). */
 export function xlsxTableNumberCell(value: number): Cell {
   return { ...xlsxNumberCell(value), ...XLSX_TABLE_BORDER };
+}
+
+/** Ячейка таблицы с тонкой границей (длительность Excel `[h]:mm`, #2070). */
+export function xlsxTableDurationCell(minutes: number): Cell {
+  return { ...xlsxDurationCell(minutes), ...XLSX_TABLE_BORDER };
 }
 
 /** Обрезает строку до `max` Unicode code points, не разрывая суррогатные пары (эмодзи). */

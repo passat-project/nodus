@@ -1,5 +1,5 @@
 import type { CustomFieldDefinition, CustomFieldValue } from '@nodus/contracts';
-import { readCustomFieldValue } from '@nodus/contracts';
+import { formatDurationMinutes, readCustomFieldValue } from '@nodus/contracts';
 
 import type { ListCfDef } from './list-ext-sql.js';
 
@@ -24,8 +24,9 @@ export function formatCfValue(
   if (raw === null || raw === undefined) return null;
   switch (def.type) {
     case 'number':
-    case 'duration':
       return typeof raw === 'number' ? raw : readable(raw, refs, labels);
+    case 'duration':
+      return typeof raw === 'number' ? formatDurationMinutes(raw) : readable(raw, refs, labels);
     case 'money': {
       // Валюта в CSV не печатается (единая валюта портала); сумма — числом
       // (включая 0 — без превращения нуля в null).

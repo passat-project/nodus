@@ -146,7 +146,11 @@ describe('CorrespondenceDashboardBuilder (#1466)', () => {
       new Date('2026-12-12T00:00:00Z'),
       '2026-12-12T00:00:00Z',
     );
-    expect(hours?.data).toMatchObject({ kind: 'kpi', value: 2.5, unit: 'ч' });
+    expect(hours?.data).toMatchObject({
+      kind: 'kpi',
+      value: 150,
+      valueFormat: 'duration_minutes',
+    });
     expect(hoursSpy.txQueries[0]?.sql).toContain('l."assignments_spent_minutes"');
 
     expect(

@@ -22,14 +22,13 @@ import {
   resolveBiCurrencySummary,
 } from './bi-query-currency.js';
 import { buildMultiSumDivisorSql, pickUnnestMultiField } from './bi-query-multi-split.js';
-import { executeBiKpi, executeBiPivot } from './bi-query-pivot.js';
+import { executeBiKpi, executeBiPivot, isDurationAggregation, roundBi2 } from './bi-query-pivot.js';
 import {
   BI_EMPTY_LABEL,
   buildDimSql,
   buildUnnestSql,
   executeBiTable,
   joinWhereSql,
-  roundBi2,
 } from './bi-query-drilldown.js';
 import {
   buildBiFilterClausesSql,
@@ -142,11 +141,13 @@ async function executeBiChartOrLeaderboard(
   );
   const builtMeasures = measures.map((m, idx) => {
     const built = buildMeasureSql(m, spec, sumDivisorSql);
+    const isDuration = isDurationAggregation(m.fn, built.resolvedField);
     return {
       alias: `m_${idx}`,
       label: m.label ?? built.resolvedField?.label ?? 'Количество',
       sql: built.sql,
-      unit: built.resolvedField?.scaleDivisor === 60 ? 'ч' : undefined,
+      isDuration,
+      unit: m.fn === 'share_pct' ? '%' : undefined,
       currencyExpr: isMoneyAggregation(m.fn, built.resolvedField?.currencyExpr)
         ? built.resolvedField!.currencyExpr!
         : undefined,
@@ -242,9 +243,11 @@ async function executeBiChartOrLeaderboard(
     ? await resolveBiCurrencySummary(tx, extractCurrencyIds(rows))
     : {};
   // Единицу валюты ставим в `primaryUnit`, только если все меры денежные и однородны,
-  // чтобы вторая денежная мера не перезаписывала единицу первой (`COUNT`/`ч`, #2040).
+  // чтобы вторая денежная мера не перезаписывала единицу первой (`COUNT`/`%`, #2040).
   const firstIsMoney = Boolean(builtMeasures[0]?.currencyExpr);
   const allMoney = firstIsMoney && builtMeasures.every((m) => Boolean(m.currencyExpr));
+  const firstIsDuration = Boolean(builtMeasures[0]?.isDuration);
+  const allDuration = firstIsDuration && builtMeasures.every((m) => m.isDuration);
   const primaryUnit = currencySummary.warning
     ? undefined
     : allMoney
@@ -252,7 +255,17 @@ async function executeBiChartOrLeaderboard(
       : firstIsMoney
         ? undefined
         : builtMeasures[0]?.unit;
-  const warningProp = currencySummary.warning ? { warning: currencySummary.warning } : {};
+  const primaryValueFormat =
+    !currencySummary.warning && (kind === 'leaderboard' ? firstIsDuration : allDuration)
+      ? ('duration_minutes' as const)
+      : undefined;
+  const commonMeta = {
+    ...(primaryUnit ? { unit: primaryUnit } : {}),
+    ...(primaryValueFormat ? { valueFormat: primaryValueFormat } : {}),
+    ...(currencySummary.warning ? { warning: currencySummary.warning } : {}),
+  };
+  const roundVal = (raw: unknown, isDur: boolean) =>
+    isDur ? Math.round(Number(raw ?? 0)) : roundBi2(Number(raw ?? 0));
 
   if (kind === 'leaderboard') {
     return {
@@ -260,13 +273,13 @@ async function executeBiChartOrLeaderboard(
       generatedAt,
       data: {
         kind: 'leaderboard',
-        ...(primaryUnit ? { unit: primaryUnit } : {}),
-        ...warningProp,
+        ...commonMeta,
         rows: rows.map((r) => ({
           id: String(r.g_key ?? ''),
           label: String(r.g_label ?? BI_EMPTY_LABEL),
-          value: roundBi2(Number(r.m_0 ?? 0)),
+          value: roundVal(r.m_0, firstIsDuration),
           ...(primaryUnit ? { unit: primaryUnit } : {}),
+          ...(primaryValueFormat ? { valueFormat: primaryValueFormat } : {}),
         })),
       },
     };
@@ -275,7 +288,7 @@ async function executeBiChartOrLeaderboard(
   const points = rows.map((r) => ({
     key: String(r.g_key ?? ''),
     label: String(r.g_label ?? BI_EMPTY_LABEL),
-    value: roundBi2(Number(r.m_0 ?? 0)),
+    value: roundVal(r.m_0, firstIsDuration),
   }));
 
   if (builtMeasures.length > 1) {
@@ -284,22 +297,18 @@ async function executeBiChartOrLeaderboard(
       generatedAt,
       data: {
         kind: 'chart',
-        ...(primaryUnit ? { unit: primaryUnit } : {}),
-        ...warningProp,
+        ...commonMeta,
         points,
         categories: points.map((p) => p.label),
         series: builtMeasures.map((m) => ({
           key: m.alias,
           label: m.label,
-          values: rows.map((r) => roundBi2(Number(r[m.alias] ?? 0))),
+          values: rows.map((r) => roundVal(r[m.alias], m.isDuration)),
+          ...(m.isDuration ? { valueFormat: 'duration_minutes' as const } : {}),
         })),
       },
     };
   }
 
-  return {
-    status: 'ok',
-    generatedAt,
-    data: { kind: 'chart', ...(primaryUnit ? { unit: primaryUnit } : {}), ...warningProp, points },
-  };
+  return { status: 'ok', generatedAt, data: { kind: 'chart', ...commonMeta, points } };
 }

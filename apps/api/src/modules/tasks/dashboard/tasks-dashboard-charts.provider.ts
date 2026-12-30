@@ -10,7 +10,6 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import { weekBucketStart, type resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { minutesToHours } from './tasks-dashboard-labor.js';
 import { loadOpenTimerRows, mergeMinutesByProject } from './tasks-dashboard-live-time.provider.js';
 
 /** Потолок сырых строк тренда при `period='all'` для защиты от OOM DoS. */
@@ -196,7 +195,7 @@ export async function executeProjectTopMetric(
       liveRows,
     );
     pairs = [...merged.entries()]
-      .map(([projectId, mins]) => ({ projectId, value: minutesToHours(mins) }))
+      .map(([projectId, mins]) => ({ projectId, value: Math.round(mins) }))
       .filter((p) => p.value > 0);
   }
   if (pairs.length === 0) return { status: 'empty', generatedAt, data: null };
@@ -213,17 +212,21 @@ export async function executeProjectTopMetric(
     .slice(0, limit);
   if (visible.length === 0) return { status: 'empty', generatedAt, data: null };
 
-  const unit = metric === 'projects_top_hours' ? 'ч' : undefined;
+  const valueFormat = metric === 'projects_top_hours' ? ('duration_minutes' as const) : undefined;
 
   if (kind === 'leaderboard') {
     const rows: LeaderboardRow[] = visible.map((s) => ({
       id: s.projectId,
       label: refMap.get(s.projectId)!.name,
       value: s.value,
-      unit,
+      ...(valueFormat ? { valueFormat } : {}),
       linkTo: `/projects?cards=project:${s.projectId}`,
     }));
-    return { status: 'ok', generatedAt, data: { kind: 'leaderboard', unit, rows } };
+    return {
+      status: 'ok',
+      generatedAt,
+      data: { kind: 'leaderboard', ...(valueFormat ? { valueFormat } : {}), rows },
+    };
   }
   const points: ChartPoint[] = visible.map((s) => ({
     key: s.projectId,
@@ -233,6 +236,11 @@ export async function executeProjectTopMetric(
   return {
     status: 'ok',
     generatedAt,
-    data: { kind: 'chart', unit, points, total: points.reduce((a, b) => a + b.value, 0) },
+    data: {
+      kind: 'chart',
+      ...(valueFormat ? { valueFormat } : {}),
+      points,
+      total: points.reduce((a, b) => a + b.value, 0),
+    },
   };
 }

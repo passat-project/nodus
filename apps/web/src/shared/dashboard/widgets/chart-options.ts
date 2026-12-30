@@ -5,6 +5,7 @@ import {
   type ChartSeries,
   type ChartTone,
   type ChartType,
+  type WidgetValueFormat,
 } from '@nodus/contracts';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
@@ -14,9 +15,12 @@ import {
   escapeChartHtml,
 } from './chart-options-advanced.js';
 import { buildDonutPieChartOption, buildMultiSeriesChartOption } from './chart-options-extended.js';
+import {
+  buildDurationYAxis,
+  formatDashboardValue,
+  resolveTargetForFormat,
+} from './dashboard-value-format.js';
 import type { EChartsThemePalette } from './echarts-canvas.js';
-
-const valueFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
 export interface BuildChartOptionParams {
   chartType: ChartType;
@@ -29,6 +33,7 @@ export interface BuildChartOptionParams {
   series?: readonly ChartSeries[];
   heatmap?: ChartHeatmap;
   unit: string;
+  valueFormat?: WidgetValueFormat;
   canCrossFilter: boolean;
   activeKey: string | null;
   palette: EChartsThemePalette;
@@ -51,6 +56,7 @@ export function buildChartOption({
   series,
   heatmap,
   unit,
+  valueFormat,
   canCrossFilter,
   activeKey,
   palette,
@@ -102,11 +108,13 @@ export function buildChartOption({
         }
       : { show: false };
 
+  const formatVal = (raw: number) => formatDashboardValue(raw, valueFormat, unit);
+
   const formatItemTooltip = (params: { name?: string; value?: number; percent?: number }) => {
     const label = escapeChartHtml(String(params.name ?? ''));
-    const val = valueFormatter.format(Number(params.value ?? 0));
+    const val = escapeChartHtml(formatVal(Number(params.value ?? 0)));
     const pct = typeof params.percent === 'number' ? ` (${params.percent}%)` : '';
-    return `<div style="font-weight:600;margin-bottom:2px">${label}</div><div>${val}${escapeChartHtml(unit)}${pct}</div>`;
+    return `<div style="font-weight:600;margin-bottom:2px">${label}</div><div>${val}${pct}</div>`;
   };
 
   if (
@@ -125,6 +133,7 @@ export function buildChartOption({
       points,
       heatmap,
       unit,
+      valueFormat,
       activeKey,
       targetValue,
     });
@@ -139,6 +148,8 @@ export function buildChartOption({
     crispState,
     legendConfig,
     points,
+    unit,
+    valueFormat,
     showLegend,
     showValues,
     activeKey,
@@ -157,20 +168,33 @@ export function buildChartOption({
     return buildMultiSeriesChartOption(chartType, { ...extendedCtx, tone, categories, series });
   }
 
+  const effectiveTarget = resolveTargetForFormat(targetValue, valueFormat);
   const targetMarkLine =
-    targetValue !== undefined
+    effectiveTarget !== undefined
       ? {
           symbol: 'none',
           silent: true,
           lineStyle: { color: palette.charts[2], type: 'dashed', width: 1.5 },
           label: {
-            formatter: `${ui.reports.labels.chartTargetPrefix} ${valueFormatter.format(targetValue)}`,
+            formatter: `${ui.reports.labels.chartTargetPrefix} ${formatVal(effectiveTarget)}`,
             color: palette.mutedForeground,
             fontSize: 11,
           },
-          data: [{ yAxis: targetValue }],
+          data: [{ yAxis: effectiveTarget }],
         }
       : undefined;
+
+  const maxY = Math.max(0, ...points.map((p) => p.value), effectiveTarget ?? 0);
+  const yAxisOption =
+    valueFormat === 'duration_minutes'
+      ? buildDurationYAxis(maxY, axisLabelStyle, palette.border)
+      : {
+          type: 'value' as const,
+          splitLine: { lineStyle: { color: palette.border, type: 'dashed' as const } },
+          axisLine: { show: false },
+          axisTick: { show: false },
+          axisLabel: axisLabelStyle,
+        };
 
   if (chartType === 'line' || chartType === 'area') {
     const isArea = chartType === 'area';
@@ -189,8 +213,8 @@ export function buildChartOption({
           const first = list[0] as { name?: string; value?: number } | undefined;
           if (!first) return '';
           const label = escapeChartHtml(String(first.name ?? ''));
-          const val = valueFormatter.format(Number(first.value ?? 0));
-          return `<div style="font-weight:600;margin-bottom:2px">${label}</div><div>${val}${escapeChartHtml(unit)}</div>`;
+          const val = escapeChartHtml(formatVal(Number(first.value ?? 0)));
+          return `<div style="font-weight:600;margin-bottom:2px">${label}</div><div>${val}</div>`;
         },
       },
       // outerBoundsContain (#1538): подписи осей учитываются в границах сетки
@@ -212,13 +236,7 @@ export function buildChartOption({
         axisTick: { show: false },
         axisLabel: axisLabelStyle,
       },
-      yAxis: {
-        type: 'value',
-        splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },
-        axisLine: { show: false },
-        axisTick: { show: false },
-        axisLabel: axisLabelStyle,
-      },
+      yAxis: yAxisOption,
       series: [
         {
           type: 'line',
@@ -269,13 +287,7 @@ export function buildChartOption({
       axisTick: { show: false },
       axisLabel: { ...axisLabelStyle, interval: 0, overflow: 'truncate', width: 84 },
     },
-    yAxis: {
-      type: 'value',
-      splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: axisLabelStyle,
-    },
+    yAxis: yAxisOption,
     series: [
       {
         type: 'bar',
@@ -284,7 +296,13 @@ export function buildChartOption({
         cursor,
         markLine: targetMarkLine,
         label: showValues
-          ? { show: true, position: 'top', fontSize: 10, color: palette.mutedForeground }
+          ? {
+              show: true,
+              position: 'top',
+              fontSize: 10,
+              color: palette.mutedForeground,
+              formatter: (p: { value?: number }) => formatVal(Number(p.value ?? 0)),
+            }
           : undefined,
         emphasis: {
           focus: 'none',

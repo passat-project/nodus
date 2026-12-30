@@ -86,9 +86,17 @@ export function buildUnnestSql(fields: readonly ResolvedBiField[]): Prisma.Sql {
   return joins.length > 0 ? Prisma.join(joins, ' ') : Prisma.empty;
 }
 
-/** Округляет числовое значение BI до 2 знаков после запятой. */
-export function roundBi2(value: number): number {
-  return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+/** SQL-выражение значения ячейки таблицы `table` для колонки `col`. */
+function tableCellExpr(col: ResolvedBiField, idx: number, deferRef: boolean): Prisma.Sql {
+  const alias = Prisma.raw(`"c_${idx}"`);
+  if (deferRef && col.multiSelectJsonExpr) {
+    return Prisma.sql`(${col.multiSelectJsonExpr}) AS ${alias}`;
+  }
+  if (col.isDuration) {
+    return Prisma.sql`(${col.numericExpr ?? col.expr})::float8::text AS ${alias}`;
+  }
+  const src = deferRef && col.labelForKeyExpr ? col.expr : col.labelExpr;
+  return Prisma.sql`(${src})::text AS ${alias}`;
 }
 
 /** Исполнитель табличного виджета `table` (мини-список записей конструктора под RLS). */
@@ -110,12 +118,10 @@ export async function executeBiTable(
     try {
       resolvedCols.push(resolveBiField(key, spec));
     } catch {
-      // Удалённый атрибут в сохранённой колонке пропускаем толерантно.
+      /* Удалённый атрибут в сохранённой колонке пропускаем толерантно. */
     }
   }
-  if (resolvedCols.length === 0) {
-    return { status: 'empty', generatedAt, data: null };
-  }
+  if (resolvedCols.length === 0) return { status: 'empty', generatedAt, data: null };
 
   const hasDeferredLabels = resolvedCols.some((col) =>
     Boolean(col.labelForKeyExpr || col.multiSelectJsonExpr),
@@ -151,11 +157,7 @@ export async function executeBiTable(
             (${targetIdSql})::text AS row_id,
             COUNT(*) OVER()::int AS "_total",
             ${Prisma.join(
-              resolvedCols.map((col, idx) =>
-                col.multiSelectJsonExpr
-                  ? Prisma.sql`(${col.multiSelectJsonExpr}) AS ${Prisma.raw(`"c_${idx}"`)}`
-                  : Prisma.sql`(${col.labelForKeyExpr ? col.expr : col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
-              ),
+              resolvedCols.map((col, idx) => tableCellExpr(col, idx, true)),
               ', ',
             )}
           FROM ${spec.fromSql}
@@ -169,9 +171,7 @@ export async function executeBiTable(
           (${targetIdSql})::text AS row_id,
           COUNT(*) OVER()::int AS "_total",
           ${Prisma.join(
-            resolvedCols.map(
-              (col, idx) => Prisma.sql`(${col.labelExpr})::text AS ${Prisma.raw(`"c_${idx}"`)}`,
-            ),
+            resolvedCols.map((col, idx) => tableCellExpr(col, idx, false)),
             ', ',
           )}
         FROM ${spec.fromSql}
@@ -189,19 +189,24 @@ export async function executeBiTable(
     data: {
       kind: 'table',
       total,
-      columns: resolvedCols.map((c) => ({ key: c.key, label: c.label })),
-      rows: dataRows.map((r) => {
-        const cells: Record<string, string | number | null> = {};
-        resolvedCols.forEach((col, idx) => {
-          const v = r[`c_${idx}`];
-          cells[col.key] = v === null || v === undefined ? null : String(v);
-        });
-        return {
-          id: String(r.row_id ?? ''),
-          entityKind: spec.drilldownEntityKind,
-          cells,
-        };
-      }),
+      columns: resolvedCols.map((c) => ({
+        key: c.key,
+        label: c.label,
+        ...(c.isDuration ? { format: 'duration_minutes' as const } : {}),
+      })),
+      rows: dataRows.map((r) => ({
+        id: String(r.row_id ?? ''),
+        entityKind: spec.drilldownEntityKind,
+        cells: Object.fromEntries(
+          resolvedCols.map((col, idx) => {
+            const v = r[`c_${idx}`];
+            if (v === null || v === undefined || v === '') return [col.key, null];
+            if (!col.isDuration) return [col.key, String(v)];
+            const num = Number(v);
+            return [col.key, Number.isFinite(num) ? Math.round(num) : null];
+          }),
+        ),
+      })),
     },
   };
 }
@@ -226,9 +231,8 @@ function buildDrilldownAxisClauseSql(
       return Prisma.sql`(${dim.keyExpr} IS NULL OR btrim((${dim.keyExpr})::text) = '')`;
     }
     if (field.type === 'project') {
-      if (value === 'Скрытый проект') {
+      if (value === 'Скрытый проект')
         return Prisma.sql`(${dim.keyExpr})::text = '__hidden_project__'`;
-      }
       if (value === 'Удалённый проект') {
         return Prisma.sql`((${dim.keyExpr})::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND NOT ((${dim.keyExpr})::text = ANY(ARRAY(SELECT p."id"::text FROM "projects" p))))`;
       }

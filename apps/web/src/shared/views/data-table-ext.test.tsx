@@ -142,7 +142,7 @@ describe('DataTable ext: группы и итоги (#435)', () => {
       />,
     );
     const totalsRow = screen.getByText('Итог').closest('[role="row"]');
-    expect(totalsRow?.textContent).toContain('12,5 ч');
+    expect(totalsRow?.textContent).toContain('12 ч 30 м');
     expect(totalsRow?.textContent).toContain('Заполнено (Трудозатраты): 5');
   });
 

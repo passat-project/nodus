@@ -138,7 +138,7 @@ describe('bi-query-sql (#1466)', () => {
     ]);
   });
 
-  it('поддерживает cf.duration в часах (/ 60), cf.project с маскировкой секретных и подписи user/department/enum/date (#1616)', () => {
+  it('поддерживает cf.duration в точных минутах (и where-фильтры в часах), cf.project с маскировкой секретных и подписи user/department/enum/date (#1616, #2070)', () => {
     const cfDurId = '00000000-0000-4000-8000-000000000013';
     const cfProjId = '00000000-0000-4000-8000-000000000014';
     const cfUserId = '00000000-0000-4000-8000-000000000015';
@@ -162,8 +162,15 @@ describe('bi-query-sql (#1466)', () => {
 
     const dur = resolveBiField(`cf.${cfDurId}`, extSpec);
     expect(dur.type).toBe('duration');
+    expect(dur.isDuration).toBe(true);
     expect(dur.scaleDivisor).toBe(60);
-    expect(dur.numericExpr?.sql).toContain('/ 60');
+    expect(dur.numericExpr?.sql).not.toContain('/ 60');
+    // where-фильтр по duration переводит пользовательские часы в минуты без потери обратной совместимости (#2070).
+    const whereSql = buildBiFilterClausesSql(
+      [{ kind: 'field', field: `cf.${cfDurId}`, op: 'gte', value: 1.5 }],
+      extSpec,
+    );
+    expect(whereSql[0]?.values).toContain(90);
 
     const proj = resolveBiField(`cf.${cfProjId}`, extSpec);
     expect(proj.type).toBe('project');
@@ -193,5 +200,35 @@ describe('bi-query-sql (#1466)', () => {
     expect(buildBiEntitySchema(noHiddenSpec).fields.some((f) => f.key === `cf.${cfProjId}`)).toBe(
       false,
     );
+  });
+
+  it('поддерживает показатели папок ind.* типа duration в минутах и where-фильтры в часах (#2070)', () => {
+    const indDurId = '00000000-0000-4000-8000-000000000019';
+    const indSpec: BiEntitySqlSpec = {
+      ...spec,
+      indicatorDefs: new Map([
+        [indDurId, { id: indDurId, name: 'Трудоёмкость', kind: 'duration' }],
+      ]),
+    };
+    const resolved = resolveBiField(`ind.${indDurId}`, indSpec);
+    expect(resolved.type).toBe('duration');
+    expect(resolved.isDuration).toBe(true);
+    expect(resolved.scaleDivisor).toBe(60);
+    expect(resolved.numericExpr).not.toBeNull();
+
+    const schemaField = buildBiEntitySchema(indSpec).fields.find(
+      (f) => f.key === `ind.${indDurId}`,
+    );
+    expect(schemaField).toMatchObject({
+      valueKind: 'duration',
+      groupable: false,
+      aggregatable: true,
+    });
+
+    const where = buildBiFilterClausesSql(
+      [{ kind: 'field', field: `ind.${indDurId}`, op: 'gt', value: 2 }],
+      indSpec,
+    );
+    expect(where[0]?.values).toContain(120);
   });
 });

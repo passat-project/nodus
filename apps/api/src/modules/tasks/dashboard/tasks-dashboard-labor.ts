@@ -12,12 +12,7 @@ export interface ClosedTimeEntryRow {
 
 const MINUTES_PER_FULL_DAY = 480;
 
-/** Округляет минуты до часов с точностью до 0.1 ч. */
-export function minutesToHours(minutes: number): number {
-  return Math.round((minutes / 60) * 10) / 10;
-}
-
-/** Агрегация списанных часов по неделям (график трудозатрат команды). */
+/** Агрегация списанного времени по неделям в точных минутах (график трудозатрат команды, #2070). */
 export function buildLaborTrendResult(
   entries: readonly ClosedTimeEntryRow[],
   generatedAt: string,
@@ -37,12 +32,17 @@ export function buildLaborTrendResult(
     .map(([key, item]) => ({
       key,
       label: item.label,
-      value: minutesToHours(item.minutes),
+      value: Math.round(item.minutes),
     }));
   return {
     status: 'ok',
     generatedAt,
-    data: { kind: 'chart', unit: 'ч', points, total: minutesToHours(totalMinutes) },
+    data: {
+      kind: 'chart',
+      valueFormat: 'duration_minutes',
+      points,
+      total: Math.round(totalMinutes),
+    },
   };
 }
 
@@ -75,16 +75,16 @@ export function buildOvertimeByUserResult(
     }
   }
   const sorted = [...overtimeByUser.entries()]
-    .map(([userId, mins]) => ({ userId, hours: minutesToHours(mins) }))
-    .filter((item) => item.hours > 0)
-    .sort((a, b) => b.hours - a.hours)
+    .map(([userId, mins]) => ({ userId, minutes: Math.round(mins) }))
+    .filter((item) => item.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes)
     .slice(0, limit);
 
   if (sorted.length === 0) return { status: 'empty', generatedAt, data: null };
-  return formatUserHours(sorted, userRefs, kind, generatedAt);
+  return formatUserDurations(sorted, userRefs, kind, generatedAt);
 }
 
-/** Рейтинг сотрудников по общим списанным часам за период. */
+/** Рейтинг сотрудников по общему списанному времени за период в точных минутах (#2070). */
 export function buildLaborByUserResult(
   entries: readonly ClosedTimeEntryRow[],
   userRefs: ReadonlyMap<string, UserRef>,
@@ -97,17 +97,18 @@ export function buildLaborByUserResult(
     byUser.set(row.userId, (byUser.get(row.userId) ?? 0) + row.minutes);
   }
   const sorted = [...byUser.entries()]
-    .map(([userId, mins]) => ({ userId, hours: minutesToHours(mins) }))
-    .filter((item) => item.hours > 0)
-    .sort((a, b) => b.hours - a.hours)
+    .map(([userId, mins]) => ({ userId, minutes: Math.round(mins) }))
+    .filter((item) => item.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes)
     .slice(0, limit);
 
   if (sorted.length === 0) return { status: 'empty', generatedAt, data: null };
-  return formatUserHours(sorted, userRefs, kind, generatedAt);
+  return formatUserDurations(sorted, userRefs, kind, generatedAt);
 }
 
-function formatUserHours(
-  sorted: { userId: string; hours: number }[],
+/** Упаковывает рейтинг или график по сотрудникам в формат длительности `duration_minutes`. */
+function formatUserDurations(
+  sorted: { userId: string; minutes: number }[],
   userRefs: ReadonlyMap<string, UserRef>,
   kind: 'chart' | 'leaderboard',
   generatedAt: string,
@@ -118,26 +119,30 @@ function formatUserHours(
       return {
         id: item.userId,
         label: user?.displayName ?? 'Сотрудник',
-        value: item.hours,
-        unit: 'ч',
+        value: item.minutes,
+        valueFormat: 'duration_minutes',
         user,
       };
     });
-    return { status: 'ok', generatedAt, data: { kind: 'leaderboard', unit: 'ч', rows } };
+    return {
+      status: 'ok',
+      generatedAt,
+      data: { kind: 'leaderboard', valueFormat: 'duration_minutes', rows },
+    };
   }
   const points: ChartPoint[] = sorted.map((item) => ({
     key: item.userId,
     label: userRefs.get(item.userId)?.displayName ?? 'Сотрудник',
-    value: item.hours,
+    value: item.minutes,
   }));
   return {
     status: 'ok',
     generatedAt,
     data: {
       kind: 'chart',
-      unit: 'ч',
+      valueFormat: 'duration_minutes',
       points,
-      total: Math.round(sorted.reduce((acc, i) => acc + i.hours, 0) * 10) / 10,
+      total: sorted.reduce((acc, i) => acc + i.minutes, 0),
     },
   };
 }

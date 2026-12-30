@@ -1,6 +1,12 @@
 import { ArrowUpRight } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
-import { ui, type WidgetQueryPayload, type WidgetTableRow } from '@nodus/contracts';
+import {
+  formatDurationMinutes,
+  ui,
+  type WidgetQueryPayload,
+  type WidgetTableRow,
+  type WidgetValueFormat,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDateTimeShort } from '../../lib/format.js';
@@ -14,9 +20,16 @@ const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?$/;
 
-/** Приводит ячейку табличного виджета к человекочитаемому тексту (даты BI приходят как SQL-строки). */
-export function formatTableCellValue(raw: string | number | null | undefined): string {
+/** Приводит ячейку табличного виджета к человекочитаемому тексту (даты и длительности BI, #2070). */
+export function formatTableCellValue(
+  raw: string | number | null | undefined,
+  format?: WidgetValueFormat,
+): string {
   if (raw === null || raw === undefined || raw === '') return '—';
+  if (format === 'duration_minutes') {
+    const num = typeof raw === 'number' ? raw : Number(raw);
+    if (Number.isFinite(num)) return formatDurationMinutes(num);
+  }
   if (typeof raw === 'string') {
     const dateOnly = DATE_ONLY_RE.exec(raw);
     if (dateOnly) return `${dateOnly[3]}.${dateOnly[2]}.${dateOnly[1]}`;
@@ -91,10 +104,11 @@ export function TableWidget({ data, isEditing }: TableWidgetProps) {
                         className={cn(
                           'max-w-[220px] truncate px-2 py-1.5',
                           idx === 0 ? 'font-medium text-foreground' : 'text-muted-foreground',
-                          typeof raw === 'number' && 'font-mono tabular-nums',
+                          (typeof raw === 'number' || col.format === 'duration_minutes') &&
+                            'font-mono whitespace-nowrap tabular-nums',
                         )}
                       >
-                        {formatTableCellValue(raw)}
+                        {formatTableCellValue(raw, col.format)}
                       </td>
                     );
                   })}
