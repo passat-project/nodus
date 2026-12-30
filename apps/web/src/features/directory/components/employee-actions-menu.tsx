@@ -260,7 +260,7 @@ export function EmployeeActionsMenu({
         onCloseLink={() => setLink(null)}
       />
 
-      {canChangeEmail && changeEmailOpen ? (
+      {changeEmailOpen ? (
         <ChangeEmployeeEmailDialog open onOpenChange={setChangeEmailOpen} card={card} />
       ) : null}
     </>

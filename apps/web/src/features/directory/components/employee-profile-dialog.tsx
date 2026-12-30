@@ -162,7 +162,7 @@ export function EmployeeProfileDialog({
         </DialogContent>
       </Dialog>
 
-      {canChangeEmail && changeEmailOpen ? (
+      {changeEmailOpen ? (
         <ChangeEmployeeEmailDialog
           open
           onOpenChange={(next) => {

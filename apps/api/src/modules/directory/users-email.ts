@@ -12,7 +12,10 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
-import { assertSupervisionEmailManageable } from '../../core/http/admin-supervision-emails.js';
+import {
+  assertSupervisionEmailManageable,
+  isSupervisionEmailEnv,
+} from '../../core/http/admin-supervision-emails.js';
 import { RequestSecurityContext } from '../../core/http/request-security-context.js';
 import { renderEmailChangedMail } from '../../core/mail/system-mail-templates.js';
 import type { SystemMailer } from '../../core/ports/system-mailer.port.js';
@@ -126,6 +129,17 @@ export async function changeUserEmailOf(
       // Проверяем оба адреса: нельзя ни трогать супервайзера, ни назначить его адрес другому (#2018).
       assertSupervisionEmailManageable(current.email);
       assertSupervisionEmailManageable(newEmail);
+      // Дополнительно сверяем живой email актора в БД при работе с адресами серверного надзора:
+      // закрывает окно использования устаревшего JWT с `admSup: true` после смены адреса актора.
+      const actorId = actor.id.toLowerCase();
+      if (isSupervisionEmailEnv(current.email) || isSupervisionEmailEnv(newEmail)) {
+        const actorRow = isSelf ? current : await deps.users.findCardById(actorId, tx);
+        if (!actorRow || !isSupervisionEmailEnv(actorRow.email)) {
+          throw DomainException.forbidden(
+            'Active server supervision email is required to manage supervision accounts',
+          );
+        }
+      }
 
       if (current.email.toLowerCase() === newEmail) {
         throw new DomainException(
@@ -146,7 +160,12 @@ export async function changeUserEmailOf(
       }
 
       const revokeSessions = current.status === 'active';
-      const keepSessionId = revokeSessions && currentSessionId ? currentSessionId : undefined;
+      // При выводе собственной учётки из `ADMIN_SUPERVISION_EMAILS` текущую сессию не сохраняем:
+      // все сессии и `admin-exp:<sid>` отзываются немедленно (без окна `admSup: true`).
+      const losesSupervision =
+        isSelf && isSupervisionEmailEnv(current.email) && !isSupervisionEmailEnv(newEmail);
+      const keepSessionId =
+        revokeSessions && currentSessionId && !losesSupervision ? currentSessionId : undefined;
       await deps.eventBus.emit(
         tx,
         DIRECTORY_EVENTS.USER_UPDATED,

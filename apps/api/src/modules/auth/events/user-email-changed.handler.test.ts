@@ -67,10 +67,20 @@ describe('UserEmailChangedHandler (#2043)', () => {
     expect(revokedUsers.revoke).not.toHaveBeenCalled();
   });
 
-  it('при keepSessionId (смена себе) отзывает только чужие сессии и эмитит USER_SESSIONS_REVOKED с allowReauth=true', async () => {
+  it('при keepSessionId (смена себе) отзывает только чужие сессии до eventAt, ставит marginSeconds=0 и не дублирует событие на ретрае', async () => {
     const keepSid = '33333333-3333-4333-8333-333333333333';
     const authRepository = {
-      revokeAllSessions: vi.fn(async () => ['sid-other-1']),
+      revokeOtherSessionsBefore: vi
+        .fn()
+        .mockResolvedValueOnce({
+          newlyRevokedIds: ['sid-other-1'],
+          allRevokedIds: ['sid-other-1'],
+        })
+        // Повтор доставки после сбоя Redis: newlyRevokedIds пуст, но allRevokedIds сохранён в 20-мин окне.
+        .mockResolvedValueOnce({
+          newlyRevokedIds: [],
+          allRevokedIds: ['sid-other-1'],
+        }),
       revokeSessionsBefore: vi.fn(),
     };
     const revokedUsers = {
@@ -88,12 +98,19 @@ describe('UserEmailChangedHandler (#2043)', () => {
       eventBus as never,
     );
 
+    const expectedAt = new Date('2026-12-30T12:00:00.000Z');
     await handler.handle(
       makeEvent({ userId: 'u-1', revokeSessions: true, keepSessionId: keepSid }),
     );
 
-    expect(authRepository.revokeAllSessions).toHaveBeenCalledWith('u-1', keepSid, txMock);
+    expect(authRepository.revokeOtherSessionsBefore).toHaveBeenCalledWith(
+      'u-1',
+      expectedAt,
+      keepSid,
+      txMock,
+    );
     expect(authRepository.revokeSessionsBefore).not.toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledTimes(1);
     expect(eventBus.emit).toHaveBeenCalledWith(
       txMock,
       DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
@@ -102,8 +119,14 @@ describe('UserEmailChangedHandler (#2043)', () => {
     );
     expect(revokedUsers.revokeSession).toHaveBeenCalledWith('sid-other-1');
     expect(revokedUsers.setAdminModeOff).toHaveBeenCalledWith('sid-other-1');
-    expect(revokedUsers.revoke).toHaveBeenCalledWith('u-1', new Date('2026-12-30T12:00:00.000Z'), {
-      marginSeconds: -1,
-    });
+    expect(revokedUsers.revoke).toHaveBeenCalledWith('u-1', expectedAt, { marginSeconds: 0 });
+
+    // Вторая попытка (ретрай после сбоя Redis): дубль USER_SESSIONS_REVOKED не пишется, но Redis-отзыв дозаписывается.
+    await handler.handle(
+      makeEvent({ userId: 'u-1', revokeSessions: true, keepSessionId: keepSid }),
+    );
+    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    expect(revokedUsers.revokeSession).toHaveBeenCalledTimes(2);
+    expect(revokedUsers.setAdminModeOff).toHaveBeenCalledTimes(2);
   });
 });

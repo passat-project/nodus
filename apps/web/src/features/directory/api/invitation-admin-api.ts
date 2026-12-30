@@ -91,7 +91,6 @@ export function useIssuePasswordReset(userId: string) {
  *  списки справочника. Ошибки валидации/уникальности разбирает диалог inline. */
 export function useChangeUserEmail(userId: string) {
   const queryClient = useQueryClient();
-  const cardKey = directoryKeys.userCard(userId);
   return useMutation({
     mutationFn: (body: ChangeUserEmailDto) =>
       api<ChangeUserEmailResponse>(`/directory/users/${userId}/change-email`, {
@@ -99,12 +98,14 @@ export function useChangeUserEmail(userId: string) {
         body,
       }),
     onSuccess: (result) => {
-      queryClient.setQueryData(cardKey, result.user);
-      // При смене собственного логина сразу обновляем email в auth-store и перевыпускаем JWT.
+      // Используем id из ответа сервера, чтобы смена карточки в полёте SMTP не загрязнила чужой кэш.
+      const targetId = result.user.id;
+      queryClient.setQueryData(directoryKeys.userCard(targetId), result.user);
+      // При смене собственного логина обновляем email и перевыпускаем JWT с синхронизацией вкладок.
       const auth = useAuthStore.getState();
-      if (auth.user?.id === userId) {
+      if (auth.user?.id === targetId && result.keptCurrentSession) {
         auth.updateProfile({ email: result.newEmail });
-        void auth.tryRefresh({ suppressAdminModeToast: true });
+        void auth.tryRefresh();
       }
       toast.success(ui.employees.changeEmailDoneToast);
     },

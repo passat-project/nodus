@@ -68,20 +68,22 @@ export function routeRevocationEvent(
   }
 
   if (envelope.type === USER_EMAIL_CHANGED_EVENT) {
-    // Отзываем все сокеты только при `revokeSessions: true` без `keepSessionId`
-    // (другой активный сотрудник); при смене собственного логина (`keepSessionId`)
-    // чужие сессии и `auth:reauth` текущей обрабатывает `USER_SESSIONS_REVOKED`.
-    if (
-      payload.revokeSessions === true &&
-      typeof payload.keepSessionId !== 'string' &&
-      typeof payload.userId === 'string'
-    ) {
+    if (payload.revokeSessions === true && typeof payload.userId === 'string') {
       const eventSec = Math.floor(Date.parse(envelope.ts) / 1000) || Math.floor(Date.now() / 1000);
-      localRevocations?.markUserRevoked(payload.userId, eventSec + 5);
-      const room = userRoom(payload.userId);
-      io.to(room).emit(AUTH_REVOKED_EVENT, { reason: hardRevokedReason(envelope.type) });
-      io.in(room).disconnectSockets(true);
-      onUserRevoked?.(payload.userId);
+      if (typeof payload.keepSessionId === 'string' && payload.keepSessionId.length > 0) {
+        // Смена собственного логина: чужие сессии (если есть) рвёт `USER_SESSIONS_REVOKED`,
+        // а текущая сессия получает мягкий `auth:reauth` для перевыпуска JWT с новым email.
+        localRevocations?.markUserRevoked(payload.userId, eventSec);
+        const sidRoom = sessionRoom(payload.keepSessionId);
+        io.to(sidRoom).emit('auth:reauth', { reason: 'email_changed' });
+        io.in(sidRoom).disconnectSockets(true);
+      } else {
+        localRevocations?.markUserRevoked(payload.userId, eventSec + 5);
+        const room = userRoom(payload.userId);
+        io.to(room).emit(AUTH_REVOKED_EVENT, { reason: hardRevokedReason(envelope.type) });
+        io.in(room).disconnectSockets(true);
+        onUserRevoked?.(payload.userId);
+      }
     }
     return true;
   }

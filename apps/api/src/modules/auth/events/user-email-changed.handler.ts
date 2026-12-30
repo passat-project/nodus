@@ -13,13 +13,14 @@ import { RevokedUsersStore } from '../revoked-users.store.js';
 
 /**
  * Критичный подписчик `directory.user.email_changed` (#2043):
- * - при смене логина другому активному сотруднику (`revokeSessions: true`, без `keepSessionId`)
- *   отзывает все его сессии до события (`revokeSessionsBefore`), гасит `sid` и `admin-exp:<sid>`
- *   и ставит стоп-лист `revoked-before:<userId>` (+5 с) — мгновенный выход со всех устройств;
- * - при смене собственного логина администратором (`keepSessionId`) отзывает только чужие
- *   сессии, гасит их `sid`/`admin-exp:<sid>`, ставит `revoked-before` с `marginSeconds: -1`
- *   и эмитит `USER_SESSIONS_REVOKED` (`allowReauth: true`, `revokedSessionIds`), чтобы чужие
- *   устройства разлогинились сразу, а текущая сессия бесшовно обновила JWT с новым email.
+ * - при смене логина другому активному сотруднику или при потере серверного надзора
+ *   (`revokeSessions: true`, без `keepSessionId`) отзывает все сессии до события
+ *   (`revokeSessionsBefore`), гасит `sid` и `admin-exp:<sid>` и ставит стоп-лист (+5 с);
+ * - при смене собственного логина без потери надзора (`keepSessionId`) отзывает только
+ *   чужие сессии до момента `eventAt` (`revokeOtherSessionsBefore`), эмитит
+ *   `USER_SESSIONS_REVOKED` строго когда `newlyRevokedIds.length > 0` (идемпотентность
+ *   на ретраях Redis без дублей в `events`), гасит все `allRevokedIds` и ставит
+ *   `revoked-before` с `marginSeconds: 0` (без 1-секундного окна для старого JWT).
  */
 @Injectable()
 export class UserEmailChangedHandler implements DomainEventHandler<UserEmailChangedPayload> {
@@ -40,27 +41,43 @@ export class UserEmailChangedHandler implements DomainEventHandler<UserEmailChan
     const eventAt = new Date(event.createdAt);
 
     if (keepSessionId) {
-      let revokedIds: string[];
+      let allRevokedIds: string[];
       if (this.txRunner && this.eventBus) {
-        revokedIds = await this.txRunner.run(async (tx) => {
-          const ids =
-            (await this.authRepository.revokeAllSessions(userId, keepSessionId, tx)) ?? [];
-          await this.eventBus!.emit(
+        allRevokedIds = await this.txRunner.run(async (tx) => {
+          const result = await this.authRepository.revokeOtherSessionsBefore(
+            userId,
+            eventAt,
+            keepSessionId,
             tx,
-            DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
-            { userId, allowReauth: true, revokedSessionIds: ids },
-            { actorId: userId, aggregateType: 'user', aggregateId: userId },
           );
-          return ids;
+          if (result.newlyRevokedIds.length > 0) {
+            await this.eventBus!.emit(
+              tx,
+              DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+              {
+                userId,
+                allowReauth: true,
+                revokedSessionIds: result.newlyRevokedIds,
+              },
+              { actorId: userId, aggregateType: 'user', aggregateId: userId },
+            );
+          }
+          return result.allRevokedIds;
         });
       } else {
-        revokedIds = (await this.authRepository.revokeAllSessions(userId, keepSessionId)) ?? [];
+        const result = await this.authRepository.revokeOtherSessionsBefore(
+          userId,
+          eventAt,
+          keepSessionId,
+        );
+        allRevokedIds = result.allRevokedIds;
       }
-      for (const sid of revokedIds) {
+      for (const sid of allRevokedIds) {
         await this.revokedUsers.revokeSession(sid);
         await this.revokedUsers.setAdminModeOff(sid);
       }
-      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: -1 });
+      // marginSeconds: 0 закрывает 1-секундное окно для старого JWT с прежним email.
+      await this.revokedUsers.revoke(userId, eventAt, { marginSeconds: 0 });
       return;
     }
 

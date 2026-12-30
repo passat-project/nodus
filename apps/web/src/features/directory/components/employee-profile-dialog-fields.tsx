@@ -147,6 +147,7 @@ export function ProfileDialogSections({
       <Section title={ui.employees.sectionContacts}>
         <div className="grid grid-cols-1 gap-3 @min-[32rem]:grid-cols-2">
           <Field
+            as="div"
             label={ui.employees.emailLoginLabel}
             {...emailLoginHintsOf({
               canChangeEmail,

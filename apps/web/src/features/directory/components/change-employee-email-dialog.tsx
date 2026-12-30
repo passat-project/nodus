@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowRight } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import {
   changeUserEmailSchema,
   ErrorCode,
@@ -17,7 +17,7 @@ import { ApiError } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useChangeUserEmail } from '../api/directory-api.js';
-import { MailDeliveryStatusBanner } from './mail-delivery-status-banner.js';
+import { ChangeEmployeeEmailResultView } from './employee-email-field.js';
 
 /** Извлекает доменную часть нормализованного email (или `null`, если адрес неполный). */
 function emailDomainOf(value: string): string | null {
@@ -58,6 +58,14 @@ export function ChangeEmployeeEmailDialog({
   const isSelf = card.id === meId;
   const mutation = useChangeUserEmail(card.id);
   const newEmailInputRef = useRef<HTMLInputElement | null>(null);
+  /** Текущий id карточки для отбрасывания устаревших ответов после смены карточки/размонтирования (#2043). */
+  const activeCardIdRef = useRef<string | null>(card.id);
+  useEffect(() => {
+    activeCardIdRef.current = card.id;
+    return () => {
+      activeCardIdRef.current = null;
+    };
+  }, [card.id]);
   const [draftEmail, setDraftEmail] = useState('');
   const [repeatEmail, setRepeatEmail] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -119,10 +127,13 @@ export function ChangeEmployeeEmailDialog({
 
     setFieldError(null);
     setRepeatError(null);
+    const targetCardId = card.id;
     try {
       const response = await mutation.mutateAsync({ email: parsed.data.email });
+      if (activeCardIdRef.current !== targetCardId) return;
       setResult(response);
     } catch (error) {
+      if (activeCardIdRef.current !== targetCardId) return;
       if (
         error instanceof ApiError &&
         (error.code === ErrorCode.DIRECTORY_EMAIL_TAKEN ||
@@ -150,69 +161,11 @@ export function ChangeEmployeeEmailDialog({
         }}
       >
         {result ? (
-          <>
-            <DialogTitle className="text-lg leading-tight font-semibold text-foreground">
-              {ui.employees.changeEmailDoneTitle}
-            </DialogTitle>
-            <p
-              className="-mt-2 min-w-0 truncate text-sm font-medium text-foreground"
-              title={card.displayName}
-            >
-              {card.displayName}
-            </p>
-
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-2 rounded-lg bg-muted/40 px-3 py-2.5 text-sm">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {ui.employees.changeEmailOldLabel}
-                  </span>
-                  <span
-                    className="min-w-0 truncate font-mono text-xs text-muted-foreground line-through"
-                    title={result.oldEmail}
-                  >
-                    {result.oldEmail}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground">
-                    <ArrowRight className="size-[0.6rem] text-muted-foreground" aria-hidden />
-                    {ui.employees.changeEmailNewResultLabel}
-                  </span>
-                  <span
-                    className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
-                    title={result.newEmail}
-                  >
-                    {result.newEmail}
-                  </span>
-                </div>
-              </div>
-
-              {result.mailDelivery ? (
-                <MailDeliveryStatusBanner
-                  email={result.newEmail}
-                  mailDelivery={result.mailDelivery}
-                  variant="email_changed"
-                />
-              ) : null}
-
-              <p className="text-sm text-muted-foreground">
-                {result.keptCurrentSession
-                  ? ui.employees.changeEmailSelfDoneNote
-                  : result.revokedSessions
-                    ? ui.employees.changeEmailSessionsRevokedNote
-                    : card.status === 'invited'
-                      ? ui.employees.changeEmailInvitedNextStep
-                      : ui.employees.changeEmailDeactivatedDoneNote}
-              </p>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" onClick={() => handleClose(false)}>
-                {ui.common.close}
-              </Button>
-            </DialogFooter>
-          </>
+          <ChangeEmployeeEmailResultView
+            card={card}
+            result={result}
+            onClose={() => handleClose(false)}
+          />
         ) : (
           <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1">

@@ -1,4 +1,9 @@
-import { ui } from '@nodus/contracts';
+import { ArrowRight } from 'lucide-react';
+import { ui, type ChangeUserEmailResponse, type UserCard } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { DialogFooter, DialogTitle } from '@nodus/ui/components/dialog';
+
+import { MailDeliveryStatusBanner } from './mail-delivery-status-banner.js';
 
 /**
  * Поле «Почта (логин)» в окне редактирования профиля (#923, #2043):
@@ -71,5 +76,82 @@ export function EmployeeEmailReadonlyControl({
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** Экран результата смены рабочей почты (логина) «Было → Стало» со статусом письма (#2043). */
+export function ChangeEmployeeEmailResultView({
+  card,
+  result,
+  onClose,
+}: {
+  card: UserCard;
+  result: ChangeUserEmailResponse;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <DialogTitle className="text-lg leading-tight font-semibold text-foreground">
+        {ui.employees.changeEmailDoneTitle}
+      </DialogTitle>
+      <p
+        className="-mt-2 min-w-0 truncate text-sm font-medium text-foreground"
+        title={card.displayName}
+      >
+        {card.displayName}
+      </p>
+
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2 rounded-lg bg-muted/40 px-3 py-2.5 text-sm">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {ui.employees.changeEmailOldLabel}
+            </span>
+            <span
+              className="min-w-0 truncate font-mono text-xs text-muted-foreground line-through"
+              title={result.oldEmail}
+            >
+              {result.oldEmail}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-foreground">
+              <ArrowRight className="size-[0.6rem] text-muted-foreground" aria-hidden />
+              {ui.employees.changeEmailNewResultLabel}
+            </span>
+            <span
+              className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
+              title={result.newEmail}
+            >
+              {result.newEmail}
+            </span>
+          </div>
+        </div>
+
+        {result.mailDelivery ? (
+          <MailDeliveryStatusBanner
+            email={result.newEmail}
+            mailDelivery={result.mailDelivery}
+            variant="email_changed"
+          />
+        ) : null}
+
+        <p className="text-sm text-muted-foreground">
+          {result.keptCurrentSession
+            ? ui.employees.changeEmailSelfDoneNote
+            : result.revokedSessions
+              ? ui.employees.changeEmailSessionsRevokedNote
+              : card.status === 'invited'
+                ? ui.employees.changeEmailInvitedNextStep
+                : ui.employees.changeEmailDeactivatedDoneNote}
+        </p>
+      </div>
+
+      <DialogFooter>
+        <Button type="button" onClick={onClose}>
+          {ui.common.close}
+        </Button>
+      </DialogFooter>
+    </>
   );
 }

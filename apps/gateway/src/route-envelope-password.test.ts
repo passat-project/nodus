@@ -132,10 +132,12 @@ describe('routeEnvelope: парольные события (#101)', () => {
     });
     expect(onUserRevoked).toHaveBeenCalledWith(USER);
 
-    // Смена собственного логина с keepSessionId не шлёт жёсткий auth:revoked всем сокетам.
+    // Смена собственного логина с keepSessionId шлёт auth:reauth в текущую сессию без жёсткого auth:revoked.
     inRoom.mockClear();
+    disconnectSockets.mockClear();
     emitted.length = 0;
     onUserRevoked.mockClear();
+    const keepSid = '33333333-3333-4333-8333-333333333333';
     await routeEnvelope(
       io,
       store,
@@ -145,13 +147,20 @@ describe('routeEnvelope: парольные события (#101)', () => {
         newEmail: 'new@passatproekt.by',
         status: 'active',
         revokeSessions: true,
-        keepSessionId: '33333333-3333-4333-8333-333333333333',
+        keepSessionId: keepSid,
       }),
       localRevocations,
       onUserRevoked,
     );
-    expect(inRoom).not.toHaveBeenCalled();
-    expect(emitted).toHaveLength(0);
+    expect(inRoom).toHaveBeenCalledWith(`session:${keepSid}`);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    expect(emitted).toEqual([
+      {
+        room: `session:${keepSid}`,
+        type: 'auth:reauth',
+        payload: { reason: 'email_changed' },
+      },
+    ]);
     expect(onUserRevoked).not.toHaveBeenCalled();
   });
 });
