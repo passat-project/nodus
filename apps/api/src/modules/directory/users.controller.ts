@@ -22,6 +22,8 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import {
+  changeUserEmailResponseSchema,
+  changeUserEmailSchema,
   createUserSchema,
   listUsersQuerySchema,
   myOrganizationSchema,
@@ -33,6 +35,8 @@ import {
   ErrorCode,
   Permission,
   type AuthUser,
+  type ChangeUserEmailDto,
+  type ChangeUserEmailResponse,
   type CreateUserDto,
   type ListUsersQuery,
   type MyOrganization,
@@ -221,6 +225,33 @@ export class UsersController {
   @ApiIdempotencyKey()
   activate(@Param('id', ParseUUIDPipe) id: string, @GetUser() actor: AuthUser): Promise<UserCard> {
     return this.usersService.activateUser(id, actor);
+  }
+
+  @Post(':id/change-email')
+  @HttpCode(200)
+  @RequirePermissions(Permission.CORE_ADMIN)
+  @Audit({ action: 'directory.user.change_email', entity: 'user' })
+  @ApiOperation({
+    summary: 'Смена рабочей почты (логина) сотрудника (только активный Режим администратора)',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'UUID сотрудника',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({ standardSchema: changeUserEmailResponseSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  changeEmail(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body({
+      schema: changeUserEmailSchema,
+      pipes: [new ZodValidationPipe(changeUserEmailSchema)],
+    })
+    dto: ChangeUserEmailDto,
+    @GetUser() actor: AuthUser,
+  ): Promise<ChangeUserEmailResponse> {
+    return this.usersService.changeUserEmail(id, dto, actor);
   }
 
   /** Первая file-часть + текстовые поля ДО неё (канон @fastify/multipart,

@@ -83,13 +83,14 @@ describe('OfficeUserDeactivatedHandler (#356)', () => {
     expect(sessions.clear).toHaveBeenCalledWith('user-1');
   });
 
-  it('помечен critical=true и подписан на все 17 событий отзыва сессий, ролей, участия и удаления/очистки файлов (#1709)', () => {
+  it('помечен critical=true и подписан на все 18 событий отзыва сессий, ролей, участия и удаления/очистки файлов (#1709, #2043)', () => {
     expect(OfficeUserDeactivatedHandler.critical).toBe(true);
     expect(OfficeUserDeactivatedHandler.eventTypes).toEqual([
       DIRECTORY_EVENTS.USER_DEACTIVATED,
       DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
       DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
       DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+      DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
       DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
       CHAT_EVENTS.MEMBER_REMOVED,
       CHAT_EVENTS.CONVERSATION_DELETED,
@@ -123,6 +124,16 @@ describe('OfficeUserDeactivatedHandler (#356)', () => {
 
     // Событие без userId или неизвестного типа игнорируется.
     commands.dropUser.mockClear();
+    await handler.handle({
+      type: DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
+      payload: { userId: 'u-2', revokeSessions: true },
+    } as never);
+    expect(commands.dropUser).toHaveBeenCalledTimes(1);
+    commands.dropUser.mockClear();
+    await handler.handle({
+      type: DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
+      payload: { userId: 'u-2', revokeSessions: false },
+    } as never);
     await handler.handle({ type: CHAT_EVENTS.MEMBER_REMOVED, payload: {} } as never);
     await handler.handle({ type: 'unknown.event', payload: { userId: 'u-2' } } as never);
     expect(commands.dropUser).not.toHaveBeenCalled();

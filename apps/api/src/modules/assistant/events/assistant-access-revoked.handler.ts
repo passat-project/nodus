@@ -17,7 +17,9 @@ import { AssistantContinuationService } from '../agent/continuation.service.js';
 import { AssistantRepository } from '../assistant.repository.js';
 
 type AccessRevocationPayload =
-  UserDeactivatedPayload | RoleAccessChangedPayload | { userId?: string; sessionId?: string };
+  | UserDeactivatedPayload
+  | RoleAccessChangedPayload
+  | { userId?: string; sessionId?: string; revokeSessions?: boolean; keepSessionId?: string };
 
 /**
  * Критичный подписчик событий отзыва доступа для ИИ-ассистента (SEC-16):
@@ -38,6 +40,7 @@ export class AssistantAccessRevokedHandler implements DomainEventHandler<AccessR
     DIRECTORY_EVENTS.USER_SESSION_REVOKED,
     DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
     DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+    DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
   ] as const;
 
   constructor(
@@ -72,7 +75,18 @@ export class AssistantAccessRevokedHandler implements DomainEventHandler<AccessR
       return;
     }
 
-    const payload = event.payload as { userId?: string; sessionId?: string };
+    const payload = event.payload as {
+      userId?: string;
+      sessionId?: string;
+      revokeSessions?: boolean;
+      keepSessionId?: string;
+    };
+    if (
+      event.type === DIRECTORY_EVENTS.USER_EMAIL_CHANGED &&
+      (payload.revokeSessions !== true || Boolean(payload.keepSessionId))
+    ) {
+      return;
+    }
     const userId = payload.userId;
     if (!userId) return;
 

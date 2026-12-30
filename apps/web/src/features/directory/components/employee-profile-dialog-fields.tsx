@@ -23,6 +23,7 @@ import {
 } from './employee-profile-dialog-field.js';
 import { ProfileSectionHeading } from './profile-section-heading.js';
 import { ReferenceCombobox } from './reference-combobox.js';
+import { EmployeeEmailReadonlyControl, emailLoginHintsOf } from './employee-email-field.js';
 
 /** Sentinel Radix Select для «не выбрано» остаётся только у пола (Gender) —
  *  справочники выбираются комбобоксом (#981). */
@@ -52,6 +53,10 @@ export function ProfileDialogSections({
   users,
   canManage,
   canEditCustomFields,
+  canChangeEmail = false,
+  canElevateAdmin = false,
+  emailJustUpdated = false,
+  onChangeEmail,
   lastNameRef,
   autoSelectGuard,
   onChange,
@@ -63,6 +68,14 @@ export function ProfileDialogSections({
   /** Секция «Кастомные атрибуты»: своя карточка (isSelf) или админ — правка,
    *  иначе только чтение (#814, решение 27.11). */
   canEditCustomFields: boolean;
+  /** Активен «Режим администратора» (#2043). */
+  canChangeEmail?: boolean;
+  /** У пользователя есть роль `admin`, но «Режим администратора» сейчас выключен (#2043). */
+  canElevateAdmin?: boolean;
+  /** Логин уже был обновлён в рамках текущего открытия формы профиля (#2043). */
+  emailJustUpdated?: boolean;
+  /** Открыть окно смены рабочей почты (логина) прямо из формы профиля (#2043). */
+  onChangeEmail?: () => void;
   /** Фокус окна — в «Фамилию» без выделения (паттерн окна подразделения). */
   lastNameRef?: React.RefObject<HTMLInputElement | null>;
   autoSelectGuard?: React.MutableRefObject<boolean>;
@@ -134,16 +147,17 @@ export function ProfileDialogSections({
       <Section title={ui.employees.sectionContacts}>
         <div className="grid grid-cols-1 gap-3 @min-[32rem]:grid-cols-2">
           <Field
-            label={ui.employees.email}
-            hint={ui.employees.emailLoginHint}
-            hintShort={ui.employees.emailLoginTag}
+            label={ui.employees.emailLoginLabel}
+            {...emailLoginHintsOf({
+              canChangeEmail,
+              canElevateAdmin,
+              justUpdated: emailJustUpdated,
+            })}
           >
-            {/* Логин — не disabled, а readOnly: значение читаемо и копируется,
-                поле лишь не принимает ввод (заливка = «системное значение»). */}
-            <Input
-              value={card.email}
-              readOnly
-              className="cursor-default bg-secondary/50 text-foreground"
+            <EmployeeEmailReadonlyControl
+              email={card.email}
+              canChangeEmail={canChangeEmail}
+              onChangeEmail={onChangeEmail}
             />
           </Field>
           <Field label={ui.employees.fieldPhone}>

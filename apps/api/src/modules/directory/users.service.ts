@@ -6,6 +6,8 @@ import {
   Permission,
   SystemRole,
   type AuthUser,
+  type ChangeUserEmailDto,
+  type ChangeUserEmailResponse,
   type CreateUserDto,
   type ListUsersQuery,
   type MyOrganization,
@@ -32,6 +34,7 @@ import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
 } from '../../core/ports/org-structure.port.js';
+import { SYSTEM_MAILER, type SystemMailer } from '../../core/ports/system-mailer.port.js';
 import { avatarUrlOf as signAvatarUrl } from './avatar-url.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -52,6 +55,7 @@ import { updateUserOf } from './users-update.js';
 import { removeMyAvatarOf, setMyAvatarOf, type AvatarDeps } from './users-avatars.js';
 import { assertRolesExist, updateMyProfileOf } from './users-profile.js';
 import { activateUserOf, deactivateUserOf, lifecycleDepsOf } from './users-lifecycle.js';
+import { changeUserEmailOf } from './users-email.js';
 import {
   listUsersOf,
   myOrganizationOf,
@@ -88,6 +92,7 @@ export class UsersService {
     @Optional() @Inject(FILTER_ACTOR_RESOLVER) private readonly actorResolver?: FilterActorResolver,
     @Optional() private readonly invitations?: InvitationsRepository,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(SYSTEM_MAILER) private readonly systemMailer?: SystemMailer,
   ) {}
 
   /** Аватар — файл-дериват (#186): подписная ссылка отдачи; null — инициалы.
@@ -274,6 +279,23 @@ export class UsersService {
         this.invitations,
       ),
     );
+  }
+
+  /** Смена рабочей почты (логина) сотрудника администратором в «Режиме администратора» (#2043). */
+  async changeUserEmail(
+    id: string,
+    dto: ChangeUserEmailDto,
+    actor: AuthUser,
+  ): Promise<ChangeUserEmailResponse> {
+    return changeUserEmailOf(id, dto, actor, {
+      users: this.users,
+      tx: this.tx,
+      eventBus: this.eventBus,
+      guard: this.guard,
+      avatarUrlOf: this.avatarUrlOf,
+      invitations: this.invitations,
+      systemMailer: this.systemMailer,
+    });
   }
 
   /** Саморедактирование (#923): ФИО и личные/контактные поля по строгому

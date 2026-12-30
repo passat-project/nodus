@@ -5,6 +5,7 @@ import type { RealtimeEnvelope } from '@nodus/contracts';
 import { LocalRevocationCache } from './revoked.js';
 import {
   routeEnvelope,
+  USER_EMAIL_CHANGED_EVENT,
   USER_PASSWORD_CHANGED_EVENT,
   USER_PASSWORD_RESET_ISSUED_EVENT,
   USER_SESSION_REVOKED_EVENT,
@@ -78,5 +79,79 @@ describe('routeEnvelope: парольные события (#101)', () => {
       payload: { reason: 'session_revoked' },
     });
     expect(localRevocations.isRevoked(USER, 9999, sid)).toBe(true);
+  });
+
+  it('user.email_changed (#2043): рвёт сокеты с auth:revoked только при revokeSessions=true', async () => {
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    const emitted: Array<{ room: string; type: string; payload: unknown }> = [];
+    const to = vi.fn((room: string) => ({
+      emit: (type: string, payload: unknown) => emitted.push({ room, type, payload }),
+    }));
+    const io = { in: inRoom, to } as unknown as Server;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const localRevocations = new LocalRevocationCache();
+    const onUserRevoked = vi.fn();
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_EMAIL_CHANGED_EVENT, {
+        userId: USER,
+        oldEmail: 'old@passatproekt.by',
+        newEmail: 'new@passatproekt.by',
+        status: 'invited',
+        revokeSessions: false,
+      }),
+      localRevocations,
+      onUserRevoked,
+    );
+    expect(inRoom).not.toHaveBeenCalled();
+    expect(emitted).toHaveLength(0);
+    expect(onUserRevoked).not.toHaveBeenCalled();
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_EMAIL_CHANGED_EVENT, {
+        userId: USER,
+        oldEmail: 'old@passatproekt.by',
+        newEmail: 'new@passatproekt.by',
+        status: 'active',
+        revokeSessions: true,
+      }),
+      localRevocations,
+      onUserRevoked,
+    );
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER}`);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    expect(emitted).toContainEqual({
+      room: `user:${USER}`,
+      type: 'auth:revoked',
+      payload: { reason: 'email_changed' },
+    });
+    expect(onUserRevoked).toHaveBeenCalledWith(USER);
+
+    // Смена собственного логина с keepSessionId не шлёт жёсткий auth:revoked всем сокетам.
+    inRoom.mockClear();
+    emitted.length = 0;
+    onUserRevoked.mockClear();
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_EMAIL_CHANGED_EVENT, {
+        userId: USER,
+        oldEmail: 'old@passatproekt.by',
+        newEmail: 'new@passatproekt.by',
+        status: 'active',
+        revokeSessions: true,
+        keepSessionId: '33333333-3333-4333-8333-333333333333',
+      }),
+      localRevocations,
+      onUserRevoked,
+    );
+    expect(inRoom).not.toHaveBeenCalled();
+    expect(emitted).toHaveLength(0);
+    expect(onUserRevoked).not.toHaveBeenCalled();
   });
 });

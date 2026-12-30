@@ -87,3 +87,27 @@ export class PushRevokeOnPasswordChangedHandler implements DomainEventHandler<Us
     await this.webPush.revokeAllForUser(event.payload.userId);
   }
 }
+
+/** Подписчик отзыва Web Push-подписок при смене рабочей почты (логина) другого активного сотрудника (#2043).
+ *  При смене собственного логина (`keepSessionId`) чужие устройства чистит `USER_SESSIONS_REVOKED`. */
+@Injectable()
+export class PushRevokeOnEmailChangedHandler implements DomainEventHandler<
+  UserIdPayload & { revokeSessions?: boolean; keepSessionId?: string }
+> {
+  static readonly eventType = DIRECTORY_EVENTS.USER_EMAIL_CHANGED;
+
+  constructor(private readonly webPush: WebPushService) {}
+
+  async handle(
+    event: DomainEvent<UserIdPayload & { revokeSessions?: boolean; keepSessionId?: string }>,
+  ): Promise<void> {
+    if (
+      !event.payload.userId ||
+      event.payload.revokeSessions !== true ||
+      Boolean(event.payload.keepSessionId)
+    ) {
+      return;
+    }
+    await this.webPush.revokeAllForUser(event.payload.userId);
+  }
+}

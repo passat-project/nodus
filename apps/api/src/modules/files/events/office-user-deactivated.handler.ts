@@ -26,6 +26,8 @@ interface OfficeRevocationPayload {
   changes?: Array<{ userId?: string; action?: string; field?: string; to?: unknown }>;
   fileIds?: string[];
   confidential?: boolean;
+  revokeSessions?: boolean;
+  keepSessionId?: string;
 }
 
 /** Размер ограниченной пачки параллельных вызовов `drop` в Document Server (#1709). */
@@ -66,6 +68,8 @@ function extractAffectedUserIds(event: DomainEvent<OfficeRevocationPayload>): st
     case DIRECTORY_EVENTS.USER_PASSWORD_CHANGED:
     case CHAT_EVENTS.MEMBER_REMOVED:
       return p.userId ? [p.userId] : [];
+    case DIRECTORY_EVENTS.USER_EMAIL_CHANGED:
+      return p.revokeSessions === true && !p.keepSessionId && p.userId ? [p.userId] : [];
     case CHAT_EVENTS.CONVERSATION_DELETED:
       return Array.isArray(p.memberIds) ? [...new Set(p.memberIds)] : [];
     case DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED:
@@ -108,6 +112,7 @@ export class OfficeUserDeactivatedHandler implements DomainEventHandler<OfficeRe
     DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
     DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
     DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+    DIRECTORY_EVENTS.USER_EMAIL_CHANGED,
     DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
     CHAT_EVENTS.MEMBER_REMOVED,
     CHAT_EVENTS.CONVERSATION_DELETED,

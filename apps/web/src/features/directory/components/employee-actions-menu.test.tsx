@@ -23,6 +23,7 @@ const hooks = vi.hoisted(() => ({
   reset: { mutateAsync: vi.fn(), isPending: false },
   reissue: { mutateAsync: vi.fn(), isPending: false },
   cancel: { mutateAsync: vi.fn(), isPending: false },
+  changeEmail: { mutateAsync: vi.fn(), isPending: false },
 }));
 
 vi.mock('../api/directory-api.js', () => ({
@@ -32,6 +33,7 @@ vi.mock('../api/directory-api.js', () => ({
   useIssuePasswordReset: () => hooks.reset,
   useReissueInvitation: () => hooks.reissue,
   useCancelInvitation: () => hooks.cancel,
+  useChangeUserEmail: () => hooks.changeEmail,
 }));
 
 vi.mock('../../../shared/api/roles.js', () => ({

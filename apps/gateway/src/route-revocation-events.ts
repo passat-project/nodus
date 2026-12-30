@@ -16,6 +16,10 @@ export const USER_PASSWORD_RESET_ISSUED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_R
  *  жить после ротации (легитимный клиент переподключится после входа). */
 export const USER_PASSWORD_CHANGED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_CHANGED;
 
+/** Смена рабочей почты (логина) администратором (#2043): у активного сотрудника
+ *  (`revokeSessions: true`) все сокеты рвутся с `auth:revoked`, чтобы сразу вошёл под новым логином. */
+export const USER_EMAIL_CHANGED_EVENT = DIRECTORY_EVENTS.USER_EMAIL_CHANGED;
+
 /** Массовый отзыв сессий (`logout-all` / смена пароля в профиле, SEC-06). */
 export const USER_SESSIONS_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSIONS_REVOKED;
 
@@ -33,6 +37,7 @@ function hardRevokedReason(envelopeType: string): string {
   if (envelopeType === USER_DEACTIVATED_EVENT) return 'user_deactivated';
   if (envelopeType === USER_PASSWORD_RESET_ISSUED_EVENT) return 'password_reset';
   if (envelopeType === USER_PASSWORD_CHANGED_EVENT) return 'password_changed';
+  if (envelopeType === USER_EMAIL_CHANGED_EVENT) return 'email_changed';
   if (envelopeType === USER_SESSIONS_REVOKED_EVENT) return 'sessions_revoked';
   return 'access_revoked';
 }
@@ -58,6 +63,25 @@ export function routeRevocationEvent(
       localRevocations?.markSessionRevoked(payload.sessionId);
       io.to(room).emit(AUTH_REVOKED_EVENT, { reason: 'session_revoked' });
       io.in(room).disconnectSockets(true);
+    }
+    return true;
+  }
+
+  if (envelope.type === USER_EMAIL_CHANGED_EVENT) {
+    // Отзываем все сокеты только при `revokeSessions: true` без `keepSessionId`
+    // (другой активный сотрудник); при смене собственного логина (`keepSessionId`)
+    // чужие сессии и `auth:reauth` текущей обрабатывает `USER_SESSIONS_REVOKED`.
+    if (
+      payload.revokeSessions === true &&
+      typeof payload.keepSessionId !== 'string' &&
+      typeof payload.userId === 'string'
+    ) {
+      const eventSec = Math.floor(Date.parse(envelope.ts) / 1000) || Math.floor(Date.now() / 1000);
+      localRevocations?.markUserRevoked(payload.userId, eventSec + 5);
+      const room = userRoom(payload.userId);
+      io.to(room).emit(AUTH_REVOKED_EVENT, { reason: hardRevokedReason(envelope.type) });
+      io.in(room).disconnectSockets(true);
+      onUserRevoked?.(payload.userId);
     }
     return true;
   }

@@ -85,6 +85,7 @@ import { UrgentRepeatQueue } from './urgent-repeat.queue.js';
 import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
 import {
   PushRevokeOnDeactivatedHandler,
+  PushRevokeOnEmailChangedHandler,
   PushRevokeOnPasswordChangedHandler,
   PushRevokeOnPasswordResetHandler,
   PushRevokeOnSessionRevokedHandler,
@@ -141,6 +142,7 @@ import { WebPushWorker } from './web-push.worker.js';
     PushRevokeOnSessionRevokedHandler,
     PushRevokeOnPasswordResetHandler,
     PushRevokeOnPasswordChangedHandler,
+    PushRevokeOnEmailChangedHandler,
     MessageSentHandler,
     MessageEditedHandler,
     MessageDeletedHandler,

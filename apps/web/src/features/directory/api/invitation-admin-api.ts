@@ -1,5 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
+  ChangeUserEmailDto,
+  ChangeUserEmailResponse,
   CreateInvitationDto,
   InvitationCreated,
   IssuePasswordResetResponse,
@@ -11,6 +13,7 @@ import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { directoryKeys } from './directory-keys.js';
 
 /** Админские мутации приглашений и сброса пароля (#101). Вынесены из
@@ -80,5 +83,33 @@ export function useIssuePasswordReset(userId: string) {
         method: 'POST',
       }),
     onError: (error) => toastApiError(error),
+  });
+}
+
+/** Смена рабочей почты (логина) сотрудника в «Режиме администратора» (#2043).
+ *  Обновляет карточку сотрудника в кэше сразу по ответу сервера и инвалидирует
+ *  списки справочника. Ошибки валидации/уникальности разбирает диалог inline. */
+export function useChangeUserEmail(userId: string) {
+  const queryClient = useQueryClient();
+  const cardKey = directoryKeys.userCard(userId);
+  return useMutation({
+    mutationFn: (body: ChangeUserEmailDto) =>
+      api<ChangeUserEmailResponse>(`/directory/users/${userId}/change-email`, {
+        method: 'POST',
+        body,
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(cardKey, result.user);
+      // При смене собственного логина сразу обновляем email в auth-store и перевыпускаем JWT.
+      const auth = useAuthStore.getState();
+      if (auth.user?.id === userId) {
+        auth.updateProfile({ email: result.newEmail });
+        void auth.tryRefresh({ suppressAdminModeToast: true });
+      }
+      toast.success(ui.employees.changeEmailDoneToast);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: directoryKeys.all });
+    },
   });
 }

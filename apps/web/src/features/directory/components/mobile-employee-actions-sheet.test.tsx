@@ -22,6 +22,7 @@ describe('MobileEmployeeActionsSheet', () => {
     const onEdit = vi.fn();
     const onGrantAdmin = vi.fn();
     const onResetPassword = vi.fn();
+    const onChangeEmail = vi.fn();
     const onDeactivate = vi.fn();
 
     render(
@@ -33,6 +34,7 @@ describe('MobileEmployeeActionsSheet', () => {
         hasAdminRole
         isAdmin={false}
         canReset
+        canChangeEmail
         pending={false}
         onEdit={onEdit}
         onReissue={vi.fn()}
@@ -42,6 +44,7 @@ describe('MobileEmployeeActionsSheet', () => {
         onGrantAdmin={onGrantAdmin}
         onRevokeAdmin={vi.fn()}
         onResetPassword={onResetPassword}
+        onChangeEmail={onChangeEmail}
       />,
     );
 
@@ -51,6 +54,9 @@ describe('MobileEmployeeActionsSheet', () => {
 
     fireEvent.click(screen.getByRole('button', { name: ui.employees.grantAdmin }));
     expect(onGrantAdmin).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.changeEmail }));
+    expect(onChangeEmail).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: ui.employees.resetLink }));
     expect(onResetPassword).toHaveBeenCalledTimes(1);

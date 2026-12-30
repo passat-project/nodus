@@ -35,6 +35,8 @@ export const DIRECTORY_EVENTS = {
   USER_PASSWORD_RESET_REQUESTED: 'directory.user.password_reset_requested',
   /** Пароль изменён (по reset-ссылке или в профиле) — auth гасит старые сессии. */
   USER_PASSWORD_CHANGED: 'directory.user.password_changed',
+  /** Администратор сменил рабочую почту (логин) сотрудника (#2043) — auth гасит сессии активного. */
+  USER_EMAIL_CHANGED: 'directory.user.email_changed',
   /** Пользователь завершил все свои сессии (`logout-all`, SEC-06) — gateway рвёт WS. */
   USER_SESSIONS_REVOKED: 'directory.user.sessions_revoked',
   /** Завершена одиночная сессия (`logout` / `DELETE /auth/sessions/:id`, W1-04) — gateway рвёт её WS. */
@@ -150,6 +152,18 @@ export const userPasswordChangedPayloadSchema = z.object({
   userId: z.uuid(),
 });
 export type UserPasswordChangedPayload = z.infer<typeof userPasswordChangedPayloadSchema>;
+
+/** Payload `directory.user.email_changed` (#2043): смена рабочей почты (логина) администратором. */
+export const userEmailChangedPayloadSchema = z.object({
+  userId: z.uuid(),
+  oldEmail: z.email(),
+  newEmail: z.email(),
+  status: z.enum(['active', 'deactivated', 'invited']),
+  revokeSessions: z.boolean(),
+  /** Текущая сессия администратора при смене собственного логина: остаётся живой, остальные отзываются. */
+  keepSessionId: z.uuid().optional(),
+});
+export type UserEmailChangedPayload = z.infer<typeof userEmailChangedPayloadSchema>;
 
 /** Payload `directory.user.session_revoked` (W1-04): отзыв конкретной сессии. */
 export const userSessionRevokedPayloadSchema = z.object({
