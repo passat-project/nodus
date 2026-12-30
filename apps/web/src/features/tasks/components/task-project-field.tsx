@@ -49,15 +49,16 @@ export function TaskProjectField({
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setConfirmDetach(false);
+    setPendingMove(null);
+    return () => {
       // Отменяем незавершённый запрос состава при смене карточки или размонтировании (#1794).
       requestSeqRef.current += 1;
       abortRef.current?.abort();
       abortRef.current = null;
-    },
-    [task.id],
-  );
+    };
+  }, [task.id]);
 
   /** Выполняет перепривязку задачи с учётом замка поля и оптимистично передаёт метаданные проекта (I4, #1968). */
   function commitProjectChange(next: string | null) {

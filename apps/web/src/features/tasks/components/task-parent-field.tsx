@@ -48,14 +48,17 @@ export function TaskParentField({
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setConfirmDetach(false);
+    setPendingMove(null);
+    setPickerOpen(false);
+    setResolving(false);
+    return () => {
       seqRef.current += 1;
       abortRef.current?.abort();
       abortRef.current = null;
-    },
-    [task.id],
-  );
+    };
+  }, [task.id]);
 
   const reparent = useReparentTask({
     onSuccess: () => {

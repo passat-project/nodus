@@ -188,15 +188,37 @@ describe('messenger-nav', () => {
     expect(hits).toEqual(['c-1']);
   });
 
-  it('stageMessengerProjectFolder / takeMessengerProjectFolder одноразовые и привязаны к projectId (#2068)', () => {
-    const fn = vi.fn();
-    const unsub = subscribeMessengerProjectFolder(fn);
-    expect(takeMessengerProjectFolder('p-1')).toBeNull();
-    stageMessengerProjectFolder('p-1', 'n-1');
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(takeMessengerProjectFolder('p-other')).toBeNull();
-    expect(takeMessengerProjectFolder('p-1')).toBe('n-1');
-    expect(takeMessengerProjectFolder('p-1')).toBeNull();
-    unsub();
+  it('stageMessengerProjectFolder / takeMessengerProjectFolder одноразовые, привязаны к projectId и изолированы по tabId (#2068)', async () => {
+    const { disposeTabResources } = await import('../lib/tab-dirty-registry.js');
+    const fnTab1 = vi.fn();
+    const fnTab2 = vi.fn();
+    const unsub1 = subscribeMessengerProjectFolder(fnTab1, 'tab-f1');
+    const unsub2 = subscribeMessengerProjectFolder(fnTab2, 'tab-f2');
+
+    expect(takeMessengerProjectFolder('p-1', 'tab-f1')).toBeNull();
+    stageMessengerProjectFolder('p-1', 'n-1', {
+      tabId: 'tab-f1',
+      anchorConversationId: 'conv-anchor',
+    });
+    expect(fnTab1).toHaveBeenCalledTimes(1);
+    expect(fnTab2).not.toHaveBeenCalled();
+    expect(takeMessengerProjectFolder('p-other', 'tab-f1')).toBeNull();
+    expect(takeMessengerProjectFolder('p-1', 'tab-f2')).toBeNull();
+    expect(takeMessengerProjectFolder('p-1', 'tab-f1')).toEqual({
+      projectId: 'p-1',
+      nodeId: 'n-1',
+      anchorConversationId: 'conv-anchor',
+    });
+    expect(takeMessengerProjectFolder('p-1', 'tab-f1')).toBeNull();
+
+    unsub1();
+    unsub2();
+    // Повторная подписка и очистка при закрытии вкладки не оставляют мёртвых слушателей.
+    const hits = vi.fn();
+    subscribeMessengerProjectFolder(hits, 'tab-f-dispose');
+    disposeTabResources('tab-f-dispose');
+    stageMessengerProjectFolder('p-1', 'n-2', { tabId: 'tab-f-dispose' });
+    expect(hits).not.toHaveBeenCalled();
+    takeMessengerProjectFolder('p-1', 'tab-f-dispose');
   });
 });

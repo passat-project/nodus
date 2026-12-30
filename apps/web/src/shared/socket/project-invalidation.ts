@@ -81,9 +81,21 @@ export function pushProjectKeys(
     batcher.push(lettersKeys.detailsAll(), 'list');
     batcher.push(lettersKeys.lists(), 'list');
     batcher.push(lettersKeys.counters(), 'list');
-  } else if (fields.some((field) => typeof field === 'string' && field.startsWith('cf.'))) {
-    batcher.push(tasksKeys.listPages(), 'list');
-    batcher.push(tasksKeys.kanbanAll(), 'list');
+  } else {
+    if (fields.some((field) => typeof field === 'string' && field.startsWith('cf.'))) {
+      batcher.push(tasksKeys.listPages(), 'list');
+      batcher.push(tasksKeys.kanbanAll(), 'list');
+    }
+    // Переименование проекта/папки, смена вида (иконки) или перенос папки меняют
+    // хлебные крошки пути `nodePath`/`nodeRef` в открытых карточках задач без F5 (#2068).
+    const affectsTaskBreadcrumbs =
+      type === PROJECT_EVENT_NAMES.NODE_MOVED ||
+      (type === PROJECT_EVENT_NAMES.NODE_UPDATED &&
+        (fields.length === 0 || fields.includes('name') || fields.includes('kindId'))) ||
+      (type === PROJECT_EVENT_NAMES.UPDATED && (fields.length === 0 || fields.includes('name')));
+    if (affectsTaskBreadcrumbs) {
+      batcher.push(tasksKeys.detailsAll(), 'list');
+    }
   }
   return true;
 }

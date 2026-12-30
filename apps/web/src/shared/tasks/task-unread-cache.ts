@@ -95,10 +95,10 @@ function patchTaskItems(
     const nextBuckets = nextTaskBuckets(item, prev, updated, bucketPatch);
     const bucketsChanged =
       nextBuckets !== item.unreadCommentsBuckets &&
-      (nextBuckets?.urgent !== item.unreadCommentsBuckets?.urgent ||
-        nextBuckets?.important !== item.unreadCommentsBuckets?.important ||
-        nextBuckets?.normal !== item.unreadCommentsBuckets?.normal ||
-        nextBuckets?.quiet !== item.unreadCommentsBuckets?.quiet);
+      ((nextBuckets?.urgent ?? 0) !== (item.unreadCommentsBuckets?.urgent ?? 0) ||
+        (nextBuckets?.important ?? 0) !== (item.unreadCommentsBuckets?.important ?? 0) ||
+        (nextBuckets?.normal ?? 0) !== (item.unreadCommentsBuckets?.normal ?? 0) ||
+        (nextBuckets?.quiet ?? 0) !== (item.unreadCommentsBuckets?.quiet ?? 0));
     if (updated === prev && !bucketsChanged) return item;
     changed = true;
     return {

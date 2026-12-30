@@ -19,19 +19,28 @@ export interface MessengerNavigationTarget {
   threadRootId: string | null;
 }
 
+/** Отложенный переход в чат конкретной папки проекта (включая пустую ленивую папку, #2068). */
+export interface StagedProjectFolder {
+  projectId: string;
+  nodeId: string;
+  /** Якорная беседа проекта (`project_channel`/`project_chat`), открывшая пространство для пустой папки. */
+  anchorConversationId: string | null;
+}
+
 interface TabMessengerStaging {
   thread: StagedThread | null;
   navigation: MessengerNavigationTarget | null;
   conversations: Set<string>;
   /** Отложенный переход в чат конкретной папки проекта (включая пустую ленивую папку, #2068). */
-  projectFolder: { projectId: string; nodeId: string } | null;
+  projectFolder: StagedProjectFolder | null;
 }
 
 const stagingByTab = new Map<string, TabMessengerStaging>();
 const listeners = new Set<() => void>();
 const navigationListeners = new Set<() => void>();
 const conversationListeners = new Set<() => void>();
-const projectFolderListeners = new Set<() => void>();
+const projectFolderListenersByTab = new Map<string, Set<() => void>>();
+const projectFolderDisposeByTab = new Map<string, () => void>();
 const targetOpenListenersByTab = new Map<
   string,
   Set<(target: MessengerNavigationTarget) => void>
@@ -58,6 +67,9 @@ function getStaging(tabKey: string): TabMessengerStaging {
 
 registerSessionReset(() => {
   stagingByTab.clear();
+  for (const unsub of projectFolderDisposeByTab.values()) unsub();
+  projectFolderDisposeByTab.clear();
+  projectFolderListenersByTab.clear();
   for (const unsub of targetOpenDisposeByTab.values()) unsub();
   targetOpenDisposeByTab.clear();
   targetOpenListenersByTab.clear();
@@ -134,31 +146,66 @@ export function subscribeMessengerConversation(fn: () => void): () => void {
 
 /**
  * Запланировать открытие чата конкретной папки проекта (`project_node`, #2068),
- * в том числе пустой ленивой папки без `conversationId`: `ProjectSpace` забирает
- * цель и переключается на вкладку «Папки» с выбранным `nodeId`.
+ * в том числе пустой ленивой папки без `conversationId`: видимый `ProjectSpace`
+ * текущей вкладки забирает цель и переключается на вкладку «Папки» с выбранным `nodeId`.
  */
 export function stageMessengerProjectFolder(
   projectId: string,
   nodeId: string,
-  tabId?: string,
+  options?: { tabId?: string; anchorConversationId?: string | null },
 ): void {
-  getStaging(resolveTabKey(tabId)).projectFolder = { projectId, nodeId };
-  for (const fn of projectFolderListeners) fn();
+  const key = resolveTabKey(options?.tabId);
+  getStaging(key).projectFolder = {
+    projectId,
+    nodeId,
+    anchorConversationId: options?.anchorConversationId ?? null,
+  };
+  const tabListeners = projectFolderListenersByTab.get(key);
+  if (!tabListeners) return;
+  for (const fn of tabListeners) fn();
 }
 
-/** Одноразово забрать отложенный `nodeId` папки для данного проекта в текущей вкладке (#2068). */
-export function takeMessengerProjectFolder(projectId: string, tabId?: string): string | null {
+/** Одноразово забрать отложенный переход в папку проекта в текущей вкладке (#2068). */
+export function takeMessengerProjectFolder(
+  projectId: string,
+  tabId?: string,
+): StagedProjectFolder | null {
   const bucket = stagingByTab.get(resolveTabKey(tabId));
   if (!bucket?.projectFolder || bucket.projectFolder.projectId !== projectId) return null;
-  const { nodeId } = bucket.projectFolder;
+  const staged = bucket.projectFolder;
   bucket.projectFolder = null;
-  return nodeId;
+  return staged;
 }
 
-/** Подписка `ProjectSpace` на внешнее открытие чата папки проекта (#2068). */
-export function subscribeMessengerProjectFolder(fn: () => void): () => void {
-  projectFolderListeners.add(fn);
-  return () => projectFolderListeners.delete(fn);
+/** Подписка `ProjectSpace` конкретной вкладки на внешнее открытие чата папки проекта (#2068). */
+export function subscribeMessengerProjectFolder(fn: () => void, tabId?: string): () => void {
+  const key = resolveTabKey(tabId);
+  let set = projectFolderListenersByTab.get(key);
+  if (!set) {
+    set = new Set();
+    projectFolderListenersByTab.set(key, set);
+    if (key !== BROWSER_TAB_ID && !projectFolderDisposeByTab.has(key)) {
+      const unsubDispose = onTabDispose(key, () => {
+        projectFolderListenersByTab.delete(key);
+        projectFolderDisposeByTab.delete(key);
+      });
+      projectFolderDisposeByTab.set(key, unsubDispose);
+    }
+  }
+  set.add(fn);
+  return () => {
+    const current = projectFolderListenersByTab.get(key);
+    if (!current) return;
+    current.delete(fn);
+    if (current.size === 0) {
+      projectFolderListenersByTab.delete(key);
+      const unsubDispose = projectFolderDisposeByTab.get(key);
+      if (unsubDispose) {
+        projectFolderDisposeByTab.delete(key);
+        unsubDispose();
+      }
+    }
+  };
 }
 
 /**

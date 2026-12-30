@@ -61,7 +61,7 @@ export const projectsUpdateNodeTool = defineTool({
   id: 'projects.update_node',
   title: 'Проекты: изменить папку',
   description:
-    'Переименовать папку проекта, сменить шифр или вид. Действие появится карточкой подтверждения; права руководства проекта проверяет API.',
+    'Переименовать папку проекта, изменить её описание, сменить шифр или вид. Действие появится карточкой подтверждения; права руководства проекта проверяет API.',
   keywords: ['переименовать папку', 'шифр папки', 'сменить вид папки', 'раздел проекта'],
   module: 'projects',
   kind: 'write',
@@ -102,12 +102,13 @@ export const projectsUpdateNodeTool = defineTool({
         field('Проект', await projectLabel(ctx, input.projectId)),
         field('Папка', await nodeName(ctx, input.projectId, input.nodeId)),
         field('Новое имя', input.patch.name),
+        field('Описание', input.patch.description === null ? 'очистить' : input.patch.description),
         field('Шифр', input.patch.code === null ? 'очистить' : input.patch.code),
         field('Вид', await kindName(ctx, input.patch.kindId)),
         field('Атрибуты', input.patch.customFields ? 'изменены' : null),
       ]),
     consequences:
-      'Имя, шифр и вид папки сохранятся в структуре проекта; смена вида может выдать номер. Автоматической отмены нет.',
+      'Имя, описание, шифр и вид папки сохранятся в структуре проекта; смена вида может выдать номер. Автоматической отмены нет.',
   },
 });
 

@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { api } from '../../../../shared/api-client.js';
 import { toastApiError } from '../../../../shared/api/error-toast.js';
 import { projectsKeys } from '../../../../shared/api/projects-list.js';
+import { tasksKeys } from '../../../../shared/api/tasks-keys.js';
 import { withEmptyNumberConfirm } from '../../../../shared/custom-fields/number-confirm.js';
 import { applyNodeMove } from '../lib/structure-tree.js';
 
@@ -251,9 +252,13 @@ export function useUpdateNode(projectId: string) {
       }));
       toast.success(ui.projects.savedDone);
     },
-    onSettled: () => {
+    onSettled: (_data, _error, vars) => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
+      // Имя и вид папки (иконка) отображаются в хлебных крошках открытых карточек задач (#2068).
+      if (vars.name !== undefined || vars.kindId !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: tasksKeys.detailsAll() });
+      }
     },
   });
 }
@@ -292,6 +297,8 @@ export function useMoveNode(projectId: string) {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
+      // Перенос папки меняет цепочку предков `nodePath` в открытых карточках задач (#2068).
+      void queryClient.invalidateQueries({ queryKey: tasksKeys.detailsAll() });
     },
   });
 }

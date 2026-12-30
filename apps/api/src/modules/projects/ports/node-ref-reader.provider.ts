@@ -77,7 +77,7 @@ export class NodeRefReaderProvider implements NodeRefReader {
           FROM project_nodes p
           JOIN chain c ON p.id = c.parent_id
           WHERE p.project_id = c.project_id
-            AND c.depth < ${NODE_LIMITS.depth}
+            AND c.depth < ${NODE_LIMITS.depth - 1}
             AND NOT (p.id = ANY(c.visited_ids))
         )
         SELECT c.id, c.name, k.icon

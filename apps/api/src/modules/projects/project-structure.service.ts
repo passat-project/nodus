@@ -452,52 +452,53 @@ export class ProjectStructureService {
           } as Prisma.InputJsonValue;
         }
       }
-      await this.nodes.update(tx, node.id, patch);
-      for (const childUpdate of subtreeUpdates) {
-        await this.nodes.update(tx, childUpdate.id, { treeNodeId: childUpdate.treeNodeId });
-      }
-      // Формульная блокировка по фактическому (возможно новому) виду папки.
-      await assertNodeCellsWritable(this.formulas, tx, nodeId, pendingLockCheck);
-      if (changes.length > 0) {
-        await this.formulaRecalc.recalcNodeAfterValuesChange(
-          tx,
-          user.id,
-          projectId,
-          node.id,
-          changes.map((change) => change.fieldId),
-        );
-      } else if (patch.kindId !== undefined && patch.kindId !== node.kindId) {
-        // Смена вида без правки значений: материализуем формулы привязки нового вида.
-        await this.formulaRecalc.materializeBindings(
-          tx,
-          user.id,
-          'node',
-          projectId,
-          node.id,
-          patch.kindId,
-        );
-      }
       let updatedIndicators: Record<string, unknown> | undefined;
-      if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
-        const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
-          emitEvent: false,
-          stageData,
-        });
-        updatedIndicators = res.values as Record<string, unknown>;
+      if (Object.keys(patch).length > 0 || fields.length > 0 || subtreeUpdates.length > 0) {
+        await this.nodes.update(tx, node.id, patch);
+        for (const u of subtreeUpdates)
+          await this.nodes.update(tx, u.id, { treeNodeId: u.treeNodeId });
+        // Формульная блокировка по фактическому (возможно новому) виду папки.
+        await assertNodeCellsWritable(this.formulas, tx, nodeId, pendingLockCheck);
+        if (changes.length > 0) {
+          await this.formulaRecalc.recalcNodeAfterValuesChange(
+            tx,
+            user.id,
+            projectId,
+            node.id,
+            changes.map((change) => change.fieldId),
+          );
+        } else if (patch.kindId !== undefined && patch.kindId !== node.kindId) {
+          // Смена вида без правки значений: материализуем формулы привязки нового вида.
+          await this.formulaRecalc.materializeBindings(
+            tx,
+            user.id,
+            'node',
+            projectId,
+            node.id,
+            patch.kindId,
+          );
+        }
+        if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
+          const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
+            emitEvent: false,
+            stageData,
+          });
+          updatedIndicators = res.values as Record<string, unknown>;
+        }
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.NODE_UPDATED,
+          buildNodeUpdatedPayload({
+            projectId,
+            nodeId: node.id,
+            fields,
+            audience: await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id),
+            patch,
+            changes,
+          }),
+          { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
+        );
       }
-      await this.eventBus.emit(
-        tx,
-        PROJECT_EVENTS.NODE_UPDATED,
-        buildNodeUpdatedPayload({
-          projectId,
-          nodeId: node.id,
-          fields,
-          audience: await nodeAudienceOf(this.formulaEvents, tx, projectId, user.id),
-          patch,
-          changes,
-        }),
-        { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
-      );
       // Формульное состояние папки для DTO по актуальному виду (значок fx и бейдж ошибки, Р9).
       const effectiveKindId = patch.kindId ?? node.kindId;
       const formulas = (

@@ -5,8 +5,9 @@ import type { ProjectNode, ProjectNodeSummaryItem } from '@nodus/contracts';
 
 const mockChat = vi.hoisted(() => ({
   nodesSummary: { items: [] as ProjectNodeSummaryItem[] },
-  generalChat: { id: 'conv-general' } as { id: string } | null,
-  channelConv: { id: 'conv-channel' } as { id: string } | null,
+  generalChat: { id: 'conv-general' } as { id: string } | null | undefined,
+  channelConv: { id: 'conv-channel' } as { id: string } | null | undefined,
+  generalChatEnabledCalls: [] as boolean[],
   focusHandler: null as ((nodeId: string) => void) | null,
 }));
 
@@ -14,9 +15,10 @@ vi.mock('../../../../shared/chat/project-space-queries.js', () => ({
   useProjectNodesSummary: (_projectId: string, enabled: boolean) => ({
     data: enabled ? mockChat.nodesSummary : undefined,
   }),
-  useProjectChatConversation: (_projectId: string, enabled: boolean) => ({
-    data: enabled ? mockChat.generalChat : undefined,
-  }),
+  useProjectChatConversation: (_projectId: string, enabled: boolean) => {
+    mockChat.generalChatEnabledCalls.push(enabled);
+    return { data: enabled ? mockChat.generalChat : undefined };
+  },
 }));
 
 vi.mock('../../../../shared/chat/chat-queries.js', () => ({
@@ -53,6 +55,7 @@ describe('useStructureFolderChat и useStructureFolderReveal (#2068)', () => {
     mockChat.nodesSummary = { items: [] };
     mockChat.generalChat = { id: 'conv-general' };
     mockChat.channelConv = { id: 'conv-channel' };
+    mockChat.generalChatEnabledCalls = [];
     mockChat.focusHandler = null;
   });
 
@@ -84,10 +87,37 @@ describe('useStructureFolderChat и useStructureFolderReveal (#2068)', () => {
     expect(openCard).toHaveBeenCalledWith({ kind: 'messenger', id: 'conv-node-1' });
     expect(takeMessengerConversation('conv-node-1')).toBe(true);
 
-    // Пустая ленивая папка без conversationId открывается через якорь общего чата + staging папки.
+    // Пустая ленивая папка без conversationId открывается через якорь канала + staging папки
+    // (общий чат при наличии канала не поллится).
+    expect(mockChat.generalChatEnabledCalls.every((v) => v === false)).toBe(true);
     act(() => result.current.openFolderChat(makeNode(NODE_CHILD, NODE_ROOT)));
-    expect(openCard).toHaveBeenCalledWith({ kind: 'messenger', id: 'conv-general' });
-    expect(takeMessengerProjectFolder(PROJ)).toBe(NODE_CHILD);
+    expect(openCard).toHaveBeenCalledWith({ kind: 'messenger', id: 'conv-channel' });
+    expect(takeMessengerProjectFolder(PROJ)).toEqual({
+      projectId: PROJ,
+      nodeId: NODE_CHILD,
+      anchorConversationId: 'conv-channel',
+    });
+  });
+
+  it('сохраняет стабильную ссылку openFolderChat без stale closure при догрузке якоря после nodesSummary', () => {
+    mockChat.channelConv = undefined;
+    mockChat.generalChat = undefined;
+    const openCard = vi.fn();
+    const { result, rerender } = renderHook(() => useStructureFolderChat(PROJ, true, openCard));
+    const initialHandler = result.current.openFolderChat;
+
+    // Якорь канала догрузился позже: ссылка обработчика остаётся прежней, но читает свежий якорь.
+    mockChat.channelConv = { id: 'conv-channel-late' };
+    rerender();
+    expect(result.current.openFolderChat).toBe(initialHandler);
+
+    act(() => initialHandler(makeNode(NODE_CHILD, null)));
+    expect(openCard).toHaveBeenCalledWith({ kind: 'messenger', id: 'conv-channel-late' });
+    expect(takeMessengerProjectFolder(PROJ)).toEqual({
+      projectId: PROJ,
+      nodeId: NODE_CHILD,
+      anchorConversationId: 'conv-channel-late',
+    });
   });
 
   it('для не-участника проекта выключает canOpenChat и не открывает мессенджер без якоря', () => {

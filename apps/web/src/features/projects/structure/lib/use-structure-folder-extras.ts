@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type RefObject,
@@ -20,6 +21,7 @@ import {
   useProjectNodesSummary,
 } from '../../../../shared/chat/project-space-queries.js';
 import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.js';
+import { useTabId } from '../../../../shared/lib/tab-context.js';
 import type { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import type { StructureRow } from './structure-tree.js';
 import { readRootFontSizePx } from './use-structure-virtual-window.js';
@@ -27,16 +29,23 @@ import { readRootFontSizePx } from './use-structure-virtual-window.js';
 /**
  * Сводка чатов папок (`project_node`) и переход в Мессенджер поверх карточки проекта (#2068).
  * Запросы включаются только для активных участников проекта (`isParticipant`),
- * чтобы не ловить 404 у не-участников открытого проекта.
+ * чтобы не ловить 404 у не-участников открытого проекта; `openFolderChat` стабилен
+ * через `useRef`, чтобы не попадать в `stale closure` мемоизированной `StructureNodeRow`.
  */
 export function useStructureFolderChat(
   projectId: string,
   isParticipant: boolean,
   openCard: ReturnType<typeof useOpenCard>,
 ) {
+  const tabId = useTabId();
   const { data: nodesSummary } = useProjectNodesSummary(projectId, isParticipant);
-  const { data: generalChat } = useProjectChatConversation(projectId, isParticipant);
+  // Канал проекта загружается без фонового поллинга и служит основным якорем пустых папок;
+  // общий чат запрашиваем только в редком случае, когда канал отсутствует (`null`).
   const { data: channelConv } = useProjectConversation(projectId, isParticipant);
+  const { data: generalChat } = useProjectChatConversation(
+    projectId,
+    isParticipant && channelConv === null,
+  );
 
   const summaryByNodeId = useMemo<ReadonlyMap<string, ProjectNodeSummaryItem>>(() => {
     const map = new Map<string, ProjectNodeSummaryItem>();
@@ -46,28 +55,46 @@ export function useStructureFolderChat(
     return map;
   }, [nodesSummary]);
 
-  const openFolderChat = useCallback(
-    (node: ProjectNode) => {
-      const existingConvId = summaryByNodeId.get(node.id)?.conversationId ?? null;
-      if (existingConvId) {
-        stageMessengerConversation(existingConvId);
-        stageMessengerNavigation(existingConvId, null);
-        openCard({ kind: 'messenger', id: existingConvId });
-        return;
-      }
-      // Пустая ленивая папка без беседы: открываем пространство проекта через якорь общего чата/канала
-      // и через tab-scoped staging сразу выбираем вкладку «Папки» с нужным `node.id`.
-      const anchorId = generalChat?.id ?? channelConv?.id ?? null;
-      if (!anchorId) return;
-      stageMessengerProjectFolder(projectId, node.id);
-      stageMessengerConversation(anchorId);
-      stageMessengerNavigation(anchorId, null);
-      openCard({ kind: 'messenger', id: anchorId });
-    },
-    [summaryByNodeId, generalChat?.id, channelConv?.id, projectId, openCard],
-  );
+  const latestRef = useRef({
+    summaryByNodeId,
+    channelConvId: channelConv?.id ?? null,
+    generalChatId: generalChat?.id ?? null,
+    projectId,
+    openCard,
+    tabId,
+  });
+  latestRef.current = {
+    summaryByNodeId,
+    channelConvId: channelConv?.id ?? null,
+    generalChatId: generalChat?.id ?? null,
+    projectId,
+    openCard,
+    tabId,
+  };
 
-  const canOpenChat = isParticipant && Boolean(generalChat?.id ?? channelConv?.id ?? nodesSummary);
+  const openFolderChat = useCallback((node: ProjectNode) => {
+    const current = latestRef.current;
+    const existingConvId = current.summaryByNodeId.get(node.id)?.conversationId ?? null;
+    if (existingConvId) {
+      stageMessengerConversation(existingConvId, current.tabId);
+      stageMessengerNavigation(existingConvId, null, current.tabId);
+      current.openCard({ kind: 'messenger', id: existingConvId });
+      return;
+    }
+    // Пустая ленивая папка без беседы: открываем пространство проекта через якорь канала/общего чата
+    // и через tab-scoped staging сразу выбираем вкладку «Папки» с нужным `node.id`.
+    const anchorId = current.channelConvId ?? current.generalChatId ?? null;
+    if (!anchorId) return;
+    stageMessengerProjectFolder(current.projectId, node.id, {
+      tabId: current.tabId,
+      anchorConversationId: anchorId,
+    });
+    stageMessengerConversation(anchorId, current.tabId);
+    stageMessengerNavigation(anchorId, null, current.tabId);
+    current.openCard({ kind: 'messenger', id: anchorId });
+  }, []);
+
+  const canOpenChat = isParticipant && Boolean(channelConv?.id ?? generalChat?.id ?? nodesSummary);
 
   return { summaryByNodeId, canOpenChat, openFolderChat };
 }
@@ -111,7 +138,11 @@ export function useStructureFolderReveal({
     if (!pendingRevealId || nodes.length === 0) return;
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const target = byId.get(pendingRevealId);
-    if (!target) return;
+    if (!target) {
+      // Целевая папка удалена или отсутствует среди загруженных узлов — сбрасываем ожидание.
+      setPendingRevealId(null);
+      return;
+    }
 
     const ancestorsToExpand: string[] = [];
     const seen = new Set<string>([target.id]);

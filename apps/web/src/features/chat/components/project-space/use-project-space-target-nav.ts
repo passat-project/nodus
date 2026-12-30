@@ -5,6 +5,8 @@ import {
   subscribeMessengerProjectFolder,
   takeMessengerProjectFolder,
 } from '../../../../shared/chat/messenger-nav.js';
+import { useSurfaceVisible } from '../../../../shared/lib/surface-visibility.js';
+import { useTabId } from '../../../../shared/lib/tab-context.js';
 import type { ProjectSpaceTabId } from './project-space.js';
 
 /** Локальный прыжок из «Поиска по проекту» или витрины «О проекте» (#1510). */
@@ -108,8 +110,12 @@ export function useProjectSpaceTargetNav(opts: {
   /** Вызывается после успешного применения `localJump`. */
   onLocalJumpApplied?: () => void;
 }) {
+  const tabId = useTabId();
+  const surfaceVisible = useSurfaceVisible();
   const appliedExternalRef = useRef<string | null>(null);
   const appliedLocalRef = useRef<number | null>(null);
+  /** Якорный `conversationId` общего чата/канала, подавляемый после выбора пустой ленивой папки (#2068). */
+  const suppressedAnchorRef = useRef<string | null>(null);
   const {
     projectId,
     targetConversationId,
@@ -128,32 +134,54 @@ export function useProjectSpaceTargetNav(opts: {
     onLocalJumpApplied,
   } = opts;
 
-  // Отложенный переход в чат конкретной папки (включая пустую ленивую) из «Структуры» (#2068):
-  // обрабатывается с приоритетом над якорным `targetConversationId` общего чата/канала проекта.
   useEffect(() => {
-    if (!projectId) return;
+    suppressedAnchorRef.current = null;
+  }, [projectId]);
+
+  // Отложенный переход в чат конкретной папки (включая пустую ленивую) из «Структуры» (#2068):
+  // слушает только видимый `ProjectSpace` текущей вкладки, чтобы скрытый фон не перехватывал цель.
+  useEffect(() => {
+    if (!projectId || !surfaceVisible) return;
     const consume = () => {
-      const folderId = takeMessengerProjectFolder(projectId);
-      if (!folderId) return;
+      const staged = takeMessengerProjectFolder(projectId, tabId);
+      if (!staged) return;
       if (targetConversationId) {
         appliedExternalRef.current = `${targetConversationId}:${targetThreadRootId ?? ''}:${targetNavNonce}`;
       }
-      onSelectFolder(folderId);
+      // Если якорный `anchorConversationId` ещё в полёте (или пока не стал `targetConversationId`),
+      // запоминаем его, чтобы догрузка `useActiveConversation(anchorId)` не откатила выбор папки.
+      suppressedAnchorRef.current =
+        staged.anchorConversationId && staged.anchorConversationId !== targetConversationId
+          ? staged.anchorConversationId
+          : null;
+      onSelectFolder(staged.nodeId);
     };
     consume();
-    return subscribeMessengerProjectFolder(consume);
-  }, [projectId, targetConversationId, targetThreadRootId, targetNavNonce, onSelectFolder]);
+    return subscribeMessengerProjectFolder(consume, tabId);
+  }, [
+    projectId,
+    surfaceVisible,
+    tabId,
+    targetConversationId,
+    targetThreadRootId,
+    targetNavNonce,
+    onSelectFolder,
+  ]);
 
   useEffect(() => {
     const externalKey = targetConversationId
       ? `${targetConversationId}:${targetThreadRootId ?? ''}:${targetNavNonce}`
       : null;
 
-    if (projectId) {
-      const stagedFolderId = takeMessengerProjectFolder(projectId);
-      if (stagedFolderId) {
+    if (projectId && surfaceVisible) {
+      const staged = takeMessengerProjectFolder(projectId, tabId);
+      if (staged) {
         if (externalKey) appliedExternalRef.current = externalKey;
-        onSelectFolder(stagedFolderId);
+        suppressedAnchorRef.current =
+          staged.anchorConversationId && staged.anchorConversationId !== targetConversationId
+            ? staged.anchorConversationId
+            : null;
+        onSelectFolder(staged.nodeId);
         return;
       }
     }
@@ -173,6 +201,7 @@ export function useProjectSpaceTargetNav(opts: {
         onSelectLetter,
       });
       if (ok) {
+        suppressedAnchorRef.current = null;
         appliedLocalRef.current = localJump.nonce;
         // Фиксируем текущий внешний deep-link как уже обработанный, чтобы сброс `localJump` не вернул старую цель.
         if (externalKey) appliedExternalRef.current = externalKey;
@@ -183,6 +212,11 @@ export function useProjectSpaceTargetNav(opts: {
 
     if (!externalKey || !targetConversationId) return;
     if (appliedExternalRef.current === externalKey) return;
+    if (suppressedAnchorRef.current === targetConversationId) {
+      suppressedAnchorRef.current = null;
+      appliedExternalRef.current = externalKey;
+      return;
+    }
 
     const ok = resolveAndNavigate({
       conversationId: targetConversationId,
@@ -210,6 +244,8 @@ export function useProjectSpaceTargetNav(opts: {
     onSelectLetter,
     onSelectTask,
     projectId,
+    surfaceVisible,
+    tabId,
     targetConversation,
     targetConversationId,
     targetNavNonce,
