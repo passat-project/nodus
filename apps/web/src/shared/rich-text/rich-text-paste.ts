@@ -73,6 +73,7 @@ export function isExternalHtmlListPaste(html: string, plain: string): boolean {
  *  в теле документа (игнорируя `<head><style>` Word и ложные `<b style="font-weight:normal">` Docs). */
 export function hasExternalRichFormatting(html: string): boolean {
   if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) return false;
+  if (!html.includes('<') || !html.includes('>')) return false;
   return analyzeExternalHtml(html).hasFormatting;
 }
 

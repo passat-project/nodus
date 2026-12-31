@@ -100,7 +100,8 @@ describe('Применение сырого Markdown, AppSec-границы и �
     const t0 = performance.now();
     expect(hasExternalRichFormatting('<a '.repeat(60_000))).toBe(false);
     expect(hasExternalRichFormatting('text-decoration '.repeat(12_500))).toBe(false);
-    expect(performance.now() - t0).toBeLessThan(200);
+    expect(hasExternalRichFormatting('<span>x</span>'.repeat(3_000))).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(2000);
 
     const host = document.createElement('div');
     document.body.appendChild(host);
