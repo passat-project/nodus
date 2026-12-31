@@ -240,7 +240,7 @@ describe('автокомплит @упоминаний (#176)', () => {
   });
 });
 
-describe('MentionAutocompletePanel — двухстрочная вёрстка без обрезки (#2085)', () => {
+describe('MentionAutocompletePanel — двухстрочная вёрстка ровной высоты (#2085)', () => {
   const candidates: MentionCandidate[] = [
     {
       id: 'all',
