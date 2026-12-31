@@ -148,8 +148,8 @@ NotificationPriority>` не даст собрать код без строки.
 - **Реакции на сообщения (`chat.reaction`, #1845):** `ReactionAddedHandler` помимо
   остановки повторов срочных (C3) проверяет кэшированные настройки (`settingsForDelivery`)
   и точечное состояние участника (`memberState`) и создаёт `chat.reaction`
-  (`priority = 'medium'`, `source_seq = 0n`), если у автора включён колокольчик или пуши
-  категории `reactions`, беседа не заглушена (`isMemberEffectivelyMuted` = false) и
+  (`priority = 'medium'`, `source_seq = 0n`), если у автора включён колокольчик, пуши или
+  панель задач категории `reactions`, беседа не заглушена (`isMemberEffectivelyMuted` = false) и
   `following !== false`. Антиспам-дедуп в Redis (`nodus:notify:reaction-dedup:*`, TTL 10 мин,
   с ограниченным in-memory фолбэком) подавляет повторные уведомления при «мигании» реакцией
   на то же сообщение даже после снятия реакции. `NotificationsRepository.markReadBySource`
