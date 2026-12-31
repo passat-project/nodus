@@ -35,7 +35,7 @@ function mountEditor() {
 }
 
 describe('rich-text-paste-bridge (#2042)', () => {
-  it('пропускает родной Nodus HTML, HTML-таблицы и обычный текст без загрузки ленивого чанка', () => {
+  it('пропускает родной Nodus HTML и обычный текст без загрузки ленивого чанка', () => {
     const { editor, cleanup } = mountEditor();
     try {
       const prevent = vi.fn();
@@ -48,17 +48,34 @@ describe('rich-text-paste-bridge (#2042)', () => {
         ),
       ).toBe(false);
       expect(
+        handleSmartRichPaste(editor, { preventDefault: prevent }, 'просто обычный текст', ''),
+      ).toBe(false);
+      expect(prevent).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('на холодном пути очищает внешнюю HTML-таблицу через ленивый движок (защита от <o:p> и XSS)', async () => {
+    const { editor, cleanup } = mountEditor();
+    try {
+      const prevent = vi.fn();
+      expect(
         handleSmartRichPaste(
           editor,
           { preventDefault: prevent },
           'a\tb',
-          '<table><tr><td>a</td></tr></table>',
+          '<table><tr><td>a<o:p>&nbsp;</o:p></td><td>b<script>evil()</script></td></tr></table>',
         ),
-      ).toBe(false);
-      expect(
-        handleSmartRichPaste(editor, { preventDefault: prevent }, 'просто обычный текст', ''),
-      ).toBe(false);
-      expect(prevent).not.toHaveBeenCalled();
+      ).toBe(true);
+      expect(prevent).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(editor.getHTML()).toContain('<table');
+      });
+      expect(editor.getText()).toContain('a');
+      expect(editor.getText()).toContain('b');
+      expect(editor.getText()).not.toContain('\u00A0');
+      expect(editor.getHTML()).not.toContain('evil');
     } finally {
       cleanup();
     }

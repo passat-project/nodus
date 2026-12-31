@@ -23,8 +23,6 @@ interface SmartPasteEngine {
   ) => boolean;
 }
 
-/** Быстрый признак HTML-таблицы (таблицы всегда идут в штатный Tiptap). */
-const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
 /** Грубый быстрый детектор вероятного Markdown для холодного пути до прогрева движка. */
 const QUICK_MARKDOWN_HINT_RE = /(?:\*\*|\+\+|~~|==|\{(?:c|bg):|\]\(https?:\/\/|```)/u;
 
@@ -78,7 +76,6 @@ export function handleSmartRichPaste(
   }
 
   if (html && isNodusClipboardHtml(html)) return false;
-  if (html && HTML_TABLE_TAG_RE.test(html)) return false;
 
   if (cachedEngine) {
     return cachedEngine.handleSmartRichPaste(editor, event, plain, html, options);

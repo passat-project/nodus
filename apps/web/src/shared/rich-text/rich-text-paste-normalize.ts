@@ -1,10 +1,12 @@
 /**
- * Нормализация внешнего HTML (Word / Google Docs / браузер) при вставке в редакторы Nodus (#2042):
- * снимает ложную жирность Google Docs, преобразует inline-стили в семантические теги и
- * безопасно разворачивает внешние `<ul>`/`<ol>` в плоские абзацы с сохранением нумерации `start`
- * и всего внутреннего форматирования (`strong`, `em`, `u`, `s`, `a`, `code`).
+ * Нормализация внешнего HTML (Word / Google Docs / ONLYOFFICE / браузер) при вставке в
+ * редакторы Nodus (#2042, #2080):
+ * - чистит артефакты Microsoft Office (`<o:p>`, условные комментарии, `MsoListParagraph`,
+ *   невидимые `\u200B`/`\uFEFF`/`\u00AD` и `\u00A0` → пробел);
+ * - снимает ложную жирность Google Docs и не превращает подчёркивание внутри `<a>` в `<u>`;
+ * - преобразует инлайн-стили в семантические теги и разворачивает внешние `<ul>`/`<ol>`.
  */
-import { sanitizeClipboardHtml } from './rich-text-clipboard.js';
+import { extractPlainFromDom, sanitizeClipboardHtml } from './rich-text-clipboard.js';
 
 /** Текст пункта уже начинается с нумерации (`10. ` / `1) `) или маркера (`- `, `• `). */
 const EXISTING_ORDERED_PREFIX_RE = /^\s*\d{1,9}[.)]\s/u;
@@ -14,10 +16,101 @@ const MAX_LIST_DEPTH = 8;
 export const MAX_EXTERNAL_HTML_CHARS = 256_000;
 const INLINE_UNDERLINE_RE = /text-decoration(?:-line)?\s*:[^;:]{0,120}underline/i;
 const INLINE_STRIKE_RE = /text-decoration(?:-line)?\s*:[^;:]{0,120}line-through/i;
+/** Признак реального смыслового форматирования в уже очищенном HTML из `body` (без `<head><style>`). */
+const MEANINGFUL_RICH_TAG_RE =
+  /<(?:strong|b|em|i|u|s|del|code|pre|blockquote|mark|h[1-6]|ul|ol)(?:[\s>]|$)|<a\s+href=|<span\s+data-rt-color=/iu;
+/** Нумерованный маркер внутри Word `mso-list:Ignore` (`10.`, `1)`, `а)`, `a.`). */
+const WORD_ORDERED_MARKER_RE = /^(?:\d{1,9}|[a-zа-яё])[.)]$/iu;
+/** Невидимые мусорные символы из Word / Google Docs / Outlook (BOM, ZWSP, soft hyphen). */
+const INVISIBLE_CLIPBOARD_CHARS_RE = /[\uFEFF\u200B\u00AD]/gu;
+
+/** Убирает невидимые мусорные символы Word/Google Docs и нормализует `\u00A0` в обычный пробел. */
+export function cleanClipboardPlainText(raw: string): string {
+  if (!raw) return '';
+  return raw.replace(INVISIBLE_CLIPBOARD_CHARS_RE, '').replace(/\u00A0/gu, ' ');
+}
+
+/**
+ * Линейно (за O(N), без ReDoS) удаляет стандартные условные HTML-комментарии Microsoft Office
+ * (`<!--[if ...]>...<![endif]-->`), не затрагивая downlevel-revealed `<![if !supportLists]>`,
+ * внутри которых лежит видимый маркер списка Word Desktop.
+ */
+function stripOfficeConditionalComments(html: string): string {
+  if (!html.includes('<!--[if')) return html;
+  let out = '';
+  let pos = 0;
+  while (pos < html.length) {
+    const start = html.indexOf('<!--[if', pos);
+    if (start === -1) {
+      out += html.slice(pos);
+      break;
+    }
+    out += html.slice(pos, start);
+    const endTag = '<![endif]-->';
+    const end = html.indexOf(endTag, start + 7);
+    if (end === -1) {
+      // Незакрытый комментарий — обрываем до конца стандартного `-->` или конца строки.
+      const close = html.indexOf('-->', start + 7);
+      pos = close === -1 ? html.length : close + 3;
+      continue;
+    }
+    pos = end + endTag.length;
+  }
+  return out;
+}
+
+/** Нормализует артефакты Microsoft Word / Google Docs / ONLYOFFICE на уровне `body` DOM. */
+function normalizeOfficeMarkup(root: Element, doc: Document): void {
+  // 1. Удаляем пустые `<o:p>&nbsp;</o:p>` и разворачиваем непустые.
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'O:P') {
+      const cleaned = cleanClipboardPlainText(el.textContent ?? '').trim();
+      if (!cleaned) {
+        el.remove();
+      } else {
+        const parent = el.parentNode;
+        if (parent) {
+          while (el.firstChild) parent.insertBefore(el.firstChild, el);
+          parent.removeChild(el);
+        }
+      }
+      continue;
+    }
+    if (tag === 'STRIKE') {
+      const s = doc.createElement('s');
+      while (el.firstChild) s.appendChild(el.firstChild);
+      el.replaceWith(s);
+    }
+  }
+
+  // 2. Нормализуем маркеры списков Word Desktop (`<span style="mso-list:Ignore">·&nbsp;&nbsp;</span>`)
+  //    в аккуратный текстовый префикс (`- ` или `10. `) без 8 неразрывных пробелов и глифов Symbol.
+  for (const span of Array.from(root.querySelectorAll('span[style]'))) {
+    const style = span.getAttribute('style') ?? '';
+    if (!/mso-list\s*:\s*ignore/i.test(style)) continue;
+    const rawMarker = cleanClipboardPlainText(span.textContent ?? '').trim();
+    const prefix = WORD_ORDERED_MARKER_RE.test(rawMarker) ? `${rawMarker} ` : '- ';
+    span.replaceWith(doc.createTextNode(prefix));
+  }
+
+  // 3. Очищаем невидимые мусорные символы и `\u00A0` в текстовых узлах вне `<code>`/`<pre>`.
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    textNodes.push(n as Text);
+  }
+  for (const textNode of textNodes) {
+    if (textNode.parentElement?.closest('code, pre')) continue;
+    const original = textNode.nodeValue ?? '';
+    const cleaned = cleanClipboardPlainText(original);
+    if (cleaned !== original) textNode.nodeValue = cleaned;
+  }
+}
 
 /** Нормализует инлайн-стили Word / Google Docs в семантические HTML-теги до allowlist-санитайза. */
 function normalizeExternalInlineStyles(root: Element, doc: Document): void {
-  const elements = Array.from(root.querySelectorAll('b, strong, span'));
+  const elements = Array.from(root.querySelectorAll('b, strong, span, font, p, div'));
   for (const el of elements) {
     const tag = el.tagName.toUpperCase();
     const style = el.getAttribute('style') ?? '';
@@ -31,10 +124,11 @@ function normalizeExternalInlineStyles(root: Element, doc: Document): void {
       continue;
     }
 
-    if (tag !== 'SPAN') continue;
+    if (tag === 'B' || tag === 'STRONG') continue;
     const isBold = /font-weight\s*:\s*(?:bold|[6-9]00)/i.test(style);
     const isItalic = /font-style\s*:\s*italic/i.test(style);
-    const isUnderline = INLINE_UNDERLINE_RE.test(style);
+    // Внутри `<a href>` подчёркивание — стандартный стиль гиперссылки Word/браузера, не `<u>`.
+    const isUnderline = INLINE_UNDERLINE_RE.test(style) && !el.closest('a[href]');
     const isStrike = INLINE_STRIKE_RE.test(style);
     if (!isBold && !isItalic && !isUnderline && !isStrike) continue;
 
@@ -129,12 +223,47 @@ function flattenListElement(listEl: Element, doc: Document, depth: number): Docu
   return frag;
 }
 
+/** Разбирает внешний HTML через `DOMParser` и применяет единую нормализацию Office/Docs/стилей. */
+function parseAndNormalizeExternalHtml(html: string): Document | null {
+  if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) return null;
+  const cleanedRaw = stripOfficeConditionalComments(html);
+  const parsed = new DOMParser().parseFromString(cleanedRaw, 'text/html');
+  normalizeOfficeMarkup(parsed.body, parsed);
+  normalizeExternalInlineStyles(parsed.body, parsed);
+  return parsed;
+}
+
+/** Проверяет, содержит ли уже очищенный HTML из `body` реальное смысловое форматирование. */
+export function hasMeaningfulRichHtml(sanitizedHtml: string | null): boolean {
+  return Boolean(sanitizedHtml && MEANINGFUL_RICH_TAG_RE.test(sanitizedHtml));
+}
+
+/** Результат однопроходного разбора и очистки внешнего HTML буфера обмена. */
+export interface AnalyzedExternalHtml {
+  /** Очищенный безопасный HTML (без `<head><style>`, пустых `<span>`/`<a>` и артефактов Office). */
+  sanitized: string | null;
+  /** `true`, если в очищенном теле документа действительно осталось смысловое форматирование. */
+  hasFormatting: boolean;
+  /** Извлечённый чистый текст (резерв, если в буфере обмена не было `text/plain`). */
+  plainFallback: string;
+}
+
+/** За один проход `DOMParser` очищает внешний HTML и определяет, есть ли в нём реальное форматирование. */
+export function analyzeExternalHtml(html: string): AnalyzedExternalHtml {
+  const parsed = parseAndNormalizeExternalHtml(html);
+  if (!parsed) return { sanitized: null, hasFormatting: false, plainFallback: '' };
+  const sanitized = sanitizeClipboardHtml(parsed.body);
+  const plainFallback = cleanClipboardPlainText(extractPlainFromDom(parsed.body));
+  return {
+    sanitized,
+    hasFormatting: hasMeaningfulRichHtml(sanitized),
+    plainFallback,
+  };
+}
+
 /** Очищает внешний HTML (Word/Google Docs/браузер) и возвращает безопасный HTML без чужих стилей. */
 export function sanitizeExternalHtml(html: string): string | null {
-  if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) return null;
-  const parsed = new DOMParser().parseFromString(html, 'text/html');
-  normalizeExternalInlineStyles(parsed.body, parsed);
-  return sanitizeClipboardHtml(parsed.body);
+  return analyzeExternalHtml(html).sanitized;
 }
 
 /** Разворачивает внешние HTML-списки (`<ul>`/`<ol>`) в обычные абзацы-строки с сохранением
@@ -143,17 +272,14 @@ export function flattenExternalHtmlLists(html: string): string | null {
   return normalizeExternalListHtml(html).flattened;
 }
 
-/** За один проход `DOMParser` + `normalizeExternalInlineStyles` получает оба представления
- *  внешнего списка: очищенный исходник со списками (`originalListHtml`) и развёрнутые строки (`flattened`). */
+/** За один проход `DOMParser` получает оба представления внешнего списка:
+ *  очищенный исходник со списками (`originalListHtml`) и развёрнутые строки (`flattened`). */
 export function normalizeExternalListHtml(html: string): {
   flattened: string | null;
   originalListHtml: string | null;
 } {
-  if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) {
-    return { flattened: null, originalListHtml: null };
-  }
-  const parsed = new DOMParser().parseFromString(html, 'text/html');
-  normalizeExternalInlineStyles(parsed.body, parsed);
+  const parsed = parseAndNormalizeExternalHtml(html);
+  if (!parsed) return { flattened: null, originalListHtml: null };
   const originalListHtml = sanitizeClipboardHtml(parsed.body);
 
   const lists = Array.from(parsed.body.querySelectorAll('ul, ol')).filter(

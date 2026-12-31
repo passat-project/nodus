@@ -8,31 +8,17 @@
  *   `data-nodus-rich="1"`, по которой редакторы Nodus отличают родной контент от внешнего.
  */
 import type { ClipboardEvent as ReactClipboardEvent } from 'react';
-import { isRichTextColor, stripRichTextKeepLines } from '@nodus/contracts';
+import { stripRichTextKeepLines } from '@nodus/contracts';
+
+import { isSafeClipboardHref, sanitizeClipboardHtml } from './rich-text-clipboard-sanitize.js';
+
+export { isSafeClipboardHref, sanitizeClipboardHtml };
 
 /** Служебный атрибут-метка родного форматированного HTML из Nodus (игнорируется внешними ОС/редакторами). */
 export const NODUS_CLIPBOARD_MARKER_ATTR = 'data-nodus-rich';
 
 /** Признак родного буфера Nodus: срез редактора ProseMirror (`data-pm-slice`) или наш маркер (`data-nodus-rich`). */
 const NODUS_CLIPBOARD_HTML_RE = /(?:data-pm-slice|data-nodus-rich)/iu;
-
-/** Разрешённые теги в `text/html` буфера обмена (совпадают с RichTextView и Tiptap). */
-const SAFE_CLIPBOARD_TAGS = new Set(
-  'P BR STRONG B EM I U S DEL CODE PRE BLOCKQUOTE UL OL LI H1 H2 H3 H4 H5 H6 A SPAN MARK HR TABLE THEAD TBODY TR TH TD'.split(
-    ' ',
-  ),
-);
-
-/** Теги, содержимое которых целиком отбрасывается при санитайзе HTML буфера. */
-const DROPPED_CLIPBOARD_TAGS = new Set(
-  'SCRIPT STYLE SVG IMG BUTTON INPUT TEXTAREA SELECT IFRAME OBJECT EMBED'.split(' '),
-);
-
-/** Строгий белый список допустимых URL-схем для `<a href>` в буфере обмена. */
-const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|tel:|\/(?![/\\]|%5c|%2f)|\?cards=|#)/i;
-/** Пределы обхода DOM при санитайзе HTML (защита от переполнения стека и зависания на больших документах). */
-const MAX_CLIPBOARD_DOM_DEPTH = 48;
-const MAX_CLIPBOARD_DOM_NODES = 20_000;
 
 /** Блочные теги, на границе которых при извлечении plain-текста из фрагмента нужен перенос строки. */
 const BLOCK_TEXT_TAGS = new Set('P DIV LI BLOCKQUOTE H1 H2 H3 H4 H5 H6 TR PRE HR'.split(' '));
@@ -43,22 +29,6 @@ export interface ClipboardPayload {
   plain: string;
   /** Опциональная безопасная HTML-разметка для сохранения форматирования при вставке. */
   html: string | null;
-}
-
-/** Проверяет наличие управляющих ASCII-символов (в т. ч. `\t`, `\n`, `\r`), которые WHATWG URL вырезает. */
-function hasControlChars(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-/** Единая проверка безопасности `href` для буфера обмена и Markdown-вставки (отсекает
- *  управляющие ASCII-символы, `javascript:`, `file:///`, protocol-relative и `/%5c`/`/%2f`). */
-export function isSafeClipboardHref(raw: string): boolean {
-  const trimmed = raw.trim();
-  return Boolean(trimmed) && !hasControlChars(trimmed) && SAFE_HREF_RE.test(trimmed);
 }
 
 /** Проверяет, создан ли HTML буфера обмена внутри Nodus (редактором Tiptap или просмотрщиком). */
@@ -77,94 +47,6 @@ export function wrapNodusClipboardHtml(html: string): string {
   if (isNodusClipboardHtml(trimmed)) return trimmed;
   const tag = BLOCK_HTML_TAG_RE.test(trimmed) ? 'div' : 'span';
   return `<${tag} ${NODUS_CLIPBOARD_MARKER_ATTR}="1">${trimmed}</${tag}>`;
-}
-
-/** Рекурсивно очищает клонированное поддерево DOM для безопасной записи в `text/html`
- *  с потолком глубины и числа узлов (защита от DoS/переполнения стека на внешнем HTML). */
-function cleanNodeForClipboard(
-  node: Node,
-  targetDoc: Document,
-  depth: number,
-  budget: { remaining: number },
-): Node | null {
-  if (budget.remaining <= 0) return null;
-  budget.remaining -= 1;
-
-  if (node.nodeType === Node.TEXT_NODE) {
-    return targetDoc.createTextNode(node.textContent ?? '');
-  }
-  if (node.nodeType !== Node.ELEMENT_NODE) return null;
-  if (depth > MAX_CLIPBOARD_DOM_DEPTH) {
-    return targetDoc.createTextNode(node.textContent ?? '');
-  }
-
-  const el = node as Element;
-  const tag = el.tagName.toUpperCase();
-  if (tag === 'BUTTON' && el.getAttribute('data-slot') === 'mention-chip') {
-    const span = targetDoc.createElement('span');
-    span.textContent = el.textContent ?? '';
-    return span;
-  }
-  if (DROPPED_CLIPBOARD_TAGS.has(tag)) return null;
-
-  if (!SAFE_CLIPBOARD_TAGS.has(tag)) {
-    const fragment = targetDoc.createDocumentFragment();
-    for (const child of el.childNodes) {
-      if (budget.remaining <= 0) break;
-      const cleaned = cleanNodeForClipboard(child, targetDoc, depth + 1, budget);
-      if (cleaned) fragment.appendChild(cleaned);
-    }
-    return fragment;
-  }
-
-  const out = targetDoc.createElement(tag.toLowerCase());
-  if (tag === 'A') {
-    const href = el.getAttribute('href')?.trim() ?? '';
-    if (isSafeClipboardHref(href)) {
-      out.setAttribute('href', href);
-    }
-  } else if (tag === 'SPAN') {
-    const color = el.getAttribute('data-rt-color');
-    if (color && isRichTextColor(color)) {
-      out.setAttribute('data-rt-color', color);
-    }
-  } else if (tag === 'MARK') {
-    const bg = el.getAttribute('data-rt-bg');
-    if (bg && isRichTextColor(bg)) {
-      out.setAttribute('data-rt-bg', bg);
-    }
-  } else if (tag === 'U' && el.hasAttribute('data-rt-u')) {
-    out.setAttribute('data-rt-u', '');
-  } else if (tag === 'OL') {
-    const startRaw = el.getAttribute('start')?.trim() ?? '';
-    if (/^\d{1,6}$/.test(startRaw) && startRaw !== '1') {
-      out.setAttribute('start', startRaw);
-    }
-  }
-
-  for (const child of el.childNodes) {
-    if (budget.remaining <= 0) break;
-    const cleaned = cleanNodeForClipboard(child, targetDoc, depth + 1, budget);
-    if (cleaned) out.appendChild(cleaned);
-  }
-  return out;
-}
-
-/** Возвращает безопасный HTML из узла или DocumentFragment (либо null, если разметки нет). */
-export function sanitizeClipboardHtml(source: Node): string | null {
-  const wrapper = document.createElement('div');
-  const budget = { remaining: MAX_CLIPBOARD_DOM_NODES };
-  if (source.nodeType === Node.ELEMENT_NODE || source.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
-    for (const child of source.childNodes) {
-      if (budget.remaining <= 0) break;
-      const cleaned = cleanNodeForClipboard(child, document, 0, budget);
-      if (cleaned) wrapper.appendChild(cleaned);
-    }
-  } else {
-    return null;
-  }
-  const html = wrapper.innerHTML.trim();
-  return html.length > 0 ? html : null;
 }
 
 /** Оборачивает клонированный фрагмент выделения в инлайн-теги форматирования предков
