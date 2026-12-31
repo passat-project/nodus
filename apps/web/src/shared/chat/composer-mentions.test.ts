@@ -228,6 +228,23 @@ describe('mergeMentionCandidates', () => {
     });
     expect(settled[0]?.membershipPending).toBeUndefined();
   });
+
+  it('memberProfiles сразу заполняет должности участников и авторов треда при пустом «@», не примешивая не-участников (#2085)', () => {
+    const list = mergeMentionCandidates(members, [], '', undefined, {
+      threadAuthors: [members[0]!],
+      membersSettled: true,
+      memberProfiles: directory,
+    });
+    // При пустом запросе — только «Все» и участник беседы (Борис вне беседы не добавлен),
+    // но у участника сразу заполнены должность и подразделение из кэша справочника.
+    expect(list.map((c) => c.id)).toEqual(['all', UUID_A]);
+    expect(list[1]).toMatchObject({
+      id: UUID_A,
+      positionName: 'ГИП',
+      departmentName: 'Изыскания',
+      inConversation: true,
+    });
+  });
 });
 
 describe('extractThreadMentionAuthors (#1753)', () => {

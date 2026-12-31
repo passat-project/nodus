@@ -73,6 +73,10 @@ export function TaskResultRichEditor({
     null,
     mentionHit !== null,
   );
+  // Сброс dismissedStart после выхода из триггера — повторный «@» в том же месте откроет панель (#2085).
+  if (dismissedStart !== null && mentionHit?.from !== dismissedStart) {
+    setDismissedStart(null);
+  }
   const mentionOpen =
     mentionHit !== null && mentionHit.from !== dismissedStart && autocomplete.candidates.length > 0;
 
