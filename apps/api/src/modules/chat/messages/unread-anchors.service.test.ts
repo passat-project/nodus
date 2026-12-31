@@ -48,7 +48,11 @@ describe('UnreadAnchorsService (#1845)', () => {
 
     conversations.findMembership.mockResolvedValueOnce(null);
     await expect(service.listAnchors(USER_ID, CONV_ID)).rejects.toThrow('Conversation not found');
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.reactions).toEqual({ bell: false, push: false });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.reactions).toEqual({
+      bell: false,
+      push: false,
+      taskbar: false,
+    });
   });
 
   it('гасит реакции по messageIds и эмитит личное событие chat.reactions_read', async () => {
