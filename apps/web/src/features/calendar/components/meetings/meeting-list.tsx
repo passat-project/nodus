@@ -46,14 +46,19 @@ const fullDay = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'UTC',
 });
 
+/** Форматирует одиночный день встречи с полным годом `ДД.ММ.ГГГГ`, если год отличается от текущего (#2078). */
+function formatSingleMeetingDay(startsAt: string, dayIso: string, nowYear: string): string {
+  const start = new Date(startsAt);
+  return dayIso.slice(0, 4) !== nowYear ? fmtWithYear.format(start) : fmt.format(start);
+}
+
 /** Дата строки списка: у встречи на несколько дней — её первый и последний день
  *  (с полным годом `ДД.ММ.ГГГГ`, если дата относится к другому году, #2078). */
 function dates(item: MeetingItem) {
   const { first, last } = meetingSpan(item);
   const nowYear = isoToMinskParts(new Date().toISOString()).date.slice(0, 4);
   if (first === last) {
-    const start = new Date(item.startsAt);
-    return first.slice(0, 4) !== nowYear ? fmtWithYear.format(start) : fmt.format(start);
+    return formatSingleMeetingDay(item.startsAt, first, nowYear);
   }
   const formatEdge = (iso: string) =>
     iso.slice(0, 4) !== nowYear ? fullDay.format(new Date(iso)) : shortDay.format(new Date(iso));
@@ -175,6 +180,7 @@ export function MeetingList({
         {items.map((m, index) => {
           const prev = items[index - 1];
           const dayIso = isoToMinskParts(m.startsAt).date;
+          const nowYear = isoToMinskParts(new Date().toISOString()).date.slice(0, 4);
           const dayOff = isWorkCalendarDayOff(dayIso, workCalendar);
           return (
             <div key={meetingKey(m)}>
@@ -185,7 +191,7 @@ export function MeetingList({
                     dayOff ? 'text-danger' : 'text-muted-foreground',
                   )}
                 >
-                  {fmt.format(new Date(m.startsAt))}
+                  {formatSingleMeetingDay(m.startsAt, dayIso, nowYear)}
                 </h3>
               ) : null}
               <button
