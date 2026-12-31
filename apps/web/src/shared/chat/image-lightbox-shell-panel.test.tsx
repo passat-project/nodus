@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import type { GalleryMediaItem, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -105,6 +105,22 @@ describe('ImageLightbox — верхний хром внутри главног�
     setViewportHeight(800);
     window.dispatchEvent(new Event('resize'));
     rerender(<ImageLightbox images={[image]} index={0} onIndex={vi.fn()} onClose={vi.fn()} />);
+    expect(Number.parseFloat(toolbar.style.top)).toBe(45);
+  });
+
+  it('в браузере пересчитывает позицию на resize при смене --ui-scale без изменения высоты', () => {
+    document.documentElement.style.fontSize = '16px';
+    setViewportHeight(800);
+    render(<ImageLightbox images={[image]} index={0} onIndex={vi.fn()} onClose={vi.fn()} />);
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(Number.parseFloat(toolbar.style.top)).toBe(36);
+
+    // Расширение окна через брейкпоинт 768 px меняет `--ui-scale` (1 → 1.25) при той же высоте.
+    act(() => {
+      document.documentElement.style.fontSize = '20px';
+      window.dispatchEvent(new Event('resize'));
+    });
     expect(Number.parseFloat(toolbar.style.top)).toBe(45);
   });
 

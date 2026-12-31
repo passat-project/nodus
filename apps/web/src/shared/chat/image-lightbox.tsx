@@ -70,18 +70,21 @@ export function ImageLightbox({
   const zoom = useImageZoom({ fitFactor: FIT_FACTOR, resetKey: attachment?.id });
   const chrome = useLightboxChrome(attachment?.id);
 
-  // Верхний хром закреплён у верхней кромки (середина стандартного поля 15%, вердикт 25.11.2026);
-  // в десктоп-оболочке — ниже строки панели окна, иначе кнопки прячутся под ней (#2032).
-  const [viewportHeight, setViewportHeight] = useState(() =>
-    typeof window === 'undefined' ? 0 : window.innerHeight,
+  // Верхний хром закреплён на вертикальной оси TopBar внутри мягкой рамы (#2032, #2084):
+  // храним итоговый `chromeTop` в state, чтобы на `resize` пересчёт срабатывал и при
+  // смене только ширины окна через брейкпоинт 768 px (переключение `--ui-scale` 1 ↔ 1.25).
+  const [chromeTop, setChromeTop] = useState(() =>
+    typeof window === 'undefined'
+      ? 0
+      : resolveLightboxChromeTop(window.innerHeight, shellPanelHeight()),
   );
   useEffect(() => {
-    const measure = () => setViewportHeight(window.innerHeight);
+    const measure = () =>
+      setChromeTop(resolveLightboxChromeTop(window.innerHeight, shellPanelHeight()));
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, []);
-  const chromeTop = resolveLightboxChromeTop(viewportHeight, shellPanelHeight());
 
   // Отложенное закрытие по заднику (см. BACKDROP_CLOSE_DELAY).
   const closeTimer = useRef<number | null>(null);
