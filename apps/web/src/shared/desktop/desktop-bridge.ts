@@ -130,6 +130,9 @@ export function desktopLogPopupDecision(payload: unknown): void {
 
 /** Кэш экземпляров старой оболочки, не поддерживающих серый уровень `normal` (#2081). */
 const normalBadgeUnsupportedBridges = new WeakSet<object>();
+/** Монотонный счётчик вызовов `desktopSetUnreadBadge`: защита от затирания свежего бейджа
+ *  устаревшим асинхронным fallback-сбросом при гонке IPC (#2081). */
+let unreadBadgeSeq = 0;
 
 /** Проверяет, отклонила ли старая десктоп-оболочка приоритет `'normal'` ошибкой `invalid_priority`. */
 function isInvalidBadgePriorityError(error: unknown): boolean {
@@ -144,13 +147,15 @@ function isInvalidBadgePriorityError(error: unknown): boolean {
  * совместимость → `'important'`) или `null` (снять бейдж). Передаёт `(count, priority)`
  * двумя аргументами, чтобы старая оболочка с сигнатурой `(count)` не падала; если
  * установленная старая оболочка отклоняет `'normal'` (`invalid_priority`), безопасно
- * снимает бейдж через `(null, null)`, чтобы предыдущий красный значок не зависал.
+ * снимает бейдж через `(null, null)` только при актуальном `seq`, чтобы не затереть
+ * более свежий вызов `important`/`urgent`.
  */
 export async function desktopSetUnreadBadge(
   badge: DesktopUnreadBadge | number | null,
 ): Promise<void> {
   const bridge = getDesktopBridge();
   if (!bridge) return;
+  const seq = ++unreadBadgeSeq;
   if (badge === null) {
     await bridge.setUnreadBadge(null, null);
     return;
@@ -171,7 +176,9 @@ export async function desktopSetUnreadBadge(
   } catch (error) {
     if (parsed.data.priority === 'normal' && isInvalidBadgePriorityError(error)) {
       normalBadgeUnsupportedBridges.add(bridge);
-      await bridge.setUnreadBadge(null, null);
+      if (seq === unreadBadgeSeq) {
+        await bridge.setUnreadBadge(null, null);
+      }
       return;
     }
     throw error;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
 
 import { buildCatalog } from '../catalog.js';
 import {
@@ -74,13 +75,14 @@ describe('настройки уведомлений', () => {
     ).toBe(false);
   });
 
-  it('правка паузы концентрации и категорий отражается в summary и fields (#2021)', () => {
+  it('правка паузы концентрации и категорий (включая панель задач) отражается в summary, fields и проекции чтения (#2021, #2081)', () => {
     const input = {
       patch: {
         pauseUntil: '2026-12-30T09:00:00.000Z',
         categories: {
           direct: { bell: true, push: false },
           groups: { bell: false },
+          tasks: { taskbar: true },
         },
       },
     };
@@ -88,6 +90,36 @@ describe('настройки уведомлений', () => {
     expect(summary).toContain('пауза: до');
     expect(summary).toContain('Личные сообщения (колокольчик: вкл, пуши: выкл)');
     expect(summary).toContain('Группы, чаты проектов и каналы (колокольчик: выкл)');
+    expect(summary).toContain('Задачи, сроки и согласования (панель задач: вкл)');
+
+    // Патч ТОЛЬКО столбца «Панель задач» не теряется в карточке подтверждения (#2081).
+    const taskbarOnly = { patch: { categories: { groups: { taskbar: false } } } };
+    expect(notificationsUpdateSettingsTool.card!.summary(taskbarOnly, {} as never)).toBe(
+      'категории: Группы, чаты проектов и каналы (панель задач: выкл)',
+    );
+    expect(notificationsUpdateSettingsTool.card!.fields(taskbarOnly, {} as never)).toEqual([
+      {
+        label: 'Категории уведомлений',
+        value: 'Группы, чаты проектов и каналы (панель задач: выкл)',
+      },
+    ]);
+
+    // Проекция чтения настроек включает статус столбца «Панель задач».
+    const readText = notificationsSettingsTool.project!(
+      {
+        dndEnabled: false,
+        dndStart: '22:00',
+        dndEnd: '08:00',
+        soundEnabled: true,
+        soundPreset: 'nodus',
+        categories: DEFAULT_NOTIFICATION_CATEGORIES,
+      },
+      {},
+    ).text;
+    expect(readText).toContain('Личные сообщения: колокольчик выкл, пуши вкл, панель задач вкл');
+    expect(readText).toContain(
+      'Задачи, сроки и согласования: колокольчик вкл, пуши вкл, панель задач выкл',
+    );
 
     const fields = notificationsUpdateSettingsTool.card!.fields(input, {} as never);
     expect(fields).toEqual(

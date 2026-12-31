@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_NOTIFICATION_CATEGORIES } from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 import type { PrismaService } from '../../core/database/prisma.service.js';
@@ -80,5 +81,44 @@ describe('NotificationsRepository.summary (#1967, #2081)', () => {
       taskChats: 0,
       taskbar: { urgent: 0, important: 0, normal: 0, quiet: 0 },
     });
+  });
+
+  it('при передаче categories применяет независимые предикаты bellWhere (колокольчик) и taskbarWhere (панель задач)', async () => {
+    const $queryRaw = vi.fn(async () => [
+      {
+        urgent: 0n,
+        high: 1n,
+        medium: 2n,
+        low: 0n,
+        mentions: 1n,
+        tasks: 1n,
+        task_chats: 1n,
+        taskbar_urgent: 0n,
+        taskbar_important: 2n,
+        taskbar_normal: 3n,
+        taskbar_quiet: 0n,
+      },
+    ]);
+    const repo = makeRepo({ $queryRaw });
+
+    await repo.summary(USER, DEFAULT_NOTIFICATION_CATEGORIES);
+
+    const query = ($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
+    // Подставляем bind-параметры на их позиции, чтобы проверить, что bellWhere и taskbarWhere не перепутаны.
+    const rendered = query.strings.reduce((acc, chunk, i) => {
+      const val = i < query.values.length ? JSON.stringify(query.values[i]) : '';
+      return acc + chunk + val;
+    }, '');
+    const bellHighFilter = rendered.match(/FILTER \(WHERE (.+?)\) AS high/)?.[1] ?? '';
+    const taskbarImportantFilter =
+      rendered.match(/FILTER \(WHERE (.+?)\) AS taskbar_important/)?.[1] ?? '';
+
+    expect(bellHighFilter).toContain('chat.direct_message');
+    expect(bellHighFilter).not.toContain('action.deadline');
+
+    expect(taskbarImportantFilter).toContain('action.deadline');
+    expect(taskbarImportantFilter).toContain('letter.arrived');
+    expect(taskbarImportantFilter).toContain('chat.reaction');
+    expect(taskbarImportantFilter).not.toContain('chat.direct_message');
   });
 });

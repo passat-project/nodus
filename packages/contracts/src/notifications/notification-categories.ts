@@ -136,7 +136,7 @@ export function mergeNotificationCategories(
   return out;
 }
 
-/** Все 7 категорий уведомлений в порядке отображения (включая `urgent`). */
+/** Все 8 категорий уведомлений в порядке отображения (включая невыключаемую `urgent`). */
 export const ALL_NOTIFICATION_CATEGORIES: readonly NotificationCategory[] = [
   'urgent',
   ...CONFIGURABLE_NOTIFICATION_CATEGORIES,

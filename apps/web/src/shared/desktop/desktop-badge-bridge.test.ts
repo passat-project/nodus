@@ -52,4 +52,41 @@ describe('desktopSetUnreadBadge (#1425, #2081)', () => {
     await desktopSetUnreadBadge({ count: 1, priority: 'important' });
     expect(setUnreadBadge).toHaveBeenNthCalledWith(4, 1, 'important');
   });
+
+  it('гонка на старой оболочке: устаревший reject normal не затирает более свежий important-бейдж', async () => {
+    const { setUnreadBadge } = installBadgeBridge();
+    let rejectNormal!: (err: unknown) => void;
+    setUnreadBadge.mockImplementation((_count, priority) => {
+      if (priority === 'normal') {
+        return new Promise<void>((_resolve, reject) => {
+          rejectNormal = reject;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    const staleNormalPromise = desktopSetUnreadBadge({ count: 3, priority: 'normal' });
+    // Пока normal в полёте, приходит более свежий красный important-бейдж.
+    await desktopSetUnreadBadge({ count: 1, priority: 'important' });
+    // Теперь отваливается устаревший normal с Error('invalid_priority'):
+    // мост запоминает отсутствие поддержки normal, но НЕ шлёт (null, null) поверх свежего important.
+    rejectNormal(new Error('invalid_priority'));
+    await staleNormalPromise;
+
+    expect(setUnreadBadge).toHaveBeenCalledTimes(2);
+    expect(setUnreadBadge).toHaveBeenNthCalledWith(1, 3, 'normal');
+    expect(setUnreadBadge).toHaveBeenNthCalledWith(2, 1, 'important');
+
+    // Следующий вызов normal уже знает про старую оболочку и сразу снимает бейдж.
+    await desktopSetUnreadBadge({ count: 2, priority: 'normal' });
+    expect(setUnreadBadge).toHaveBeenNthCalledWith(3, null, null);
+  });
+
+  it('пробрасывает несвязанную ошибку IPC без ложного fallback', async () => {
+    const { setUnreadBadge } = installBadgeBridge();
+    setUnreadBadge.mockRejectedValueOnce(new Error('ipc_disconnected'));
+    await expect(desktopSetUnreadBadge({ count: 2, priority: 'normal' })).rejects.toThrow(
+      'ipc_disconnected',
+    );
+  });
 });
