@@ -29,10 +29,10 @@ overrides:
   brace-expansion@>=4.0.0: 5.0.12
   engine.io@>=6.6.0: 6.6.13
   # ws high GHSA-37g9-w4hg-h9qr (01.12.2026) + GHSA-rx28-c24h-x234 / GHSA-w7p6-25gg-jppr
-  # (Memory exhaustion DoS via retained backing buffers & uncaught TypeError, 30.12.2026):
-  # транзитивно из socket.io / engine.io / socket.io-client (рантайм gateway);
-  # патч 8.23.2 в пределах мажора 8.x — блокировал CI-аудит (#1167, #2068).
-  ws@>=8.0.0 <8.23.2: 8.23.2
+  # (30.12.2026) + GHSA-8862-65x6-997w / GHSA-25qv-j4h4-x525 (DoS при декомпрессии и
+  # парсинге фреймов, 31.12.2026): транзитивно из socket.io / engine.io / socket.io-client
+  # (рантайм gateway); патч 8.23.4 в пределах мажора 8.x — блокировал CI-аудит (#1167, #2068, #2078).
+  ws@>=8.0.0 <8.23.4: 8.23.4
   # cross-spawn critical GHSA-ghv9-86vm-4v8m (01.12.2026) + high GHSA-w3gc-668g-rf8f
   # (command injection on Windows, 04.12.2026): транзитивно из eslint и prisma CLI
   # (dev-инструментарий, не рантайм прода); патч 7.1.1 той же линии — свежие

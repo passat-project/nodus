@@ -13,7 +13,7 @@ overrides:
   undici@<8.0.0: 7.30.1
   brace-expansion@>=4.0.0: 5.0.12
   engine.io@>=6.6.0: 6.6.13
-  ws@>=8.0.0 <8.23.2: 8.23.2
+  ws@>=8.0.0 <8.23.4: 8.23.4
   cross-spawn@>=7.0.0 <7.1.1: 7.1.1
   proxy-addr@>=1.1.0 <2.0.8: 2.0.8
   source-map-js@>=1.0.0 <1.2.2: 1.2.2
@@ -7321,8 +7321,8 @@ packages:
     resolution: {integrity: sha512-MUnCnNtQrcZek832ZcU24uU0rSphFmKPD1DvIjXOlygVb93CV7Tme6H3jUTkxsMmjB2W7HIzERzjqTi5kui71A==}
     engines: {node: '>=18'}
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -11250,7 +11250,7 @@ snapshots:
       '@socket.io/component-emitter': 3.1.2
       debug: 4.4.3(supports-color@7.2.0)
       engine.io-parser: 5.2.3
-      ws: 8.23.2
+      ws: 8.23.4
       xmlhttprequest-ssl: 2.1.2
     transitivePeerDependencies:
       - bufferutil
@@ -11269,7 +11269,7 @@ snapshots:
       cors: 2.8.6
       debug: 4.4.3(supports-color@7.2.0)
       engine.io-parser: 5.2.3
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -13723,7 +13723,7 @@ snapshots:
   socket.io-adapter@2.5.8(supports-color@7.2.0):
     dependencies:
       debug: 4.4.3(supports-color@7.2.0)
-      ws: 8.23.2
+      ws: 8.23.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -14302,7 +14302,7 @@ snapshots:
     dependencies:
       fflate: 0.8.3
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
 
   wsl-utils@1.0.0:
     dependencies:
