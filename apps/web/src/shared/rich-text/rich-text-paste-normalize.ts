@@ -7,13 +7,14 @@
  *   и не превращает подчёркивание внутри `<a>` в `<u>`;
  * - преобразует инлайн-стили в семантические теги и разворачивает внешние `<ul>`/`<ol>`.
  */
-import { extractPlainFromDom, sanitizeClipboardHtml } from './rich-text-clipboard.js';
+import { extractPlainFromFragment, sanitizeClipboardHtml } from './rich-text-clipboard.js';
 import { cleanClipboardPlainText } from './rich-text-list-commands.js';
 
 export { cleanClipboardPlainText };
 
-/** Текст пункта уже начинается с нумерации (`10. ` / `1.1. ` / `1) `) или маркера (`- `, `• `). */
-const EXISTING_ORDERED_PREFIX_RE = /^\s*\d{1,9}(?:\.\d{1,9})*[.)]?\s/u;
+/** Текст пункта уже начинается с нумерации (`10. ` / `1.1 ` / `1.1. ` / `1) `) или маркера (`- `, `• `).
+ *  Для одиночного числа разделитель `.` или `)` обязателен, чтобы `150 мм кабель` не терял номер списка. */
+const EXISTING_ORDERED_PREFIX_RE = /^\s*\d{1,9}(?:(?:\.\d{1,9})+[.)]?|[.)])\s/u;
 const EXISTING_BULLET_PREFIX_RE = /^\s*(?:[-*+•–—])\s/u;
 /** Предельная глубина рекурсии при развороте вложенных списков и верхний порог внешнего HTML. */
 const MAX_LIST_DEPTH = 8;
@@ -239,13 +240,6 @@ function parseAndNormalizeExternalHtml(html: string): Document | null {
   return parsed;
 }
 
-/** Безопасно извлекает чистый текст строго из уже очищенного HTML (исключает `<style>`/`<script>`). */
-function extractSafePlainFromSanitized(sanitized: string | null): string {
-  if (!sanitized) return '';
-  const doc = new DOMParser().parseFromString(sanitized, 'text/html');
-  return cleanClipboardPlainText(extractPlainFromDom(doc.body));
-}
-
 /** Проверяет, содержит ли уже очищенный HTML из `body` реальное смысловое форматирование. */
 export function hasMeaningfulRichHtml(sanitizedHtml: string | null): boolean {
   return Boolean(sanitizedHtml && MEANINGFUL_RICH_TAG_RE.test(sanitizedHtml));
@@ -294,9 +288,8 @@ export function analyzeExternalHtml(html: string): AnalyzedExternalHtml {
   }
 
   // Повторно разбираем уже санитизированный фрагмент (малый чистый DOM без `<script>`/`<style>`/`<noscript>`),
-  // чтобы проверять реальные `<table>` и непустые `<ul>`/`<ol>` и извлечь безопасный `plainFallback`.
+  // чтобы проверять реальные `<table>` и непустые `<ul>`/`<ol>` и извлечь многострочный `plainFallback`.
   const cleanDoc = new DOMParser().parseFromString(sanitized, 'text/html');
-  const plainFallback = cleanClipboardPlainText(extractPlainFromDom(cleanDoc.body));
   const hasTable = Boolean(cleanDoc.body.querySelector('table'));
 
   let hasList = false;
@@ -316,13 +309,17 @@ export function analyzeExternalHtml(html: string): AnalyzedExternalHtml {
     }
   }
 
+  // Извлекаем `plainFallback` ПОСЛЕ разворота списков через блочный обход `extractPlainFromFragment`,
+  // чтобы инертный `DOMParser` сохранял переносы строк между `<p>` и номера пунктов (`5. Пункт А\n6. Пункт Б`).
+  const plainFallback = cleanClipboardPlainText(extractPlainFromFragment(cleanDoc.body));
+
   return {
     sanitized,
     hasFormatting: hasMeaningfulRichHtml(sanitized),
     hasTable,
     hasList,
     flattenedList,
-    plainFallback: plainFallback || extractSafePlainFromSanitized(flattenedList),
+    plainFallback,
   };
 }
 

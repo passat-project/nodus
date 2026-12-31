@@ -89,8 +89,9 @@ export function extractPlainFromDom(element: Element): string {
   return (raw ?? '').trim();
 }
 
-/** Извлекает текст из `DocumentFragment` с сохранением переносов строк на `<br>` и блочных тегах. */
-export function extractPlainFromFragment(fragment: DocumentFragment): string {
+/** Извлекает текст из `Element` или `DocumentFragment` с сохранением переносов на `<br>` и блочных тегах
+ *  (работает одинаково в живом DOM, jsdom и инертном документе `DOMParser`). */
+export function extractPlainFromFragment(source: Element | DocumentFragment): string {
   const parts: string[] = [];
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -114,7 +115,7 @@ export function extractPlainFromFragment(fragment: DocumentFragment): string {
       parts.push('\n');
     }
   };
-  for (const child of Array.from(fragment.childNodes)) {
+  for (const child of Array.from(source.childNodes)) {
     walk(child);
   }
   return parts

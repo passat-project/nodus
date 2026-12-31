@@ -230,11 +230,11 @@ describe('Детерминированный fuzz-тест вставки и rou
         editor,
         { preventDefault: vi.fn() },
         '',
-        '<body><style>body{color:red}</style><script>evil()</script><p><b>Только текст</b></p></body>',
+        '<body><style>body{color:red}</style><script>evil()</script><p><b>Только текст</b></p><p>Вторая строка</p></body>',
         { onOffer: (o) => offers.push(o) },
       );
       expect(offers).toHaveLength(1);
-      expect(offers[0]!.plain).toBe('Только текст');
+      expect(offers[0]!.plain).toBe('Только текст\nВторая строка');
       expect(offers[0]!.plain).not.toContain('color:red');
       expect(offers[0]!.plain).not.toContain('evil');
 
@@ -244,13 +244,35 @@ describe('Детерминированный fuzz-тест вставки и rou
         editor,
         { preventDefault: vi.fn() },
         '',
-        '<body><style>.x{color:blue}</style><ol start="5"><li>Пункт А</li></ol></body>',
+        '<body><style>.x{color:blue}</style><ol start="5"><li>Пункт А</li><li>Пункт Б</li></ol></body>',
         { onOffer: (o) => listOffers.push(o) },
       );
       expect(listOffers).toHaveLength(1);
       expect(listOffers[0]!.kind).toBe('external-list');
-      expect(listOffers[0]!.plain).toContain('Пункт А');
+      expect(listOffers[0]!.plain).toBe('5. Пункт А\n6. Пункт Б');
       expect(listOffers[0]!.plain).not.toContain('color:blue');
+
+      // Пункты <ol>, начинающиеся с числа и пробела (`1257 ССР`, `150 мм`), сохраняют нумерацию,
+      // а многоуровневый префикс `1.1. ` не дублируется.
+      editor.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
+      handleSmartRichPaste(
+        editor,
+        { preventDefault: vi.fn() },
+        '10. 1257 ССР\n11. 150 мм кабель',
+        '<ol start="10"><li>1257 ССР</li><li>150 мм кабель</li></ol>',
+      );
+      expect(editor.getText()).toContain('10. 1257 ССР');
+      expect(editor.getText()).toContain('11. 150 мм кабель');
+
+      editor.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
+      handleSmartRichPaste(
+        editor,
+        { preventDefault: vi.fn() },
+        '1.1. Подпункт',
+        '<ol><li>1.1. Подпункт</li></ol>',
+      );
+      expect(editor.getText()).toContain('1.1. Подпункт');
+      expect(editor.getText()).not.toContain('1. 1.1.');
 
       editor.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
       const emptyListOffers: PasteOffer[] = [];
