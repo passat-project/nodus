@@ -22,7 +22,8 @@
 | [database.md](database.md) | Prisma 7, PostgreSQL 18, миграции, транзакции, FTS и `pg_trgm` |
 | [realtime.md](realtime.md) | WS-gateway, Socket.IO, Redis Streams, маршрутизация событий и эхо |
 | [desktop.md](desktop.md) | Tauri 2, Rust, WebView2, Win32-фокус, мониторы, установщики |
-| [frontend.md](frontend.md) | React 19, refs/эффекты, события/порталы, Radix UI, формы, роутинг, Vite, медиа/PDF |
+| [frontend.md](frontend.md) | React 19, refs/эффекты, события/порталы, формы, роутинг, Vite, Tiptap, медиа/PDF |
+| [frontend-radix.md](frontend-radix.md) | Radix UI: Popover, Dialog, Select, DismissableLayer, FocusScope, порталы |
 | [frontend-layout.md](frontend-layout.md) | CSS, Tailwind v4, `tailwind-merge`, темы, раскладка Grid/Flex/`@container`, текст |
 | [frontend-motion-svg.md](frontend-motion-svg.md) | Анимации/FLIP/WAAPI, растеризация, SVG/SMIL, DnD/канбан/таблицы, React Flow |
 | [chat-feed.md](chat-feed.md) | Лента сообщений: `MessageScroller`, окно ленты, скролл-якоря, прыжки |

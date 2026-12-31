@@ -7,7 +7,8 @@ import type { Editor, JSONContent } from '@tiptap/react';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 
 import { isSafeClipboardHref } from './rich-text-clipboard.js';
-import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
+import { cleanClipboardPlainText, plainTextToParagraphNodes } from './rich-text-list-commands.js';
+import { replaceRangeWithParsedHtml } from './rich-text-paste-slice.js';
 import type { PasteOffer, PasteOfferAction } from './rich-text-paste.js';
 
 /** Верхние границы безопасности при парсинге сырого Markdown и обходе JSON-дерева. */
@@ -196,12 +197,13 @@ export function applyPasteOfferAction(
   if (to <= from) return false;
 
   if (action === 'plain') {
-    if (!offer.plain) return false;
-    return replaceRangeWithPlain(editor, from, to, offer.plain);
+    const cleanPlain = cleanClipboardPlainText(offer.plain);
+    if (!cleanPlain) return false;
+    return replaceRangeWithPlain(editor, from, to, cleanPlain);
   }
 
   if (action === 'keep-list' && offer.originalListHtml) {
-    return editor.chain().focus().insertContentAt({ from, to }, offer.originalListHtml).run();
+    return replaceRangeWithParsedHtml(editor, from, to, offer.originalListHtml);
   }
 
   if (action === 'apply-markdown') {

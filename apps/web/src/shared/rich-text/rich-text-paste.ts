@@ -14,19 +14,15 @@
 import type { Content, Editor } from '@tiptap/react';
 
 import { isNodusClipboardHtml } from './rich-text-clipboard.js';
-import { plainTextToPasteContent } from './rich-text-list-commands.js';
-import { normalizeExternalListHtml, sanitizeExternalHtml } from './rich-text-paste-normalize.js';
+import { cleanClipboardPlainText, plainTextToPasteContent } from './rich-text-list-commands.js';
+import { analyzeExternalHtml } from './rich-text-paste-normalize.js';
+import { insertParsedHtml } from './rich-text-paste-slice.js';
 
 /** Признак HTML-списка (`<ol>`/`<ul>`) и HTML-таблицы (`<table>`). */
 const HTML_LIST_TAG_RE = /<(?:ol|ul)[\s>]/iu;
 const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
 /** Верхний лимит размера внешнего HTML (защита главного потока браузера от многомегабайтного Word-HTML). */
 export const MAX_EXTERNAL_HTML_CHARS = 256_000;
-/** Линейные (без ReDoS) детекторы смысловых тегов и inline-стилей во внешнем HTML. */
-const EXTERNAL_RICH_TAG_RE =
-  /<(?:strong|b|em|i|u|s|del|code|pre|blockquote|mark|h[1-6]|a\s[^<>]{0,2048}href=)/iu;
-const EXTERNAL_RICH_STYLE_RE =
-  /(?:font-weight\s*:\s*(?:bold|[6-9]00)|font-style\s*:\s*italic|text-decoration(?:-line)?\s*:[^;":]{0,120}(?:underline|line-through))/iu;
 
 /** Верхние границы безопасности при распознавании сырого Markdown. */
 const MAX_MARKDOWN_PASTE_CHARS = 32_000;
@@ -73,10 +69,12 @@ export function isExternalHtmlListPaste(html: string, plain: string): boolean {
   return HTML_LIST_TAG_RE.test(html);
 }
 
-/** Проверяет, содержит ли внешний HTML (не из Nodus) реальные признаки форматирования. */
+/** Проверяет, содержит ли внешний HTML (не из Nodus) реальное смысловое форматирование
+ *  в теле документа (игнорируя `<head><style>` Word и ложные `<b style="font-weight:normal">` Docs). */
 export function hasExternalRichFormatting(html: string): boolean {
   if (!html || html.length > MAX_EXTERNAL_HTML_CHARS) return false;
-  return EXTERNAL_RICH_TAG_RE.test(html) || EXTERNAL_RICH_STYLE_RE.test(html);
+  if (!html.includes('<') || !html.includes('>')) return false;
+  return analyzeExternalHtml(html).hasFormatting;
 }
 
 /** Проверяет, содержит ли чистый текст явную Markdown-разметку (игнорируя сметы `10.` / `- `). */
@@ -125,76 +123,88 @@ export function handleSmartRichPaste(
   if (!editor) return false;
   const { plainOnly = false, onOffer } = options;
 
+  const cleanPlain = cleanClipboardPlainText(plain);
+
   if (plainOnly) {
-    if (!plain) return false;
+    if (!cleanPlain) return false;
     event.preventDefault();
-    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
+    editor.chain().focus().insertContent(plainTextToPasteContent(cleanPlain)).run();
     return true;
   }
 
   if (html && isNodusClipboardHtml(html)) return false;
-  if (html && HTML_TABLE_TAG_RE.test(html)) return false;
 
   // Сверхкрупный внешний HTML (многостраничный Word/ведомость): сразу откатываемся на чистый текст
-  // без запуска регекспов и синхронного `DOMParser` (защита главного потока браузера).
+  // без запуска `DOMParser` (защита главного потока браузера).
   if (html && html.length > MAX_EXTERNAL_HTML_CHARS) {
-    if (!plain) return false;
+    if (!cleanPlain) return false;
     event.preventDefault();
-    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
+    editor.chain().focus().insertContent(plainTextToPasteContent(cleanPlain)).run();
     return true;
   }
 
-  if (html && HTML_LIST_TAG_RE.test(html)) {
+  // Любой внешний `text/html` (Word, Google Docs, ONLYOFFICE, Excel, почта, браузер) проходит
+  // однопроходный разбор и очистку `body` DOM, и классифицируется строго ПОСЛЕ санитайза (#2080):
+  // таблицы/списки внутри условных комментариев и `<noscript>` не ломают выбор ветки.
+  if (html) {
     event.preventDefault();
-    const { flattened, originalListHtml } = normalizeExternalListHtml(html);
-    const range = flattened
-      ? insertAndMeasure(editor, flattened)
-      : plain
-        ? insertAndMeasure(editor, plainTextToPasteContent(plain))
-        : null;
-    if (range && onOffer && (originalListHtml || plain)) {
-      onOffer({
-        id: nextPasteOfferId++,
-        kind: 'external-list',
-        from: range.from,
-        to: range.to,
-        plain,
-        ...(originalListHtml ? { originalListHtml } : {}),
-      });
+    const analyzed = analyzeExternalHtml(html);
+    const effectivePlain = cleanPlain || analyzed.plainFallback;
+    const insertFallbackPlain = (): { from: number; to: number } | null =>
+      effectivePlain ? insertAndMeasure(editor, plainTextToPasteContent(effectivePlain)) : null;
+
+    if (analyzed.hasTable && analyzed.sanitized) {
+      if (!insertParsedHtml(editor, analyzed.sanitized)) insertFallbackPlain();
+      return true;
+    }
+
+    if (analyzed.hasList && analyzed.flattenedList) {
+      const range = insertParsedHtml(editor, analyzed.flattenedList) ?? insertFallbackPlain();
+      if (range && onOffer && (analyzed.sanitized || effectivePlain)) {
+        onOffer({
+          id: nextPasteOfferId++,
+          kind: 'external-list',
+          from: range.from,
+          to: range.to,
+          plain: effectivePlain,
+          ...(analyzed.sanitized ? { originalListHtml: analyzed.sanitized } : {}),
+        });
+      }
+      return true;
+    }
+
+    if (analyzed.hasFormatting && analyzed.sanitized) {
+      const range = insertParsedHtml(editor, analyzed.sanitized) ?? insertFallbackPlain();
+      if (range && onOffer && effectivePlain) {
+        onOffer({
+          id: nextPasteOfferId++,
+          kind: 'external-rich',
+          from: range.from,
+          to: range.to,
+          plain: effectivePlain,
+        });
+      }
+      return true;
+    }
+
+    if (analyzed.sanitized) {
+      if (!insertParsedHtml(editor, analyzed.sanitized)) insertFallbackPlain();
+    } else {
+      insertFallbackPlain();
     }
     return true;
   }
 
-  if (html && hasExternalRichFormatting(html)) {
+  if (!html && cleanPlain && hasExplicitMarkdownFormatting(cleanPlain)) {
     event.preventDefault();
-    const sanitized = sanitizeExternalHtml(html);
-    const range = sanitized
-      ? insertAndMeasure(editor, sanitized)
-      : plain
-        ? insertAndMeasure(editor, plainTextToPasteContent(plain))
-        : null;
-    if (range && onOffer && plain && sanitized) {
-      onOffer({
-        id: nextPasteOfferId++,
-        kind: 'external-rich',
-        from: range.from,
-        to: range.to,
-        plain,
-      });
-    }
-    return true;
-  }
-
-  if (!html && plain && hasExplicitMarkdownFormatting(plain)) {
-    event.preventDefault();
-    const range = insertAndMeasure(editor, plainTextToPasteContent(plain));
+    const range = insertAndMeasure(editor, plainTextToPasteContent(cleanPlain));
     if (range && onOffer) {
       onOffer({
         id: nextPasteOfferId++,
         kind: 'raw-markdown',
         from: range.from,
         to: range.to,
-        plain,
+        plain: cleanPlain,
       });
     }
     return true;

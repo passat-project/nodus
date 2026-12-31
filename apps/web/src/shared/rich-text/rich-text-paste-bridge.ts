@@ -1,15 +1,15 @@
 /**
  * Лёгкий стартовый мост умной вставки (`Ctrl+V` / `Ctrl+Shift+V`) для редакторов Nodus (#2042).
  *
- * Держит в стартовом чанке только быстрый путь (`Ctrl+Shift+V`, родной буфер Nodus, HTML-таблицы
- * и обычный текст), а полный движок распознавания/нормализации внешнего HTML и сырого Markdown
- * (`rich-text-paste.ts` + `rich-text-paste-normalize.ts`) лениво прогревает в `useEffect` после
- * монтирования редактора.
+ * Держит в стартовом чанке только быстрый путь (`Ctrl+Shift+V`, родной буфер Nodus и обычный
+ * текст), а полный движок распознавания/очистки внешнего HTML (вкл. внешние таблицы/списки) и
+ * сырого Markdown (`rich-text-paste.ts` + `rich-text-paste-normalize.ts`) лениво прогревает в
+ * `useEffect` после монтирования редактора.
  */
 import type { Editor } from '@tiptap/react';
 
 import { isNodusClipboardHtml } from './rich-text-clipboard.js';
-import { plainTextToPasteContent } from './rich-text-list-commands.js';
+import { cleanClipboardPlainText, plainTextToPasteContent } from './rich-text-list-commands.js';
 import type { SmartRichPasteOptions } from './rich-text-paste.js';
 
 /** Минимальный контракт лениво загружаемого движка вставки (`rich-text-paste.ts`). */
@@ -23,8 +23,6 @@ interface SmartPasteEngine {
   ) => boolean;
 }
 
-/** Быстрый признак HTML-таблицы (таблицы всегда идут в штатный Tiptap). */
-const HTML_TABLE_TAG_RE = /<table[\s>]/iu;
 /** Грубый быстрый детектор вероятного Markdown для холодного пути до прогрева движка. */
 const QUICK_MARKDOWN_HINT_RE = /(?:\*\*|\+\+|~~|==|\{(?:c|bg):|\]\(https?:\/\/|```)/u;
 
@@ -58,7 +56,7 @@ export function preloadSmartPasteEngine(): Promise<SmartPasteEngine> {
 /**
  * Единая точка входа вставки для всех редакторов Nodus (#2042).
  * После прогрева выполняется полностью синхронно; на холодном пути (первые миллисекунды после
- * монтирования) мгновенно пропускает родной Nodus/таблицы/обычный текст, а внешний HTML или
+ * монтирования) мгновенно пропускает родной Nodus и обычный текст, а любой внешний HTML или
  * вероятный Markdown перехватывает с проверкой неизменности `editor.state.doc` и откатом на plain.
  */
 export function handleSmartRichPaste(
@@ -70,27 +68,28 @@ export function handleSmartRichPaste(
 ): boolean {
   if (!editor) return false;
 
+  const cleanPlain = cleanClipboardPlainText(plain);
+
   if (options.plainOnly) {
-    if (!plain) return false;
+    if (!cleanPlain) return false;
     event.preventDefault();
-    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
+    editor.chain().focus().insertContent(plainTextToPasteContent(cleanPlain)).run();
     return true;
   }
 
   if (html && isNodusClipboardHtml(html)) return false;
-  if (html && HTML_TABLE_TAG_RE.test(html)) return false;
 
   if (cachedEngine) {
     return cachedEngine.handleSmartRichPaste(editor, event, plain, html, options);
   }
 
-  if (!html && (!plain || !QUICK_MARKDOWN_HINT_RE.test(plain))) return false;
+  if (!html && (!cleanPlain || !QUICK_MARKDOWN_HINT_RE.test(cleanPlain))) return false;
 
   event.preventDefault();
   const expectedDoc = editor.state.doc;
   const fallbackPlain = () => {
-    if (editor.isDestroyed || editor.state.doc !== expectedDoc || !plain) return;
-    editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
+    if (editor.isDestroyed || editor.state.doc !== expectedDoc || !cleanPlain) return;
+    editor.chain().focus().insertContent(plainTextToPasteContent(cleanPlain)).run();
   };
 
   void preloadSmartPasteEngine().then((engine) => {
@@ -102,8 +101,8 @@ export function handleSmartRichPaste(
       html,
       options,
     );
-    if (!handled && plain) {
-      editor.chain().focus().insertContent(plainTextToPasteContent(plain)).run();
+    if (!handled && cleanPlain) {
+      editor.chain().focus().insertContent(plainTextToPasteContent(cleanPlain)).run();
     }
   }, fallbackPlain);
 

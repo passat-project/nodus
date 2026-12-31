@@ -59,7 +59,9 @@ describe('message-clipboard (#1699)', () => {
     ].join('');
 
     const html = sanitizeClipboardHtml(host)!;
-    expect(html).toContain('<span>@Иван Петров</span>');
+    expect(html).toContain('@Иван Петров');
+    expect(html).not.toContain('<span>');
+    expect(html).not.toContain('<a>');
     expect(html).not.toContain('удалить');
     expect(html).not.toContain('<button');
     expect(html).not.toContain('evil.com');

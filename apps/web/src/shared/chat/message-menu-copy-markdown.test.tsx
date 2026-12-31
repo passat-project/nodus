@@ -142,7 +142,9 @@ describe('MessageMenu: копирование markdown-сообщений (#1699
 
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(await readBlobText(items[0]!.data['text/plain']!)).toContain('@Иван');
-    expect(await readBlobText(items[0]!.data['text/html']!)).toContain('<span>@Иван</span>');
+    const copiedHtml = await readBlobText(items[0]!.data['text/html']!);
+    expect(copiedHtml).toContain('@Иван');
+    expect(copiedHtml).not.toContain('<span>');
   });
 
   it('для выделенного фрагмента копирует чистый текст и HTML фрагмента', async () => {
