@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { Paginated, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Users } from 'lucide-react';
@@ -17,7 +17,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../absences/absence-badge.js';
 import { api } from '../api-client.js';
-import { usersKeys } from '../api/users-list.js';
+import { useActiveUsersList, usersKeys } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 
@@ -39,6 +39,9 @@ import { scrollActiveMentionIntoView, useMentionPanelFit } from './use-mention-p
  * (все страницы состава), живой поиск по справочнику — остальными с пометкой
  * «не в беседе». Клавиатура ↑↓ (с заворотом) / Enter / Tab — выбор, Esc — закрыть.
  */
+
+/** Стабильная пустая ссылка для мемоизации кандидатов без лишних пересчётов. */
+const EMPTY_USERS: UserListItem[] = [];
 
 /** Состояние автокомплита: запрос у каретки + кандидаты + активный ряд. */
 export function useMentionAutocomplete(
@@ -70,24 +73,41 @@ export function useMentionAutocomplete(
     enabled ? conversationId : undefined,
     threadRootId,
   );
+  // Общий кэш активных сотрудников (~170 чел., staleTime 5 мин): сразу даёт должности
+  // участникам при пустом «@»/«+» и мгновенную фильтрацию без миганий и прыжков строк (#2085).
+  const activeUsers = useActiveUsersList({
+    enabled: enabled && (Boolean(conversationId) || query !== null),
+  });
+  const hasActiveDirectory = Boolean(activeUsers.data);
   const directory = useQuery({
     queryKey: usersKeys.search('mention-autocomplete', debounced),
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: '20', status: 'active' });
       if (debounced) params.set('search', debounced);
-      return api<Paginated<UserListItem>>(`/directory/users?${params}`);
+      return api<Paginated<UserListItem>>(`/directory/users?${params}`, { signal });
     },
-    // Пустой запрос — панель показывает участников, справочник не нужен.
-    enabled: enabled && query !== null && debounced.length > 0,
+    // Резервный серверный поиск нужен только пока общий кэш справочника ещё не загружен (#2085).
+    enabled: enabled && query !== null && debounced.length > 0 && !hasActiveDirectory,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
+
+  const activeItems = activeUsers.data?.items ?? EMPTY_USERS;
+  const searchDirectory =
+    queryText.length > 0
+      ? hasActiveDirectory
+        ? activeItems
+        : (directory.data?.items ?? EMPTY_USERS)
+      : EMPTY_USERS;
 
   const candidates = useMemo<MentionCandidate[]>(
     () =>
-      mergeMentionCandidates(memberRefs, directory.data?.items ?? [], queryText, meId, {
+      mergeMentionCandidates(memberRefs, searchDirectory, queryText, meId, {
         threadAuthors,
         membersSettled,
+        memberProfiles: activeItems,
       }),
-    [memberRefs, directory.data, queryText, meId, threadAuthors, membersSettled],
+    [memberRefs, searchDirectory, queryText, meId, threadAuthors, membersSettled, activeItems],
   );
 
   return { query, candidates, active, setActive };
@@ -121,6 +141,11 @@ export function useComposerMentions(opts: {
   );
   // setActive — стабилен (useState-сеттер): reset не пересоздаётся зря.
   const setActiveCandidate = autocomplete.setActive;
+  // Как только пользователь стёр триггер или ушёл с позиции dismissedStart,
+  // сбрасываем подавление — повторный ввод «@»/«+» в том же месте откроет панель (#2085).
+  if (dismissedStart !== null && autocomplete.query?.start !== dismissedStart) {
+    setDismissedStart(null);
+  }
   const open = autocomplete.query !== null && autocomplete.query.start !== dismissedStart;
 
   const syncCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart ?? 0);
@@ -210,13 +235,16 @@ export function mentionAutocompleteKeydown(
   }
 }
 
+/** Параметры ширины панели @упоминаний: просторная ширина, чтобы полное ФИО,
+ *  бейдж «не в беседе» и длинная должность ниже читались без обрезания (#2085). */
+const MENTION_PANEL_FIT_OPTIONS = { minWidth: 440, maxWidth: 500 } as const;
+
 /** Панель-список кандидатов: ПОРТАЛ в контейнер области/body поверх окна, НЕ перехватывает
  *  фокус (клики по строкам — mousedown с preventDefault, каретка в поле).
- *  Высота — 9 рядов (360px), внутри скролл; место — flip/size/shift по
- *  вьюпорту (use-mention-panel-fit, #844). Портал — чтобы в окне вложений
- *  панель не обрезалась overflow DialogContent и не сжималась до 2–3 рядов:
- *  логика ОДНА с композером, разницы контейнеров не видно. Активный ряд
- *  подскролливается (↑/↓ с заворотом). */
+ *  Внутри скролл до 360px; место — flip/size/shift по вьюпорту (use-mention-panel-fit, #844).
+ *  Имя-фамилия показываются полностью, бейдж «не в беседе» — справа на линии имени,
+ *  должность — мелким текстом под именем в одну строку с обрезкой и title (ровный ритм
+ *  высоты строк по MD3 / Carbon / PeoplePicker, #2085). */
 export function MentionAutocompletePanel({
   candidates,
   active,
@@ -233,7 +261,7 @@ export function MentionAutocompletePanel({
 }) {
   // Контейнер порталов текущей вкладки/области (фоллбэк на document.body вне провайдера).
   const portalContainer = usePortalContainer();
-  const { listRef, style } = useMentionPanelFit(anchorRef);
+  const { listRef, style } = useMentionPanelFit(anchorRef, MENTION_PANEL_FIT_OPTIONS);
   useLayoutEffect(() => {
     scrollActiveMentionIntoView(listRef.current, active);
   }, [active, candidates.length, listRef]);
@@ -255,52 +283,79 @@ export function MentionAutocompletePanel({
           {ui.chat.mentionAutocompleteEmpty}
         </span>
       ) : (
-        candidates.map((candidate, i) => (
-          <span
-            key={candidate.id}
-            role="option"
-            aria-selected={i === active}
-            className={cn(
-              'flex h-10 cursor-pointer items-center gap-2.5 rounded-xl px-2.5',
-              i === active && 'bg-accent',
-            )}
-            onMouseDown={(e) => {
-              e.preventDefault(); // каретка остаётся в textarea
-              onPick(i);
-            }}
-            onMouseMove={() => onHover(i)}
-          >
-            {candidate.isAll ? (
-              // «Все» (#224): иконка группы вместо аватара человека.
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted">
-                <Users className="size-4 text-foreground" strokeWidth={1.75} />
+        candidates.map((candidate, i) => {
+          const isActive = i === active;
+          const showNotInConversation = !candidate.inConversation && !candidate.membershipPending;
+          const hasSubtitle = Boolean(candidate.positionName);
+          return (
+            <span
+              key={candidate.id}
+              role="option"
+              aria-selected={isActive}
+              className={cn(
+                'flex min-h-[2.75rem] cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-1.5',
+                isActive && 'bg-accent',
+              )}
+              onMouseDown={(e) => {
+                e.preventDefault(); // каретка остаётся в textarea
+                onPick(i);
+              }}
+              onMouseMove={() => onHover(i)}
+            >
+              {candidate.isAll ? (
+                // «Все» (#224): иконка группы вместо аватара человека.
+                <span className="flex size-[1.8rem] shrink-0 items-center justify-center rounded-full bg-muted">
+                  <Users className="size-4 text-foreground" strokeWidth={1.75} />
+                </span>
+              ) : (
+                <PersonAvatar
+                  name={candidate.displayName}
+                  avatarUrl={candidate.avatarUrl}
+                  decorative
+                  className="size-[1.8rem] shrink-0"
+                  fallbackClass="text-[10px]"
+                />
+              )}
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 items-start justify-between gap-2">
+                  <span
+                    data-mention-name
+                    className="min-w-0 flex-1 text-sm leading-snug font-medium break-words text-foreground"
+                  >
+                    {candidate.displayName}
+                    {/* Упоминаемого сейчас нет на месте — значок причины у имени (#1097). */}
+                    {candidate.isAll ? null : (
+                      <AbsenceBadge
+                        userId={candidate.id}
+                        className="ml-1.5 inline-flex align-[-2px]"
+                      />
+                    )}
+                  </span>
+                  {showNotInConversation ? (
+                    <span
+                      data-mention-not-in-chat
+                      className={cn(
+                        'shrink-0 rounded-md border border-border/75 px-1.5 py-0.5 text-label-xs leading-tight whitespace-nowrap text-muted-foreground',
+                        isActive ? 'bg-popover/85' : 'bg-muted',
+                      )}
+                    >
+                      {ui.chat.mentionNotInConversation}
+                    </span>
+                  ) : null}
+                </span>
+                {hasSubtitle ? (
+                  <span
+                    data-mention-position
+                    title={candidate.positionName ?? undefined}
+                    className="block truncate text-label-sm leading-snug text-muted-foreground"
+                  >
+                    {candidate.positionName}
+                  </span>
+                ) : null}
               </span>
-            ) : (
-              <PersonAvatar
-                name={candidate.displayName}
-                avatarUrl={candidate.avatarUrl}
-                decorative
-                className="size-7 shrink-0"
-                fallbackClass="text-[10px]"
-              />
-            )}
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span className="min-w-0 truncate text-sm font-medium">{candidate.displayName}</span>
-              {/* Упоминаемого сейчас нет на месте — значок причины у имени (#1097). */}
-              {candidate.isAll ? null : <AbsenceBadge userId={candidate.id} />}
             </span>
-            {candidate.inConversation || candidate.membershipPending ? null : (
-              <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                {ui.chat.mentionNotInConversation}
-              </span>
-            )}
-            {candidate.positionName ? (
-              <span className="max-w-50 shrink-0 truncate text-xs text-muted-foreground">
-                {candidate.positionName}
-              </span>
-            ) : null}
-          </span>
-        ))
+          );
+        })
       )}
     </div>,
     portalContainer ?? document.body,

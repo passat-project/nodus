@@ -210,6 +210,11 @@ export function RichChatField({
     syntheticText.length,
     typingThreadRootId,
   );
+  // Как только пользователь стёр триггер или ушёл с позиции dismissedStart,
+  // сбрасываем подавление — повторный ввод «@»/«+» в том же месте откроет панель (#2085).
+  if (dismissedStart !== null && mentionHit?.start !== dismissedStart) {
+    setDismissedStart(null);
+  }
   const mentionOpen =
     !entity.entityOpen && mentionHit !== null && mentionHit.start !== dismissedStart;
   mentionRef.current = {

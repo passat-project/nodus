@@ -152,6 +152,9 @@ export function mergeMentionCandidates(
   opts?: {
     threadAuthors?: readonly UserRef[];
     membersSettled?: boolean;
+    /** Полный кэш активных сотрудников для мгновенного заполнения должностей
+     *  участников беседы даже при пустом запросе «@»/«+» без добавления не-участников (#2085). */
+    memberProfiles?: readonly UserListItem[];
   },
 ): MentionCandidate[] {
   interface CandidateEntry {
@@ -162,6 +165,10 @@ export function mergeMentionCandidates(
   const byId = new Map<string, CandidateEntry>();
   const membersSettled = opts?.membersSettled ?? true;
   const memberIds = new Set(members.map((m) => m.id));
+  const profileById = new Map<string, UserListItem>();
+  for (const profile of opts?.memberProfiles ?? []) {
+    if (profile.status === 'active') profileById.set(profile.id, profile);
+  }
 
   // «Все» (#224): первая строка панели — канал Slack @channel.
   byId.set(MENTION_ALL_ID, {
@@ -184,31 +191,35 @@ export function mergeMentionCandidates(
     if (author.status === 'deactivated' || author.status === 'invited') continue;
     const isMember = memberIds.has(author.id);
     if (!isMember && membersSettled) continue;
+    const profile = profileById.get(author.id);
     byId.set(author.id, {
       candidate: {
         id: author.id,
         displayName: author.displayName,
-        positionName: null,
-        departmentName: null,
+        positionName: profile?.positionName ?? null,
+        departmentName: profile?.departmentName ?? null,
         avatarUrl: author.avatarUrl,
         inConversation: isMember,
         ...(isMember ? null : { membershipPending: true }),
       },
+      ...(profile ? { email: profile.email } : null),
     });
   }
 
   for (const member of members) {
     if (member.id === meId || byId.has(member.id)) continue;
     if (member.status === 'deactivated' || member.status === 'invited') continue;
+    const profile = profileById.get(member.id);
     byId.set(member.id, {
       candidate: {
         id: member.id,
         displayName: member.displayName,
-        positionName: null,
-        departmentName: null,
+        positionName: profile?.positionName ?? null,
+        departmentName: profile?.departmentName ?? null,
         avatarUrl: member.avatarUrl,
         inConversation: true,
       },
+      ...(profile ? { email: profile.email } : null),
     });
   }
   for (const person of directory) {
