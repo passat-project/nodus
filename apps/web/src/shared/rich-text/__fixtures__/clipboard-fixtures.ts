@@ -21,7 +21,7 @@ export interface ClipboardFixture {
   plain: string;
   /** Ожидаемый тип плашки после вставки (`null` — плашка НЕ должна появляться). */
   expectedOfferKind: PasteOffer['kind'] | null;
-  /** Ожидается ли перехват `handleSmartRichPaste` (`false` для родного Nodus и таблиц). */
+  /** Ожидается ли перехват `handleSmartRichPaste` (`false` для родного буфера Nodus и обычного текста). */
   expectIntercepted: boolean;
   /** Ключевые фрагменты текста, которые ОБЯЗАНЫ сохраниться в редакторе и после отправки. */
   mustContainText: readonly string[];
@@ -29,8 +29,6 @@ export interface ClipboardFixture {
   mustHaveSelectors?: readonly string[];
   /** CSS-селекторы, которых НЕ ДОЛЖНО быть в `editor.getHTML()` (например, `ol`, `ul`, `strong`). */
   mustNotHaveSelectors?: readonly string[];
-  /** Если `true`, исходный текст сам содержит символы `<`/`>` — ослабляем проверку на угловые скобки. */
-  sourceHasLiteralAngleBrackets?: boolean;
 }
 
 /** Реалистичная служебная шапка Microsoft Word Desktop (Windows), содержащая `underline`/`bold` в `<style>`. */
@@ -144,7 +142,6 @@ export const CLIPBOARD_FIXTURES: readonly ClipboardFixture[] = [
     expectedOfferKind: null,
     expectIntercepted: true,
     mustContainText: ['«Пассатпроект»', 'кабель & лотки', 'a < b > c'],
-    sourceHasLiteralAngleBrackets: true,
   },
   {
     id: 'browser_wiki_nested_spans_and_buttons',
@@ -235,6 +232,40 @@ export const CLIPBOARD_FIXTURES: readonly ClipboardFixture[] = [
     expectIntercepted: true,
     mustContainText: ['Позиция', 'Сумма', 'Кабель ОС-2', '120 000'],
     mustHaveSelectors: ['table', 'tr', 'td'],
+  },
+  {
+    id: 'word_desktop_bidi_bold_and_normal_span',
+    source:
+      'Microsoft Word Desktop: <b style="mso-bidi-font-weight:normal"> сохраняет жирность, а mso-bidi-font-weight:bold на span не делает жирным',
+    html: `${WORD_HEAD}<body><!--StartFragment--><p class=MsoNormal><b style='mso-bidi-font-weight:normal'><span lang=RU>Важно</span></b> и <span style='mso-bidi-font-weight:bold;mso-bidi-font-style:italic'>обычный текст</span><o:p>&nbsp;</o:p></p><!--EndFragment--></body></html>`,
+    plain: 'Важно и обычный текст',
+    expectedOfferKind: 'external-rich',
+    expectIntercepted: true,
+    mustContainText: ['Важно', 'обычный текст'],
+    mustHaveSelectors: ['strong'],
+    mustNotHaveSelectors: ['em'],
+  },
+  {
+    id: 'word_desktop_multilevel_list_and_html5_comment',
+    source:
+      'Microsoft Word / Outlook: многоуровневый 1.1. и <!--[if !supportLists]--> перед далёким <!--[if mso]>',
+    html: `${WORD_HEAD}<body><!--StartFragment--><p class=MsoListParagraph style='mso-list:l0 level2'><!--[if !supportLists]--><span style='mso-list:Ignore'>1.1.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;</span></span><!--[endif]-->Раздел сметы №1<o:p></o:p></p><p class=MsoListParagraph style='mso-list:l0 level2'><!--[if !supportLists]--><span style='mso-list:Ignore'>2.3.1.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;</span></span><!--[endif]-->Подраздел кабеля<o:p></o:p></p><!--[if gte mso 9]><xml><w:WordDocument/></xml><![endif]--><!--EndFragment--></body></html>`,
+    plain: '1.1.\tРаздел сметы №1\n2.3.1.\tПодраздел кабеля',
+    expectedOfferKind: null,
+    expectIntercepted: true,
+    mustContainText: ['1.1. Раздел сметы №1', '2.3.1. Подраздел кабеля'],
+    mustNotHaveSelectors: ['ol', 'ul'],
+  },
+  {
+    id: 'word_conditional_table_and_noscript_list',
+    source: 'Outlook / веб: <table> в условном комментарии и <noscript><ul> не ломают ветвление',
+    html: `<!--[if mso]><table><tr><td>hidden</td></tr></table><![endif]--><noscript><ul><li>hidden</li></ul></noscript><p><strong>Видимый</strong> текст</p>`,
+    plain: 'Видимый текст',
+    expectedOfferKind: 'external-rich',
+    expectIntercepted: true,
+    mustContainText: ['Видимый', 'текст'],
+    mustHaveSelectors: ['strong'],
+    mustNotHaveSelectors: ['table', 'ul', 'ol'],
   },
   {
     id: 'adversarial_xss_and_empty_wrappers',

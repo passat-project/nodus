@@ -7,8 +7,7 @@ import type { Editor, JSONContent } from '@tiptap/react';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 
 import { isSafeClipboardHref } from './rich-text-clipboard.js';
-import { plainTextToParagraphNodes } from './rich-text-list-commands.js';
-import { cleanClipboardPlainText } from './rich-text-paste-normalize.js';
+import { cleanClipboardPlainText, plainTextToParagraphNodes } from './rich-text-list-commands.js';
 import { replaceRangeWithParsedHtml } from './rich-text-paste-slice.js';
 import type { PasteOffer, PasteOfferAction } from './rich-text-paste.js';
 

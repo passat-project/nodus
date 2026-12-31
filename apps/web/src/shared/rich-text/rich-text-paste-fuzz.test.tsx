@@ -3,7 +3,12 @@ import { cleanup, render } from '@testing-library/react';
 import { Editor } from '@tiptap/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createRichTextExtensions, escapeRichTextMarkers } from './rich-text-extensions.js';
+import {
+  createRichTextExtensions,
+  escapeRichTextMarkers,
+  type PasteOffer,
+} from './rich-text-extensions.js';
+import { applyPasteOfferAction } from './rich-text-paste-actions.js';
 import { sanitizeExternalHtml } from './rich-text-paste-normalize.js';
 import { handleSmartRichPaste } from './rich-text-paste.js';
 import { RichTextView } from './rich-text-view.js';
@@ -167,6 +172,101 @@ describe('Детерминированный fuzz-тест вставки и rou
           expect(md2, `seed iter ${i}: утечка в md2`).not.toMatch(LEAK_RE);
         }
       }
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+  });
+
+  it('вставка списка после текста в непустом абзаце → «Оставить списком» сохраняет все пункты (1 и 2+) и start="10"', () => {
+    for (const itemCount of [1, 2] as const) {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const editor = new Editor({
+        element: host,
+        extensions: createRichTextExtensions({ profile: 'chat' }),
+        content: 'Привет ',
+        contentType: 'markdown',
+      });
+      try {
+        editor.commands.focus('end');
+        const html =
+          itemCount === 1
+            ? '<ol start="10"><li><b>Первый</b></li></ol>'
+            : '<ol start="10"><li><b>Первый</b></li><li><i>Второй</i></li></ol>';
+        const plain = itemCount === 1 ? '10. Первый' : '10. Первый\n11. Второй';
+        const offers: PasteOffer[] = [];
+        handleSmartRichPaste(editor, { preventDefault: vi.fn() }, plain, html, {
+          onOffer: (o) => offers.push(o),
+        });
+        expect(offers).toHaveLength(1);
+        expect(applyPasteOfferAction(editor, offers[0]!, 'keep-list')).toBe(true);
+        const dom = document.createElement('div');
+        dom.innerHTML = editor.getHTML();
+        const ol = dom.querySelector('ol[start="10"]');
+        expect(ol, `ожидали <ol start="10"> для ${itemCount} п.`).not.toBeNull();
+        expect(ol!.querySelectorAll('li')).toHaveLength(itemCount);
+        expect(ol!.textContent).toContain('Первый');
+        if (itemCount === 2) expect(ol!.textContent).toContain('Второй');
+      } finally {
+        editor.destroy();
+        host.remove();
+      }
+    }
+  });
+
+  it('plainFallback не тянет CSS/JS из <style>/<script> в <body>, пустой <ul> не даёт плашку, а пустой Slice откатывается на plain', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: '',
+      contentType: 'markdown',
+    });
+    try {
+      const offers: PasteOffer[] = [];
+      handleSmartRichPaste(
+        editor,
+        { preventDefault: vi.fn() },
+        '',
+        '<body><style>body{color:red}</style><script>evil()</script><p><b>Только текст</b></p></body>',
+        { onOffer: (o) => offers.push(o) },
+      );
+      expect(offers).toHaveLength(1);
+      expect(offers[0]!.plain).toBe('Только текст');
+      expect(offers[0]!.plain).not.toContain('color:red');
+      expect(offers[0]!.plain).not.toContain('evil');
+
+      editor.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
+      const listOffers: PasteOffer[] = [];
+      handleSmartRichPaste(
+        editor,
+        { preventDefault: vi.fn() },
+        '',
+        '<body><style>.x{color:blue}</style><ol start="5"><li>Пункт А</li></ol></body>',
+        { onOffer: (o) => listOffers.push(o) },
+      );
+      expect(listOffers).toHaveLength(1);
+      expect(listOffers[0]!.kind).toBe('external-list');
+      expect(listOffers[0]!.plain).toContain('Пункт А');
+      expect(listOffers[0]!.plain).not.toContain('color:blue');
+
+      editor.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
+      const emptyListOffers: PasteOffer[] = [];
+      handleSmartRichPaste(
+        editor,
+        { preventDefault: vi.fn() },
+        'Текст рядом',
+        '<ul><li></li></ul><p>Текст рядом</p>',
+        { onOffer: (o) => emptyListOffers.push(o) },
+      );
+      expect(emptyListOffers).toHaveLength(0);
+      expect(editor.getText()).toContain('Текст рядом');
+
+      editor.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
+      handleSmartRichPaste(editor, { preventDefault: vi.fn() }, '---', '<hr>');
+      expect(editor.getText()).toBe('---');
     } finally {
       editor.destroy();
       host.remove();

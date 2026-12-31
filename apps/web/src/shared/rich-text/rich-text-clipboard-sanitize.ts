@@ -21,8 +21,8 @@ const DROPPED_CLIPBOARD_TAGS = new Set(
   ),
 );
 
-/** Инлайн-теги форматирования, которые бессмысленны без видимого содержимого (#2080). */
-const INLINE_FORMAT_TAGS = new Set('STRONG B EM I U S DEL CODE MARK A SPAN'.split(' '));
+/** Теги форматирования и списков, которые бессмысленны без видимого содержимого (#2080). */
+const EMPTY_DROP_TAGS = new Set('STRONG B EM I U S DEL CODE MARK A SPAN UL OL LI'.split(' '));
 
 /** Строгий белый список допустимых URL-схем для `<a href>` в буфере обмена. */
 const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|tel:|\/(?![/\\]|%5c|%2f)|\?cards=|#)/i;
@@ -145,13 +145,15 @@ function cleanNodeForClipboard(
     if (cleaned) out.appendChild(cleaned);
   }
 
-  // Отбрасываем пустые инлайн-оболочки (`<b></b>`, `<strong></strong>`, `<a href="..."></a>`),
-  // а пробельные (`<b> </b>`) разворачиваем в обычный текст, чтобы не склеивать соседние слова
-  // и не вызывать ложное срабатывание плашки «Только текст» на мусоре Office/Docs (#2080).
-  if (INLINE_FORMAT_TAGS.has(tag) && !out.querySelector('br')) {
+  // Отбрасываем пустые оболочки (`<b></b>`, `<strong></strong>`, `<a href="..."></a>`, `<ul><li></li></ul>`),
+  // а пробельные инлайн-теги (`<b> </b>`) разворачиваем в обычный текст, чтобы не склеивать соседние слова
+  // и не вызывать ложное срабатывание плашки на мусоре Office/Docs (#2080).
+  if (EMPTY_DROP_TAGS.has(tag) && !out.querySelector('br')) {
     const text = out.textContent ?? '';
     if (text.length === 0) return null;
-    if (text.trim().length === 0) return targetDoc.createTextNode(text);
+    if (text.trim().length === 0) {
+      return tag === 'UL' || tag === 'OL' || tag === 'LI' ? null : targetDoc.createTextNode(text);
+    }
   }
 
   return out;

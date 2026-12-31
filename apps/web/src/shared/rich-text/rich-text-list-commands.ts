@@ -15,6 +15,15 @@ interface LineSegment {
   nodes: PMNode[];
 }
 
+/** Невидимые мусорные символы Word / Google Docs / Outlook (BOM, ZWSP, soft hyphen). */
+const INVISIBLE_CLIPBOARD_CHARS_RE = /[\uFEFF\u200B\u00AD]/gu;
+
+/** Убирает невидимые мусорные символы буфера обмена и нормализует `\u00A0` в обычный пробел (#2080). */
+export function cleanClipboardPlainText(raw: string): string {
+  if (!raw) return '';
+  return raw.replace(INVISIBLE_CLIPBOARD_CHARS_RE, '').replace(/\u00A0/gu, ' ');
+}
+
 /**
  * Преобразует plain-text в набор обычных абзацев Tiptap (`\n\n` — новый абзац,
  * одиночный `\n` — `hardBreak`) без автопреобразования в списки (#2005).

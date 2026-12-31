@@ -81,7 +81,7 @@ describe('rich-text-paste-bridge (#2042)', () => {
     }
   });
 
-  it('синхронно вставляет plain при Ctrl+Shift+V даже на холодном пути', () => {
+  it('синхронно вставляет plain при Ctrl+Shift+V даже на холодном пути и чистит невидимый мусор Office', () => {
     const { editor, cleanup } = mountEditor();
     try {
       const prevent = vi.fn();
@@ -89,7 +89,7 @@ describe('rich-text-paste-bridge (#2042)', () => {
         handleSmartRichPaste(
           editor,
           { preventDefault: prevent },
-          '10. Смета',
+          '\uFEFF10.\u00A0Смета\u200B\u00AD',
           '<ol start="10"><li><b>Смета</b></li></ol>',
           { plainOnly: true },
         ),

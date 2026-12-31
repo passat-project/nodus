@@ -14,12 +14,8 @@
 import type { Content, Editor } from '@tiptap/react';
 
 import { isNodusClipboardHtml } from './rich-text-clipboard.js';
-import { plainTextToPasteContent } from './rich-text-list-commands.js';
-import {
-  analyzeExternalHtml,
-  cleanClipboardPlainText,
-  normalizeExternalListHtml,
-} from './rich-text-paste-normalize.js';
+import { cleanClipboardPlainText, plainTextToPasteContent } from './rich-text-list-commands.js';
+import { analyzeExternalHtml } from './rich-text-paste-normalize.js';
 import { insertParsedHtml } from './rich-text-paste-slice.js';
 
 /** Признак HTML-списка (`<ol>`/`<ul>`) и HTML-таблицы (`<table>`). */
@@ -146,54 +142,38 @@ export function handleSmartRichPaste(
     return true;
   }
 
-  // Внешние HTML-таблицы (Word / Excel / Google Sheets / браузер): очищаем от `<head><style>`,
-  // `<o:p>&nbsp;</o:p>`, `javascript:` и `<script>`, затем вставляем распарсенным `Slice` (#2080).
-  if (html && HTML_TABLE_TAG_RE.test(html)) {
-    event.preventDefault();
-    const { sanitized, plainFallback } = analyzeExternalHtml(html);
-    if (sanitized) {
-      insertParsedHtml(editor, sanitized);
-    } else {
-      const effectivePlain = cleanPlain || plainFallback;
-      if (effectivePlain) {
-        editor.chain().focus().insertContent(plainTextToPasteContent(effectivePlain)).run();
-      }
-    }
-    return true;
-  }
-
-  if (html && HTML_LIST_TAG_RE.test(html)) {
-    event.preventDefault();
-    const { flattened, originalListHtml } = normalizeExternalListHtml(html);
-    const range = flattened
-      ? insertParsedHtml(editor, flattened)
-      : cleanPlain
-        ? insertAndMeasure(editor, plainTextToPasteContent(cleanPlain))
-        : null;
-    if (range && onOffer && (originalListHtml || cleanPlain)) {
-      onOffer({
-        id: nextPasteOfferId++,
-        kind: 'external-list',
-        from: range.from,
-        to: range.to,
-        plain: cleanPlain,
-        ...(originalListHtml ? { originalListHtml } : {}),
-      });
-    }
-    return true;
-  }
-
-  // Любой внешний `text/html` (Word, Google Docs, ONLYOFFICE, почта, браузер) всегда проходит
-  // через наш чистильщик и вставляется распарсенным `Slice` (#2080):
-  // - если в очищенном теле осталось реальное форматирование — вставляем его + плашка «Только текст»;
-  // - если форматирования нет (обычный текст из Word с `<head><style>` / `<span>`) — вставляем
-  //   чисто, без пустых обёрток и без лишней плашки.
+  // Любой внешний `text/html` (Word, Google Docs, ONLYOFFICE, Excel, почта, браузер) проходит
+  // однопроходный разбор и очистку `body` DOM, и классифицируется строго ПОСЛЕ санитайза (#2080):
+  // таблицы/списки внутри условных комментариев и `<noscript>` не ломают выбор ветки.
   if (html) {
     event.preventDefault();
-    const { sanitized, hasFormatting, plainFallback } = analyzeExternalHtml(html);
-    const effectivePlain = cleanPlain || plainFallback;
-    if (hasFormatting && sanitized) {
-      const range = insertParsedHtml(editor, sanitized);
+    const analyzed = analyzeExternalHtml(html);
+    const effectivePlain = cleanPlain || analyzed.plainFallback;
+    const insertFallbackPlain = (): { from: number; to: number } | null =>
+      effectivePlain ? insertAndMeasure(editor, plainTextToPasteContent(effectivePlain)) : null;
+
+    if (analyzed.hasTable && analyzed.sanitized) {
+      if (!insertParsedHtml(editor, analyzed.sanitized)) insertFallbackPlain();
+      return true;
+    }
+
+    if (analyzed.hasList && analyzed.flattenedList) {
+      const range = insertParsedHtml(editor, analyzed.flattenedList) ?? insertFallbackPlain();
+      if (range && onOffer && (analyzed.sanitized || effectivePlain)) {
+        onOffer({
+          id: nextPasteOfferId++,
+          kind: 'external-list',
+          from: range.from,
+          to: range.to,
+          plain: effectivePlain,
+          ...(analyzed.sanitized ? { originalListHtml: analyzed.sanitized } : {}),
+        });
+      }
+      return true;
+    }
+
+    if (analyzed.hasFormatting && analyzed.sanitized) {
+      const range = insertParsedHtml(editor, analyzed.sanitized) ?? insertFallbackPlain();
       if (range && onOffer && effectivePlain) {
         onOffer({
           id: nextPasteOfferId++,
@@ -205,10 +185,11 @@ export function handleSmartRichPaste(
       }
       return true;
     }
-    if (sanitized) {
-      insertParsedHtml(editor, sanitized);
-    } else if (effectivePlain) {
-      editor.chain().focus().insertContent(plainTextToPasteContent(effectivePlain)).run();
+
+    if (analyzed.sanitized) {
+      if (!insertParsedHtml(editor, analyzed.sanitized)) insertFallbackPlain();
+    } else {
+      insertFallbackPlain();
     }
     return true;
   }
