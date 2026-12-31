@@ -1,11 +1,13 @@
-//! Бейдж непрочитанных на панели задач Windows и в системном трее (#1425).
+//! Бейдж непрочитанных на панели задач Windows и в системном трее (#1425, #2081).
 //!
-//! Поддерживает ровно два старших уровня (решение владельца 14.12.2026):
-//! - `Urgent` — чистая красная молния (`#E5484D`) без фоновой плашки и без цифр;
-//! - `Important` — компактный красный скруглённый квадрат/прямоугольник со счётчиком
-//!   (стиль Битрикс24 и плитки Nodus — без лишних полей круга).
+//! Поддерживает три действенных уровня приоритета в крупном размере `L` со сглаженными цифрами:
+//! - `Urgent` — крупная чистая красная молния (`#E5484D`) без фоновой плашки и без цифр;
+//! - `Important` — крупный красный скруглённый квадрат/прямоугольник (`#E5484D`) с белыми цифрами;
+//! - `Normal` — крупный светло-серый скруглённый квадрат/прямоугольник (`#E0E6EE` с тонким
+//!   кантом `#94A3B8`) и тёмными цифрами (`#0F172A`) для обычных рабочих сообщений,
+//!   когда срочных и важных `0`.
 //!
-//! Серые (`normal`) и тихие (`quiet`) события бейдж не зажигают.
+//! Тихие (`quiet`) события бейдж не зажигают.
 //! Последнее состояние кэшируется в `ShellState.inner.badge`, чтобы гарантированно
 //! восстанавливать оверлей после скрытия/показа из трея, фокуса, `shell_ready` и
 //! перезапуска `explorer.exe` (`TaskbarCreated`).
@@ -13,23 +15,33 @@
 use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 
+use crate::badge_font::{GlyphSet, GLYPHS_13, GLYPHS_15, GLYPHS_16, GLYPHS_20, GLYPHS_24};
 use crate::state::ShellState;
 use crate::{tray_menu, updates};
 
 /// Красный тон `destructive` для важных событий (`important`) и срочной молнии (`urgent`).
 const BADGE_RED: [u8; 4] = [229, 72, 77, 255];
-/// Чистый белый для глифов цифр.
+/// Светло-серый фон (`#E0E6EE`) для обычных рабочих событий (`normal`, #2081):
+/// остаётся нейтральным серым, но даёт высокий контраст на тёмно-синей плитке Nodus.
+const BADGE_NORMAL_BG: [u8; 4] = [224, 230, 238, 255];
+/// Аккуратный серый кант (`#94A3B8`) вокруг светло-серого оверлея для чёткой границы на светлой Windows.
+const BADGE_NORMAL_BORDER: [u8; 4] = [148, 163, 184, 255];
+/// Тёмно-графитовый цвет цифр (`#0F172A`) поверх светло-серого фона (`normal`).
+const BADGE_NORMAL_INK: [u8; 4] = [15, 23, 42, 255];
+/// Чистый белый для цифр поверх красного фона (`important`).
 const BADGE_WHITE: [u8; 4] = [255, 255, 255, 255];
 /// Тонкая тёмно-синяя отсечка вокруг бейджа/молнии, отделяющая знак от плитки логотипа.
-const TRAY_CUTOUT: [u8; 4] = [14, 22, 38, 235];
+const TRAY_CUTOUT: [u8; 4] = [14, 22, 38, 240];
 
-/// Приоритет бейджа оболочки (#1425): только два старших уровня.
+/// Приоритет бейджа оболочки (#1425, #2081): три действенных уровня.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadgePriority {
     /// Срочное уведомление — молния без цифр.
     Urgent,
     /// Важное уведомление — красный счётчик.
     Important,
+    /// Обычное рабочее сообщение/уведомление — спокойный серый счётчик.
+    Normal,
 }
 
 /// Кэшируемое состояние бейджа для переприменения при восстановлении окна/таскбара.
@@ -52,6 +64,7 @@ pub fn parse_badge(
     let parsed_priority = match priority {
         Some("urgent") => BadgePriority::Urgent,
         Some("important") | None => BadgePriority::Important,
+        Some("normal") => BadgePriority::Normal,
         Some(_) => return Err("invalid_priority"),
     };
     Ok(Some(BadgeState {
@@ -60,22 +73,8 @@ pub fn parse_badge(
     }))
 }
 
-/// 3×5 пиксельный шрифт цифр (row-major, первый символ — левый верх).
-const DIGITS: [&str; 10] = [
-    "111101101101111", // 0
-    "010110010010111", // 1
-    "111001111100111", // 2
-    "111001111001111", // 3
-    "101101111001001", // 4
-    "111100111001111", // 5
-    "111100111101111", // 6
-    "111001001001001", // 7
-    "111101111101111", // 8
-    "111101111001111", // 9
-];
-
-/// Компактный плюс 3×5 для `9+` и `99+`.
-const PLUS_GLYPH: &str = "000010111010000";
+/// Индекс символа `+` в таблице `GlyphSet` (`0..=9` — цифры, `10` — `+`).
+const PLUS_INDEX: usize = 10;
 
 /// Буфер RGBA для программного рендера иконок панели задач и трея.
 struct Rgba {
@@ -185,21 +184,21 @@ fn point_in_polygon(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
     inside
 }
 
-/// Чёткий глиф молнии (нормализованный силуэт Zap) с 4×4 суперсэмплингом.
+/// Чёткий плотный глиф молнии (нормализованный силуэт Zap L) с 4×4 суперсэмплингом.
 fn draw_lightning(buf: &mut Rgba, cx: f32, cy: f32, height: f32, color: [u8; 4]) {
     const ZAP_POLY: [(f32, f32); 6] = [
-        (0.14, -0.50),
-        (-0.38, 0.06),
-        (-0.02, 0.06),
-        (-0.14, 0.50),
-        (0.38, -0.06),
-        (0.02, -0.06),
+        (0.17, -0.50),
+        (-0.44, 0.08),
+        (-0.01, 0.08),
+        (-0.17, 0.50),
+        (0.44, -0.08),
+        (0.01, -0.08),
     ];
     let scaled: Vec<(f32, f32)> = ZAP_POLY
         .iter()
         .map(|&(nx, ny)| (cx + nx * height, cy + ny * height))
         .collect();
-    let half = height * 0.55;
+    let half = height * 0.62;
     let min_x = (cx - half).floor() as i32;
     let max_x = (cx + half).ceil() as i32;
     let min_y = (cy - half).floor() as i32;
@@ -225,129 +224,162 @@ fn draw_lightning(buf: &mut Rgba, cx: f32, cy: f32, height: f32, color: [u8; 4])
     }
 }
 
-/// Отрисовка пиксельных цифр (и знака `+`) ровно по центру `(cx, cy)`.
-fn draw_glyphs(buf: &mut Rgba, cx: f32, cy: f32, glyphs: &[&str], scale: i32, gap: i32) {
-    let glyph_w = 3 * scale;
-    let glyph_h = 5 * scale;
-    let count = glyphs.len() as i32;
-    let total_w = count * glyph_w + (count - 1).max(0) * gap;
-    let start_x = (cx - total_w as f32 * 0.5).round() as i32;
-    let start_y = (cy - glyph_h as f32 * 0.5).round() as i32;
-    for (idx, glyph) in glyphs.iter().enumerate() {
-        let gx = start_x + idx as i32 * (glyph_w + gap);
-        for row in 0..5usize {
-            for col in 0..3usize {
-                if glyph.as_bytes()[row * 3 + col] == b'1' {
-                    for sy in 0..scale {
-                        for sx in 0..scale {
-                            buf.put(
-                                gx + col as i32 * scale + sx,
-                                start_y + row as i32 * scale + sy,
-                                BADGE_WHITE,
-                            );
-                        }
-                    }
+/// Отрисовка сглаженных глифов ровно по центру `(cx, cy)` заданным цветом `ink` (#2081).
+fn draw_smooth_glyphs(
+    buf: &mut Rgba,
+    cx: f32,
+    cy: f32,
+    indices: &[usize],
+    font: &GlyphSet,
+    gap: i32,
+    ink: [u8; 4],
+) {
+    let glyphs: Vec<_> = indices.iter().map(|&idx| font[idx]).collect();
+    let total_w: i32 =
+        glyphs.iter().map(|g| g.width as i32).sum::<i32>() + (glyphs.len() as i32 - 1).max(0) * gap;
+    let max_h = glyphs.iter().map(|g| g.height as i32).max().unwrap_or(0);
+    let mut cursor_x = (cx - total_w as f32 * 0.5).round() as i32;
+    let start_y = (cy - max_h as f32 * 0.5).round() as i32;
+    for glyph in glyphs {
+        for row in 0..glyph.height {
+            for col in 0..glyph.width {
+                let a = glyph.alpha[(row * glyph.width + col) as usize];
+                if a == 0 {
+                    continue;
                 }
+                let scaled_a = ((a as u32 * ink[3] as u32) / 255) as u8;
+                buf.put(
+                    cursor_x + col as i32,
+                    start_y + row as i32,
+                    [ink[0], ink[1], ink[2], scaled_a],
+                );
             }
         }
+        cursor_x += glyph.width as i32 + gap;
     }
 }
 
-/// Подбор списка глифов для числа с опциональным ограничением `9+` (трей) или `99+` (таскбар).
-fn counter_glyphs(count: u32, compact_overflow: bool) -> Vec<&'static str> {
+/// Подбор индексов глифов для числа с ограничением `9+` (трей) или `99+` (панель задач).
+fn counter_glyph_indices(count: u32, compact_overflow: bool) -> Vec<usize> {
     if count >= 100 {
         if compact_overflow {
-            vec![DIGITS[9], PLUS_GLYPH]
+            vec![9, PLUS_INDEX]
         } else {
-            vec![DIGITS[9], DIGITS[9], PLUS_GLYPH]
+            vec![9, 9, PLUS_INDEX]
         }
     } else if count >= 10 {
-        vec![DIGITS[(count / 10) as usize], DIGITS[(count % 10) as usize]]
+        vec![(count / 10) as usize, (count % 10) as usize]
     } else {
-        vec![DIGITS[count as usize]]
+        vec![count as usize]
     }
 }
 
-/// Значок-оверлей панели задач Windows (24×24): компактный скруглённый квадрат/
-/// прямоугольник в стиле плитки Nodus и счётчиков портала (без пустых полей круга).
+/// Значок-оверлей панели задач Windows (32×32 → Win11/10 вписывает в 16×16 DIP слот, #2081):
+/// крупный размер `L` во весь доступный слот, гладкие сглаженные цифры и крупная красная молния.
 pub fn overlay_icon(state: BadgeState) -> Image<'static> {
-    let size = 24u32;
+    let size = 32u32;
     let mut buf = Rgba::new(size, size);
-    let cx = 12.0;
-    let cy = 12.0;
+    let cx = 16.0;
+    let cy = 16.0;
     match state.priority {
         BadgePriority::Urgent => {
-            // Чистая красная молния без фонового квадрата (тонкая тёмная отсечка
-            // сохраняет чёткий силуэт поверх плитки Nodus в обеих темах Windows).
-            draw_lightning(&mut buf, cx, cy, 22.0, TRAY_CUTOUT);
-            draw_lightning(&mut buf, cx, cy, 19.0, BADGE_RED);
+            // Максимальная плотная красная молния во весь слот оверлея (вариант 8, #2081).
+            draw_lightning(&mut buf, cx, cy, 33.5, TRAY_CUTOUT);
+            draw_lightning(&mut buf, cx, cy, 30.5, BADGE_RED);
         }
-        BadgePriority::Important => {
-            let glyphs = counter_glyphs(state.count, false);
-            if glyphs.len() == 1 {
-                fill_rounded_rect(&mut buf, 3.0, 2.0, 21.0, 22.0, 5.0, BADGE_RED);
-                draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 2);
-            } else if glyphs.len() == 2 {
-                fill_rounded_rect(&mut buf, 1.0, 3.0, 23.0, 21.0, 5.0, BADGE_RED);
-                draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 2);
+        BadgePriority::Important | BadgePriority::Normal => {
+            let is_important = state.priority == BadgePriority::Important;
+            let fill = if is_important {
+                BADGE_RED
             } else {
-                // `99+`: компактный межзнаковый зазор 1px в прямоугольной плашке.
-                fill_rounded_rect(&mut buf, 0.5, 3.5, 23.5, 20.5, 4.5, BADGE_RED);
-                draw_glyphs(&mut buf, cx, cy, &glyphs, 2, 1);
+                BADGE_NORMAL_BG
+            };
+            let ink = if is_important {
+                BADGE_WHITE
+            } else {
+                BADGE_NORMAL_INK
+            };
+            let indices = counter_glyph_indices(state.count, false);
+            let (x0, y0, x1, y1, r, font, gap) = if indices.len() == 1 {
+                (0.5, 0.5, 31.5, 31.5, 8.5, &GLYPHS_24, 1)
+            } else if indices.len() == 2 {
+                (0.0, 1.0, 32.0, 31.0, 8.0, &GLYPHS_20, 1)
+            } else {
+                (0.0, 2.0, 32.0, 30.0, 7.5, &GLYPHS_15, 0)
+            };
+            if is_important {
+                fill_rounded_rect(&mut buf, x0, y0, x1, y1, r, fill);
+            } else {
+                // Светло-серый бейдж несёт тонкую рамку `#94A3B8`, чтобы не сливаться со светлой Windows.
+                fill_rounded_rect(
+                    &mut buf,
+                    0.0,
+                    y0.max(0.0),
+                    32.0,
+                    y1.min(32.0),
+                    r,
+                    BADGE_NORMAL_BORDER,
+                );
+                fill_rounded_rect(
+                    &mut buf,
+                    (x0 + 1.0).max(1.0),
+                    (y0 + 1.0).max(1.0),
+                    (x1 - 1.0).min(31.0),
+                    (y1 - 1.0).min(31.0),
+                    (r - 1.0).max(2.0),
+                    fill,
+                );
             }
+            draw_smooth_glyphs(&mut buf, cx, cy, &indices, font, gap, ink);
         }
     }
     buf.into_image()
 }
 
-/// Иконка системного трея (32×32) с компактным скруглённым квадратиком в
-/// правом-нижнем углу (паттерн Битрикс24, #1425): высота 14 px (~43% иконки),
-/// минимальное поле вокруг цифры (2 px) — логотип Nodus остаётся открытым.
+/// Иконка системного трея (32×32) с крупным бейджем размера `L` в правом-нижнем углу (#1425, #2081):
+/// высота 20.5 px (~65% иконки), гладкие сглаженные цифры и тёмная отсечка `TRAY_CUTOUT`.
 pub fn tray_icon_with_badge(state: BadgeState) -> Image<'static> {
     let mut buf = Rgba::from_image(base_icon());
-    let y0 = 18.0;
-    let y1 = 32.0;
-    let cy = (y0 + y1) * 0.5;
-    let radius = 3.0;
     match state.priority {
         BadgePriority::Urgent => {
-            // Чистая красная молния в правом-нижнем углу без фоновой плашки (#1425).
-            draw_lightning(&mut buf, 24.5, 23.5, 19.0, TRAY_CUTOUT);
-            draw_lightning(&mut buf, 24.5, 23.5, 16.0, BADGE_RED);
+            // Крупная чистая красная молния в правом-нижнем углу без фоновой плашки (размер L, #2081).
+            draw_lightning(&mut buf, 22.5, 21.5, 25.5, TRAY_CUTOUT);
+            draw_lightning(&mut buf, 22.5, 21.5, 22.5, BADGE_RED);
         }
-        BadgePriority::Important => {
-            let glyphs = counter_glyphs(state.count, true);
-            if glyphs.len() == 1 {
-                // Одна цифра (6×10 px) в компактном квадратике 12×14 px (отступ 2–3 px).
-                let x0 = 19.0;
-                let x1 = 32.0;
-                fill_rounded_rect(
-                    &mut buf,
-                    x0 - 1.0,
-                    y0 - 1.0,
-                    x1,
-                    y1,
-                    radius + 1.0,
-                    TRAY_CUTOUT,
-                );
-                fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
-                draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
+        BadgePriority::Important | BadgePriority::Normal => {
+            let is_important = state.priority == BadgePriority::Important;
+            let fill = if is_important {
+                BADGE_RED
             } else {
-                // Две цифры (`10..99`) или `9+` (13×10 px) в компактной плашке 18×14 px.
-                let x0 = 13.5;
-                let x1 = 32.0;
-                fill_rounded_rect(
-                    &mut buf,
-                    x0 - 1.0,
-                    y0 - 1.0,
-                    x1,
-                    y1,
-                    radius + 1.0,
-                    TRAY_CUTOUT,
-                );
-                fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, BADGE_RED);
-                draw_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &glyphs, 2, 1);
-            }
+                BADGE_NORMAL_BG
+            };
+            let ink = if is_important {
+                BADGE_WHITE
+            } else {
+                BADGE_NORMAL_INK
+            };
+            let indices = counter_glyph_indices(state.count, true);
+            let y0 = 11.5;
+            let y1 = 32.0;
+            let cy = (y0 + y1) * 0.5;
+            let radius = 5.0;
+            let (x0, font, gap) = if indices.len() == 1 {
+                (12.0, &GLYPHS_16, 1)
+            } else {
+                (7.5, &GLYPHS_13, 0)
+            };
+            let x1 = 32.0;
+            fill_rounded_rect(
+                &mut buf,
+                x0 - 1.5,
+                y0 - 1.5,
+                x1,
+                y1,
+                radius + 1.2,
+                TRAY_CUTOUT,
+            );
+            fill_rounded_rect(&mut buf, x0, y0, x1, y1, radius, fill);
+            draw_smooth_glyphs(&mut buf, (x0 + x1) * 0.5, cy, &indices, font, gap, ink);
         }
     }
     buf.into_image()
@@ -363,6 +395,19 @@ fn plural_important(n: u32) -> &'static str {
         "важное"
     } else {
         "важных"
+    }
+}
+
+/// Русское склонение подписи числа обычных непрочитанных уведомлений для тултипа трея (#2081).
+fn plural_normal(n: u32) -> &'static str {
+    let mod100 = n % 100;
+    let mod10 = n % 10;
+    if (11..=14).contains(&mod100) {
+        "непрочитанных"
+    } else if mod10 == 1 {
+        "непрочитанное"
+    } else {
+        "непрочитанных"
     }
 }
 
@@ -388,6 +433,10 @@ pub fn format_tooltip(
             priority: BadgePriority::Important,
             count,
         }) => format!("{app_name} — {count} {}", plural_important(count)),
+        Some(BadgeState {
+            priority: BadgePriority::Normal,
+            count,
+        }) => format!("{app_name} — {count} {}", plural_normal(count)),
     };
     match pending_update {
         Some(ver) => format!("{base} · {ver} доступна"),
@@ -483,8 +532,12 @@ mod tests {
         );
         assert_eq!(
             parse_badge(Some(5), Some("normal")),
-            Err("invalid_priority")
+            Ok(Some(BadgeState {
+                count: 5,
+                priority: BadgePriority::Normal,
+            }))
         );
+        assert_eq!(parse_badge(Some(5), Some("quiet")), Err("invalid_priority"));
     }
 
     #[test]
@@ -549,6 +602,39 @@ mod tests {
             ),
             "Nodus — 21 важное"
         );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 1,
+                    priority: BadgePriority::Normal,
+                }),
+                None
+            ),
+            "Nodus — 1 непрочитанное"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 11,
+                    priority: BadgePriority::Normal,
+                }),
+                None
+            ),
+            "Nodus — 11 непрочитанных"
+        );
+        assert_eq!(
+            format_tooltip(
+                "Nodus",
+                Some(BadgeState {
+                    count: 21,
+                    priority: BadgePriority::Normal,
+                }),
+                None
+            ),
+            "Nodus — 21 непрочитанное"
+        );
     }
 
     /// Композитный PNG-лист для визуальной самопроверки глазами (#1425):
@@ -561,7 +647,7 @@ mod tests {
         let dir = std::path::Path::new(&target).join("badge-preview");
         std::fs::create_dir_all(&dir).unwrap();
 
-        let cases: [(&str, Option<BadgeState>); 6] = [
+        let cases: [(&str, Option<BadgeState>); 9] = [
             ("clean", None),
             (
                 "urgent",
@@ -596,6 +682,27 @@ mod tests {
                 Some(BadgeState {
                     count: 120,
                     priority: BadgePriority::Important,
+                }),
+            ),
+            (
+                "norm-1",
+                Some(BadgeState {
+                    count: 1,
+                    priority: BadgePriority::Normal,
+                }),
+            ),
+            (
+                "norm-14",
+                Some(BadgeState {
+                    count: 14,
+                    priority: BadgePriority::Normal,
+                }),
+            ),
+            (
+                "norm-120",
+                Some(BadgeState {
+                    count: 120,
+                    priority: BadgePriority::Normal,
                 }),
             ),
         ];

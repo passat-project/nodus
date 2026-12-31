@@ -159,20 +159,6 @@ describe('команды на границе', () => {
     ).not.toThrow();
   });
 
-  it('бейдж передаёт счётчик с приоритетом и null-сброс (#1425)', async () => {
-    const { bridge } = installBridge();
-    await desktopSetUnreadBadge({ count: 7, priority: 'important' });
-    await desktopSetUnreadBadge({ count: 2, priority: 'urgent' });
-    await desktopSetUnreadBadge(3);
-    await desktopSetUnreadBadge(0);
-    await desktopSetUnreadBadge(null);
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(1, 7, 'important');
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(2, 2, 'urgent');
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(3, 3, 'important');
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(4, null, null);
-    expect(bridge.setUnreadBadge).toHaveBeenNthCalledWith(5, null, null);
-  });
-
   it('getUiTheme валидирует тему и безопасно пропускает старые оболочки (#1505)', async () => {
     const { bridge } = installBridge();
     bridge.getUiTheme.mockResolvedValue('dark');

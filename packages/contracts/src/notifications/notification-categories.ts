@@ -4,10 +4,11 @@ import { z } from 'zod';
  * Категории уведомлений (#2021, #1845): 8 фиксированных смысловых групп,
  * каждая из которых однозначно покрывает свой непересекающийся набор событий.
  *
- * - `urgent` — срочные сообщения с молнией: всегда включены и в колокольчике,
- *   и в пушах, пользователь не может их отключить.
- * - Остальные 7 категорий имеют независимые переключатели `bell` (колокольчик)
- *   и `push` (всплывающие попапы ПК, веб-тосты и Web Push на телефон).
+ * - `urgent` — срочные сообщения с молнией: всегда включены в колокольчике,
+ *   в пушах и на панели задач, пользователь не может их отключить.
+ * - Остальные 7 категорий имеют независимые переключатели `bell` (колокольчик),
+ *   `push` (всплывающие попапы ПК, веб-тосты и Web Push на телефон) и
+ *   `taskbar` (значок на панели задач Windows, в системном трее и на вкладке браузера, #2081).
  */
 export const notificationCategorySchema = z.enum([
   'urgent',
@@ -46,12 +47,14 @@ export const CONFIGURABLE_NOTIFICATION_CATEGORIES: readonly ConfigurableNotifica
   'work_other',
 ] as const;
 
-/** Переключатели доставки для одной категории: колокольчик и пуши (ПК + телефон). */
+/** Переключатели доставки для одной категории: колокольчик, пуши (ПК + телефон) и панель задач/трей (#2081). */
 export const notificationCategoryRuleSchema = z.object({
   /** Показывать в счётчике и ленте «Новые» колокольчика. */
   bell: z.boolean(),
   /** Доставлять всплывающие уведомления (десктоп-попапы, веб-тосты, Web Push). */
   push: z.boolean(),
+  /** Учитывать в счётчике на панели задач Windows, в системном трее и на вкладке браузера. */
+  taskbar: z.boolean(),
 });
 export type NotificationCategoryRule = z.infer<typeof notificationCategoryRuleSchema>;
 
@@ -59,6 +62,7 @@ export type NotificationCategoryRule = z.infer<typeof notificationCategoryRuleSc
 export const notificationCategoryRulePatchSchema = z.object({
   bell: z.boolean().optional(),
   push: z.boolean().optional(),
+  taskbar: z.boolean().optional(),
 });
 export type NotificationCategoryRulePatch = z.infer<typeof notificationCategoryRulePatchSchema>;
 
@@ -87,22 +91,26 @@ export const notificationCategoriesPatchSchema = z.object({
 export type NotificationCategoriesPatch = z.infer<typeof notificationCategoriesPatchSchema>;
 
 /**
- * Умные настройки категорий по умолчанию (#2021, #1845):
+ * Умные настройки категорий по умолчанию (#2021, #1845, #2081):
  * - Личные сообщения и групповые чаты/каналы живут в Мессенджере и не засоряют
- *   колокольчик (`bell: false`), но продолжают присылать пуши (`push: true`).
- * - Реакции на мои сообщения по умолчанию тихие (`bell: false, push: false`):
- *   сердечко в списке чатов работает всегда, а пуши и колокольчик включаются вручную.
- * - Упоминания, ветки, чаты задач/писем, задачи, письма, календарь и отсутствия
- *   включены и в колокольчике, и в пушах.
+ *   колокольчик (`bell: false`), но присылают пуши (`push: true`) и видны на
+ *   панели задач (`taskbar: true`).
+ * - Упоминания/ветки и чаты задач/писем включены во всех трёх каналах —
+ *   это оперативные сообщения, которые прочитываются за 10–15 секунд.
+ * - Реакции по умолчанию тихие во всех каналах (opt-in); сердечко в списке
+ *   чатов работает всегда.
+ * - Задачи и прочие рабочие события (письма, календарь, отсутствия) включены в
+ *   колокольчике и пушах, а на панели задач по умолчанию выключены, чтобы не
+ *   перегружать значок Windows и оставлять его легко обнуляемым.
  */
 export const DEFAULT_NOTIFICATION_CATEGORIES: NotificationCategoriesSettings = {
-  direct: { bell: false, push: true },
-  mentions: { bell: true, push: true },
-  reactions: { bell: false, push: false },
-  groups: { bell: false, push: true },
-  entity_chats: { bell: true, push: true },
-  tasks: { bell: true, push: true },
-  work_other: { bell: true, push: true },
+  direct: { bell: false, push: true, taskbar: true },
+  mentions: { bell: true, push: true, taskbar: true },
+  reactions: { bell: false, push: false, taskbar: false },
+  groups: { bell: false, push: true, taskbar: true },
+  entity_chats: { bell: true, push: true, taskbar: true },
+  tasks: { bell: true, push: true, taskbar: false },
+  work_other: { bell: true, push: true, taskbar: false },
 };
 
 /** Сливает частичный или устаревший JSON из БД с актуальными дефолтами категорий. */
@@ -122,6 +130,7 @@ export function mergeNotificationCategories(
     out[key] = {
       bell: typeof obj?.bell === 'boolean' ? obj.bell : def.bell,
       push: typeof obj?.push === 'boolean' ? obj.push : def.push,
+      taskbar: typeof obj?.taskbar === 'boolean' ? obj.taskbar : def.taskbar,
     };
   }
   return out;
@@ -238,6 +247,16 @@ export function isNotificationCategoryPushEnabled(
   if (category === 'urgent') return true;
   const resolved = categories ?? DEFAULT_NOTIFICATION_CATEGORIES;
   return resolved[category].push;
+}
+
+/** Проверяет, включена ли категория для значка панели задач, трея и вкладки (`urgent` включён всегда, #2081). */
+export function isNotificationCategoryTaskbarEnabled(
+  categories: NotificationCategoriesSettings | undefined,
+  category: NotificationCategory,
+): boolean {
+  if (category === 'urgent') return true;
+  const resolved = categories ?? DEFAULT_NOTIFICATION_CATEGORIES;
+  return resolved[category].taskbar;
 }
 
 /** Проверяет, активен ли временный режим концентрации («Пауза») на момент `at`. */

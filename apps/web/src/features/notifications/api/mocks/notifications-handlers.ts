@@ -1,17 +1,21 @@
 import { HttpResponse, http } from 'msw';
 import {
   DEFAULT_NOTIFICATION_CATEGORIES,
+  isNotificationCategoryBellEnabled,
+  isNotificationCategoryTaskbarEnabled,
   mergeNotificationCategories,
   notificationCategoryOf,
   readNotificationsBySourceBodySchema,
   type Notification,
+  type NotificationCategoriesSettings,
 } from '@nodus/contracts';
 
 import { demoBackgroundBulk, demoNotifications } from './notification-mock-data.js';
 
-/** Живое мок-состояние журнала (#100): прочтения/ack мутируют данные,
+/** Живое мок-состояние журнала (#100, #2081): прочтения и настройки категорий мутируют данные,
  *  актёр — из живого auth-стора (покомпонентный режим). */
 const readIds = new Set<string>();
+let mockCategories: NotificationCategoriesSettings = DEFAULT_NOTIFICATION_CATEGORIES;
 
 /**
  * Привязка демо-журнала к РЕАЛЬНЫМ беседам аккаунта (фидбек владельца
@@ -158,15 +162,34 @@ export const notificationsHandlers = [
 
   http.get('/api/v1/notifications/summary', async ({ request }) => {
     const items = unreadOf(await demoJournal(request));
+    const bellItems = items.filter((n) =>
+      isNotificationCategoryBellEnabled(
+        mockCategories,
+        notificationCategoryOf(n.kind, n.sourceType, n.priority),
+      ),
+    );
+    const taskbarItems = items.filter((n) =>
+      isNotificationCategoryTaskbarEnabled(
+        mockCategories,
+        notificationCategoryOf(n.kind, n.sourceType, n.priority),
+      ),
+    );
     return HttpResponse.json({
-      urgent: items.filter((n) => n.priority === 'urgent').length,
-      high: items.filter((n) => n.priority === 'high').length,
-      medium: items.filter((n) => n.priority === 'medium').length,
-      low: items.filter((n) => n.priority === 'low').length + demoBackgroundBulk.length,
-      attention: items.filter((n) => n.priority !== 'low').length,
-      mentions: items.filter((n) => n.kind === 'chat.mention').length,
-      tasks: items.filter((n) => notificationCategoryOf(n.kind, n.sourceType) === 'tasks').length,
-      taskChats: items.filter((n) => n.kind === 'chat.task_message').length,
+      urgent: bellItems.filter((n) => n.priority === 'urgent').length,
+      high: bellItems.filter((n) => n.priority === 'high').length,
+      medium: bellItems.filter((n) => n.priority === 'medium').length,
+      low: bellItems.filter((n) => n.priority === 'low').length + demoBackgroundBulk.length,
+      attention: bellItems.filter((n) => n.priority !== 'low').length,
+      mentions: bellItems.filter((n) => n.kind === 'chat.mention').length,
+      tasks: bellItems.filter((n) => notificationCategoryOf(n.kind, n.sourceType) === 'tasks')
+        .length,
+      taskChats: bellItems.filter((n) => n.kind === 'chat.task_message').length,
+      taskbar: {
+        urgent: taskbarItems.filter((n) => n.priority === 'urgent').length,
+        important: taskbarItems.filter((n) => n.priority === 'high').length,
+        normal: taskbarItems.filter((n) => n.priority === 'medium').length,
+        quiet: taskbarItems.filter((n) => n.priority === 'low').length,
+      },
     });
   }),
 
@@ -176,7 +199,7 @@ export const notificationsHandlers = [
       dndStart: '22:00',
       dndEnd: '08:00',
       pauseUntil: null,
-      categories: DEFAULT_NOTIFICATION_CATEGORIES,
+      categories: mockCategories,
       soundEnabled: true,
       soundPreset: 'nodus',
       customSound: null,
@@ -185,12 +208,15 @@ export const notificationsHandlers = [
 
   http.patch('/api/v1/notifications/settings', async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
+    if (body.categories !== undefined) {
+      mockCategories = mergeNotificationCategories(body.categories, mockCategories);
+    }
     return HttpResponse.json({
       dndEnabled: (body.dndEnabled as boolean) ?? true,
       dndStart: (body.dndStart as string) ?? '22:00',
       dndEnd: (body.dndEnd as string) ?? '08:00',
       pauseUntil: (body.pauseUntil as string | null) ?? null,
-      categories: mergeNotificationCategories(body.categories),
+      categories: mockCategories,
       soundEnabled: (body.soundEnabled as boolean) ?? true,
       soundPreset: (body.soundPreset as string) ?? 'nodus',
       customSound: null,

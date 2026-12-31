@@ -128,11 +128,23 @@ export function desktopLogPopupDecision(payload: unknown): void {
   }
 }
 
+/** Кэш экземпляров старой оболочки, не поддерживающих серый уровень `normal` (#2081). */
+const normalBadgeUnsupportedBridges = new WeakSet<object>();
+
+/** Проверяет, отклонила ли старая десктоп-оболочка приоритет `'normal'` ошибкой `invalid_priority`. */
+function isInvalidBadgePriorityError(error: unknown): boolean {
+  if (typeof error === 'string') return error.includes('invalid_priority');
+  if (error instanceof Error) return error.message.includes('invalid_priority');
+  return false;
+}
+
 /**
- * Бейдж непрочитанных на панели задач Windows и в системном трее (#1425):
- * принимает `{ count, priority: 'urgent' | 'important' }`, число (обратная
+ * Бейдж непрочитанных на панели задач Windows и в системном трее (#1425, #2081):
+ * принимает `{ count, priority: 'urgent' | 'important' | 'normal' }`, число (обратная
  * совместимость → `'important'`) или `null` (снять бейдж). Передаёт `(count, priority)`
- * двумя аргументами, чтобы старая оболочка с сигнатурой `(count)` не падала.
+ * двумя аргументами, чтобы старая оболочка с сигнатурой `(count)` не падала; если
+ * установленная старая оболочка отклоняет `'normal'` (`invalid_priority`), безопасно
+ * снимает бейдж через `(null, null)`, чтобы предыдущий красный значок не зависал.
  */
 export async function desktopSetUnreadBadge(
   badge: DesktopUnreadBadge | number | null,
@@ -150,7 +162,20 @@ export async function desktopSetUnreadBadge(
   }
   const parsed = desktopUnreadBadgeSchema.safeParse(normalized);
   if (!parsed.success) return;
-  await bridge.setUnreadBadge(parsed.data.count, parsed.data.priority);
+  if (parsed.data.priority === 'normal' && normalBadgeUnsupportedBridges.has(bridge)) {
+    await bridge.setUnreadBadge(null, null);
+    return;
+  }
+  try {
+    await bridge.setUnreadBadge(parsed.data.count, parsed.data.priority);
+  } catch (error) {
+    if (parsed.data.priority === 'normal' && isInvalidBadgePriorityError(error)) {
+      normalBadgeUnsupportedBridges.add(bridge);
+      await bridge.setUnreadBadge(null, null);
+      return;
+    }
+    throw error;
+  }
 }
 
 /** Мигание значка на панели задач (важное — критичный режим до фокуса). */

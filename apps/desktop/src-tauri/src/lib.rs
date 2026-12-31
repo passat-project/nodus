@@ -3,6 +3,7 @@ mod anchor;
 mod autostart;
 mod autostart_win;
 mod badge;
+mod badge_font;
 mod bridge;
 mod context_menu;
 mod deep_link;

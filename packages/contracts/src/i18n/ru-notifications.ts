@@ -157,9 +157,11 @@ export const notificationsStrings = {
   pauseResume: 'Снять паузу',
   pauseActiveUntil: 'Пауза до',
   categoriesTitle: 'Категории уведомлений',
-  categoriesHint: 'Счётчики на левой панели разделов работают всегда',
+  categoriesHint:
+    '«Панель задач» управляет значком на панели задач Windows, в трее и на вкладке браузера. Счётчики на левой панели разделов работают всегда',
   categoryColBell: 'Колокольчик',
   categoryColPush: 'Пуши',
+  categoryColTaskbar: 'Панель задач',
   categoryAlwaysOn: 'Всегда включено',
   categoryLabels: {
     urgent: 'Срочные (молния)',

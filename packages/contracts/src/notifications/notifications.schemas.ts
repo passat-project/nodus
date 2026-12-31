@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import {
@@ -239,6 +240,9 @@ export const notificationSummarySchema = z.object({
   tasks: z.number().int().min(0).optional(),
   /** Непрочитанные сообщения чатов задач (`kind = 'chat.task_message'`, #2021). */
   taskChats: z.number().int().min(0).optional(),
+  /** Сводка непрочитанных по 4 уровням для значка панели задач, трея и вкладки
+   *  с учётом столбца «Панель задач» матрицы категорий (#2081). */
+  taskbar: unreadBucketsSchema.optional(),
 });
 export type NotificationSummary = z.infer<typeof notificationSummarySchema>;
 

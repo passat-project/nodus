@@ -387,11 +387,12 @@ export const popupAvoidRectSchema = z
 export type PopupAvoidRect = z.infer<typeof popupAvoidRectSchema>;
 
 /**
- * Приоритет бейджа десктоп-оболочки на панели задач и в системном трее (#1425):
- * только два старших уровня — `urgent` (фирменная молния без цифр) и
- * `important` (красный счётчик). Серый (`normal`) и тихий (`quiet`) бейдж не зажигают.
+ * Приоритет бейджа десктоп-оболочки на панели задач и в системном трее (#1425, #2081):
+ * три действенных уровня — `urgent` (фирменная молния без цифр), `important`
+ * (красный счётчик) и `normal` (спокойный графитово-серый счётчик обычных сообщений).
+ * Тихие (`quiet`) события бейдж не зажигают.
  */
-export const desktopUnreadBadgePrioritySchema = z.enum(['urgent', 'important']);
+export const desktopUnreadBadgePrioritySchema = z.enum(['urgent', 'important', 'normal']);
 export type DesktopUnreadBadgePriority = z.infer<typeof desktopUnreadBadgePrioritySchema>;
 
 /**

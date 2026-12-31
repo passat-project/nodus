@@ -23,13 +23,13 @@ describe('notification-delivery-prefs (#2021)', () => {
       dndEnd: '08:00',
       pauseUntil: null,
       categories: {
-        direct: { bell: false, push: true },
-        mentions: { bell: true, push: true },
-        reactions: { bell: false, push: false },
-        groups: { bell: false, push: false },
-        entity_chats: { bell: true, push: true },
-        tasks: { bell: true, push: true },
-        work_other: { bell: true, push: true },
+        direct: { bell: false, push: true, taskbar: true },
+        mentions: { bell: true, push: true, taskbar: true },
+        reactions: { bell: false, push: false, taskbar: false },
+        groups: { bell: false, push: false, taskbar: true },
+        entity_chats: { bell: true, push: true, taskbar: true },
+        tasks: { bell: true, push: true, taskbar: false },
+        work_other: { bell: true, push: true, taskbar: false },
       },
     });
 

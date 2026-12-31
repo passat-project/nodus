@@ -8,12 +8,12 @@ import {
   type NotificationFilter,
   type NotificationPage,
   type NotificationSettings,
-  type NotificationSummary,
   type ReadNotificationsBySourceBody,
   type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
+import { useNotificationSummary } from '../../../shared/api/notifications-summary.js';
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import {
   broadcastNotificationSoundSettings,
@@ -66,13 +66,8 @@ export function useInfiniteNotifications(filter: NotificationFilter, q?: string,
   });
 }
 
-/** Сводка «число + точка» (колокольчик, document.title). */
-export function useNotificationSummary() {
-  return useQuery({
-    queryKey: notificationsKeys.summary(),
-    queryFn: () => api<NotificationSummary>('/notifications/summary'),
-  });
-}
+/** Сводка «число + точка» (колокольчик, панель задач, document.title). */
+export { useNotificationSummary };
 
 /** Личные настройки уведомлений (DND, пауза фокуса, категории и звук, #2017, #2021).
  *  `staleTime: 5 мин` — настройки меняются только самим пользователем. */

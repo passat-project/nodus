@@ -11,19 +11,18 @@ import {
 
 import type { ReactNode } from 'react';
 
-import { calendarKeys } from '../calendar/calendar-keys.js';
-import { lettersKeys } from '../api/letters-keys.js';
-import { projectsKeys } from '../api/projects-list.js';
-import { tasksKeys } from '../api/tasks-keys.js';
+import { useAuthStore } from '../auth-store.js';
+import { notificationsKeys } from '../notifications-keys.js';
 import { chatKeys } from './chat-keys.js';
 import { applyReadReceipt } from './read-receipt-cache.js';
 import { computeUnreadBadge, formatUnreadTitle, useUnreadTitle } from './unread-title.js';
 
 /**
- * ЦЕПОЧКА бейджа (#254, #409, #1127, #1425): title и бейдж оболочки считаются
- * из единых 4-уровневых счётчиков `UnreadBuckets` всех рабочих модулей.
- * Только 2 старших уровня (`urgent` → молния, `important` → красный счётчик);
- * `normal` и `quiet` не зажигают бейдж.
+ * ЦЕПОЧКА бейджа (#254, #409, #1127, #1425, #2081): title и бейдж оболочки считаются
+ * из настраиваемой сводки `summary.taskbar` (столбец «Панель задач» матрицы категорий),
+ * без «вечных» просрочек задач/писем с левой рейки. Поддерживаются 3 действенных уровня:
+ * `urgent` → молния, `important` → красный счётчик, `normal` → спокойный серый счётчик;
+ * `quiet` не зажигает бейдж. При выключенном модуле уведомлений (I10) — откат на `chat.total`.
  */
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
@@ -63,12 +62,85 @@ function withClient(qc: QueryClient) {
 afterEach(() => {
   delete window.nodusDesktop;
   document.title = 'Nodus';
+  useAuthStore.setState({ user: null });
 });
 
 describe('цепочка бейджа непрочитанных', () => {
-  it('квитанция гасит сводку; title и бейдж оболочки обновляются по important (#1425)', async () => {
+  it('считает бейдж и title из summary.taskbar по трём уровням urgent → important → normal (#2081)', async () => {
     const setUnreadBadge = vi.fn(async () => undefined);
     window.nodusDesktop = { setUnreadBadge } as unknown as Window['nodusDesktop'];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(notificationsKeys.summary(), {
+      attention: 5,
+      urgent: 0,
+      high: 2,
+      medium: 3,
+      low: 1,
+      taskbar: { urgent: 0, important: 0, normal: 4, quiet: 2 },
+    });
+
+    const { unmount } = renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
+    await waitFor(() => expect(document.title).toBe('(4) Nodus'));
+    expect(setUnreadBadge).toHaveBeenLastCalledWith(4, 'normal');
+
+    // Появляется важное (личка / @упоминание) — красный перекрывает серый.
+    act(() => {
+      qc.setQueryData(notificationsKeys.summary(), {
+        attention: 6,
+        urgent: 0,
+        high: 3,
+        medium: 3,
+        low: 1,
+        taskbar: { urgent: 0, important: 2, normal: 4, quiet: 2 },
+      });
+    });
+    await waitFor(() => expect(document.title).toBe('(2) Nodus'));
+    expect(setUnreadBadge).toHaveBeenLastCalledWith(2, 'important');
+
+    // Появляется срочное (молния) — перекрывает красный счётчик.
+    act(() => {
+      qc.setQueryData(notificationsKeys.summary(), {
+        attention: 7,
+        urgent: 1,
+        high: 3,
+        medium: 3,
+        low: 1,
+        taskbar: { urgent: 1, important: 2, normal: 4, quiet: 2 },
+      });
+    });
+    await waitFor(() => expect(document.title).toBe('⚡ Nodus'));
+    expect(setUnreadBadge).toHaveBeenLastCalledWith(1, 'urgent');
+
+    // Остались только тихие (quiet) — бейдж гаснет.
+    act(() => {
+      qc.setQueryData(notificationsKeys.summary(), {
+        attention: 0,
+        urgent: 0,
+        high: 0,
+        medium: 0,
+        low: 5,
+        taskbar: { urgent: 0, important: 0, normal: 0, quiet: 5 },
+      });
+    });
+    await waitFor(() => expect(document.title).toBe('Nodus'));
+    expect(setUnreadBadge).toHaveBeenLastCalledWith(null, null);
+
+    unmount();
+  });
+
+  it('при выключенном модуле notifications (I10) откатывается на сводку Мессенджера (#2081)', async () => {
+    const setUnreadBadge = vi.fn(async () => undefined);
+    window.nodusDesktop = { setUnreadBadge } as unknown as Window['nodusDesktop'];
+    useAuthStore.setState({
+      user: {
+        id: '00000000-0000-4000-8000-000000000001',
+        email: 'user@nodus.local',
+        displayName: 'Иван',
+        role: 'employee',
+        modules: ['chat'],
+      } as never,
+    });
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(chatKeys.conversations(), {
@@ -88,7 +160,7 @@ describe('цепочка бейджа непрочитанных', () => {
 
     const { unmount } = renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
     await waitFor(() => expect(document.title).toBe('(3) Nodus'));
-    expect(setUnreadBadge).toHaveBeenCalledWith(3, 'important');
+    expect(setUnreadBadge).toHaveBeenLastCalledWith(3, 'important');
 
     await act(async () => {
       await applyReadReceipt(qc, CONV, receipt(0, 20, 20, EMPTY_UNREAD_BUCKETS));
@@ -99,70 +171,13 @@ describe('цепочка бейджа непрочитанных', () => {
     unmount();
   });
 
-  it('серые (normal) и тихие (quiet) события не зажигают бейдж и title (#1425)', async () => {
-    const setUnreadBadge = vi.fn(async () => undefined);
-    window.nodusDesktop = { setUnreadBadge } as unknown as Window['nodusDesktop'];
-
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(chatKeys.unreadSummary(), summary(66));
-    qc.setQueryData(tasksKeys.counters(), {
-      actionRequired: 12,
-      buckets: { urgent: 0, important: 0, normal: 12, quiet: 5 },
-    });
-
-    renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
-    await waitFor(() => expect(setUnreadBadge).toHaveBeenCalledWith(null, null));
-    expect(document.title).toBe('Nodus');
-  });
-
-  it('суммирует important по всем модулям и отдаёт приоритет urgent-молнии (#1425)', async () => {
-    const setUnreadBadge = vi.fn(async () => undefined);
-    window.nodusDesktop = { setUnreadBadge } as unknown as Window['nodusDesktop'];
-
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(chatKeys.unreadSummary(), summary(10, 0, 2));
-    qc.setQueryData(tasksKeys.counters(), {
-      actionRequired: 3,
-      buckets: { urgent: 0, important: 3, normal: 7, quiet: 0 },
-    });
-    qc.setQueryData(lettersKeys.counters(), {
-      actionRequired: 1,
-      newIncoming: 0,
-      buckets: { urgent: 0, important: 1, normal: 4, quiet: 0 },
-    });
-    qc.setQueryData(projectsKeys.counters(), {
-      actionRequired: 1,
-      buckets: { urgent: 0, important: 1, normal: 2, quiet: 0 },
-    });
-    qc.setQueryData(calendarKeys.counters(), {
-      invitations: 1,
-      requests: 0,
-      canReviewRequests: false,
-      buckets: { urgent: 0, important: 1, normal: 0, quiet: 0 },
-    });
-
-    const { unmount } = renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
-    await waitFor(() => expect(document.title).toBe('(8) Nodus'));
-    expect(setUnreadBadge).toHaveBeenLastCalledWith(8, 'important');
-
-    // Появляется срочное (urgent) в задачах — молния перекрывает красный счётчик.
-    act(() => {
-      qc.setQueryData(tasksKeys.counters(), {
-        actionRequired: 4,
-        buckets: { urgent: 1, important: 3, normal: 7, quiet: 0 },
-      });
-    });
-    await waitFor(() => expect(document.title).toBe('⚡ Nodus'));
-    expect(setUnreadBadge).toHaveBeenLastCalledWith(1, 'urgent');
-
-    unmount();
-    expect(document.title).toBe('Nodus');
-    expect(setUnreadBadge).toHaveBeenLastCalledWith(null, null);
-  });
-
-  it('чистые функции computeUnreadBadge и formatUnreadTitle покрывают граничные случаи', () => {
+  it('чистые функции computeUnreadBadge и formatUnreadTitle покрывают все уровни и граничные случаи', () => {
     expect(computeUnreadBadge([undefined, EMPTY_UNREAD_BUCKETS])).toBeNull();
-    expect(computeUnreadBadge([{ urgent: 0, important: 0, normal: 50, quiet: 10 }])).toBeNull();
+    expect(computeUnreadBadge([{ urgent: 0, important: 0, normal: 0, quiet: 10 }])).toBeNull();
+    expect(computeUnreadBadge([{ urgent: 0, important: 0, normal: 7, quiet: 10 }])).toEqual({
+      count: 7,
+      priority: 'normal',
+    });
     expect(computeUnreadBadge([{ urgent: 0, important: 4, normal: 50, quiet: 0 }])).toEqual({
       count: 4,
       priority: 'important',
@@ -174,6 +189,7 @@ describe('цепочка бейджа непрочитанных', () => {
       ]),
     ).toEqual({ count: 3, priority: 'urgent' });
     expect(formatUnreadTitle(null)).toBe('Nodus');
+    expect(formatUnreadTitle({ count: 5, priority: 'normal' })).toBe('(5) Nodus');
     expect(formatUnreadTitle({ count: 5, priority: 'important' })).toBe('(5) Nodus');
     expect(formatUnreadTitle({ count: 2, priority: 'urgent' })).toBe('⚡ Nodus');
   });
