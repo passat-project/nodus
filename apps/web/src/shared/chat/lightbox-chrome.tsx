@@ -8,36 +8,47 @@ import {
 } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { cn } from '@nodus/ui/lib/utils';
 
 import type { ImageZoom } from '../files/use-image-zoom.js';
+import { getUiScale } from '../ui/ui-scale.js';
 
-/** Кнопки масштаба в группе хрома: белые ghost-значки крупнее обычных. */
+/** Кнопки масштаба в группе хрома: белые ghost-значки с концентрическим скруглением пилюли. */
 const CONTROL_CLASS =
-  "text-white hover:bg-white/15 hover:text-white [&_svg:not([class*='size-'])]:size-5";
+  "rounded-xl text-white hover:bg-white/15 hover:text-white [&_svg:not([class*='size-'])]:size-5";
 
 /** Задержка автоскрытия боковых шевронов и нижней панели при простое мыши. */
 const POINTER_CHROME_HIDE_MS = 2200;
 
 /**
- * Половина высоты верхней панели просмотрщика (#2032): группа масштаба/крестика
- * (кнопки до `size-10` + `p-1`) при максимальном `--ui-scale: 1.25` = 60 px.
- * Верхний хром стоит `-translate-y-1/2`, поэтому центр не поднимаем выше
- * кромки панели оболочки плюс зазор — иначе кнопки уходят под панель окна.
+ * Внешний верхний отступ главного плавающего окна (`data-soft-frame`, `mt-2` = 0.5rem = 8 дизайн-px).
  */
-const LIGHTBOX_TOP_BAR_HALF = 30;
-
-/** Минимальный зазор между верхней панелью оболочки и кнопками просмотрщика. */
-const SHELL_PANEL_GAP = 8;
+const SOFT_FRAME_TOP_DESIGN_PX = 8;
 
 /**
- * Центр верхнего хрома просмотрщика (#2032): в браузере — прежняя середина
- * поля (7,5% экрана пополам, вердикт 25.11.2026), в десктоп-оболочке —
- * не выше видимой кромки под строкой панели окна (`shellPanel` = 40 px).
+ * Половина высоты полосы топбара (`h-14` = 3.5rem = 56 дизайн-px → 28 дизайн-px).
+ * Пилюля верхнего хрома (`size-10` + `p-1` = 48 дизайн-px, половина 24 дизайн-px)
+ * садится по вертикальной оси `TopBar` внутри мягкой рамы: зазор до верхней
+ * кромки главного окна и до линии шапки одинаков (по 4 дизайн-px = 5 px при
+ * `--ui-scale: 1.25`), поэтому фон островка не выпирает за контур окна (#2084).
  */
-export function resolveLightboxChromeTop(viewportHeight: number, shellPanel: number): number {
+const TOP_BAR_AXIS_DESIGN_PX = 28;
+
+/**
+ * Центр верхнего хрома просмотрщика (#2032, #2084): предпочтительная середина
+ * верхнего поля кадра (7,5% экрана пополам), но не выше вертикальной оси `TopBar`
+ * внутри главного плавающего окна (`shellPanel + (8 + 28) * uiScale`):
+ * при `--ui-scale: 1.25` — не выше `85 px` в десктоп-оболочке (верх пилюли `55 px`
+ * против `50 px` кромки рамы) и `45 px` в браузере (верх `15 px` против `10 px` рамы).
+ */
+export function resolveLightboxChromeTop(
+  viewportHeight: number,
+  shellPanel: number,
+  uiScale = getUiScale(),
+): number {
   const preferred = (viewportHeight * 0.075) / 2;
-  if (shellPanel <= 0) return preferred;
-  return Math.max(preferred, shellPanel + SHELL_PANEL_GAP + LIGHTBOX_TOP_BAR_HALF);
+  const minTop = shellPanel + (SOFT_FRAME_TOP_DESIGN_PX + TOP_BAR_AXIS_DESIGN_PX) * uiScale;
+  return Math.max(preferred, minTop);
 }
 
 /**
@@ -154,7 +165,7 @@ export function LightboxTopBar({
       onClick={(event) => event.stopPropagation()}
     >
       <div className="flex items-center justify-end gap-3">
-        <div className="flex items-center gap-1 rounded-2xl bg-black/35 p-1 pr-2 text-white backdrop-blur-sm">
+        <div className="flex items-center gap-1 rounded-2xl bg-black/35 p-1 text-white backdrop-blur-sm">
           {!isVideo ? (
             <>
               <Button
@@ -200,7 +211,10 @@ export function LightboxTopBar({
             size="icon-lg"
             aria-label={ui.common.close}
             title={ui.common.close}
-            className="ml-1 size-10 border-white/25 bg-black/45 text-white hover:border-white/40 hover:bg-white/15 hover:text-white [&_svg:not([class*='size-'])]:size-5"
+            className={cn(
+              "size-10 rounded-xl border-white/25 bg-black/45 text-white hover:border-white/40 hover:bg-white/15 hover:text-white [&_svg:not([class*='size-'])]:size-5",
+              !isVideo && 'ml-1',
+            )}
             onClick={(event) => {
               event.stopPropagation();
               onClose();
