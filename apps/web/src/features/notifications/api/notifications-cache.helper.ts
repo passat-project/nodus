@@ -1,9 +1,13 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import {
+  isNotificationCategoryTaskbarEnabled,
   notificationCategoryOf,
   type Notification,
+  type NotificationCategoriesSettings,
   type NotificationPage,
+  type NotificationSettings,
   type NotificationSummary,
+  type UnreadBuckets,
 } from '@nodus/contracts';
 
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
@@ -93,6 +97,33 @@ function findMetaInCache(
   return null;
 }
 
+/** Вычитает погашенные уведомления из `summary.taskbar` с учётом настроек категорий (#2081). */
+function subtractTaskbarBuckets(
+  current: UnreadBuckets | undefined,
+  removed: ReadonlyArray<Pick<Notification, 'priority' | 'kind' | 'sourceType'>>,
+  categories: NotificationCategoriesSettings | undefined,
+): UnreadBuckets | undefined {
+  if (!current) return undefined;
+  let urgent = 0;
+  let important = 0;
+  let normal = 0;
+  let quiet = 0;
+  for (const item of removed) {
+    const category = notificationCategoryOf(item.kind, item.sourceType, item.priority);
+    if (!isNotificationCategoryTaskbarEnabled(categories, category)) continue;
+    if (item.priority === 'urgent') urgent += 1;
+    else if (item.priority === 'high') important += 1;
+    else if (item.priority === 'medium') normal += 1;
+    else quiet += 1;
+  }
+  return {
+    urgent: Math.max(0, current.urgent - urgent),
+    important: Math.max(0, current.important - important),
+    normal: Math.max(0, current.normal - normal),
+    quiet: Math.max(0, current.quiet - quiet),
+  };
+}
+
 /** Убрать запись из кэша журнала до ответа сервера: страницы живых фильтров
  *  (attention/mentions/low) фильтруются по id, сводка −1 по ярусу записи.
  *  История 'all' НЕ трогается — ридер держит открытую запись и после гашения. */
@@ -103,6 +134,9 @@ export function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
   });
   const meta = findMetaInCache(lists, id);
   const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
+  const categories = queryClient.getQueryData<NotificationSettings>(
+    notificationsKeys.settings(),
+  )?.categories;
   for (const [key, data] of lists) {
     if (!data) continue;
     if (isPageData(data)) {
@@ -121,6 +155,7 @@ export function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
     }
   }
   if (summary && meta) {
+    const nextTaskbar = subtractTaskbarBuckets(summary.taskbar, [meta], categories);
     queryClient.setQueryData(notificationsKeys.summary(), {
       ...summary,
       attention: Math.max(0, summary.attention - (meta.priority === 'low' ? 0 : 1)),
@@ -145,6 +180,7 @@ export function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
             taskChats: Math.max(0, summary.taskChats - (meta.kind === 'chat.task_message' ? 1 : 0)),
           }
         : {}),
+      ...(nextTaskbar !== undefined ? { taskbar: nextTaskbar } : {}),
     } satisfies NotificationSummary);
   }
   return { lists, summary };
@@ -157,6 +193,9 @@ export function applyGroupGone(queryClient: QueryClient, latest: Notification): 
     predicate: (q) => isLiveNotificationListKey(q.queryKey),
   });
   const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
+  const categories = queryClient.getQueryData<NotificationSettings>(
+    notificationsKeys.settings(),
+  )?.categories;
   const groupKey = latest.conversationId ?? latest.sourceId;
   const removed = new Map<string, Notification>();
   const matches = (n: Notification) =>
@@ -191,7 +230,8 @@ export function applyGroupGone(queryClient: QueryClient, latest: Notification): 
     let mentions = 0;
     let tasks = 0;
     let taskChats = 0;
-    for (const n of removed.values()) {
+    const removedList = [...removed.values()];
+    for (const n of removedList) {
       if (n.priority === 'low') low += 1;
       else attention += 1;
       if (n.priority === 'high') high += 1;
@@ -200,6 +240,7 @@ export function applyGroupGone(queryClient: QueryClient, latest: Notification): 
       if (notificationCategoryOf(n.kind, n.sourceType) === 'tasks') tasks += 1;
       if (n.kind === 'chat.task_message') taskChats += 1;
     }
+    const nextTaskbar = subtractTaskbarBuckets(summary.taskbar, removedList, categories);
     queryClient.setQueryData(notificationsKeys.summary(), {
       ...summary,
       attention: Math.max(0, summary.attention - attention),
@@ -213,6 +254,7 @@ export function applyGroupGone(queryClient: QueryClient, latest: Notification): 
       ...(summary.taskChats !== undefined
         ? { taskChats: Math.max(0, summary.taskChats - taskChats) }
         : {}),
+      ...(nextTaskbar !== undefined ? { taskbar: nextTaskbar } : {}),
     } satisfies NotificationSummary);
   }
   return { lists, summary };

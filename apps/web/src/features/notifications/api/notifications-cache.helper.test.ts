@@ -74,6 +74,7 @@ describe('notifications-cache.helper (#2021)', () => {
       tasks: 1,
       taskChats: 1,
       attention: 3,
+      taskbar: { urgent: 1, important: 1, normal: 1, quiet: 0 },
     });
 
     expect(findNotificationInCache(queryClient, 'n-2')?.id).toBe('n-2');
@@ -105,6 +106,7 @@ describe('notifications-cache.helper (#2021)', () => {
       tasks: 1,
       taskChats: 0,
       attention: 1,
+      taskbar: { urgent: 1, important: 0, normal: 0, quiet: 0 },
     });
 
     // Откат полностью возвращает прежнее состояние страниц и сводки.
@@ -114,13 +116,18 @@ describe('notifications-cache.helper (#2021)', () => {
       queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary())?.attention,
     ).toBe(3);
 
-    // applyGone точечно гасит одиночную задачу и уменьшает summary.tasks и summary.low.
+    // applyGone точечно гасит одиночную задачу и уменьшает summary.tasks и summary.low,
+    // но не трогает summary.taskbar (категория tasks по умолчанию выключена на панели задач).
     const settingsBefore = { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
     queryClient.setQueryData(notificationsKeys.settings(), settingsBefore);
     const singleSnap = applyGone(queryClient, 'n-task');
     expect(
       queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary()),
-    ).toMatchObject({ low: 0, tasks: 0 });
+    ).toMatchObject({
+      low: 0,
+      tasks: 0,
+      taskbar: { urgent: 1, important: 1, normal: 1, quiet: 0 },
+    });
     // Параллельное изменение настроек не перетирается откатом мутации прочтения (I4).
     const settingsUpdated = { dndEnabled: true, dndStart: '23:00', dndEnd: '07:00' };
     queryClient.setQueryData(notificationsKeys.settings(), settingsUpdated);

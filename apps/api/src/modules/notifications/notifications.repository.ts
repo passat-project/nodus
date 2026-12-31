@@ -12,7 +12,11 @@ import {
   type NotificationSettings,
   type UpdateNotificationSettingsBody,
 } from '@nodus/contracts';
-import { buildBellVisibilityWhere, TASK_CATEGORY_SQL } from './notification-bell-filter.sql.js';
+import {
+  buildBellVisibilityWhere,
+  buildTaskbarVisibilityWhere,
+  TASK_CATEGORY_SQL,
+} from './notification-bell-filter.sql.js';
 import { buildNotificationSearchSql } from './notification-search.sql.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
@@ -166,7 +170,7 @@ export class NotificationsRepository {
     return { rows: rows.slice(0, query.limit), hasMore: rows.length > query.limit };
   }
 
-  /** Сводка «число + точка» (индикация + точные счётчики вкладок Центра, #1967, #2021). */
+  /** Сводка «число + точка» для колокольчика и 4-уровневая сводка `taskbar` для панели задач/трея одним SQL (#1967, #2021, #2081). */
   async summary(
     userId: string,
     categories?: NotificationCategoriesSettings,
@@ -178,8 +182,10 @@ export class NotificationsRepository {
     mentions: number;
     tasks: number;
     taskChats: number;
+    taskbar: { urgent: number; important: number; normal: number; quiet: number };
   }> {
     const bellWhere = buildBellVisibilityWhere(categories);
+    const taskbarWhere = buildTaskbarVisibilityWhere(categories);
     const rows = await this.prisma.$queryRaw<
       {
         urgent: bigint;
@@ -189,19 +195,26 @@ export class NotificationsRepository {
         mentions: bigint;
         tasks: bigint;
         task_chats: bigint;
+        taskbar_urgent: bigint;
+        taskbar_important: bigint;
+        taskbar_normal: bigint;
+        taskbar_quiet: bigint;
       }[]
     >(Prisma.sql`
       SELECT
-        count(*) FILTER (WHERE priority = 'urgent') AS urgent,
-        count(*) FILTER (WHERE priority = 'high') AS high,
-        count(*) FILTER (WHERE priority = 'medium') AS medium,
-        count(*) FILTER (WHERE priority = 'low') AS low,
-        count(*) FILTER (WHERE kind = 'chat.mention') AS mentions,
-        count(*) FILTER (WHERE ${TASK_CATEGORY_SQL}) AS tasks,
-        count(*) FILTER (WHERE kind = 'chat.task_message') AS task_chats
+        count(*) FILTER (WHERE ${bellWhere} AND priority = 'urgent') AS urgent,
+        count(*) FILTER (WHERE ${bellWhere} AND priority = 'high') AS high,
+        count(*) FILTER (WHERE ${bellWhere} AND priority = 'medium') AS medium,
+        count(*) FILTER (WHERE ${bellWhere} AND priority = 'low') AS low,
+        count(*) FILTER (WHERE ${bellWhere} AND kind = 'chat.mention') AS mentions,
+        count(*) FILTER (WHERE ${bellWhere} AND ${TASK_CATEGORY_SQL}) AS tasks,
+        count(*) FILTER (WHERE ${bellWhere} AND kind = 'chat.task_message') AS task_chats,
+        count(*) FILTER (WHERE ${taskbarWhere} AND priority = 'urgent') AS taskbar_urgent,
+        count(*) FILTER (WHERE ${taskbarWhere} AND priority = 'high') AS taskbar_important,
+        count(*) FILTER (WHERE ${taskbarWhere} AND priority = 'medium') AS taskbar_normal,
+        count(*) FILTER (WHERE ${taskbarWhere} AND priority = 'low') AS taskbar_quiet
       FROM notifications
       WHERE user_id = ${userId}::uuid AND read_at IS NULL AND ${this.messageAliveGuard}
-        AND ${bellWhere}
     `);
     const row = rows[0];
     return {
@@ -212,6 +225,12 @@ export class NotificationsRepository {
       mentions: Number(row?.mentions ?? 0),
       tasks: Number(row?.tasks ?? 0),
       taskChats: Number(row?.task_chats ?? 0),
+      taskbar: {
+        urgent: Number(row?.taskbar_urgent ?? 0),
+        important: Number(row?.taskbar_important ?? 0),
+        normal: Number(row?.taskbar_normal ?? 0),
+        quiet: Number(row?.taskbar_quiet ?? 0),
+      },
     };
   }
 

@@ -40,7 +40,7 @@ function formatReactionPreview(emoji: string, messagePreview?: string | null): s
  * Подписчик `chat.reaction_added` (#100, #1845):
  * 1) реакция получателя на срочное сообщение останавливает его повторы (C3);
  * 2) если другой сотрудник отреагировал на сообщение автора и у автора включена
- *    категория `reactions` (колокольчик или пуши), а беседа не заглушена, —
+ *    категория `reactions` (колокольчик, пуши или панель задач), а беседа не заглушена, —
  *    проверяет 10-минутный Redis-дедуп мигания, создаёт уведомление `chat.reaction`
  *    (`medium`, `source_seq = 0n`) и запускает доставку.
  */
@@ -122,7 +122,7 @@ export class ReactionAddedHandler implements DomainEventHandler<ReactionPayload>
         ? await this.service.settingsForDelivery(recipientId)
         : await this.service.settings(recipientId);
     const rule = settings.categories.reactions;
-    if (!rule.bell && !rule.push) return;
+    if (!rule.bell && !rule.push && !rule.taskbar) return;
 
     // Точечное чтение состояния 1 участника по PK без выгрузки всей беседы (170+ строк).
     let member =

@@ -64,56 +64,62 @@ export const TASK_CATEGORY_SQL = Prisma.sql`(
   OR (kind = ANY(${[...SHARED_LETTER_TASK_KINDS]}::text[]) AND source_type <> 'letter')
 )`;
 
+/** Канал отображения счётчика в матрице категорий (#2021, #2081). */
+export type NotificationCounterChannel = 'bell' | 'taskbar';
+
 /**
- * Строит SQL-условие видимости строк в колокольчике (`list` для `filter !== 'all'` и `summary`)
- * на основе персональной матрицы категорий пользователя (#2021).
+ * Строит SQL-условие видимости строк для выбранного канала (`bell` — колокольчик,
+ * `taskbar` — значок панели задач, трея и вкладки) на основе персональной матрицы
+ * категорий пользователя (#2021, #2081).
  * `urgent.message` не исключается никогда. Прямые ответы (`reply`) на сообщения пользователя
  * в групповых/канальных/задачных/письменных чатах имеют `priority = 'high'` и управляются
  * категорией `mentions`, согласованно с `notificationCategoryOf` и `NotificationDeliveryGate`.
  */
-export function buildBellVisibilityWhere(
+export function buildCategoryVisibilityWhere(
   categories: NotificationCategoriesSettings | undefined,
+  channel: NotificationCounterChannel,
 ): Prisma.Sql {
   if (!categories) return Prisma.sql`TRUE`;
 
+  const on = (key: keyof NotificationCategoriesSettings): boolean => categories[key][channel];
   const excludedKinds: string[] = [];
   const clauses: Prisma.Sql[] = [];
 
-  if (!categories.direct.bell) excludedKinds.push('chat.direct_message');
-  if (!categories.mentions.bell) excludedKinds.push(...MENTION_KINDS);
-  if (!categories.reactions.bell) excludedKinds.push('chat.reaction');
-  if (!categories.tasks.bell) excludedKinds.push(...PURE_TASK_KINDS);
-  if (!categories.work_other.bell) excludedKinds.push(...PURE_WORK_OTHER_KINDS);
+  if (!on('direct')) excludedKinds.push('chat.direct_message');
+  if (!on('mentions')) excludedKinds.push(...MENTION_KINDS);
+  if (!on('reactions')) excludedKinds.push('chat.reaction');
+  if (!on('tasks')) excludedKinds.push(...PURE_TASK_KINDS);
+  if (!on('work_other')) excludedKinds.push(...PURE_WORK_OTHER_KINDS);
 
   // Группы/каналы: обычные сообщения управляются `groups`, а прямые `reply` (`priority = 'high'`) — `mentions`.
-  if (!categories.groups.bell && !categories.mentions.bell) {
+  if (!on('groups') && !on('mentions')) {
     excludedKinds.push(...GROUP_KINDS);
-  } else if (!categories.groups.bell) {
+  } else if (!on('groups')) {
     clauses.push(Prisma.sql`NOT (kind = ANY(${[...GROUP_KINDS]}::text[]) AND priority <> 'high')`);
-  } else if (!categories.mentions.bell) {
+  } else if (!on('mentions')) {
     clauses.push(Prisma.sql`NOT (kind = ANY(${[...GROUP_KINDS]}::text[]) AND priority = 'high')`);
   }
 
   // Чаты задач/писем: обычные сообщения управляются `entity_chats`, а прямые `reply` (`priority = 'high'`) — `mentions`.
-  if (!categories.entity_chats.bell && !categories.mentions.bell) {
+  if (!on('entity_chats') && !on('mentions')) {
     excludedKinds.push(...ENTITY_CHAT_KINDS);
-  } else if (!categories.entity_chats.bell) {
+  } else if (!on('entity_chats')) {
     clauses.push(
       Prisma.sql`NOT (kind = ANY(${[...ENTITY_CHAT_KINDS]}::text[]) AND priority <> 'high')`,
     );
-  } else if (!categories.mentions.bell) {
+  } else if (!on('mentions')) {
     clauses.push(
       Prisma.sql`NOT (kind = ANY(${[...ENTITY_CHAT_KINDS]}::text[]) AND priority = 'high')`,
     );
   }
 
-  if (!categories.tasks.bell && !categories.work_other.bell) {
+  if (!on('tasks') && !on('work_other')) {
     excludedKinds.push(...SHARED_LETTER_TASK_KINDS);
-  } else if (!categories.tasks.bell) {
+  } else if (!on('tasks')) {
     clauses.push(
       Prisma.sql`NOT (kind = ANY(${[...SHARED_LETTER_TASK_KINDS]}::text[]) AND source_type <> 'letter')`,
     );
-  } else if (!categories.work_other.bell) {
+  } else if (!on('work_other')) {
     clauses.push(
       Prisma.sql`NOT (kind = ANY(${[...SHARED_LETTER_TASK_KINDS]}::text[]) AND source_type = 'letter')`,
     );
@@ -125,4 +131,18 @@ export function buildBellVisibilityWhere(
 
   if (clauses.length === 0) return Prisma.sql`TRUE`;
   return Prisma.sql`(${Prisma.join(clauses, ' AND ')})`;
+}
+
+/** SQL-условие видимости строк в колокольчике (`list` для `filter !== 'all'` и `summary`, #2021). */
+export function buildBellVisibilityWhere(
+  categories: NotificationCategoriesSettings | undefined,
+): Prisma.Sql {
+  return buildCategoryVisibilityWhere(categories, 'bell');
+}
+
+/** SQL-условие видимости строк для счётчика панели задач, трея и вкладки (`summary.taskbar`, #2081). */
+export function buildTaskbarVisibilityWhere(
+  categories: NotificationCategoriesSettings | undefined,
+): Prisma.Sql {
+  return buildCategoryVisibilityWhere(categories, 'taskbar');
 }

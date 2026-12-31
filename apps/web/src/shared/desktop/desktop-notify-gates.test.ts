@@ -177,7 +177,10 @@ describe('notifyDesktopMessage: модальный слой и диагност�
       dndStart: '22:00',
       dndEnd: '08:00',
       pauseUntil: null,
-      categories: { ...DEFAULT_NOTIFICATION_CATEGORIES, groups: { bell: false, push: false } },
+      categories: {
+        ...DEFAULT_NOTIFICATION_CATEGORIES,
+        groups: { bell: false, push: false, taskbar: true },
+      },
     });
     notifyDesktopMessage(
       messagePayload(),

@@ -36,18 +36,20 @@ NotificationPriority>` не даст собрать код без строки.
 
 - `@nodus/contracts/notifications/`: `notificationSchema` (строка журнала, включая
   `chat.task_message` и `chat.letter_message` #2021),
-  `notificationSummarySchema` (число+точка + `mentions`/`tasks`/`taskChats` для точных счётчиков вкладок Центра, #1967, #2021), `listNotificationsQuerySchema`
+  `notificationSummarySchema` (число+точка + `mentions`/`tasks`/`taskChats` для точных счётчиков вкладок Центра + `taskbar: UnreadBuckets` для значка панели задач/трея/вкладки, #1967, #2021, #2081), `listNotificationsQuerySchema`
   (фильтры пилюль + q + afterSeq-дельта), `urgentPolicySchema` (остаток
   дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND,
   режим концентрации `pauseUntil`, матрица 7 настраиваемых категорий `categories`
-  - системная `urgent`, звук `#2017`).
+  с каналами `bell`/`push`/`taskbar` + системная `urgent`, звук `#2017`).
 - Матрица 8 фиксированных категорий (`notification-categories.ts` +
-  `notification-bell-filter.sql.ts`, #2021, #1845): `urgent` (всегда вкл.), `direct`,
+  `notification-bell-filter.sql.ts`, #2021, #1845, #2081): `urgent` (всегда вкл.), `direct`,
   `mentions`, `reactions`, `groups`, `entity_chats`, `tasks`, `work_other`. По умолчанию
-  `direct` и `groups` имеют `{ bell: false, push: true }`, `reactions` — `{ bell: false, push: false }`
-  (opt-in как в Telegram), остальные `{ bell: true, push: true }`.
-  Фильтр `buildBellVisibilityWhere` применяется в `list` (для `filter !== 'all'`) и
-  `summary`, не удаляя строки из истории (`filter = 'all'`). При смене категорий
+  `direct` и `groups` имеют `{ bell: false, push: true, taskbar: true }`, `mentions` и `entity_chats` —
+  `{ bell: true, push: true, taskbar: true }`, `tasks` и `work_other` — `{ bell: true, push: true, taskbar: false }`,
+  `reactions` — `{ bell: false, push: false, taskbar: false }` (opt-in как в Telegram).
+  Фильтр `buildBellVisibilityWhere` применяется в `list` (для `filter !== 'all'`) и в
+  `summary` (в том же SQL-запросе `summary` считает и `taskbar` по `buildTaskbarVisibilityWhere`),
+  не удаляя строки из истории (`filter = 'all'`). При смене категорий
   `updateSettings` в одной транзакции с `upsertSettings` эмитит `notification.read`
   для мгновенной синхронизации бейджа во всех вкладках (I9), а `settingsCache`
   защищён монотонным счётчиком эпохи `settingsCacheEpoch` от гонки с параллельными чтениями.
@@ -73,7 +75,7 @@ NotificationPriority>` не даст собрать код без строки.
   для тостов.
 - `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
 - `notification_settings` — DND-расписание, режим концентрации («Пауза» `pause_until`),
-  матрица 6 категорий `categories` JSONB (`{ bell, push }`, #2021) и настройки звука
+  матрица 7 настраиваемых категорий `categories` JSONB (`{ bell, push, taskbar }`, #2021, #2081) и настройки звука
   всплывающих уведомлений per user (`dnd_enabled` 22:00–08:00 по умолчанию #1578;
   `sound_enabled = true`, `sound_preset = 'nodus'` #2017). Частичный патч — один
   `INSERT … ON CONFLICT DO UPDATE` с `COALESCE` и глубоким JSONB-слиянием категорий
@@ -146,8 +148,8 @@ NotificationPriority>` не даст собрать код без строки.
 - **Реакции на сообщения (`chat.reaction`, #1845):** `ReactionAddedHandler` помимо
   остановки повторов срочных (C3) проверяет кэшированные настройки (`settingsForDelivery`)
   и точечное состояние участника (`memberState`) и создаёт `chat.reaction`
-  (`priority = 'medium'`, `source_seq = 0n`), если у автора включён колокольчик или пуши
-  категории `reactions`, беседа не заглушена (`isMemberEffectivelyMuted` = false) и
+  (`priority = 'medium'`, `source_seq = 0n`), если у автора включён колокольчик, пуши или
+  панель задач категории `reactions`, беседа не заглушена (`isMemberEffectivelyMuted` = false) и
   `following !== false`. Антиспам-дедуп в Redis (`nodus:notify:reaction-dedup:*`, TTL 10 мин,
   с ограниченным in-memory фолбэком) подавляет повторные уведомления при «мигании» реакцией
   на то же сообщение даже после снятия реакции. `NotificationsRepository.markReadBySource`

@@ -4,7 +4,7 @@
  * гвард «мы внутри оболочки». Отдельным файлом, чтобы секции моста
  * (команды окна, файлы/загрузки) импортировали ядро без циклов.
  */
-import { SHELL_PANEL_HEIGHT } from '@nodus/contracts';
+import { SHELL_PANEL_HEIGHT, type DesktopUnreadBadgePriority } from '@nodus/contracts';
 
 /** Сигнатура инъекции оболочки (инициализационный скрипт bridge.rs). */
 interface NodusDesktopGlobal {
@@ -12,7 +12,7 @@ interface NodusDesktopGlobal {
   readonly platform: string;
   showPopup(payload: unknown): Promise<void>;
   logPopupDecision(payload: unknown): Promise<void>;
-  setUnreadBadge(count: number | null, priority?: 'urgent' | 'important' | null): Promise<void>;
+  setUnreadBadge(count: number | null, priority?: DesktopUnreadBadgePriority | null): Promise<void>;
   flashTaskbar(critical: boolean): Promise<void>;
   openExternal(url: string): Promise<void>;
   /** Путь на файловом сервере (#558, W15-01): allowlist серверов хранится в Rust

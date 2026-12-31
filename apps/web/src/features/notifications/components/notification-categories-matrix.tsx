@@ -10,8 +10,8 @@ import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
- * Матрица 8 фиксированных категорий уведомлений («Колокольчик» × «Пуши», #2021, #1845):
- * - верхняя строка «Срочные (молния)» всегда включена и защищена замочками;
+ * Матрица 8 фиксированных категорий уведомлений («Колокольчик» × «Пуши» × «Панель задач», #2021, #1845, #2081):
+ * - верхняя строка «Срочные (молния)» всегда включена во всех каналах и защищена замочками;
  * - остальные 7 категорий (включая реакции) настраиваются независимо по каждому каналу.
  */
 export function NotificationCategoriesMatrix({
@@ -21,10 +21,13 @@ export function NotificationCategoriesMatrix({
   categories: NotificationCategoriesSettings;
   onToggle: (
     category: ConfigurableNotificationCategory,
-    channel: 'bell' | 'push',
+    channel: 'bell' | 'push' | 'taskbar',
     checked: boolean,
   ) => void;
 }) {
+  const rowGridClass =
+    'grid grid-cols-[minmax(0,1fr)_5.75rem_4.5rem_6.75rem] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_6.25rem_5rem_7.25rem]';
+
   return (
     <section className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-card p-4">
       <div>
@@ -36,14 +39,17 @@ export function NotificationCategoriesMatrix({
 
       <div className="flex flex-col divide-y divide-border/60">
         {/* Заголовки колонок */}
-        <div className="grid grid-cols-[minmax(0,1fr)_6rem_5rem] items-center gap-2 pb-1.5 text-xs font-medium text-muted-foreground">
+        <div className={cn(rowGridClass, 'pb-1.5 text-xs font-medium text-muted-foreground')}>
           <span />
-          <span className="text-center">{ui.notifications.categoryColBell}</span>
-          <span className="text-center">{ui.notifications.categoryColPush}</span>
+          <span className="text-center whitespace-nowrap">{ui.notifications.categoryColBell}</span>
+          <span className="text-center whitespace-nowrap">{ui.notifications.categoryColPush}</span>
+          <span className="text-center whitespace-nowrap">
+            {ui.notifications.categoryColTaskbar}
+          </span>
         </div>
 
         {/* Строка 1: Срочные — всегда включены */}
-        <div className="grid grid-cols-[minmax(0,1fr)_6rem_5rem] items-center gap-2 py-2">
+        <div className={cn(rowGridClass, 'py-2')}>
           <span className="flex items-center gap-2 text-sm font-medium text-foreground">
             <Zap
               className="size-4 shrink-0 text-primary"
@@ -73,6 +79,16 @@ export function NotificationCategoriesMatrix({
               aria-label={ui.notifications.categoryAlwaysOn}
             />
           </span>
+          <span
+            className="flex justify-center text-muted-foreground"
+            title={ui.notifications.categoryAlwaysOn}
+          >
+            <Lock
+              className="size-4"
+              strokeWidth={1.75}
+              aria-label={ui.notifications.categoryAlwaysOn}
+            />
+          </span>
         </div>
 
         {/* Строки 2–8: Настраиваемые категории */}
@@ -80,10 +96,7 @@ export function NotificationCategoriesMatrix({
           const rule = categories[key] ?? DEFAULT_NOTIFICATION_CATEGORIES[key];
           const label = ui.notifications.categoryLabels[key];
           return (
-            <div
-              key={key}
-              className={cn('grid grid-cols-[minmax(0,1fr)_6rem_5rem] items-center gap-2 py-2')}
-            >
+            <div key={key} className={cn(rowGridClass, 'py-2')}>
               <span className="text-sm text-foreground">{label}</span>
               <div className="flex justify-center">
                 <Switch
@@ -97,6 +110,13 @@ export function NotificationCategoriesMatrix({
                   checked={rule.push}
                   onCheckedChange={(checked) => onToggle(key, 'push', checked)}
                   aria-label={`${label}: ${ui.notifications.categoryColPush}`}
+                />
+              </div>
+              <div className="flex justify-center">
+                <Switch
+                  checked={rule.taskbar}
+                  onCheckedChange={(checked) => onToggle(key, 'taskbar', checked)}
+                  aria-label={`${label}: ${ui.notifications.categoryColTaskbar}`}
                 />
               </div>
             </div>

@@ -80,7 +80,7 @@ export function NotificationSettingsPanel({ onBack }: { onBack: () => void }) {
 
   function toggleCategory(
     category: ConfigurableNotificationCategory,
-    channel: 'bell' | 'push',
+    channel: 'bell' | 'push' | 'taskbar',
     checked: boolean,
   ): void {
     update.mutate({ categories: { [category]: { [channel]: checked } } });

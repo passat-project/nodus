@@ -5,6 +5,7 @@ import {
   DEFAULT_NOTIFICATION_CATEGORIES,
   isNotificationCategoryBellEnabled,
   isNotificationCategoryPushEnabled,
+  isNotificationCategoryTaskbarEnabled,
   isNotificationPaused,
   mergeNotificationCategories,
   notificationCategoryOf,
@@ -47,42 +48,75 @@ describe('notification-categories (#2021, #1845)', () => {
     expect(notificationCategoryOf('calendar.invited', 'calendar_event')).toBe('work_other');
   });
 
-  it('дефолты: личка и группы выключены в колокольчике, реакции выключены везде (opt-in)', () => {
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.direct).toEqual({ bell: false, push: true });
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.groups).toEqual({ bell: false, push: true });
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.reactions).toEqual({ bell: false, push: false });
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.entity_chats).toEqual({ bell: true, push: true });
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.tasks).toEqual({ bell: true, push: true });
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.mentions).toEqual({ bell: true, push: true });
-    expect(DEFAULT_NOTIFICATION_CATEGORIES.work_other).toEqual({ bell: true, push: true });
+  it('дефолты: панель задач включает оперативные чаты, колокольчик скрывает личку/группы, реакции opt-in', () => {
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.direct).toEqual({
+      bell: false,
+      push: true,
+      taskbar: true,
+    });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.groups).toEqual({
+      bell: false,
+      push: true,
+      taskbar: true,
+    });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.reactions).toEqual({
+      bell: false,
+      push: false,
+      taskbar: false,
+    });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.entity_chats).toEqual({
+      bell: true,
+      push: true,
+      taskbar: true,
+    });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.tasks).toEqual({
+      bell: true,
+      push: true,
+      taskbar: false,
+    });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.mentions).toEqual({
+      bell: true,
+      push: true,
+      taskbar: true,
+    });
+    expect(DEFAULT_NOTIFICATION_CATEGORIES.work_other).toEqual({
+      bell: true,
+      push: true,
+      taskbar: false,
+    });
   });
 
-  it('urgent всегда включён и в колокольчике, и в пушах', () => {
+  it('urgent всегда включён в колокольчике, пушах и на панели задач', () => {
     const allOff = {
-      direct: { bell: false, push: false },
-      mentions: { bell: false, push: false },
-      reactions: { bell: false, push: false },
-      groups: { bell: false, push: false },
-      entity_chats: { bell: false, push: false },
-      tasks: { bell: false, push: false },
-      work_other: { bell: false, push: false },
+      direct: { bell: false, push: false, taskbar: false },
+      mentions: { bell: false, push: false, taskbar: false },
+      reactions: { bell: false, push: false, taskbar: false },
+      groups: { bell: false, push: false, taskbar: false },
+      entity_chats: { bell: false, push: false, taskbar: false },
+      tasks: { bell: false, push: false, taskbar: false },
+      work_other: { bell: false, push: false, taskbar: false },
     };
     expect(isNotificationCategoryBellEnabled(allOff, 'urgent')).toBe(true);
     expect(isNotificationCategoryPushEnabled(allOff, 'urgent')).toBe(true);
+    expect(isNotificationCategoryTaskbarEnabled(allOff, 'urgent')).toBe(true);
     expect(isNotificationCategoryBellEnabled(allOff, 'direct')).toBe(false);
     expect(isNotificationCategoryPushEnabled(allOff, 'reactions')).toBe(false);
     expect(isNotificationCategoryPushEnabled(allOff, 'tasks')).toBe(false);
+    expect(isNotificationCategoryTaskbarEnabled(allOff, 'direct')).toBe(false);
+    expect(isNotificationCategoryTaskbarEnabled(undefined, 'direct')).toBe(true);
+    expect(isNotificationCategoryTaskbarEnabled(undefined, 'tasks')).toBe(false);
   });
 
-  it('mergeNotificationCategories сохраняет дефолты для пропущенных и битых полей', () => {
+  it('mergeNotificationCategories сохраняет дефолты для пропущенных, устаревших и битых полей', () => {
     const merged = mergeNotificationCategories({
       direct: { bell: true },
-      groups: { push: false, bell: 'bad' },
+      groups: { push: false, bell: 'bad', taskbar: false },
+      tasks: { taskbar: true },
       unknown: { bell: false },
     });
-    expect(merged.direct).toEqual({ bell: true, push: true });
-    expect(merged.groups).toEqual({ bell: false, push: false });
-    expect(merged.tasks).toEqual({ bell: true, push: true });
+    expect(merged.direct).toEqual({ bell: true, push: true, taskbar: true });
+    expect(merged.groups).toEqual({ bell: false, push: false, taskbar: false });
+    expect(merged.tasks).toEqual({ bell: true, push: true, taskbar: true });
   });
 
   it('chatMessageNotificationCategory классифицирует живые сообщения чата', () => {

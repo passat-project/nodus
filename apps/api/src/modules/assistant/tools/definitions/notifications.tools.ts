@@ -18,8 +18,8 @@ import { field, fieldsOf } from './write-cards.js';
 import { notificationsMeta } from './meta/notifications.meta.js';
 
 /**
- * Настройки уведомлений сотрудника (#932, #2021): режим «не беспокоить»,
- * пауза концентрации, звук и матрица категорий (Колокольчик × Пуши).
+ * Настройки уведомлений сотрудника (#932, #2021, #2081): режим «не беспокоить»,
+ * пауза концентрации, звук и матрица категорий (Колокольчик × Пуши × Панель задач).
  * Только свои настройки (API привязан к текущему сотруднику);
  * правка — карточкой подтверждения (ADR-0048, ADR-0049).
  */
@@ -50,6 +50,9 @@ function formatCategoriesPatch(patch: NotificationCategoriesPatch | undefined): 
     if (rule.push !== undefined) {
       channels.push(`пуши: ${rule.push ? 'вкл' : 'выкл'}`);
     }
+    if (rule.taskbar !== undefined) {
+      channels.push(`панель задач: ${rule.taskbar ? 'вкл' : 'выкл'}`);
+    }
     if (channels.length > 0) {
       parts.push(`${ui.notifications.categoryLabels[key]} (${channels.join(', ')})`);
     }
@@ -64,7 +67,7 @@ function formatCategoriesSummary(
   if (!categories) return null;
   const parts = CONFIGURABLE_NOTIFICATION_CATEGORIES.map((key) => {
     const rule = categories[key];
-    return `${ui.notifications.categoryLabels[key]}: колокольчик ${rule.bell ? 'вкл' : 'выкл'}, пуши ${rule.push ? 'вкл' : 'выкл'}`;
+    return `${ui.notifications.categoryLabels[key]}: колокольчик ${rule.bell ? 'вкл' : 'выкл'}, пуши ${rule.push ? 'вкл' : 'выкл'}, панель задач ${rule.taskbar ? 'вкл' : 'выкл'}`;
   });
   return `Категории: ${parts.join('; ')}`;
 }
@@ -93,7 +96,7 @@ export const notificationsSettingsTool = defineTool({
   id: 'notifications.settings',
   title: 'Уведомления: настройки',
   description:
-    'Личные настройки уведомлений текущего сотрудника: режим «не беспокоить», пауза концентрации, звук и матрица категорий (колокольчик и пуши).',
+    'Личные настройки уведомлений текущего сотрудника: режим «не беспокоить», пауза концентрации, звук и матрица категорий (колокольчик, пуши и панель задач).',
   keywords: [
     'настройки уведомлений',
     'не беспокоить',
@@ -118,7 +121,7 @@ export const notificationsUpdateSettingsTool = defineTool({
   id: 'notifications.update_settings',
   title: 'Уведомления: настроить тишину и категории',
   description:
-    'Изменить режим «не беспокоить», паузу концентрации, звук или матрицу категорий (колокольчик и пуши). Передаются только изменяемые поля; действие появится карточкой подтверждения.',
+    'Изменить режим «не беспокоить», паузу концентрации, звук или матрицу категорий (колокольчик, пуши и панель задач). Передаются только изменяемые поля; действие появится карточкой подтверждения.',
   keywords: [
     'включить не беспокоить',
     'выключить не беспокоить',
@@ -126,6 +129,7 @@ export const notificationsUpdateSettingsTool = defineTool({
     'пауза уведомлений',
     'режим концентрации',
     'категории уведомлений',
+    'панель задач счётчик',
     'пуши на реакции',
     'реакции уведомления',
     'dnd настройка',

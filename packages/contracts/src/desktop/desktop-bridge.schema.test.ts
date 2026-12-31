@@ -119,21 +119,20 @@ describe('popupAvoidRectSchema (#1502)', () => {
   });
 });
 
-describe('desktopUnreadBadgeSchema (#1425)', () => {
-  it('принимает только urgent и important с положительным счётчиком', () => {
+describe('desktopUnreadBadgeSchema (#1425, #2081)', () => {
+  it('принимает urgent, important и normal с положительным счётчиком', () => {
     expect(desktopUnreadBadgeSchema.safeParse({ count: 1, priority: 'urgent' }).success).toBe(true);
     expect(desktopUnreadBadgeSchema.safeParse({ count: 42, priority: 'important' }).success).toBe(
       true,
     );
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 5, priority: 'normal' }).success).toBe(true);
     expect(desktopUnreadBadgeSchema.safeParse({ count: 0, priority: 'important' }).success).toBe(
       false,
     );
     expect(desktopUnreadBadgeSchema.safeParse({ count: -1, priority: 'urgent' }).success).toBe(
       false,
     );
-    expect(desktopUnreadBadgeSchema.safeParse({ count: 5, priority: 'normal' }).success).toBe(
-      false,
-    );
+    expect(desktopUnreadBadgeSchema.safeParse({ count: 5, priority: 'quiet' }).success).toBe(false);
     expect(desktopUnreadBadgeSchema.safeParse({ count: 1.5, priority: 'important' }).success).toBe(
       false,
     );

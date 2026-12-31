@@ -53,7 +53,7 @@ function makeDeps(redis?: { status: string; set: ReturnType<typeof vi.fn> }) {
       pauseUntil: null,
       categories: {
         ...DEFAULT_NOTIFICATION_CATEGORIES,
-        reactions: { bell: true, push: true },
+        reactions: { bell: true, push: true, taskbar: false },
       },
     }),
     memberState: vi.fn().mockResolvedValue({
@@ -140,7 +140,7 @@ describe('ReactionAddedHandler (#1845)', () => {
     expect(eventBus.emit.mock.calls[0]![2].snapshot.masked).toBe(true);
   });
 
-  it('не создаёт уведомление по дефолту (bell=false, push=false) и при замьюченной беседе', async () => {
+  it('не создаёт уведомление по дефолту (bell=false, push=false, taskbar=false) и при замьюченной беседе', async () => {
     const { handler, service, repo } = makeDeps();
     service.settingsForDelivery.mockResolvedValueOnce({
       categories: DEFAULT_NOTIFICATION_CATEGORIES,
@@ -156,6 +156,29 @@ describe('ReactionAddedHandler (#1845)', () => {
     });
     await handler.handle(makeEvent());
     expect(repo.createFromEvent).not.toHaveBeenCalled();
+  });
+
+  it('создаёт chat.reaction, если для реакций включена только панель задач (bell=false, push=false, taskbar=true; #2081)', async () => {
+    const { handler, service, repo, eventBus } = makeDeps();
+    service.settingsForDelivery.mockResolvedValueOnce({
+      dndEnabled: false,
+      dndStart: '22:00',
+      dndEnd: '08:00',
+      pauseUntil: null,
+      categories: {
+        ...DEFAULT_NOTIFICATION_CATEGORIES,
+        reactions: { bell: false, push: false, taskbar: true },
+      },
+    });
+    service.shouldDeliverBatch.mockResolvedValueOnce([false]);
+
+    await handler.handle(makeEvent());
+
+    expect(repo.createFromEvent).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit.mock.calls[0]![2]).toMatchObject({
+      snapshot: expect.objectContaining({ kind: 'chat.reaction', silent: true }),
+    });
   });
 
   it('антиспам-дедуп (Redis NX и локальный фолбэк) блокирует повтор при мигании реакцией в течение 10 мин', async () => {

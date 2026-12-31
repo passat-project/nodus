@@ -84,10 +84,10 @@ describe('NotificationSettingsPanel (#2021)', () => {
     });
     expect(h.mutate).toHaveBeenCalledWith({ dndEnd: '07:30' });
 
-    // Категория «Срочные» заблокирована замками (без свитчей).
-    expect(screen.getAllByLabelText(ui.notifications.categoryAlwaysOn)).toHaveLength(2);
+    // Категория «Срочные» заблокирована замками во всех 3 столбцах (без свитчей).
+    expect(screen.getAllByLabelText(ui.notifications.categoryAlwaysOn)).toHaveLength(3);
 
-    // Переключатели колокольчика и пушей отправляют PATCH categories.
+    // Переключатели колокольчика, пушей и панели задач отправляют PATCH categories.
     h.mutate.mockClear();
     const directBell = screen.getByRole('switch', {
       name: `${ui.notifications.categoryLabels.direct}: ${ui.notifications.categoryColBell}`,
@@ -100,6 +100,18 @@ describe('NotificationSettingsPanel (#2021)', () => {
     });
     fireEvent.click(directPush);
     expect(h.mutate).toHaveBeenCalledWith({ categories: { direct: { push: false } } });
+
+    const directTaskbar = screen.getByRole('switch', {
+      name: `${ui.notifications.categoryLabels.direct}: ${ui.notifications.categoryColTaskbar}`,
+    });
+    fireEvent.click(directTaskbar);
+    expect(h.mutate).toHaveBeenCalledWith({ categories: { direct: { taskbar: false } } });
+
+    const tasksTaskbar = screen.getByRole('switch', {
+      name: `${ui.notifications.categoryLabels.tasks}: ${ui.notifications.categoryColTaskbar}`,
+    });
+    fireEvent.click(tasksTaskbar);
+    expect(h.mutate).toHaveBeenCalledWith({ categories: { tasks: { taskbar: true } } });
 
     // Кнопка «К списку» возвращает к ленте.
     fireEvent.click(screen.getByRole('button', { name: ui.notifications.backToList }));

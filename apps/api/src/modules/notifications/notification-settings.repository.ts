@@ -61,10 +61,16 @@ function buildCategoriesUpdateSql(patch: UpdateNotificationSettingsBody['categor
   const parts: Prisma.Sql[] = [];
   for (const key of CONFIGURABLE_NOTIFICATION_CATEGORIES) {
     const item = patch[key];
-    if (!item || (item.bell === undefined && item.push === undefined)) continue;
+    if (
+      !item ||
+      (item.bell === undefined && item.push === undefined && item.taskbar === undefined)
+    ) {
+      continue;
+    }
     const partialObj: Record<string, boolean> = {};
     if (item.bell !== undefined) partialObj.bell = item.bell;
     if (item.push !== undefined) partialObj.push = item.push;
+    if (item.taskbar !== undefined) partialObj.taskbar = item.taskbar;
     const partialJson = JSON.stringify(partialObj);
     parts.push(
       Prisma.sql`jsonb_build_object(${key}::text, COALESCE(notification_settings.categories->${key}::text, '{}'::jsonb) || ${partialJson}::jsonb)`,
