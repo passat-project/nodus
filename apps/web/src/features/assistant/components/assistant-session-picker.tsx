@@ -6,6 +6,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { formatDateTimeCompact } from '../../../shared/lib/format.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import {
@@ -17,13 +18,9 @@ import {
 import { useAssistantStore } from '../model/assistant-store.js';
 import { AssistantGlyph } from './assistant-feed.js';
 
+/** Форматирует дату последнего сообщения диалога с годом для прошлых лет (#2078). */
 function sessionTime(iso: string): string {
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(iso));
+  return formatDateTimeCompact(iso);
 }
 
 /**

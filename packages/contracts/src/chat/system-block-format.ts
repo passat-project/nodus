@@ -1,11 +1,17 @@
 import { systemMessageStrings } from '../i18n/ru-chat-system.js';
-import { DEFAULT_COMPANY_TIMEZONE } from '../time/company-time.js';
+import { companyDate, DEFAULT_COMPANY_TIMEZONE } from '../time/company-time.js';
 import type { SystemBlock, SystemFieldChangeItem } from './system-block.schemas.js';
 
-/** Форматирует ISO-дату срока в короткий деловой вид «ДД.ММ ЧЧ:ММ» по поясу компании. */
-function formatDeadlineRu(date: Date, timeZone: string = DEFAULT_COMPANY_TIMEZONE): string {
+/** Форматирует ISO-дату срока в короткий деловой вид «ДД.ММ ЧЧ:ММ» в текущем году
+ *  или «ДД.ММ.ГГГГ ЧЧ:ММ» при другом годе по часовому поясу компании (#2078). */
+function formatDeadlineRu(
+  date: Date,
+  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
+  now: Date = new Date(),
+): string {
   const parts = new Intl.DateTimeFormat('ru-RU', {
     timeZone,
+    year: 'numeric',
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
@@ -14,7 +20,13 @@ function formatDeadlineRu(date: Date, timeZone: string = DEFAULT_COMPANY_TIMEZON
   }).formatToParts(date);
   const pick = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? '';
-  return `${pick('day')}.${pick('month')} ${pick('hour')}:${pick('minute')}`;
+  const year = pick('year');
+  const nowYear = companyDate(now, timeZone).slice(0, 4);
+  const datePart =
+    year !== nowYear
+      ? `${pick('day')}.${pick('month')}.${year}`
+      : `${pick('day')}.${pick('month')}`;
+  return `${datePart} ${pick('hour')}:${pick('minute')}`;
 }
 
 /** Форматирует список имён с опциональным хвостом «и ещё N». */
@@ -61,6 +73,7 @@ function formatCompactField(item: SystemFieldChangeItem): string {
 export function formatSystemBlockText(
   block: SystemBlock | null | undefined,
   fallbackText = '',
+  now: Date = new Date(),
 ): string {
   if (!block || block.event === 'legacy') {
     return fallbackText.trim();
@@ -142,13 +155,17 @@ export function formatSystemBlockText(
     case 'task_deadline_soon': {
       if (!block.deadline) return s.entity.taskDeadlineSoon;
       const parsed = new Date(block.deadline);
-      const formatted = Number.isNaN(parsed.getTime()) ? block.deadline : formatDeadlineRu(parsed);
+      const formatted = Number.isNaN(parsed.getTime())
+        ? block.deadline
+        : formatDeadlineRu(parsed, DEFAULT_COMPANY_TIMEZONE, now);
       return `${s.entity.taskDeadlineSoon} · ${s.entity.taskOverdueDeadline} ${formatted}`;
     }
     case 'task_overdue': {
       if (!block.deadline) return s.entity.taskOverdue;
       const parsed = new Date(block.deadline);
-      const formatted = Number.isNaN(parsed.getTime()) ? block.deadline : formatDeadlineRu(parsed);
+      const formatted = Number.isNaN(parsed.getTime())
+        ? block.deadline
+        : formatDeadlineRu(parsed, DEFAULT_COMPANY_TIMEZONE, now);
       return `${s.entity.taskOverdue} · ${s.entity.taskOverdueDeadline} ${formatted}`;
     }
     case 'task_result_set': {

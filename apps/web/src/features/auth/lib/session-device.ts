@@ -1,5 +1,7 @@
 import { ui } from '@nodus/contracts';
 
+import { formatDateTimeCompact } from '../../../shared/lib/format.js';
+
 /** Распознанное описание устройства и браузера из заголовка `User-Agent` (#2060). */
 export interface ParsedSessionDevice {
   /** Читаемая подпись вида `Chrome · Windows` или `Nodus Desktop · Windows`. */
@@ -54,16 +56,9 @@ export function parseSessionDevice(userAgent: string | null): ParsedSessionDevic
   return { title: ui.auth.securitySessionUnknownDevice, kind: 'unknown' };
 }
 
-const SESSION_DATE_FORMATTER = new Intl.DateTimeFormat('ru-RU', {
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-/** Форматирует время начала сессии (`createdAt`) для строки метаданных (#2060). */
-export function formatSessionStartedAt(iso: string): string {
+/** Форматирует время начала сессии (`createdAt`) для строки метаданных (#2060, #2078). */
+export function formatSessionStartedAt(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return SESSION_DATE_FORMATTER.format(date);
+  return formatDateTimeCompact(iso, now);
 }

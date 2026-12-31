@@ -122,20 +122,37 @@ export function isSingleMinskDayBooking(startsAt: string, endsAt: string | null)
   return isoToMinskParts(startsAt).date === isoToMinskParts(endsAt).date;
 }
 
-/** Короткий форматтер даты («13 дек») в часовом поясе компании. */
+/** Короткий форматтер даты («13 дек») в часовом поясе компании для текущего года. */
 const shortDateFmt = new Intl.DateTimeFormat('ru-RU', {
   timeZone: DEFAULT_CALENDAR_TIMEZONE,
   day: 'numeric',
   month: 'short',
 });
+/** Форматтер полной даты («13.12.2027») в часовом поясе компании для другого года (#2078). */
+const fullDateFmt = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
 
-/** Форматирует дату и время для нижней строки двухстрочной полосы бронирования (#470). */
+/** Форматирует дату в часовом поясе компании: текущий год — «13 дек», другой — «13.12.2027». */
+function formatMinskBarDay(iso: string, minskDate: string, nowYear: string): string {
+  const date = new Date(iso);
+  return minskDate.slice(0, 4) !== nowYear
+    ? fullDateFmt.format(date)
+    : shortDateFmt.format(date).replace('.', '');
+}
+
+/** Форматирует дату и время для нижней строки двухстрочной полосы бронирования (#470, #2078). */
 export function formatBookingBarPeriod(
   startsAt: string,
   endsAt: string | null,
+  now: Date = new Date(),
 ): { compact: string; full: string } {
+  const nowYear = isoToMinskParts(now.toISOString()).date.slice(0, 4);
   const start = isoToMinskParts(startsAt);
-  const startDay = shortDateFmt.format(new Date(startsAt)).replace('.', '');
+  const startDay = formatMinskBarDay(startsAt, start.date, nowYear);
   if (endsAt === null) {
     return {
       compact: ui.calendar.resources.openEndedFromShort(startDay),
@@ -149,7 +166,7 @@ export function formatBookingBarPeriod(
       full: `${startDay}, ${start.time}–${end.time}`,
     };
   }
-  const endDay = shortDateFmt.format(new Date(endsAt)).replace('.', '');
+  const endDay = formatMinskBarDay(endsAt, end.date, nowYear);
   return {
     compact: `${startDay}–${endDay}`,
     full: `${startDay} ${start.time} – ${endDay} ${end.time}`,

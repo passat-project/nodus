@@ -25,13 +25,26 @@ describe('company-time (#55, F7)', () => {
     expect(companyDate(new Date('2026-10-27T08:00:00.000Z'), 'Europe/Minsk')).toBe('2026-10-27');
   });
 
-  it('дата/время человеком — без сдвига на день у вечерних сроков (#996)', () => {
+  it('дата/время человеком — без сдвига на день у вечерних сроков и с годом для другого года (#996, #2078)', () => {
+    const now2026 = new Date('2026-12-01T10:00:00.000Z');
     // 5 декабря 00:00 в Минске = 4 декабря 21:00 UTC: в UTC дата была бы 4-м.
-    expect(companyDateTimeRu(new Date('2026-12-04T21:00:00.000Z'), 'Europe/Minsk')).toBe(
+    expect(companyDateTimeRu(new Date('2026-12-04T21:00:00.000Z'), 'Europe/Minsk', now2026)).toBe(
       '5 декабря, 00:00',
     );
-    expect(companyDateTimeRu(new Date('2026-12-05T14:00:00.000Z'), 'Europe/Minsk')).toBe(
+    expect(companyDateTimeRu(new Date('2026-12-05T14:00:00.000Z'), 'Europe/Minsk', now2026)).toBe(
       '5 декабря, 17:00',
+    );
+    // Стык годов по Минску: 31.12.2026 22:30 UTC = 01.01.2027 01:30 в Минске — год виден.
+    expect(companyDateTimeRu(new Date('2026-12-31T22:30:00.000Z'), 'Europe/Minsk', now2026)).toBe(
+      '01.01.2027, 01:30',
+    );
+    // В UTC это ещё 31 декабря 2026 — тот же год, без года.
+    expect(companyDateTimeRu(new Date('2026-12-31T22:30:00.000Z'), 'UTC', now2026)).toBe(
+      '31 декабря, 22:30',
+    );
+    // Прошлый год тоже выводится с годом.
+    expect(companyDateTimeRu(new Date('2024-05-17T14:00:00.000Z'), 'Europe/Minsk', now2026)).toBe(
+      '17.05.2024, 17:00',
     );
   });
 

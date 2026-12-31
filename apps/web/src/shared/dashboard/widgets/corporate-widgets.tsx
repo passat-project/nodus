@@ -4,22 +4,26 @@ import { ui, type WidgetQueryPayload } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { formatDateTimeCompact } from '../../lib/format.js';
 import { PersonAvatar } from '../../ui/person-avatar.js';
 
 export { BannerWidget } from './static-widgets.js';
 
 const dayMonthFormatter = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
-const postDateFormatter = new Intl.DateTimeFormat('ru-RU', {
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
+const fullDateFormatter = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
 });
 
-/** Форматирует дату `YYYY-MM-DD` без сдвига часового пояса в «5 дек.». */
-function formatIsoDayMonth(iso: string): string {
+/** Форматирует дату `YYYY-MM-DD` без сдвига часового пояса в «5 дек.» (или «05.12.2027» при другом годе, если `withOtherYear`). */
+function formatIsoDayMonth(iso: string, withOtherYear = false): string {
   const [y = 2026, m = 1, d = 1] = iso.split('-').map(Number);
-  return dayMonthFormatter.format(new Date(y, m - 1, d));
+  const date = new Date(y, m - 1, d);
+  if (withOtherYear && y !== new Date().getFullYear()) {
+    return fullDateFormatter.format(date);
+  }
+  return dayMonthFormatter.format(date);
 }
 
 type NewsPayload = Extract<WidgetQueryPayload, { kind: 'news_feed' }>;
@@ -69,7 +73,7 @@ export function NewsFeedWidget({ data, isEditing }: { data: NewsPayload; isEditi
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {postDateFormatter.format(new Date(item.createdAt))}
+                {formatDateTimeCompact(item.createdAt)}
               </span>
               {!isEditing && data.channelId ? (
                 <ArrowUpRight className="size-4 text-muted-foreground opacity-0 transition-opacity group-hover/post:opacity-100" />
@@ -105,8 +109,8 @@ export function AbsencesTodayWidget({
         const typeLabel =
           ui.absences.types[item.type as keyof typeof ui.absences.types] ?? item.type;
         const period = item.endDate
-          ? `${formatIsoDayMonth(item.startDate)} – ${formatIsoDayMonth(item.endDate)}`
-          : `${ui.home.dashboard.fromDatePrefix} ${formatIsoDayMonth(item.startDate)}`;
+          ? `${formatIsoDayMonth(item.startDate, true)} – ${formatIsoDayMonth(item.endDate, true)}`
+          : `${ui.home.dashboard.fromDatePrefix} ${formatIsoDayMonth(item.startDate, true)}`;
         return (
           <div
             key={`${item.user.id}-${item.startDate}`}

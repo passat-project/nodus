@@ -17,8 +17,8 @@ import {
   type LinkPreviewProps,
 } from '../../../shared/chat/link-previews.js';
 import {
-  formatDateTime,
   formatDateTimeCompact,
+  formatDateTimeShort,
   shortPersonName,
 } from '../../../shared/lib/format.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
@@ -84,7 +84,7 @@ export function TaskHoverPreview({ task }: { task: TaskDetail }) {
             'flex items-center gap-1.5 font-mono text-label-sm tabular-nums',
             overdue ? 'text-danger' : 'text-muted-foreground',
           )}
-          title={formatDateTime(task.deadline)}
+          title={formatDateTimeShort(task.deadline)}
         >
           <span>{formatDateTimeCompact(task.deadline)}</span>
           {overdue ? <span className="font-sans font-medium">{ui.tasks.overdue}</span> : null}

@@ -80,20 +80,33 @@ export function companyMinutes(at: Date, timeZone: string = companyTimeZone()): 
   return (pick('hour') % 24) * 60 + pick('minute');
 }
 
-/** Дата и время по поясу компании человеком: «5 декабря, 17:00» — строки
- *  уведомлений о сроке (тот же вид, что чип срока в карточке): вечерние сроки
- *  не съезжают на день, а смена времени в пределах дня видна. */
-export function companyDateTimeRu(at: Date, timeZone: string = companyTimeZone()): string {
-  const date = new Intl.DateTimeFormat('ru-RU', {
-    timeZone,
-    day: 'numeric',
-    month: 'long',
-  }).format(at);
+/** Дата и время по поясу компании человеком: в текущем году — «5 декабря, 17:00»,
+ *  в другом году — «05.12.2027, 17:00» (#2078). Используется в уведомлениях о
+ *  сроках и паузе: вечерние сроки не съезжают на день, а на стыке годов год виден. */
+export function companyDateTimeRu(
+  at: Date,
+  timeZone: string = companyTimeZone(),
+  now: Date = new Date(),
+): string {
   const time = new Intl.DateTimeFormat('ru-RU', {
     timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+  }).format(at);
+  if (companyYear(at, timeZone) !== companyYear(now, timeZone)) {
+    const dateWithYear = new Intl.DateTimeFormat('ru-RU', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(at);
+    return `${dateWithYear}, ${time}`;
+  }
+  const date = new Intl.DateTimeFormat('ru-RU', {
+    timeZone,
+    day: 'numeric',
+    month: 'long',
   }).format(at);
   return `${date}, ${time}`;
 }

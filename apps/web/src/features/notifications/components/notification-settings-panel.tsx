@@ -10,6 +10,7 @@ import { Input } from '@nodus/ui/components/input';
 import { Label } from '@nodus/ui/components/label';
 import { Switch } from '@nodus/ui/components/switch';
 
+import { formatDateTimeCompact } from '../../../shared/lib/format.js';
 import { WebPushToggle } from '../../../shared/ui/web-push-toggle.js';
 import {
   useNotificationSettings,
@@ -27,23 +28,18 @@ export function tomorrowMorningIso(now: Date = new Date()): string {
   return next.toISOString();
 }
 
-/** Форматирует метку окончания паузы в компактный вид (`HH:mm` сегодня или `dd.MM HH:mm`). */
-function formatPauseUntil(iso: string): string {
+/** Форматирует метку окончания паузы в компактный вид (`HH:mm` сегодня,
+ *  `ДД.ММ, ЧЧ:ММ` в текущем году или `ДД.ММ.ГГГГ, ЧЧ:ММ` на стыке лет, #2078). */
+export function formatPauseUntil(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const now = new Date();
   const sameDay =
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();
   return sameDay
     ? date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString('ru-RU', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+    : formatDateTimeCompact(iso, now);
 }
 
 /**

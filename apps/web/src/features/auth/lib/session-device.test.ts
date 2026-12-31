@@ -37,7 +37,14 @@ describe('parseSessionDevice и formatSessionStartedAt (#2060)', () => {
     });
   });
 
-  it('возвращает исходную строку при невалидной дате', () => {
-    expect(formatSessionStartedAt('not-a-date')).toBe('not-a-date');
+  it('форматирует дату начала сессии без года в текущем году и с годом в другом году (#2078)', () => {
+    const now2026 = new Date(2026, 11, 31, 12, 0);
+    expect(formatSessionStartedAt('not-a-date', now2026)).toBe('not-a-date');
+    expect(formatSessionStartedAt(new Date(2026, 11, 12, 14, 0).toISOString(), now2026)).toBe(
+      '12.12, 14:00',
+    );
+    expect(formatSessionStartedAt(new Date(2025, 11, 12, 14, 0).toISOString(), now2026)).toBe(
+      '12.12.2025, 14:00',
+    );
   });
 });

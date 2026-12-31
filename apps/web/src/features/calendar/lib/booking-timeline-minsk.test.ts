@@ -16,12 +16,14 @@ import {
 } from '../components/dialogs/booking-form-draft.js';
 import {
   buildResourceTimelineGroups,
+  formatBookingBarPeriod,
   formatMinskDateTimeShort,
   minskDateTimeToIso,
   minskLocalIsoDay,
   minskPickerDate,
   minskPickerIso,
 } from './booking-timeline.js';
+import { eventPeriod } from './meeting-calendar.js';
 
 const ADMIN = {
   id: MOCK_ACTOR_ID,
@@ -118,6 +120,38 @@ describe('Календарь ресурсов: пояс Europe/Minsk, серии
     expect(formatMinskDateTimeShort(nightIso)).toBe('15.12.2026, 00:15');
     expect(formatMinskDateTimeShort(eveningIso)).toBe('15.12.2026, 23:45');
     expect(formatMinskDateTimeShort('invalid-date')).toBe('');
+  });
+
+  it('formatBookingBarPeriod и eventPeriod показывают год ДД.ММ.ГГГГ, если дата в другом году (#2078)', () => {
+    const now2026 = new Date('2026-12-31T10:00:00.000Z');
+    const sameYear = formatBookingBarPeriod(
+      '2026-12-31T07:00:00.000Z',
+      '2026-12-31T09:00:00.000Z',
+      now2026,
+    );
+    expect(sameYear.full).toBe('31 дек, 10:00–12:00');
+
+    const crossYear = formatBookingBarPeriod(
+      '2026-12-31T07:00:00.000Z',
+      '2027-01-05T09:00:00.000Z',
+      now2026,
+    );
+    expect(crossYear.compact).toBe('31 дек–05.01.2027');
+    expect(crossYear.full).toBe('31 дек 10:00 – 05.01.2027 12:00');
+
+    const nextYearOpenEnded = formatBookingBarPeriod('2027-01-10T07:00:00.000Z', null, now2026);
+    expect(nextYearOpenEnded.full).toContain('10.01.2027');
+
+    const multiDayMeeting = eventPeriod(
+      {
+        startsAt: '2026-12-31T07:00:00.000Z',
+        endsAt: '2027-01-02T09:00:00.000Z',
+        allDay: false,
+      },
+      now2026,
+    );
+    expect(multiDayMeeting).toContain('31 дек');
+    expect(multiDayMeeting).toContain('02.01.2027');
   });
 
   it('buildInitialDraft и buildUpdateBookingPayload сохраняют минские часы без сдвига', () => {

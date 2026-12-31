@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { taskNotices } from './task-notifications.js';
 
@@ -205,25 +205,46 @@ describe('taskNotices', () => {
     ).toEqual([]);
   });
 
-  it('просрочка — обоим без дублей, с датой истёкшего срока без ПП-', () => {
-    const overdue = taskNotices(
-      'task.overdue',
-      {
-        number: 2,
-        title: 'T',
-        deadline: '2026-12-05T14:00:00.000Z',
-        assigneeId: 'x',
-        creatorId: 'x',
-      },
-      null,
-    );
-    expect(overdue).toHaveLength(1);
-    expect(overdue[0]).toEqual({
-      userId: 'x',
-      kind: 'action.deadline',
-      subjectTitle: 'T',
-      preview: 'Истёк срок выполнения задачи · был до 5 декабря, 17:00',
-    });
+  it('просрочка — обоим без дублей, с датой истёкшего срока без ПП- и с годом для другого года (#2078)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-10T10:00:00.000Z'));
+    try {
+      const overdue = taskNotices(
+        'task.overdue',
+        {
+          number: 2,
+          title: 'T',
+          deadline: '2026-12-05T14:00:00.000Z',
+          assigneeId: 'x',
+          creatorId: 'x',
+        },
+        null,
+      );
+      expect(overdue).toHaveLength(1);
+      expect(overdue[0]).toEqual({
+        userId: 'x',
+        kind: 'action.deadline',
+        subjectTitle: 'T',
+        preview: 'Истёк срок выполнения задачи · был до 5 декабря, 17:00',
+      });
+
+      const oldOverdue = taskNotices(
+        'task.overdue',
+        {
+          number: 3,
+          title: 'Старая',
+          deadline: '2023-07-12T14:00:00.000Z',
+          assigneeId: 'x',
+          creatorId: 'x',
+        },
+        null,
+      );
+      expect(oldOverdue[0]?.preview).toBe(
+        'Истёк срок выполнения задачи · был до 12.07.2023, 17:00',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('решающие нового статуса — «Ждёт вашего решения», нажавший исключён (#433)', () => {

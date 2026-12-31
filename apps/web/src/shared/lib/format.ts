@@ -68,6 +68,13 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** Опции календарной даты в UTC: исключает сдвиг на −1 день в западных часовых поясах. */
 const DATE_UTC_OPTIONS: Intl.DateTimeFormatOptions = { ...DATE_OPTIONS, timeZone: 'UTC' };
 const dateUtcFormat = new Intl.DateTimeFormat('ru-RU', DATE_UTC_OPTIONS);
+const LIST_DAY_MONTH_YEAR_UTC_OPTIONS: Intl.DateTimeFormatOptions = {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'UTC',
+};
+const listDayMonthYearUtcFormat = new Intl.DateTimeFormat('ru-RU', LIST_DAY_MONTH_YEAR_UTC_OPTIONS);
 const DATE_TIME_COMPACT_OPTIONS: Intl.DateTimeFormatOptions = {
   day: '2-digit',
   month: '2-digit',
@@ -95,19 +102,45 @@ const dateTimeShortFormat = zonedFormatterFactory('ru-RU', DATE_TIME_SHORT_OPTIO
 const listDayMonthFormat = zonedFormatterFactory('ru-RU', LIST_DAY_MONTH_OPTIONS);
 const listDayMonthYearFormat = zonedFormatterFactory('ru-RU', LIST_DAY_MONTH_YEAR_OPTIONS);
 
-/** Дата/время в русской деловой форме: «3 сентября, 17:00». */
-export function formatDateTime(iso: string): string {
+/** Дата/время в русской деловой форме: в текущем году — «3 сентября, 17:00»,
+ *  в другом году — «03.09.2027, 17:00» (#2078). */
+export function formatDateTime(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (!Number.isNaN(date.getTime()) && date.getFullYear() !== now.getFullYear()) {
+    return dateTimeShortFormat().format(date);
+  }
   return formatWith(iso, dateTimeFormat, (d) => d.toLocaleString('ru-RU', DATE_TIME_OPTIONS));
 }
 
-/** Дата в русской деловой форме: «3 сентября». Календарные строки `YYYY-MM-DD` форматируются в UTC. */
-export function formatDate(iso: string): string {
+/** Дата без года (строго «3 сентября», например день рождения #999).
+ *  Календарные строки `YYYY-MM-DD` форматируются в UTC. */
+export function formatDayMonth(iso: string): string {
   if (DATE_ONLY_RE.test(iso)) {
     return formatWith(
       iso,
       () => dateUtcFormat,
       (d) => d.toLocaleDateString('ru-RU', DATE_UTC_OPTIONS),
     );
+  }
+  return formatWith(iso, dateFormat, (d) => d.toLocaleDateString('ru-RU', DATE_OPTIONS));
+}
+
+/** Дата в русской деловой форме: в текущем году — «3 сентября»,
+ *  в другом году — «03.09.2027» (#2078). Календарные строки `YYYY-MM-DD` форматируются в UTC. */
+export function formatDate(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (DATE_ONLY_RE.test(iso)) {
+    if (!Number.isNaN(date.getTime()) && date.getUTCFullYear() !== now.getFullYear()) {
+      return listDayMonthYearUtcFormat.format(date);
+    }
+    return formatWith(
+      iso,
+      () => dateUtcFormat,
+      (d) => d.toLocaleDateString('ru-RU', DATE_UTC_OPTIONS),
+    );
+  }
+  if (!Number.isNaN(date.getTime()) && date.getFullYear() !== now.getFullYear()) {
+    return listDayMonthYearFormat().format(date);
   }
   return formatWith(iso, dateFormat, (d) => d.toLocaleDateString('ru-RU', DATE_OPTIONS));
 }
@@ -162,8 +195,13 @@ export function formatTime(iso: string): string {
     : timeFormat().format(date);
 }
 
-/** Компактная дата/время для тесных карточек (превью ссылки, многодневный лог): «12.11, 14:00». */
-export function formatDateTimeCompact(iso: string): string {
+/** Компактная дата/время для тесных карточек (канбан, превью ссылки, многодневный лог):
+ *  в текущем году — «12.11, 14:00», в другом году — «12.11.2027, 14:00» (#2078). */
+export function formatDateTimeCompact(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (!Number.isNaN(date.getTime()) && date.getFullYear() !== now.getFullYear()) {
+    return dateTimeShortFormat().format(date);
+  }
   return formatWith(iso, dateTimeCompactFormat, (d) =>
     d.toLocaleString('ru-RU', DATE_TIME_COMPACT_OPTIONS),
   );

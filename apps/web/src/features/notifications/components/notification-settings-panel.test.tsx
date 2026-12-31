@@ -18,7 +18,11 @@ vi.mock('../../../shared/ui/web-push-toggle.js', () => ({
   WebPushToggle: () => <div data-testid="web-push-toggle" />,
 }));
 
-import { NotificationSettingsPanel } from './notification-settings-panel.js';
+import {
+  formatPauseUntil,
+  NotificationSettingsPanel,
+  tomorrowMorningIso,
+} from './notification-settings-panel.js';
 
 function defaultSettings(): NotificationSettings {
   return {
@@ -117,5 +121,18 @@ describe('NotificationSettingsPanel (#2021)', () => {
     const resumeBtn = screen.getByRole('button', { name: ui.notifications.pauseResume });
     fireEvent.click(resumeBtn);
     expect(h.mutate).toHaveBeenCalledWith({ pauseUntil: null });
+  });
+
+  it('formatPauseUntil показывает время сегодня, ДД.ММ в текущем году и ДД.ММ.ГГГГ на стыке лет (#2078)', () => {
+    const dec31 = new Date(2026, 11, 31, 17, 0);
+    const sameDay = new Date(2026, 11, 31, 19, 0).toISOString();
+    expect(formatPauseUntil(sameDay, dec31)).toBe('19:00');
+
+    const dec15 = new Date(2026, 11, 15, 17, 0);
+    expect(formatPauseUntil(tomorrowMorningIso(dec15), dec15)).toBe('16.12, 09:00');
+
+    // Стык годов: 31 декабря «До завтра» → 01.01.2027 09:00 с явным годом.
+    expect(formatPauseUntil(tomorrowMorningIso(dec31), dec31)).toBe('01.01.2027, 09:00');
+    expect(formatPauseUntil('not-a-date', dec31)).toBe('');
   });
 });

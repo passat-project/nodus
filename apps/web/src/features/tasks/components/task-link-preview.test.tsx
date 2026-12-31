@@ -117,14 +117,25 @@ describe('TaskLinkPreview (инлайн-ссылка #645, #1412)', () => {
     expect(mocks.openCard).not.toHaveBeenCalled();
   });
 
-  it('TaskHoverPreview отображает номер, тип, стадию, ответственного, приоритет и просрочку', () => {
-    render(<TaskHoverPreview task={taskFixture({ priority: 'high' })} />);
+  it('TaskHoverPreview отображает номер, тип, стадию, ответственного, приоритет, просрочку и год в подсказке срока', () => {
+    const currentYear = new Date().getFullYear();
+    const { container } = render(
+      <TaskHoverPreview
+        task={taskFixture({
+          priority: 'high',
+          deadline: `${currentYear}-12-31T14:00:00.000Z`,
+        })}
+      />,
+    );
     expect(screen.getByText('Подготовить раздел АР стадии П')).toBeTruthy();
     expect(screen.getByText('№ 125')).toBeTruthy();
     expect(screen.getByText('Поручение')).toBeTruthy();
     expect(screen.getByText('В работе')).toBeTruthy();
     expect(screen.getByText('Александр Климович')).toBeTruthy();
     expect(screen.getByText('Высокий')).toBeTruthy();
+    expect(container.querySelector('[title]')?.getAttribute('title')).toContain(
+      String(currentYear),
+    );
 
     cleanup();
     render(

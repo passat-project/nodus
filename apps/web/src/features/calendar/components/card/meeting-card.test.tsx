@@ -139,7 +139,7 @@ it('обсуждение от трёх человек — один чат вст
   expect(first).toHaveLength(1);
   expect(first[0]).toMatchObject({ author: { id: currentAuthUser.id } });
   expect(first[0]!.text).toBe(
-    `${t.chatIntro(event.title, '21 апр, 10:00–11:00')}\n${meetingLink(event)}`,
+    `${t.chatIntro(event.title, '21.04.2032, 10:00–11:00')}\n${meetingLink(event)}`,
   );
   fireEvent.click(screen.getByText(t.discuss));
   await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
@@ -161,7 +161,7 @@ it('обсуждение вдвоём открывает личную переп
     expect(open).toHaveBeenCalledWith({ kind: 'messenger', id: 'direct-chat' }, undefined),
   );
   expect(useChatDrafts.getState().drafts['conversation:direct-chat']?.text).toBe(
-    `${t.chatIntro(event.title, '21 апр, 10:00–11:00')}\n${meetingLink(event)}\n`,
+    `${t.chatIntro(event.title, '21.04.2032, 10:00–11:00')}\n${meetingLink(event)}\n`,
   );
 });
 
@@ -171,7 +171,7 @@ it('задача из встречи получает шапку, повестк
   fireEvent.click(screen.getByText(t.createTask));
   expect(useTaskCreateStore.getState().prefill).toEqual({
     title: event.title,
-    description: `${t.taskHeader(event.title, '21 апр, 10:00–11:00')}\n\n> Согласовать чертежи\n> https://meet.example.org/12\n> file:///test`,
+    description: `${t.taskHeader(event.title, '21.04.2032, 10:00–11:00')}\n\n> Согласовать чертежи\n> https://meet.example.org/12\n> file:///test`,
     source: { kind: 'meeting', url: meetingLink(event) },
     contextLabel: ui.taskCreate.contextFromMeeting,
   });

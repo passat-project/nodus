@@ -1,5 +1,6 @@
 import type { ModuleRef } from '@nestjs/core';
 import {
+  companyDate,
   DEFAULT_COMPANY_TIMEZONE,
   ui,
   type CustomFieldChange,
@@ -17,9 +18,10 @@ import {
 export const SYSTEM_MAX_INLINE_NAMES = 3;
 /** Максимальная длина отрывка текста/названия в системной строке. */
 const MAX_VALUE_LEN = 80;
-/** Форматтер «ДД.ММ ЧЧ:ММ» в часовом поясе компании. */
+/** Форматтер «ДД.ММ.ГГГГ ЧЧ:ММ» в часовом поясе компании (год выводится только при отличии от текущего, #2078). */
 const DATE_TIME_FMT = new Intl.DateTimeFormat('ru-RU', {
   timeZone: DEFAULT_COMPANY_TIMEZONE,
+  year: 'numeric',
   day: '2-digit',
   month: '2-digit',
   hour: '2-digit',
@@ -80,10 +82,11 @@ export async function resolveInlineUserNames(
   return extraCount > 0 ? { userNames, extraCount } : { userNames };
 }
 
-/** Форматирует ISO-дату/время в короткий вид «ДД.ММ ЧЧ:ММ» или «ДД.ММ.ГГГГ». */
+/** Форматирует ISO-дату/время в «ДД.ММ ЧЧ:ММ» (текущий год), «ДД.ММ.ГГГГ ЧЧ:ММ» (другой год, #2078) или «ДД.ММ.ГГГГ» (без времени). */
 export function formatSystemIsoDate(
   iso: string | null | undefined,
   withTime = true,
+  now: Date = new Date(),
 ): string | null {
   if (!iso) return null;
   const date = new Date(iso);
@@ -93,7 +96,13 @@ export function formatSystemIsoDate(
   }
   const parts = DATE_TIME_FMT.formatToParts(date);
   const pick = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
-  return `${pick('day')}.${pick('month')} ${pick('hour')}:${pick('minute')}`;
+  const year = pick('year');
+  const nowYear = companyDate(now, DEFAULT_COMPANY_TIMEZONE).slice(0, 4);
+  const datePart =
+    year !== nowYear
+      ? `${pick('day')}.${pick('month')}.${year}`
+      : `${pick('day')}.${pick('month')}`;
+  return `${datePart} ${pick('hour')}:${pick('minute')}`;
 }
 
 /** Переводит системный код приоритета задачи в русскую подпись из i18n. */

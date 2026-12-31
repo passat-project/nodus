@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { taskNotices } from './task-notifications.js';
 
 /** Смена срока задачи (#996): адресаты, вид и текст уведомления. */
 describe('taskNotices: смена срока (#996)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T10:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it('постановщику, ответственному и соисполнителям, кроме изменившего', () => {
     const payload = {
       number: 5,
@@ -67,6 +74,14 @@ describe('taskNotices: смена срока (#996)', () => {
 });
 
 describe('taskNotices — напоминание о скором сроке (#1676)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-20T10:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('уведомляет исполнителя и соисполнителей, но не постановщика', () => {
     const notices = taskNotices(
       'task.deadline_soon',
@@ -109,5 +124,21 @@ describe('taskNotices — напоминание о скором сроке (#16
       null,
     );
     expect(filtered.map((n) => n.userId)).toEqual(['co1']);
+  });
+
+  it('показывает год ДД.ММ.ГГГГ, когда срок задачи приходится на другой год (#2078)', () => {
+    const notices = taskNotices(
+      'task.deadline_soon',
+      {
+        title: 'План на январь',
+        deadline: '2027-01-12T14:00:00.000Z',
+        creatorId: 'cr',
+        assigneeId: 'as',
+      },
+      null,
+    );
+    expect(notices[0]?.preview).toBe(
+      'Срок выполнения задачи истекает в ближайший рабочий день · до 12.01.2027, 17:00',
+    );
   });
 });

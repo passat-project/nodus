@@ -27,20 +27,45 @@ const fmt = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',
   timeZone: DEFAULT_CALENDAR_TIMEZONE,
 });
+const fmtWithYear = new Intl.DateTimeFormat('ru-RU', {
+  weekday: 'short',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+});
 const shortDay = new Intl.DateTimeFormat('ru-RU', {
   month: 'short',
   day: 'numeric',
   timeZone: 'UTC',
 });
+const fullDay = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
 
-/** Дата строки списка: у встречи на несколько дней — её первый и последний день. */
+/** Форматирует одиночный день встречи с полным годом `ДД.ММ.ГГГГ`, если год отличается от текущего (#2078). */
+function formatSingleMeetingDay(startsAt: string, dayIso: string, nowYear: string): string {
+  const start = new Date(startsAt);
+  return dayIso.slice(0, 4) !== nowYear ? fmtWithYear.format(start) : fmt.format(start);
+}
+
+/** Дата строки списка: у встречи на несколько дней — её первый и последний день
+ *  (с полным годом `ДД.ММ.ГГГГ`, если дата относится к другому году, #2078). */
 function dates(item: MeetingItem) {
   const { first, last } = meetingSpan(item);
-  if (first === last) return fmt.format(new Date(item.startsAt));
-  const end = shortDay.format(new Date(last));
-  return first.slice(0, 7) === last.slice(0, 7)
+  const nowYear = isoToMinskParts(new Date().toISOString()).date.slice(0, 4);
+  if (first === last) {
+    return formatSingleMeetingDay(item.startsAt, first, nowYear);
+  }
+  const formatEdge = (iso: string) =>
+    iso.slice(0, 4) !== nowYear ? fullDay.format(new Date(iso)) : shortDay.format(new Date(iso));
+  const end = formatEdge(last);
+  return first.slice(0, 7) === last.slice(0, 7) && first.slice(0, 4) === nowYear
     ? ui.common.dayRange(Number(first.slice(-2)), end)
-    : ui.common.weekRange(shortDay.format(new Date(first)), end);
+    : ui.common.weekRange(formatEdge(first), end);
 }
 
 function title(item: MeetingItem) {
@@ -155,6 +180,7 @@ export function MeetingList({
         {items.map((m, index) => {
           const prev = items[index - 1];
           const dayIso = isoToMinskParts(m.startsAt).date;
+          const nowYear = isoToMinskParts(new Date().toISOString()).date.slice(0, 4);
           const dayOff = isWorkCalendarDayOff(dayIso, workCalendar);
           return (
             <div key={meetingKey(m)}>
@@ -165,7 +191,7 @@ export function MeetingList({
                     dayOff ? 'text-danger' : 'text-muted-foreground',
                   )}
                 >
-                  {fmt.format(new Date(m.startsAt))}
+                  {formatSingleMeetingDay(m.startsAt, dayIso, nowYear)}
                 </h3>
               ) : null}
               <button

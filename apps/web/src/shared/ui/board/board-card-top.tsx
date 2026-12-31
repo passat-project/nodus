@@ -9,6 +9,8 @@ import { BoardNonStickyTooltip } from './board-card-people.js';
  * Верхняя строка шапки карточки канбана (`[data-card-top]`):
  * слева тихий номер `№1042` (`11px`) и значок источника, справа крупный флажок приоритета
  * (`size-3.5`) и компактный чип крайнего срока (`DeadlineChip compact`).
+ * `flex-wrap` защищает узкую карточку (`240px`) от обрезки и вылезания за край,
+ * когда крайний срок в другом году отображается с полным годом `ДД.ММ.ГГГГ, ЧЧ:ММ` (#2078).
  */
 export function BoardCardTopRow({
   task,
@@ -24,7 +26,10 @@ export function BoardCardTopRow({
   priority: 'high' | 'urgent' | null;
 }) {
   return (
-    <span data-card-top="" className="flex min-w-0 items-center justify-between gap-1">
+    <span
+      data-card-top=""
+      className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 gap-y-0.5"
+    >
       <span className="flex shrink-0 items-center gap-1">
         {showNumber ? (
           <span className="font-mono text-[11px] text-muted-foreground/70 tabular-nums">
@@ -46,7 +51,7 @@ export function BoardCardTopRow({
         ) : null}
       </span>
 
-      <span className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+      <span className="ml-auto flex min-w-0 items-center gap-1">
         {priority ? (
           <BoardNonStickyTooltip label={ui.tasks.priority[priority]}>
             <span
@@ -62,12 +67,7 @@ export function BoardCardTopRow({
           </BoardNonStickyTooltip>
         ) : null}
         {showDeadline ? (
-          <DeadlineChip
-            compact
-            deadline={task.deadline}
-            state={task.stage.systemState}
-            className="shrink-0"
-          />
+          <DeadlineChip compact deadline={task.deadline} state={task.stage.systemState} />
         ) : null}
       </span>
     </span>

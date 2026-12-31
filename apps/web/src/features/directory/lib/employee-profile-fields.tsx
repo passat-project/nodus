@@ -19,7 +19,7 @@ import type { UserCard, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import type { CardRef } from '../../../app/shell/card-stack.js';
-import { formatDate, formatDateWithYear } from '../../../shared/lib/format.js';
+import { formatDateWithYear, formatDayMonth } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { EntityFieldDef } from '../../../shared/ui/entity-fields.js';
 import { UserStatusChip } from './employee-fields.js';
@@ -184,9 +184,10 @@ export function employeeProfileDefs(args: {
       key: 'birthDate',
       icon: <Cake className="size-3.5" />,
       label: ui.employees.fieldBirthDate,
+      // День рождения — строго без года (решение владельца, #999).
       render: () =>
         card.birthDate ? (
-          <span className={monoValue}>{formatDate(card.birthDate)}</span>
+          <span className={monoValue}>{formatDayMonth(card.birthDate)}</span>
         ) : (
           ui.common.notSet
         ),

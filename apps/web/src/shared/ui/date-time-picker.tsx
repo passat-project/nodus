@@ -220,8 +220,10 @@ export function DateTimePicker({
       >
         {validValue
           ? withTime
-            ? `${dayMonthFmt().format(validValue)} ${valueTime(validValue)}`
-            : format === 'full'
+            ? validValue.getFullYear() !== now.getFullYear()
+              ? `${formatDateRu(validValue)}, ${valueTime(validValue)}`
+              : `${dayMonthFmt().format(validValue)} ${valueTime(validValue)}`
+            : format === 'full' || validValue.getFullYear() !== now.getFullYear()
               ? formatDateRu(validValue)
               : dayMonthFmt().format(validValue)
           : placeholder}
