@@ -49,8 +49,8 @@ export const structureFields: FieldDef[] = [
     id: 'deadline',
     label: ui.structure.columnDeadline,
     defaultVisible: true,
-    defaultWidth: 74,
-    minWidth: 70,
+    defaultWidth: 108,
+    minWidth: 96,
   },
   {
     id: 'assignee',

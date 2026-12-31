@@ -151,14 +151,38 @@ describe('formatSystemBlockText (#733)', () => {
       }),
     ).toBe('Убрал: Полина');
 
+    const now2026 = new Date('2026-12-20T10:00:00Z');
     expect(fmt({ event: 'task_deadline_soon' })).toBe('Скоро срок задачи');
-    expect(fmt({ event: 'task_deadline_soon', deadline: '2026-12-21T14:00:00Z' })).toBe(
-      'Скоро срок задачи · срок 21.12 17:00',
-    );
+    expect(
+      formatSystemBlockText(
+        { kind: 'system', event: 'task_deadline_soon', deadline: '2026-12-21T14:00:00Z' },
+        '',
+        now2026,
+      ),
+    ).toBe('Скоро срок задачи · срок 21.12 17:00');
+    // Стык годов: срок 2027 года (и 31.12 22:30 UTC = 01.01.2027 01:30 в Минске) показывает полный год (#2078).
+    expect(
+      formatSystemBlockText(
+        { kind: 'system', event: 'task_deadline_soon', deadline: '2026-12-31T22:30:00Z' },
+        '',
+        now2026,
+      ),
+    ).toBe('Скоро срок задачи · срок 01.01.2027 01:30');
     expect(fmt({ event: 'task_overdue' })).toBe('Задача просрочена');
-    expect(fmt({ event: 'task_overdue', deadline: '2026-12-12T15:00:00Z' })).toBe(
-      'Задача просрочена · срок 12.12 18:00',
-    );
+    expect(
+      formatSystemBlockText(
+        { kind: 'system', event: 'task_overdue', deadline: '2026-12-12T15:00:00Z' },
+        '',
+        now2026,
+      ),
+    ).toBe('Задача просрочена · срок 12.12 18:00');
+    expect(
+      formatSystemBlockText(
+        { kind: 'system', event: 'task_overdue', deadline: '2024-05-17T14:00:00Z' },
+        '',
+        now2026,
+      ),
+    ).toBe('Задача просрочена · срок 17.05.2024 17:00');
     expect(fmt({ event: 'task_overdue', deadline: 'bad-date' })).toBe(
       'Задача просрочена · срок bad-date',
     );

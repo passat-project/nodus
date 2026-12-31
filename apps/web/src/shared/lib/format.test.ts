@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   firstNameOf,
   formatDate,
+  formatDateTime,
   formatDateWithYear,
   formatDateTimeCompact,
+  formatDayMonth,
   formatListTimestamp,
   formatTime,
   formatVideoDuration,
@@ -42,13 +44,37 @@ describe('shortPersonName', () => {
   });
 });
 
-describe('formatDateTimeCompact (превью ссылки на задачу)', () => {
-  it('день.месяц + время без года', () => {
-    expect(formatDateTimeCompact(new Date(2026, 10, 12, 14, 5).toISOString())).toBe('12.11, 14:05');
+describe('formatDateTime / formatDateTimeCompact (#2078: год только при отличии от текущего)', () => {
+  const now2026 = new Date(2026, 11, 31, 12, 0);
+
+  it('formatDateTime: текущий год без года, другой год — ДД.ММ.ГГГГ, ЧЧ:ММ', () => {
+    expect(formatDateTime(new Date(2026, 8, 3, 17, 0).toISOString(), now2026)).toBe(
+      '3 сентября в 17:00',
+    );
+    expect(formatDateTime(new Date(2027, 1, 12, 17, 0).toISOString(), now2026)).toBe(
+      '12.02.2027, 17:00',
+    );
+    expect(formatDateTime(new Date(2023, 6, 12, 11, 36).toISOString(), now2026)).toBe(
+      '12.07.2023, 11:36',
+    );
+  });
+
+  it('formatDateTimeCompact: текущий год — ДД.ММ, ЧЧ:ММ; другой год — ДД.ММ.ГГГГ, ЧЧ:ММ', () => {
+    expect(formatDateTimeCompact(new Date(2026, 10, 12, 14, 5).toISOString(), now2026)).toBe(
+      '12.11, 14:05',
+    );
+    expect(formatDateTimeCompact(new Date(2027, 1, 12, 17, 0).toISOString(), now2026)).toBe(
+      '12.02.2027, 17:00',
+    );
+    expect(formatDateTimeCompact(new Date(2024, 4, 17, 17, 0).toISOString(), now2026)).toBe(
+      '17.05.2024, 17:00',
+    );
   });
 });
 
-describe('formatDate — календарные даты YYYY-MM-DD в UTC (W9-20)', () => {
+describe('formatDate и formatDayMonth — календарные даты YYYY-MM-DD в UTC (W9-20, #2078)', () => {
+  const now2026 = new Date(2026, 11, 31, 12, 0);
+
   it('форматирует date-only строки в UTC без сдвига на −1 день в западных часовых поясах', () => {
     const usedTimeZones: string[] = [];
     const descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, 'format');
@@ -63,9 +89,10 @@ describe('formatDate — календарные даты YYYY-MM-DD в UTC (W9-2
       },
     });
     try {
-      expect(formatDate('2026-12-01')).toBe('1 декабря');
-      expect(formatDate('2026-01-01')).toBe('1 января');
-      expect(usedTimeZones).toEqual(['UTC', 'UTC']);
+      expect(formatDate('2026-12-01', now2026)).toBe('1 декабря');
+      expect(formatDate('2026-01-01', now2026)).toBe('1 января');
+      expect(formatDate('2027-02-12', now2026)).toBe('12.02.2027');
+      expect(usedTimeZones).toEqual(['UTC', 'UTC', 'UTC']);
     } finally {
       if (descriptor) {
         Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', descriptor);
@@ -73,9 +100,13 @@ describe('formatDate — календарные даты YYYY-MM-DD в UTC (W9-2
     }
   });
 
-  it('корректно обрабатывает полную ISO-строку и битую дату', () => {
-    expect(formatDate(new Date(2026, 8, 3, 12, 0).toISOString())).toBe('3 сентября');
-    expect(formatDate('не дата')).toBe('Invalid Date');
+  it('корректно обрабатывает полную ISO-строку, другой год, битую дату и formatDayMonth (ДР без года)', () => {
+    expect(formatDate(new Date(2026, 8, 3, 12, 0).toISOString(), now2026)).toBe('3 сентября');
+    expect(formatDate(new Date(2027, 1, 12, 12, 0).toISOString(), now2026)).toBe('12.02.2027');
+    expect(formatDate(new Date(2023, 6, 12, 12, 0).toISOString(), now2026)).toBe('12.07.2023');
+    expect(formatDate('не дата', now2026)).toBe('Invalid Date');
+    expect(formatDayMonth(new Date(1990, 4, 17, 12, 0).toISOString())).toBe('17 мая');
+    expect(formatDayMonth('1990-05-17')).toBe('17 мая');
   });
 });
 

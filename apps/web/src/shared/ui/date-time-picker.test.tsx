@@ -36,6 +36,30 @@ describe('DateTimePicker: подпись триггера', () => {
     expect(trigger.textContent).toContain('12.01.1990');
     expect(trigger.textContent).not.toContain('января');
   });
+
+  it('short — показывает год ДД.ММ.ГГГГ, если год значения отличается от текущего (#2078)', () => {
+    const nextYear = new Date().getFullYear() + 1;
+    const { rerender } = render(
+      <DateTimePicker
+        value={new Date(nextYear, 1, 12, 17, 0)}
+        onChange={() => vi.fn()}
+        ariaLabel="Срок следующего года"
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Срок следующего года' });
+    expect(trigger.textContent).toContain(`12.02.${nextYear}, 17:00`);
+
+    rerender(
+      <DateTimePicker
+        value={new Date(nextYear, 1, 12)}
+        onChange={() => vi.fn()}
+        ariaLabel="Срок следующего года"
+        withTime={false}
+      />,
+    );
+    expect(trigger.textContent).toContain(`12.02.${nextYear}`);
+    expect(trigger.textContent).not.toContain('февраля');
+  });
 });
 
 describe('DateTimePicker: выбор года (#923)', () => {

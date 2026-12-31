@@ -84,6 +84,17 @@ describe('MeetingsQueryService, AvailabilityService и helpers (#471)', () => {
     expect(buildMeetingCardUrl(roomId, startsAt)).toContain(`/calendar?cards=meeting:${roomId}`);
     expect(formatMeetingChatWhen({ startsAt, endsAt, allDay: false } as never)).toContain('10:00');
     expect(formatMeetingChatWhen({ startsAt, endsAt, allDay: true } as never)).toBeTruthy();
+    // Стык годов (#2078): встреча следующего года показывает полную дату ДД.ММ.ГГГГ.
+    expect(
+      formatMeetingChatWhen(
+        {
+          startsAt: '2027-01-15T07:00:00.000Z',
+          endsAt: '2027-01-15T08:00:00.000Z',
+          allDay: false,
+        } as never,
+        new Date('2026-12-31T12:00:00.000Z'),
+      ),
+    ).toBe('15.01.2027, 10:00–11:00');
   });
 
   it('MeetingsQueryService фильтрует приватность, чужих коллег, view=list курсор и слои', async () => {

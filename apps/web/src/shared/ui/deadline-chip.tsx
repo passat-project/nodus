@@ -2,7 +2,7 @@ import { CalendarClock } from 'lucide-react';
 import { isOpenState, ui, type TaskSystemState } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatDateTime, formatDateTimeCompact } from '../lib/format.js';
+import { formatDateTime, formatDateTimeCompact, formatDateTimeShort } from '../lib/format.js';
 
 /** Чип срока: просрочен — красный, сегодня — оранжевый, далее — нейтральный.
  *  Срочность — только пока работа не сдана (фаза open): у задачи на
@@ -49,7 +49,7 @@ export function DeadlineChip({
         )}
       >
         <CalendarClock className="size-3 shrink-0" aria-hidden />
-        <span className="truncate" title={formatDateTime(deadline)}>
+        <span className="truncate" title={formatDateTimeShort(deadline)}>
           {formatDateTimeCompact(deadline)}
         </span>
         {/* Просрочка — красный чип; слово нужно только скринридеру. */}
@@ -69,7 +69,9 @@ export function DeadlineChip({
       )}
     >
       <CalendarClock className="size-3.5 shrink-0" />
-      <span className="truncate">{formatDateTime(deadline)}</span>
+      <span className="truncate" title={formatDateTimeShort(deadline)}>
+        {formatDateTime(deadline)}
+      </span>
       {/* Просрочка — красный чип; слово нужно только скринридеру, зрячему
           оно ломало срок на две строки. */}
       {overdue ? <span className="sr-only">, {ui.tasks.overdue}</span> : null}

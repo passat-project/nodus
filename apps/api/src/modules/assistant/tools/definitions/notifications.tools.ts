@@ -11,6 +11,7 @@ import {
   type NotificationSoundPreset,
 } from '@nodus/contracts';
 
+import { companyDateTimeRu } from '../../../../core/time/company-time.js';
 import { defineTool } from '../tool-definition.js';
 import { asTyped } from '../projections.js';
 import { field, fieldsOf } from './write-cards.js';
@@ -28,16 +29,11 @@ function soundPresetLabel(preset: NotificationSoundPreset | undefined): string {
   return ui.notifications.soundPresets[preset ?? 'nodus'] ?? ui.notifications.soundPresets.nodus;
 }
 
-/** Форматирует ISO-метку паузы концентрации для текста проекции и карточки подтверждения. */
+/** Форматирует ISO-метку паузы концентрации в поясе компании (с годом на стыке лет, #2078). */
 function formatPauseLabel(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return companyDateTimeRu(date);
 }
 
 /** Описывает патч матрицы категорий простым русским языком для карточки подтверждения. */

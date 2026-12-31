@@ -80,10 +80,21 @@ export function sameRecurrenceRule(a: RecurrenceRule | null, b: RecurrenceRule |
   return key(a) === key(b);
 }
 
-/** Короткий форматтер даты в Минске для первого сообщения общего чата встречи. */
+/** Короткий форматтер даты в Минске для первого сообщения общего чата встречи (текущий год). */
 const shortDayFmt = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',
   month: 'short',
+  timeZone: 'Europe/Minsk',
+});
+/** Форматтер полной даты «ДД.ММ.ГГГГ» в Минске, когда встреча приходится на другой год (#2078). */
+const fullDayFmt = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'Europe/Minsk',
+});
+const yearFmt = new Intl.DateTimeFormat('en-CA', {
+  year: 'numeric',
   timeZone: 'Europe/Minsk',
 });
 const timeFmt = new Intl.DateTimeFormat('ru-RU', {
@@ -94,10 +105,13 @@ const timeFmt = new Intl.DateTimeFormat('ru-RU', {
 });
 
 /** Форматирует время встречи для стартового сообщения в общем чате серии. */
-export function formatMeetingChatWhen(occ: ResolvedOccurrence): string {
+export function formatMeetingChatWhen(occ: ResolvedOccurrence, now: Date = new Date()): string {
   const start = new Date(occ.startsAt);
   const end = new Date(occ.endsAt);
-  const dayStart = shortDayFmt.format(start).replace(/\.$/, '');
+  const dayStart =
+    yearFmt.format(start) !== yearFmt.format(now)
+      ? fullDayFmt.format(start)
+      : shortDayFmt.format(start).replace(/\.$/, '');
   if (occ.allDay) return `${dayStart}, ${ui.calendar.meetings.allDay}`;
   return `${dayStart}, ${timeFmt.format(start)}–${timeFmt.format(end)}`;
 }

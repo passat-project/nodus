@@ -32,8 +32,11 @@ describe('system-field-labels.helper (#733)', () => {
   });
 
   it('форматирует даты, приоритет и видимость проекта', () => {
-    expect(formatSystemIsoDate('2026-12-15T15:00:00.000Z', true)).toBe('15.12 18:00');
-    expect(formatSystemIsoDate('2026-12-15', false)).toBe('15.12.2026');
+    const now2026 = new Date('2026-12-10T10:00:00.000Z');
+    expect(formatSystemIsoDate('2026-12-15T15:00:00.000Z', true, now2026)).toBe('15.12 18:00');
+    expect(formatSystemIsoDate('2027-02-12T14:00:00.000Z', true, now2026)).toBe('12.02.2027 17:00');
+    expect(formatSystemIsoDate('2026-12-31T22:30:00.000Z', true, now2026)).toBe('01.01.2027 01:30');
+    expect(formatSystemIsoDate('2026-12-15', false, now2026)).toBe('15.12.2026');
     expect(formatSystemIsoDate('not-a-date')).toBeNull();
     expect(formatTaskPriorityLabel('high')).toBeTruthy();
     expect(formatProjectVisibilityLabel('secret')).toBe('Секретный');

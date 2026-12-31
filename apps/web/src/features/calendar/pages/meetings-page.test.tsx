@@ -222,7 +222,7 @@ it('встреча на несколько дней в неделе и дне с
     search = { date: '2032-03-04', view: 'day' };
     mount();
     const single = await screen.findByRole('button', { name: /Выезд на объект/ });
-    expect(single.textContent).toBe('3 мар 09:00 – 5 мар 18:00Выезд на объект');
+    expect(single.textContent).toBe('03.03.2032 09:00 – 05.03.2032 18:00Выезд на объект');
     expect(single.className).not.toContain('rounded-l-none');
   } finally {
     meetingsStore.cancel(actor, trip.id, { scope: 'all', occurrenceStart: trip.occurrenceStart });

@@ -119,7 +119,9 @@ it('встреча на несколько дней — одна полоса н
   const { cell } = grid([trip, meeting]);
   const bars = screen.getAllByRole('button', { name: /Выезд на объект/ });
   expect(bars.map((bar) => bar.parentElement!.dataset.laneSpan)).toEqual(['3', '2']);
-  expect(bars[0]!.getAttribute('aria-label')).toBe('10 дек 09:00 – 14 дек 18:00 · Выезд на объект');
+  expect(bars[0]!.getAttribute('aria-label')).toBe(
+    '10.12.2032 09:00 – 14.12.2032 18:00 · Выезд на объект',
+  );
   // Полоса стоит выше встречи того же дня; на второй неделе время начала не повторяется.
   expect(bars[0]!.parentElement!.dataset.laneEntry).toBe('0');
   expect(

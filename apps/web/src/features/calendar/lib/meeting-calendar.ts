@@ -182,12 +182,23 @@ const shortDay = new Intl.DateTimeFormat('ru-RU', {
   month: 'short',
   timeZone: 'UTC',
 });
+const fullDay = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
 
-/** Время для подсказки: в пределах дня — часы, у встречи на несколько дней — даты её краёв. */
-export function eventPeriod(item: MeetingInterval & { allDay?: boolean }) {
+/** Время для подсказки: в пределах дня — часы, у встречи на несколько дней — даты её краёв
+ *  (с полным годом `ДД.ММ.ГГГГ`, если край лежит в другом году, #2078). */
+export function eventPeriod(item: MeetingInterval & { allDay?: boolean }, now: Date = new Date()) {
   const { first, last } = meetingSpan(item);
   if (first === last) return eventTime(item);
-  const day = (date: string) => shortDay.format(new Date(date)).replace('.', '');
+  const nowYear = isoToMinskParts(now.toISOString()).date.slice(0, 4);
+  const day = (date: string) =>
+    date.slice(0, 4) !== nowYear
+      ? fullDay.format(new Date(date))
+      : shortDay.format(new Date(date)).replace('.', '');
   if (item.allDay) return ui.common.weekRange(day(first), day(last));
   const end = isoToMinskParts(item.endsAt);
   return ui.common.weekRange(

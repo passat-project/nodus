@@ -27,20 +27,40 @@ const fmt = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',
   timeZone: DEFAULT_CALENDAR_TIMEZONE,
 });
+const fmtWithYear = new Intl.DateTimeFormat('ru-RU', {
+  weekday: 'short',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: DEFAULT_CALENDAR_TIMEZONE,
+});
 const shortDay = new Intl.DateTimeFormat('ru-RU', {
   month: 'short',
   day: 'numeric',
   timeZone: 'UTC',
 });
+const fullDay = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
 
-/** Дата строки списка: у встречи на несколько дней — её первый и последний день. */
+/** Дата строки списка: у встречи на несколько дней — её первый и последний день
+ *  (с полным годом `ДД.ММ.ГГГГ`, если дата относится к другому году, #2078). */
 function dates(item: MeetingItem) {
   const { first, last } = meetingSpan(item);
-  if (first === last) return fmt.format(new Date(item.startsAt));
-  const end = shortDay.format(new Date(last));
-  return first.slice(0, 7) === last.slice(0, 7)
+  const nowYear = isoToMinskParts(new Date().toISOString()).date.slice(0, 4);
+  if (first === last) {
+    const start = new Date(item.startsAt);
+    return first.slice(0, 4) !== nowYear ? fmtWithYear.format(start) : fmt.format(start);
+  }
+  const formatEdge = (iso: string) =>
+    iso.slice(0, 4) !== nowYear ? fullDay.format(new Date(iso)) : shortDay.format(new Date(iso));
+  const end = formatEdge(last);
+  return first.slice(0, 7) === last.slice(0, 7) && first.slice(0, 4) === nowYear
     ? ui.common.dayRange(Number(first.slice(-2)), end)
-    : ui.common.weekRange(shortDay.format(new Date(first)), end);
+    : ui.common.weekRange(formatEdge(first), end);
 }
 
 function title(item: MeetingItem) {
