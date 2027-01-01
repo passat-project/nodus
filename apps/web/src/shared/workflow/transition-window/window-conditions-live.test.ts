@@ -58,6 +58,33 @@ describe('windowConditionLines: живой пересчёт и дедуплик�
     expect(cleared[0]?.ok).toBe(false);
   });
 
+  it('ручная очистка предзаполненного текстового итога из чата (без файлов) снимает result_present (#2090)', () => {
+    const withChatResult: TransitionWindowContext = {
+      ...context,
+      lastResult: { text: 'Текст из чата', messageIds: ['m1'], attachmentIds: [] },
+    };
+    const t = transition({ validators: [{ kind: 'result_present' }] });
+
+    const cleared = windowConditionLines({
+      transition: t,
+      context: withChatResult,
+      draft: { ...emptyDraft(withChatResult), resultText: '' },
+      attachmentCount: 0,
+      resultTextEdited: true,
+    });
+    expect(cleared[0]?.ok).toBe(false);
+
+    // Если при очищенном тексте остался файл итога — условие выполнено.
+    const withFile = windowConditionLines({
+      transition: t,
+      context: withChatResult,
+      draft: { ...emptyDraft(withChatResult), resultText: '' },
+      attachmentCount: 1,
+      resultTextEdited: true,
+    });
+    expect(withFile[0]?.ok).toBe(true);
+  });
+
   it('пересчитывает missingFields по черновику и не склеивает два records-валидатора с разными title', () => {
     const t = transition({
       validators: [

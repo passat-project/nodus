@@ -248,4 +248,72 @@ describe('result-draft (#2090)', () => {
     expect(edited.isDirty).toBe(true);
     expect(edited.resultStatus).toBe('new_version');
   });
+
+  it('не обещает новую версию при полной очистке поля без файлов и сохраняет свежедобавленный файл при гонке lookup (#2090)', () => {
+    const manualCtx = makeContext({ text: 'Ручной итог', messageIds: [], attachmentIds: [] });
+    expect(
+      resolveResultSectionStatus({
+        lastResult: manualCtx.lastResult,
+        effectiveResultText: '   ',
+        baseResultText: 'Ручной итог',
+        draft: { ...emptyDraft(manualCtx), resultText: '   ' },
+        resultMessages: [],
+      }),
+    ).toBeNull();
+
+    const chatCtx = makeContext({
+      text: 'Из чата',
+      messageIds: [MSG_TEXT],
+      attachmentIds: [],
+    });
+    const chatMessages = [makeMessage(MSG_TEXT, 'Из чата')];
+    expect(
+      resolveResultSectionStatus({
+        lastResult: chatCtx.lastResult,
+        effectiveResultText: '',
+        baseResultText: 'Из чата',
+        draft: { ...emptyDraft(chatCtx), resultText: '' },
+        resultMessages: chatMessages,
+      }),
+    ).toBeNull();
+
+    // Правка текста + только что добавленный файл, которого ещё нет в resultMessages (гонка lookup).
+    const newMsgId = '10000000-0000-4000-8000-000000000099';
+    const newAttId = '20000000-0000-4000-8000-000000000099';
+    const editedWithPendingFile: WindowDraft = {
+      ...emptyDraft(chatCtx),
+      resultText: 'Новая версия с файлом',
+      files: [{ messageId: newMsgId, attachmentId: newAttId }],
+    };
+    expect(
+      buildResultFormPayload({
+        sections: RESULT_SECTIONS,
+        context: chatCtx,
+        draft: editedWithPendingFile,
+        baseResultText: 'Из чата',
+        resultMessages: chatMessages,
+      }),
+    ).toEqual({
+      text: 'Новая версия с файлом',
+      messageIds: [newMsgId],
+      attachmentIds: [newAttId],
+    });
+  });
+
+  it('legacyChatResultText не подставляет служебный текст сообщения-носителя файла («Файлы итога», #2090)', () => {
+    const fileOnlyLast = { text: '', messageIds: [MSG_FILE], attachmentIds: [ATT_1] };
+    const messages = [makeMessage(MSG_FILE, 'Файлы итога', true)];
+    expect(legacyChatResultText(fileOnlyLast, messages)).toBe('');
+
+    const ctx = makeContext(fileOnlyLast);
+    const derived = deriveSessionResultState({
+      mode: 'live',
+      context: ctx,
+      draft: emptyDraft(ctx),
+      resultTextEdited: false,
+      messages,
+    });
+    expect(derived.effectiveDraft.resultText).toBe('');
+    expect(derived.resultStatus).toBeNull();
+  });
 });

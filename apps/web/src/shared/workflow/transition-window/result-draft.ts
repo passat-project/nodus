@@ -31,9 +31,19 @@ export function legacyChatResultText(
     return '';
   }
   if (!messages || messages.length === 0) return '';
+  const selectedAtts = new Set(lastResult.attachmentIds ?? []);
   const byId = new Map(messages.map((message) => [message.id, message]));
   return lastResult.messageIds
-    .map((id) => byId.get(id)?.text.trim() ?? '')
+    .map((id) => {
+      const message = byId.get(id);
+      if (!message) return '';
+      // Сообщение-носитель явно выбранных файлов («Файлы итога») не подставляется
+      // как текстовый итог — иначе служебная подпись «Файлы итога» попадёт в редактор (#2090).
+      if (selectedAtts.size > 0 && message.attachments.some((att) => selectedAtts.has(att.id))) {
+        return '';
+      }
+      return message.text.trim();
+    })
     .filter(Boolean)
     .join('\n\n')
     .slice(0, 5000);
@@ -60,32 +70,69 @@ function isResultLinksChanged(
 }
 
 /**
+ * Вычисляет итоговые `messageIds` и `attachmentIds` для новой версии итога при правке текста:
+ * отвязывает чисто текстовые `carried`-сообщения без выбранных файлов и всегда сохраняет
+ * явно добавленные в текущей сессии `draft.files` (защита от потери файла при гонке lookup, #2090).
+ */
+function resolveEditedResultLinks(
+  draft: WindowDraft,
+  resultMessages: readonly ChatMessage[],
+): { messageIds: string[]; attachmentIds: string[] } {
+  const selectedFiles = selectedDraftAttachments(draft, resultMessages);
+  return {
+    messageIds: [
+      ...new Set([
+        ...selectedFiles.map((entry) => entry.messageId),
+        ...draft.files.map((file) => file.messageId),
+      ]),
+    ],
+    attachmentIds: [
+      ...new Set([
+        ...selectedFiles.map((entry) => entry.attachment.id),
+        ...draft.files.map((file) => file.attachmentId),
+      ]),
+    ],
+  };
+}
+
+/**
  * Определяет статус предзаполненного итога для заголовка секции «Итог работы» (#2090):
- * - `null`, если итога в задаче ещё не было;
- * - `'new_version'`, если пользователь изменил текст или состав файлов готового итога;
- * - `'from_chat'`, если готовый итог взят из сообщения чата и не изменялся;
- * - `'ready'`, если готовый итог уже был заполнен вручную и не изменялся.
+ * - `null`, если итога в задаче ещё не было, редактор пуст (только файлы без текста)
+ *   либо после очистки черновика новая версия не будет сохранена;
+ * - `'new_version'`, если пользователь изменил текст или состав файлов и новая версия непуста;
+ * - `'from_chat'`, если готовый текстовый итог взят из сообщения чата и не изменялся;
+ * - `'ready'`, если готовый текстовый итог уже был заполнен вручную и не изменялся.
  */
 export function resolveResultSectionStatus({
   lastResult,
   effectiveResultText,
   baseResultText,
   draft,
+  resultMessages,
 }: {
   lastResult: TransitionWindowContext['lastResult'];
   effectiveResultText: string;
   baseResultText: string;
   draft: WindowDraft;
+  resultMessages?: readonly ChatMessage[];
 }): ResultSectionStatus | null {
   if (!lastResult) return null;
-  const textChanged = effectiveResultText.trim() !== baseResultText.trim();
-  const linksChanged = isResultLinksChanged(
-    lastResult,
-    draftMessageIds(draft),
-    draftAttachmentIds(draft),
-    draftFileIds(draft),
-  );
-  if (textChanged || linksChanged) return 'new_version';
+  const trimmedText = effectiveResultText.trim();
+  const textChanged = trimmedText !== baseResultText.trim();
+  const fileIds = draftFileIds(draft);
+  const rawMessageIds = draftMessageIds(draft);
+  const rawAttachmentIds = draftAttachmentIds(draft);
+  const linksChanged = isResultLinksChanged(lastResult, rawMessageIds, rawAttachmentIds, fileIds);
+  if (textChanged || linksChanged) {
+    const nextLinks =
+      textChanged && resultMessages !== undefined
+        ? resolveEditedResultLinks(draft, resultMessages)
+        : { messageIds: rawMessageIds, attachmentIds: rawAttachmentIds };
+    const hasContent =
+      trimmedText.length > 0 || nextLinks.messageIds.length > 0 || fileIds.length > 0;
+    return hasContent ? 'new_version' : null;
+  }
+  if (trimmedText.length === 0) return null;
   return lastResult.messageIds.length > 0 ? 'from_chat' : 'ready';
 }
 
@@ -131,11 +178,11 @@ export function buildResultFormPayload({
 
   // Пользователь изменил текст готового итога: создаётся новая версия итога.
   // Чисто текстовые `carried`-сообщения без выбранных файлов не переносятся в новую версию,
-  // а сообщения-носители оставшихся файлов сохраняют явный список `attachmentIds`.
+  // а сообщения-носители оставшихся и свежедобавленных файлов сохраняют явные `attachmentIds`.
   if (textChanged && resultMessages !== undefined) {
-    const selectedFiles = selectedDraftAttachments(draft, resultMessages);
-    messageIds = [...new Set(selectedFiles.map((entry) => entry.messageId))];
-    attachmentIds = [...new Set(selectedFiles.map((entry) => entry.attachment.id))];
+    const edited = resolveEditedResultLinks(draft, resultMessages);
+    messageIds = edited.messageIds;
+    attachmentIds = edited.attachmentIds;
   }
 
   if (text.length === 0 && messageIds.length === 0 && fileIds.length === 0) {
@@ -209,6 +256,7 @@ export function deriveSessionResultState({
           effectiveResultText: effectiveDraft.resultText,
           baseResultText,
           draft: effectiveDraft,
+          resultMessages: messages,
         })
       : null;
   return { effectiveDraft, baseResultText, isDirty, attachmentCount, resultStatus };

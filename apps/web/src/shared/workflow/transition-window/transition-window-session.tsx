@@ -52,7 +52,7 @@ export function TransitionWindowSession({
 }: TransitionWindowProps) {
   const effectiveContext = mode === 'preview' ? (context ?? PREVIEW_CONTEXT) : context;
   const draftState = useWindowDraft(effectiveContext, transition.formPrefill);
-  const { draft } = draftState;
+  const { draft, resultTextEdited } = draftState;
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [closeConfirm, setCloseConfirm] = useState(false);
@@ -116,9 +116,10 @@ export function TransitionWindowSession({
             context: effectiveContext,
             draft: effectiveDraft,
             attachmentCount,
+            resultTextEdited,
           })
         : [],
-    [variant, transition, effectiveContext, effectiveDraft, attachmentCount],
+    [variant, transition, effectiveContext, effectiveDraft, attachmentCount, resultTextEdited],
   );
   const extraBlockers =
     variant === 'transition' ? extraUnvalidatedBlockers(transition.blockedBy) : [];

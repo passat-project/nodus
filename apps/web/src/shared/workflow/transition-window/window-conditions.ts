@@ -130,11 +130,14 @@ export function windowConditionLines({
   context,
   draft,
   attachmentCount,
+  resultTextEdited = false,
 }: {
   transition: Pick<WorkflowTransition, 'validators' | 'blockedBy'>;
   context: TransitionWindowContext;
   draft: WindowDraft;
   attachmentCount: number;
+  /** Признак ручной правки поля «Итог работы» (очистка текста не должна маскироваться `carried`, #2090). */
+  resultTextEdited?: boolean;
 }): WindowConditionLine[] {
   const usedReasons = new Set<number>();
   const activeCustomFieldIds = new Set(context.customFieldDefinitions.map((def) => def.id));
@@ -178,19 +181,19 @@ export function windowConditionLines({
           fixable: context.access.canLogTime,
           ...(reason ? { reason } : {}),
         };
-      case 'result_present':
+      case 'result_present': {
         // `draft.resultText` инициализируется из `context.lastResult?.text ?? ''` (#1441)
-        // либо из сообщения чата (#2090); прямые файлы и привязанные сообщения удовлетворяют
-        // `hasResult` на сервере и учитываются здесь для полного паритета.
+        // либо из сообщения чата (#2090). Если пользователь вручную очистил текст при отсутствии
+        // файлов, старое чисто текстовое `carried`-сообщение не должно оставлять галочку зелёной.
+        const hasFiles = attachmentCount > 0 || draftFileIds(draft).length > 0;
+        const hasUntouchedChatResult = !resultTextEdited && draftMessageIds(draft).length > 0;
         return {
           validator,
-          ok:
-            draft.resultText.trim().length > 0 ||
-            draftFileIds(draft).length > 0 ||
-            draftMessageIds(draft).length > 0,
+          ok: draft.resultText.trim().length > 0 || hasFiles || hasUntouchedChatResult,
           fixable: context.access.canCheck,
           ...(reason ? { reason } : {}),
         };
+      }
       case 'result_files':
         return {
           validator,
