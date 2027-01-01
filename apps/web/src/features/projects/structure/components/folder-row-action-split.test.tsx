@@ -12,6 +12,12 @@ import {
 import { FolderPanelActions, FolderRowActionSplit } from './folder-row-action-split.js';
 
 const apiMock = vi.fn();
+// jsdom не реализует ResizeObserver, который использует Radix Tooltip PopperContent.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 vi.mock('../../../../shared/api-client.js', () => ({
   api: (...args: unknown[]) => apiMock(...args),
 }));
@@ -166,5 +172,47 @@ describe('FolderRowActionSplit — кнопка-молния действий н
 
     fireEvent.click(fieldsBtn);
     expect(onRun).toHaveBeenCalledWith(actions[0]);
+  });
+
+  it('заблокированное действие в выпадающем меню папки не дописывает причину в строку и показывает её в Tooltip (#2089)', async () => {
+    apiMock.mockResolvedValue({
+      actions: [
+        {
+          id: 'a-ext',
+          name: 'Выдать комплект',
+          display: 'primary',
+          form: null,
+          validators: [],
+          blockedBy: [{ kind: 'formula', title: 'Не пройдена проверка комплектности' }],
+          canOverride: false,
+          adminBypass: false,
+        },
+      ],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <FolderRowActionSplit
+          projectId="proj-1"
+          node={NODE}
+          kindActions={KIND_ACTIONS}
+          onRunFolderAction={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const trigger = screen.getByRole('button', { name: ui.nodeKinds.actions.menuGroupTitle });
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(trigger);
+
+    const item = await screen.findByRole('menuitem', { name: 'Выдать комплект' });
+    expect(item.getAttribute('data-blocked')).toBe('true');
+    expect(item.querySelector('[data-slot-lock]')).toBeTruthy();
+    expect(item.textContent).toBe('Выдать комплект');
+    expect(item.textContent).not.toContain(ui.tasks.processBlockedMissing);
+
+    fireEvent.pointerMove(item.firstElementChild as HTMLElement);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip.textContent).toContain('Не пройдена проверка комплектности');
   });
 });

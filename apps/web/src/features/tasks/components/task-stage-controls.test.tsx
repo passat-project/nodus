@@ -5,6 +5,20 @@ import { Check, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import type { TaskDetail, WorkflowTransition } from '@nodus/contracts';
 
+// jsdom без ResizeObserver, который использует Radix Tooltip PopperContent.
+globalThis.ResizeObserver ??= function () {
+  return { observe() {}, unobserve() {}, disconnect() {} };
+} as never;
+
+/** Проверяет заблокированную строку меню: замочек, без текста причины в строке, причина — в Tooltip (#2089). */
+async function expectBlockedMenuRow(row: HTMLElement, label: string) {
+  expect([row.getAttribute('data-blocked'), row.textContent]).toEqual(['true', label]);
+  expect(row.querySelector('[data-slot-row-lock]')).toBeTruthy();
+  fireEvent.pointerMove(row.firstElementChild as HTMLElement);
+  const tip = await screen.findByRole('tooltip');
+  expect(tip.textContent).toContain(ui.tasks.processBlockedMissing);
+}
+
 const state = vi.hoisted(() => ({
   transitions: [] as WorkflowTransition[],
   submit: vi.fn(),
@@ -230,7 +244,7 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     expect(within(menu).getByRole('menuitem', { name: /В конец/ })).toBeTruthy();
   });
 
-  it('заблокированное действие в списке показывает причину текстом в строке', async () => {
+  it('заблокированное действие в списке помечено замочком и показывает причину в Tooltip, а не в строке (#2089)', async () => {
     mocks.transitions = [transitionOf('t1', 'В работу', 'primary')];
     mocks.actions = [
       action('a1', 'Свободное'),
@@ -239,10 +253,8 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     render(<TaskActionBar task={activeTask} showTime={false} />);
 
     const menu = await openSlot(ui.tasks.actionsMenu);
-    const row = within(menu).getByRole('menuitem', { name: /С гейтом/ });
-    expect(row.getAttribute('data-blocked')).toBe('true');
-    // Причина — текстом, а не только подсказкой наведения.
-    expect(row.textContent).toContain(ui.tasks.processBlockedMissing);
+    const row = within(menu).getByRole('menuitem', { name: 'С гейтом' });
+    await expectBlockedMenuRow(row, 'С гейтом');
 
     fireEvent.click(row);
     expect(mocks.actionRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'a2' }));
@@ -268,7 +280,7 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     ).toEqual(['Отложить']);
   });
 
-  it('заблокированный переход в слоте: причина видна в строке списка', async () => {
+  it('заблокированный переход в слоте: в строке только замочек и название, причина — в Tooltip (#2089)', async () => {
     mocks.transitions = [
       transitionOf('t1', 'В работу', 'primary'),
       transitionOf('t2', 'На проверку', 'button'),
@@ -281,9 +293,10 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     expect(mocks.transitionRun).toHaveBeenCalledWith(expect.objectContaining({ id: 't2' }));
 
     const menu = await openSlot(ui.tasks.moreActions);
-    const row = within(menu).getByRole('menuitem', { name: /Отложить/ });
-    expect(row.getAttribute('data-blocked')).toBe('true');
-    expect(row.textContent).toContain(ui.tasks.processBlockedMissing);
+    await expectBlockedMenuRow(
+      within(menu).getByRole('menuitem', { name: 'Отложить' }),
+      'Отложить',
+    );
   });
 
   it('без переходов главным становится первое действие (залитая кнопка)', () => {
