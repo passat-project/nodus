@@ -15,6 +15,8 @@ import {
 
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
+import { ProjectFormulaRecalcWorker } from '../../src/modules/projects/events/project-formula-recalc.worker.js';
+import { FolderIndicatorsRecalcWorker } from '../../src/modules/projects/indicators/folder-indicators-recalc.worker.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 
 /**
@@ -42,7 +44,8 @@ export interface ProjectNodeFixture {
   structure(actor: ChatUser, projectId: string): Promise<ProjectStructureResponse>;
   createTask(actor: ChatUser, body: Record<string, unknown>): Promise<{ id: string }>;
   expectError(res: Response, status: number, code: ErrorCode): Promise<void>;
-  cleanup(): Promise<void>;
+  /** Очистка созданных данных; `beforeAppClose` выполняется до закрытия NestJS/Prisma. */
+  cleanup(beforeAppClose?: () => Promise<void>): Promise<void>;
 }
 
 export async function setupProjectNodeFixture(): Promise<ProjectNodeFixture> {
@@ -146,51 +149,58 @@ export async function setupProjectNodeFixture(): Promise<ProjectNodeFixture> {
       expect(res.status).toBe(status);
       expect(apiErrorResponseSchema.parse(await res.json()).code).toBe(code);
     },
-    async cleanup() {
-      // Гасим фоновый outbox до удаления папок/проектов (защита от deadlock и FK на teardown).
-      await fx.quiesce();
-      const userIds = Object.values(fx.users).map((u) => u.id);
-      if (state.nodeKindIds.length > 0) {
-        await fx.prisma.projectNode.deleteMany({
-          where: { kindId: { in: state.nodeKindIds } },
-        });
-        await fx.prisma.nodeKind.deleteMany({ where: { id: { in: state.nodeKindIds } } });
-      }
-      if (state.taskIds.length > 0) {
-        // Подзадачи, созданные через API, в трекинге не лежат: снимаем
-        // ссылку на родителя, иначе FK не даёт удалить отслеженные задачи.
-        await fx.prisma.task.updateMany({
-          where: { parentId: { in: state.taskIds } },
-          data: { parentId: null },
-        });
-        await fx.prisma.task.deleteMany({ where: { id: { in: state.taskIds } } });
-      }
-      if (state.projectIds.length > 0) {
-        await fx.prisma.task.updateMany({
-          where: { projectId: { in: state.projectIds } },
-          data: { projectId: null },
-        });
-        await fx.prisma.conversation.deleteMany({
-          where: { projectId: { in: state.projectIds }, type: 'project_channel' },
-        });
-        await fx.prisma.counterpartyUsage.deleteMany({
-          where: { sourceId: { in: state.projectIds }, sourceKind: 'project' },
-        });
-        await fx.prisma.project.deleteMany({ where: { id: { in: state.projectIds } } });
+    async cleanup(beforeAppClose) {
+      try {
+        // Гасим фоновый outbox и BullMQ-воркеры папок до удаления строк:
+        // worker.close() ждёт активный `SELECT ... FOR UPDATE`, устраняя deadlock на teardown.
+        await fx.quiesce();
+        await fx.app.get(ProjectFormulaRecalcWorker, { strict: false })?.onModuleDestroy();
+        await fx.app.get(FolderIndicatorsRecalcWorker, { strict: false })?.onModuleDestroy();
+        const userIds = Object.values(fx.users).map((u) => u.id);
+        if (state.nodeKindIds.length > 0) {
+          await fx.prisma.projectNode.deleteMany({
+            where: { kindId: { in: state.nodeKindIds } },
+          });
+          await fx.prisma.nodeKind.deleteMany({ where: { id: { in: state.nodeKindIds } } });
+        }
+        if (state.taskIds.length > 0) {
+          // Подзадачи, созданные через API, в трекинге не лежат: снимаем
+          // ссылку на родителя, иначе FK не даёт удалить отслеженные задачи.
+          await fx.prisma.task.updateMany({
+            where: { parentId: { in: state.taskIds } },
+            data: { parentId: null },
+          });
+          await fx.prisma.task.deleteMany({ where: { id: { in: state.taskIds } } });
+        }
+        if (state.projectIds.length > 0) {
+          await fx.prisma.task.updateMany({
+            where: { projectId: { in: state.projectIds } },
+            data: { projectId: null },
+          });
+          await fx.prisma.conversation.deleteMany({
+            where: { projectId: { in: state.projectIds }, type: 'project_channel' },
+          });
+          await fx.prisma.counterpartyUsage.deleteMany({
+            where: { sourceId: { in: state.projectIds }, sourceKind: 'project' },
+          });
+          await fx.prisma.project.deleteMany({ where: { id: { in: state.projectIds } } });
+          await fx.prisma.event.deleteMany({
+            where: { aggregateType: 'project', aggregateId: { in: state.projectIds } },
+          });
+        }
         await fx.prisma.event.deleteMany({
-          where: { aggregateType: 'project', aggregateId: { in: state.projectIds } },
+          where: {
+            OR: [
+              { aggregateType: 'project_node' },
+              { aggregateType: 'task', aggregateId: { in: state.taskIds } },
+            ],
+          },
         });
+        await fx.prisma.task.deleteMany({ where: { creatorId: { in: userIds } } });
+        await beforeAppClose?.();
+      } finally {
+        await fx.cleanup();
       }
-      await fx.prisma.event.deleteMany({
-        where: {
-          OR: [
-            { aggregateType: 'project_node' },
-            { aggregateType: 'task', aggregateId: { in: state.taskIds } },
-          ],
-        },
-      });
-      await fx.prisma.task.deleteMany({ where: { creatorId: { in: userIds } } });
-      await fx.cleanup();
     },
   };
   return state;
