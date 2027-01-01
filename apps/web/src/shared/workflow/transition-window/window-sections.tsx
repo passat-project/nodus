@@ -16,7 +16,6 @@ import type { TransitionWindowContext, WindowFieldValues } from './window-contex
 import { CommentSection } from './sections/comment-section.js';
 import { FieldsSection } from './sections/fields-section.js';
 import { ResultFilesSection } from './sections/result-files-section.js';
-import { ResultMessagesSection } from './sections/result-messages-section.js';
 import { ResultSection } from './sections/result-section.js';
 import { TimeSection } from './sections/time-section.js';
 
@@ -69,7 +68,6 @@ export interface WindowSectionApi {
     keep: DraftFile[],
   ) => void;
   removeDirectFile: (fileId: string) => void;
-  toggleMessage: (messageId: string) => void;
   setRegistration: (value: LetterRegistrationInput | null) => void;
   setDeliveryMail: (value: LetterDeliveryMailInput | null) => void;
   setDeliveryOther: (value: LetterDeliveryOtherInput | null) => void;
@@ -167,15 +165,6 @@ export function WindowSection({
           toggleFile={api.toggleFile}
           detachCarried={api.detachCarried}
           removeDirectFile={api.removeDirectFile}
-          disabled={api.disabled}
-        />
-      );
-    case 'result_messages':
-      return (
-        <ResultMessagesSection
-          conversationId={api.context.conversationId}
-          draft={api.draft}
-          toggleMessage={api.toggleMessage}
           disabled={api.disabled}
         />
       );

@@ -31,10 +31,40 @@ function pick(source: Record<string, unknown>, keys: readonly string[]): Record<
 }
 
 /**
+ * Удаляет устаревший раздел `result_messages` (#2090) из ранее сохранённых
+ * форм маршрутов и раундов сбора в БД. Если в том же окне нет раздела `result`,
+ * подставляет `{ kind: 'result' }`, чтобы старая кнопка не осталась без итога.
+ */
+function stripLegacyResultMessages(sections: readonly unknown[]): unknown[] {
+  const hasResult = sections.some(
+    (section) =>
+      section !== null &&
+      typeof section === 'object' &&
+      (section as { kind?: unknown }).kind === 'result',
+  );
+  let insertedFallback = false;
+  return sections.flatMap((section) => {
+    if (
+      section !== null &&
+      typeof section === 'object' &&
+      (section as { kind?: unknown }).kind === 'result_messages'
+    ) {
+      if (!hasResult && !insertedFallback) {
+        insertedFallback = true;
+        return [{ kind: 'result' }];
+      }
+      return [];
+    }
+    return [section];
+  });
+}
+
+/**
  * F5 (#496, I-P1, ADR-0020): элементы раздела «Поля» читаются терпимо —
  * неизвестные свойства поля и неизвестные виды оформления отбрасываются:
- * это только показ, исполнителя у них нет. Неизвестный РАЗДЕЛ и негодный
- * `locks` по-прежнему дают ошибку разбора — правило в данных без
+ * это только показ, исполнителя у них нет. Устаревший раздел `result_messages`
+ * (#2090) также снимается при чтении сохранённых форм БД. Неизвестный РАЗДЕЛ и
+ * негодный `locks` по-прежнему дают ошибку разбора — правило в данных без
  * исполнителя в коде было бы ложной безопасностью.
  */
 function tolerantFieldElements(raw: unknown): unknown {
@@ -43,7 +73,7 @@ function tolerantFieldElements(raw: unknown): unknown {
   if (!Array.isArray(form.sections)) return raw;
   return {
     ...form,
-    sections: form.sections.map((section: unknown) => {
+    sections: stripLegacyResultMessages(form.sections).map((section: unknown) => {
       const s = section as { kind?: unknown; fields?: unknown } | null;
       if (!s || s.kind !== 'fields' || !Array.isArray(s.fields)) return section;
       return {
@@ -130,14 +160,6 @@ export function checkFormInput(
         allowed.add('result');
         allowed.add('result.text');
         allowed.add('result.messageIds');
-        break;
-      case 'result_messages':
-        allowed.add('result');
-        allowed.add('result.text');
-        allowed.add('result.messageIds');
-        if (section.required && (input.result?.messageIds.length ?? 0) === 0) {
-          missing.push('result_messages');
-        }
         break;
       case 'comment':
         allowed.add('comment');

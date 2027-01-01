@@ -13,7 +13,7 @@ export interface PressClosingForm {
 /**
  * Собирает закрывающую форму автоперехода по последней сданной отметке с учётом
  * реально настроенных разделов окна (`round.form`):
- * - `result` включается ТОЛЬКО при наличии секции `result`/`result_files`/`result_messages`
+ * - `result` включается ТОЛЬКО при наличии секции `result`/`result_files`
  *   и непустом содержимом (исключает 422 `unexpected: ['result']`);
  * - `comment` и `confirmActor` включаются только при наличии соответствующих секций.
  */
@@ -24,9 +24,7 @@ export function buildPressClosingForm(
   if (!lastPressed) return {};
   const form = parseForm(roundFormRaw);
   const { sections } = windowOf(form, { validators: [] });
-  const hasResult = sections.some(
-    (s) => s.kind === 'result' || s.kind === 'result_files' || s.kind === 'result_messages',
-  );
+  const hasResult = sections.some((s) => s.kind === 'result' || s.kind === 'result_files');
   const hasComment = sections.some((s) => s.kind === 'comment');
   const hasConfirmActor = sections.some((s) => s.kind === 'confirm_actor');
 

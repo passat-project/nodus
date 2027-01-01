@@ -303,7 +303,6 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: окно перехода (in
             { kind: 'time', mode: 'always' },
             { kind: 'result' },
             { kind: 'result_files', label: 'Акт' },
-            { kind: 'result_messages', required: false },
           ],
         },
         rules: {

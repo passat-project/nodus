@@ -27,6 +27,14 @@ export function useMessagesLookup(
       ),
     enabled: enabled && conversationId !== null && unique.length > 0,
     staleTime: 30_000,
+    // Удерживаем уже загруженные сообщения той же беседы при расширении списка `ids`
+    // (например, при добавлении файла в «Файлы итога» окна перехода, #2090), чтобы не
+    // мигал счётчик файлов и не сбрасывался предзаполненный legacy-текст редактора.
+    placeholderData: (previousData, previousQuery) => {
+      if (!previousData || unique.length === 0 || !conversationId) return undefined;
+      const prevKey = previousQuery?.queryKey;
+      return Array.isArray(prevKey) && prevKey[2] === conversationId ? previousData : undefined;
+    },
   });
 }
 

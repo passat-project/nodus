@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { BadgeCheck, X } from 'lucide-react';
 import type { EffectiveSection, WorkflowTransition, WorkflowValidatorDto } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -6,12 +6,13 @@ import { DialogDescription, DialogHeader, DialogTitle } from '@nodus/ui/componen
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { PressReturnSection } from './press-return-section.js';
+import type { ResultSectionStatus } from './result-draft.js';
 import { StepInputsBlock, type StepInputsValue } from './step-inputs-block.js';
 import { SubmissionBlock } from './submission-block.js';
 import { TransitionWindowError as TransitionWindowErrorView } from './transition-window-footer.js';
 import { sectionTitle } from './window-labels.js';
 import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
-import { mergeFieldRefs, type useWindowDraft } from './use-window-draft.js';
+import { mergeFieldRefs, type useWindowDraft, type WindowDraft } from './use-window-draft.js';
 import {
   WindowSection,
   type RenderWindowSection,
@@ -86,7 +87,6 @@ function isSectionRequired(
 ): boolean {
   switch (section.kind) {
     case 'comment':
-    case 'result_messages':
       return section.required;
     case 'registration':
     case 'delivery_mail':
@@ -112,6 +112,8 @@ function isSectionRequired(
 export function buildWindowSectionApi(params: {
   context: TransitionWindowContext | null;
   draftState: ReturnType<typeof useWindowDraft>;
+  /** Эффективный черновик (с подставленным текстом legacy-сообщения чата, #2090). */
+  effectiveDraft?: WindowDraft;
   sections: readonly EffectiveSection[];
   mode: 'live' | 'preview';
   variant?: 'transition' | 'press';
@@ -124,6 +126,7 @@ export function buildWindowSectionApi(params: {
   const {
     context,
     draftState,
+    effectiveDraft,
     sections,
     mode,
     variant = 'transition',
@@ -132,7 +135,7 @@ export function buildWindowSectionApi(params: {
     transition,
   } = params;
   if (!context) return null;
-  const { draft } = draftState;
+  const draft = effectiveDraft ?? draftState.draft;
   // Подмешиваем выбранные в этой сессии окна ссылки, чтобы они переживали переключение страниц (W16-19).
   const mergedContext =
     draftState.pickedRefs.length > 0
@@ -156,7 +159,6 @@ export function buildWindowSectionApi(params: {
     toggleFile: draftState.toggleFile,
     detachCarried: draftState.detachCarried,
     removeDirectFile: draftState.removeDirectFile,
-    toggleMessage: draftState.toggleMessage,
     setRegistration: draftState.setRegistration,
     setDeliveryMail: draftState.setDeliveryMail,
     setDeliveryOther: draftState.setDeliveryOther,
@@ -187,6 +189,7 @@ export function TransitionWindowBody({
   api,
   items,
   validators = [],
+  resultStatus = null,
   error,
 }: {
   safePageIndex: number;
@@ -204,6 +207,8 @@ export function TransitionWindowBody({
   items: readonly EffectiveSection[];
   /** Валидаторы перехода — определяют звёздочку `*` у обязательных секций (#1441). */
   validators?: readonly WorkflowValidatorDto[];
+  /** Статус предзаполненного итога в шапке секции «Итог работы» (#2090). */
+  resultStatus?: ResultSectionStatus | null;
   error?: TransitionWindowError | null;
 }) {
   return (
@@ -242,15 +247,20 @@ export function TransitionWindowBody({
             return (
               <section key={`${section.kind}:${idx}`} className="flex flex-col gap-1.5">
                 {section.kind === 'fields' ? null : (
-                  <div className="flex min-w-0 items-center gap-1">
-                    <NodeLabel label={sectionTitle(section)} className="min-w-0" />
-                    {required ? (
-                      <>
-                        <span aria-hidden className="text-label leading-none text-danger">
-                          *
-                        </span>
-                        <span className="sr-only">{ui.taskCreate.requiredMark}</span>
-                      </>
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <NodeLabel label={sectionTitle(section)} className="min-w-0" />
+                      {required ? (
+                        <>
+                          <span aria-hidden className="text-label leading-none text-danger">
+                            *
+                          </span>
+                          <span className="sr-only">{ui.taskCreate.requiredMark}</span>
+                        </>
+                      ) : null}
+                    </div>
+                    {section.kind === 'result' && resultStatus ? (
+                      <ResultStatusLabel status={resultStatus} />
                     ) : null}
                   </div>
                 )}
@@ -266,5 +276,29 @@ export function TransitionWindowBody({
 
       <TransitionWindowErrorView error={error ?? null} />
     </div>
+  );
+}
+
+/** Тихая метка статуса предзаполненного итога в строке заголовка «Итог работы» (#2090). */
+function ResultStatusLabel({ status }: { status: ResultSectionStatus }) {
+  if (status === 'new_version') {
+    return (
+      <span data-testid="result-section-status" className="shrink-0 text-xs text-muted-foreground">
+        {ui.tasks.window.resultStatusNewVersion}
+      </span>
+    );
+  }
+  const label =
+    status === 'from_chat'
+      ? ui.tasks.window.resultStatusFromChat
+      : ui.tasks.window.resultStatusReady;
+  return (
+    <span
+      data-testid="result-section-status"
+      className="inline-flex shrink-0 items-center gap-1 text-xs text-success"
+    >
+      <BadgeCheck className="size-[0.7rem] shrink-0" strokeWidth={1.75} aria-hidden />
+      <span>{label}</span>
+    </span>
   );
 }

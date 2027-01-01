@@ -93,12 +93,6 @@ export function checkWindow(
       case 'result_files':
         allowed.add('result');
         break;
-      case 'result_messages':
-        allowed.add('result');
-        if (section.required && (input.result?.messageIds.length ?? 0) === 0) {
-          missing.push('result_messages');
-        }
-        break;
       case 'comment':
         allowed.add('comment');
         if (section.required && !input.comment?.trim()) missing.push('comment');

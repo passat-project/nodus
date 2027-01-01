@@ -1,11 +1,11 @@
 import {
   pressConfigSchema,
   pressEntryResultSchema,
-  transitionFormSchema,
   ui,
   type PressRoundView,
 } from '@nodus/contracts';
 
+import { parseForm } from '../workflow/transition-form.js';
 import type { PressRoundRow } from './press.repository.js';
 
 /**
@@ -58,7 +58,7 @@ export function pressRoundViewOf(
       pressed: config.labels?.pressed ?? ui.tasks.press.submitted,
       withdraw: config.labels?.withdraw ?? ui.tasks.press.withdraw,
     },
-    form: transitionFormSchema.parse(round.form),
+    form: parseForm(round.form),
     entries,
     myEntry,
     canSubmit:

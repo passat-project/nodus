@@ -141,13 +141,16 @@ export async function setupNodeKindsFixture(): Promise<NodeKindsFixture> {
       });
     },
     async cleanup() {
-      await fx.cleanup();
-      if (definitionIds.length > 0) {
-        await fx.fx.prisma.fieldDefinition.deleteMany({ where: { id: { in: definitionIds } } });
-      }
-      if (typeIds.length > 0) {
-        await fx.fx.prisma.projectType.deleteMany({ where: { id: { in: typeIds } } });
-      }
+      // Удаляем определения и собственный тип проекта ДО app.close(), чтобы при любых
+      // обстоятельствах не оставлять в общей тестовой БД осиротевший ProjectType.
+      await fx.cleanup(async () => {
+        if (definitionIds.length > 0) {
+          await fx.fx.prisma.fieldDefinition.deleteMany({ where: { id: { in: definitionIds } } });
+        }
+        if (typeIds.length > 0) {
+          await fx.fx.prisma.projectType.deleteMany({ where: { id: { in: typeIds } } });
+        }
+      });
     },
   };
 

@@ -85,7 +85,6 @@ export const TRANSITION_FORM_SECTION_ORDER = [
   'time',
   'result',
   'result_files',
-  'result_messages',
   'comment',
   'page_break',
 ] as const;
@@ -241,14 +240,6 @@ export const transitionFormSectionSchema = z.discriminatedUnion('kind', [
     .strict(),
   z
     .object({
-      kind: z.literal('result_messages'),
-      required: z.boolean(),
-      label: sectionLabel.optional(),
-      hint: formHintSchema.optional(),
-    })
-    .strict(),
-  z
-    .object({
       kind: z.literal('comment'),
       label: sectionLabel.optional(),
       required: z.boolean(),
@@ -347,14 +338,6 @@ export const transitionFormSectionDraftSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('result_files'),
-      label: sectionLabelDraft.optional(),
-      hint: formHintSchema.optional(),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('result_messages'),
-      required: z.boolean(),
       label: sectionLabelDraft.optional(),
       hint: formHintSchema.optional(),
     })

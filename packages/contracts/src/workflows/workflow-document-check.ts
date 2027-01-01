@@ -247,10 +247,6 @@ export function checkWorkflowDocument(
     if (files && !hasFilesGate && !hasResult) {
       problems.push(warning('form_useless_section', owner.ref));
     }
-    const messages = form.sections.find((s) => s.kind === 'result_messages');
-    if (messages?.kind === 'result_messages' && !messages.required && !hasResult) {
-      problems.push(warning('form_useless_section', owner.ref));
-    }
   }
 
   // --- Формулы слотов окна и формы создания (#632, Р12) --------------------

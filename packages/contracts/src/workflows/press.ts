@@ -115,7 +115,6 @@ export const PRESS_WINDOW_SECTION_KINDS = [
   'time',
   'result',
   'result_files',
-  'result_messages',
   'comment',
   'confirm_actor',
 ] as const;

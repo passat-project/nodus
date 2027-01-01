@@ -182,4 +182,46 @@ describe('TaskResultView (#1848)', () => {
     expect(screen.getByText('Выбранный.pdf')).toBeTruthy();
     expect(screen.queryByText('Лишний.pdf')).toBeNull();
   });
+
+  it('не показывает текст сообщения-носителя файла как отдельную цитату, если у итога есть свой текст (#2090)', () => {
+    const msg = makeChatMessage({
+      text: 'Старый текст из чата',
+      attachments: [
+        {
+          id: 'att-1',
+          kind: 'file',
+          fileId: 'f-1',
+          name: 'Акт.pdf',
+          mime: 'application/pdf',
+          size: 1024,
+          url: '/signed/f1',
+          thumbnailUrl: null,
+          width: null,
+          height: null,
+          durationMs: null,
+          previewKind: 'pdf',
+          pdfUrl: null,
+        } as unknown as ChatMessage['attachments'][number],
+      ],
+    });
+    const prefetched = new Map<string, ChatMessage>([[msg.id, msg]]);
+
+    render(
+      <ViewerHostProvider open={vi.fn()}>
+        <TaskResultView
+          conversationId="conv-1"
+          prefetchedMessages={prefetched}
+          result={{
+            text: 'Новая версия итога после правки',
+            messageIds: [msg.id],
+            attachmentIds: ['att-1'],
+          }}
+        />
+      </ViewerHostProvider>,
+    );
+
+    expect(screen.getByText('Новая версия итога после правки')).toBeTruthy();
+    expect(screen.getByText('Акт.pdf')).toBeTruthy();
+    expect(screen.queryByText('Старый текст из чата')).toBeNull();
+  });
 });

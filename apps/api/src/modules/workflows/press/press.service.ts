@@ -5,7 +5,6 @@ import {
   pressConfigSchema,
   pressEntryResultOf,
   pressEntryResultSchema,
-  transitionFormSchema,
   type AuthUser,
   type PressRoundView,
   type TransitionFormInput,
@@ -31,6 +30,7 @@ import {
   WORKFLOW_RECORD_WRITER,
   type WorkflowRecordWriter,
 } from '../ports/workflow-record-writer.port.js';
+import { parseForm } from '../workflow/transition-form.js';
 import { PressRepository } from './press.repository.js';
 import { PressRoundsService } from './press-rounds.service.js';
 import { isBroadcastPress } from './press-sources.service.js';
@@ -125,7 +125,7 @@ export class PressService {
         .sort((a, b) => a.order - b.order)[0];
       if (first?.userId !== user.id) throw DomainException.forbidden('Press is not your turn');
     }
-    const form = transitionFormSchema.parse(round.form);
+    const form = parseForm(round.form);
     const check = this.pressReader.checkPressInput(form, input);
     if (check.missing.length > 0 || check.unexpected.length > 0) {
       throw new DomainException(

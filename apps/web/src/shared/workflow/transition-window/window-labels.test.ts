@@ -25,7 +25,6 @@ describe('окно перехода: подписи разделов', () => {
     expect(sectionTitle(section({ kind: 'fields' }))).toBe(ui.tasks.window.fieldsLabel);
     expect(sectionTitle(section({ kind: 'time' }))).toBe(ui.tasks.window.timeLabel);
     expect(sectionTitle(section({ kind: 'result' }))).toBe(ui.tasks.window.resultLabel);
-    expect(sectionTitle(section({ kind: 'result_messages' }))).toBe(ui.tasks.window.messagesLabel);
     expect(sectionTitle(section({ kind: 'registration' }))).toBe(
       ui.automation.window.sections.registration,
     );
@@ -33,7 +32,6 @@ describe('окно перехода: подписи разделов', () => {
 
   it('пропущенный обязательный раздел — понятная подпись, поле — ключ', () => {
     expect(missingLabel('comment')).toBe(ui.tasks.window.commentLabel);
-    expect(missingLabel('result_messages')).toBe(ui.tasks.window.messagesLabel);
     expect(missingLabel('registration')).toBe(ui.automation.window.sections.registration);
     expect(missingLabel('deadline')).toBe('deadline');
   });

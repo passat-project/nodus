@@ -88,7 +88,6 @@ export function transitionWindow(
         { kind: 'time', mode: 'always' },
         { kind: 'result' },
         { kind: 'result_files', label: 'Акты' },
-        { kind: 'result_messages', required: true },
         { kind: 'comment', label: 'Причина', required: true },
       ],
     },

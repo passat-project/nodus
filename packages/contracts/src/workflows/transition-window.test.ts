@@ -67,15 +67,12 @@ describe('effectiveWindowSections (#380, Р4)', () => {
     expect(sections[2]).toMatchObject({ kind: 'comment', label: 'Причина', required: true });
   });
 
-  it('обязательные разделы окна — причина и сообщения, в порядке окна', () => {
+  it('обязательный раздел окна с собственным флагом — причина/комментарий', () => {
     const sections = effectiveWindowSections(
-      form([
-        { kind: 'comment', label: 'Причина', required: true },
-        { kind: 'result_messages', required: true },
-      ]),
+      form([{ kind: 'comment', label: 'Причина', required: true }, { kind: 'result' }]),
       rules([]),
     );
-    expect(requiredWindowSections(sections)).toEqual(['comment', 'result_messages']);
+    expect(requiredWindowSections(sections)).toEqual(['comment']);
   });
 });
 

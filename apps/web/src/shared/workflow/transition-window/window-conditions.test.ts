@@ -95,20 +95,31 @@ describe('живые условия окна (#380)', () => {
     expect(lines[1]).toMatchObject({ ok: false, fixable: false });
   });
 
-  it('главная кнопка: обязательная причина и сообщения держат отправку', () => {
-    const sections = section(
-      { kind: 'comment', label: 'Причина', required: true, origin: 'form' },
-      { kind: 'result_messages', required: true, origin: 'form' },
-    );
+  it('главная кнопка: обязательная причина держит отправку', () => {
+    const sections = section({ kind: 'comment', label: 'Причина', required: true, origin: 'form' });
     const base = emptyDraft(context);
     expect(windowCanSubmit({ sections, lines: [], draft: base })).toBe(false);
     expect(
       windowCanSubmit({
         sections,
         lines: [],
-        draft: { ...base, comment: 'Причина', messages: ['m1'] },
+        draft: { ...base, comment: 'Причина' },
       }),
     ).toBe(true);
+  });
+
+  it('гейт result_present засчитывает привязанное сообщение чата (паритет с сервером, #2090)', () => {
+    const withChatResult: TransitionWindowContext = {
+      ...context,
+      lastResult: { text: '', messageIds: ['m1'], attachmentIds: [] },
+    };
+    const lines = windowConditionLines({
+      transition: transition({ validators: [{ kind: 'result_present' }] }),
+      context: withChatResult,
+      draft: emptyDraft(withChatResult),
+      attachmentCount: 0,
+    });
+    expect(lines[0]).toMatchObject({ ok: true, fixable: true });
   });
 
   it('незакрытый гейт держит кнопку', () => {

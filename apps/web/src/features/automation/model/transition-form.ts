@@ -67,8 +67,6 @@ export function defaultWindowSection(kind: TransitionFormSectionKind): Section {
       return { kind };
     case 'result_files':
       return { kind, label: ui.automation.window.sections.result_files };
-    case 'result_messages':
-      return { kind, required: false };
     case 'comment':
       return { kind, label: ui.automation.window.sections.comment, required: true };
     case 'registration':
@@ -106,11 +104,7 @@ export function setLabel(form: Form, kind: 'result_files' | 'comment', label: st
   };
 }
 
-export function setRequired(
-  form: Form,
-  kind: 'comment' | 'result_messages',
-  required: boolean,
-): Form {
+export function setRequired(form: Form, kind: 'comment', required: boolean): Form {
   return {
     ...form,
     sections: form.sections.map((s) => (s.kind === kind ? ({ ...s, required } as Section) : s)),
