@@ -16,7 +16,6 @@ const SECTION_LABELS: Record<TransitionFormSectionKind, string> = {
   time: 'Трудозатраты (минуты, дата)',
   result: 'Итог (текст)',
   result_files: 'Файлы итога (приложить в портале)',
-  result_messages: 'Сообщения итога (id)',
   comment: 'Комментарий',
   delivery_mail: 'Отправка по электронной почте',
   delivery_other: 'Отправка иным способом',
@@ -111,7 +110,7 @@ export function formRequirements(
         .map((item) => fieldLabel(item, attributeNames))
         .filter((item): item is string => item !== null);
       parts.push(fields.length > 0 ? `${label}: ${fields.join(', ')}` : label);
-    } else if (kind === 'comment' || kind === 'result_messages') {
+    } else if (kind === 'comment') {
       parts.push(section?.required === true ? `${label} (обязательно)` : label);
     } else {
       parts.push(label);

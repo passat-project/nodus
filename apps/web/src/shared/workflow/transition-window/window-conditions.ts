@@ -179,12 +179,15 @@ export function windowConditionLines({
           ...(reason ? { reason } : {}),
         };
       case 'result_present':
-        // `draft.resultText` инициализируется из `context.lastResult?.text ?? ''` (#1441):
-        // очистка текста без файлов снимает галочку; прямые файлы результата (#1848, #1916)
-        // удовлетворяют `hasResult` на сервере и учитываются здесь.
+        // `draft.resultText` инициализируется из `context.lastResult?.text ?? ''` (#1441)
+        // либо из сообщения чата (#2090); прямые файлы и привязанные сообщения удовлетворяют
+        // `hasResult` на сервере и учитываются здесь для полного паритета.
         return {
           validator,
-          ok: draft.resultText.trim().length > 0 || draftFileIds(draft).length > 0,
+          ok:
+            draft.resultText.trim().length > 0 ||
+            draftFileIds(draft).length > 0 ||
+            draftMessageIds(draft).length > 0,
           fixable: context.access.canCheck,
           ...(reason ? { reason } : {}),
         };
@@ -267,9 +270,6 @@ export function windowCanSubmit({
     // Регистрация письма кнопку НЕ блокирует (вердикт владельца 28.10):
     // попытка с пропусками уходит на сервер, 422 возвращается в окно и
     // красит рамки незаполненных — мёртвая кнопка и текстовые списки убраны.
-    if (section.kind === 'result_messages' && section.required && draft.messages.length === 0) {
-      return false;
-    }
     if (section.kind === 'delivery_mail' && draft.deliveryMail === null) return false;
     if (section.kind === 'delivery_other' && draft.deliveryOther === null) return false;
     if (section.kind === 'confirm_actor' && draft.confirmActor === null) return false;

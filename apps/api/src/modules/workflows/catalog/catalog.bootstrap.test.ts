@@ -195,11 +195,7 @@ describe('CatalogBootstrap — ревизия 4: окна перехода (#380
       sections: [{ kind: 'comment', required: true, label: 'Причина отмены' }],
     });
     expect(formOf('Завершить')).toMatchObject({
-      sections: [
-        { kind: 'result' },
-        { kind: 'result_files', label: 'Файлы итога' },
-        { kind: 'result_messages', required: false },
-      ],
+      sections: [{ kind: 'result' }, { kind: 'result_files', label: 'Файлы итога' }],
     });
     expect(formOf('Утвердить')).toMatchObject({
       sections: [{ kind: 'comment', required: false, label: 'Комментарий' }],

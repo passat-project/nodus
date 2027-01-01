@@ -11,15 +11,11 @@ export function commentWindow(label: string, required: boolean): TransitionForm 
   return { enabled: true, sections: [{ kind: 'comment', label, required }] };
 }
 
-/** Окно закрытия работы: необязательный итог, файлы и сообщения чата как
- *  отчёт. Обязательность итога — гейт result_present (Р3). */
+/** Окно закрытия работы: необязательный итог и файлы итога (#2090).
+ *  Обязательность итога — гейт result_present (Р3). */
 export function resultWindow(): TransitionForm {
   return {
     enabled: true,
-    sections: [
-      { kind: 'result' },
-      { kind: 'result_files', label: 'Файлы итога' },
-      { kind: 'result_messages', required: false },
-    ],
+    sections: [{ kind: 'result' }, { kind: 'result_files', label: 'Файлы итога' }],
   };
 }

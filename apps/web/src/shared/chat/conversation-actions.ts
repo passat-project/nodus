@@ -162,8 +162,10 @@ export function useMessageToTask() {
   };
 }
 
-/** «Отметить как результат» (#252, #1848): сообщение чата задачи — новая запись
- *  результата со ссылкой на сообщение БЕЗ дублирования текста; права — на сервере. */
+/** «Отметить как результат» (#252, #1848, #2090): создаёт новую запись
+ *  результата с текстом сообщения и ссылкой `messageIds` (для перехода к
+ *  сообщению и его вложений), чтобы итог сразу отображался готовым в окне
+ *  завершения задачи; права проверяет сервер. */
 export function useMarkMessageAsResult() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -177,7 +179,7 @@ export function useMarkMessageAsResult() {
       api<TaskResult>(`/tasks/${taskId}/results`, {
         method: 'POST',
         body: {
-          text: '',
+          text: message.text.trim().slice(0, 5000),
           messageIds: [message.id],
         } satisfies TaskResultCreateBody,
       }),

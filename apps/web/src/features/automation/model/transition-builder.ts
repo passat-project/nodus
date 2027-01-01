@@ -85,7 +85,6 @@ function blockExtra(section: TransitionFormSectionDraft): TransitionExtra {
       return { mode: section.mode };
     case 'result_files':
       return { minFiles: 0 };
-    case 'result_messages':
     case 'comment':
       return { required: section.required };
     default:
@@ -114,13 +113,6 @@ function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSec
       return { kind: base.kind, ...(label ? { label } : {}), ...(hint ? { hint } : {}) };
     case 'result_files':
       return { kind: 'result_files', ...(label ? { label } : {}), ...(hint ? { hint } : {}) };
-    case 'result_messages':
-      return {
-        kind: 'result_messages',
-        required: block.extra.required ?? false,
-        ...(label ? { label } : {}),
-        ...(hint ? { hint } : {}),
-      };
     case 'comment':
       return {
         kind: 'comment',

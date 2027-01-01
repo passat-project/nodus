@@ -103,17 +103,25 @@ describe('окно перехода на сервере (#380)', () => {
     expect(checkFormInput(sections, { comment: 'Согласование' }).missing).toEqual([]);
   });
 
-  it('обязательные сообщения: нужен хотя бы один messageId', () => {
-    const sections = sectionsOf({
+  it('parseForm (#2090): legacy result_messages удаляется; без result подставляется result', () => {
+    const withResult = parseForm({
+      enabled: true,
+      sections: [
+        { kind: 'result' },
+        { kind: 'result_files', label: 'Файлы итога' },
+        { kind: 'result_messages', required: false },
+      ],
+    });
+    expect(withResult.sections).toEqual([
+      { kind: 'result' },
+      { kind: 'result_files', label: 'Файлы итога' },
+    ]);
+
+    const onlyMessages = parseForm({
       enabled: true,
       sections: [{ kind: 'result_messages', required: true }],
     });
-    expect(checkFormInput(sections, {}).missing).toEqual(['result_messages']);
-    expect(
-      checkFormInput(sections, {
-        result: { text: '', messageIds: [crypto.randomUUID()] },
-      }).missing,
-    ).toEqual([]);
+    expect(onlyMessages.sections).toEqual([{ kind: 'result' }]);
   });
 
   it('раздел не настроен и гейта нет — ввод лишний', () => {
@@ -137,14 +145,9 @@ describe('окно перехода на сервере (#380)', () => {
     ]);
   });
 
-  it('итог разрешён любым из разделов result/result_files/result_messages', () => {
-    for (const kind of ['result', 'result_files', 'result_messages'] as const) {
-      const section =
-        kind === 'result'
-          ? { kind }
-          : kind === 'result_files'
-            ? { kind, label: 'Акт' }
-            : { kind, required: false };
+  it('итог разрешён любым из разделов result/result_files', () => {
+    for (const kind of ['result', 'result_files'] as const) {
+      const section = kind === 'result' ? { kind } : { kind, label: 'Акт' };
       const sections = sectionsOf({ enabled: true, sections: [section] });
       expect(
         checkFormInput(sections, { result: { text: 'итог', messageIds: [] } }).unexpected,

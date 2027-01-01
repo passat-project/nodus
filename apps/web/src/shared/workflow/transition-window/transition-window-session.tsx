@@ -10,7 +10,7 @@ import {
   FormUnsavedCloseDialog,
 } from '../../forms/form-stepper.js';
 import { buildExecuteBody } from './build-execute-body.js';
-import { countDraftResultFiles } from './draft-files.js';
+import { deriveSessionResultState } from './result-draft.js';
 import { stepInputsBody, stepInputsComplete, useStepInputsState } from './step-inputs-block.js';
 import {
   extraUnvalidatedBlockers,
@@ -23,7 +23,7 @@ import {
   TransitionWindowHeader,
 } from './transition-window-body.js';
 import { TransitionWindowFooter } from './transition-window-footer.js';
-import { emptyDraft, useWindowDraft, draftMessageIds } from './use-window-draft.js';
+import { draftMessageIds, useWindowDraft } from './use-window-draft.js';
 import { PREVIEW_CONTEXT, splitWindowPages } from './window-labels.js';
 import {
   windowCanSubmit,
@@ -31,11 +31,6 @@ import {
   type WindowConditionLine,
 } from './window-conditions.js';
 import type { TransitionWindowProps } from './window-context.js';
-
-/** Снимок пользовательского ввода (без авто-вычисляемых `projectComposition` и `projectCompositionMeta`). */
-function userDirtySnapshot(draft: ReturnType<typeof emptyDraft>): string {
-  return JSON.stringify({ ...draft, projectComposition: null, projectCompositionMeta: null });
-}
 
 /** Внутренняя смонтированная сессия открытого окна перехода (размонтируется при закрытии, W16-14). */
 export function TransitionWindowSession({
@@ -66,13 +61,6 @@ export function TransitionWindowSession({
   useEffect(() => {
     if (!submitting) submittingRef.current = false;
   }, [submitting, error, open]);
-  const initialDraftJson = useMemo(
-    () =>
-      effectiveContext
-        ? userDirtySnapshot(emptyDraft(effectiveContext, transition.formPrefill))
-        : '',
-    [effectiveContext, transition.formPrefill],
-  );
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
   // В личном окне сбора (`variant="press"`) шаги кнопки не спрашиваются и не блокируют отправку (#1109).
   const stepDescriptors = variant === 'transition' ? (transition.stepInputs ?? []) : [];
@@ -103,8 +91,6 @@ export function TransitionWindowSession({
   };
   const isMultiPage = pages.length > 1;
   const isLastPage = safePageIndex >= pages.length - 1;
-  const isDirty =
-    mode === 'live' && initialDraftJson !== '' && userDirtySnapshot(draft) !== initialDraftJson;
   const conversationId = effectiveContext?.conversationId ?? null;
   const resultIds = draftMessageIds(draft);
   const { data: resultMessages } = useMessagesLookup(
@@ -112,14 +98,27 @@ export function TransitionWindowSession({
     resultIds,
     conversationId !== null,
   );
-  const attachmentCount = countDraftResultFiles(draft, resultMessages?.items ?? []);
+  const { effectiveDraft, baseResultText, isDirty, attachmentCount, resultStatus } =
+    deriveSessionResultState({
+      mode,
+      context: effectiveContext,
+      prefill: transition.formPrefill,
+      draft,
+      resultTextEdited: draftState.resultTextEdited,
+      messages: resultMessages?.items,
+    });
 
   const lines = useMemo<WindowConditionLine[]>(
     () =>
       variant === 'transition' && effectiveContext
-        ? windowConditionLines({ transition, context: effectiveContext, draft, attachmentCount })
+        ? windowConditionLines({
+            transition,
+            context: effectiveContext,
+            draft: effectiveDraft,
+            attachmentCount,
+          })
         : [],
-    [variant, transition, effectiveContext, draft, attachmentCount],
+    [variant, transition, effectiveContext, effectiveDraft, attachmentCount],
   );
   const extraBlockers =
     variant === 'transition' ? extraUnvalidatedBlockers(transition.blockedBy) : [];
@@ -128,7 +127,7 @@ export function TransitionWindowSession({
     windowCanSubmit({
       sections,
       lines: [],
-      draft,
+      draft: effectiveDraft,
       spentMinutes: effectiveContext!.spentMinutes,
     }) &&
     (!effectiveContext?.pressReturn || pressReturnUserIds.length > 0) &&
@@ -152,7 +151,7 @@ export function TransitionWindowSession({
       ? windowCanSubmit({
           sections: currentPage.items,
           lines: [],
-          draft,
+          draft: effectiveDraft,
           spentMinutes: effectiveContext.spentMinutes,
         })
       : false);
@@ -160,16 +159,14 @@ export function TransitionWindowSession({
   /** Запрос закрытия окна: блокируется во время отправки (W16-13), при несохранённом вводе спрашивает подтверждение (#468). */
   function requestCancel() {
     if (submitting) return;
-    if (isDirty) {
-      setCloseConfirm(true);
-      return;
-    }
-    onCancel();
+    if (isDirty) setCloseConfirm(true);
+    else onCancel();
   }
 
   const api = buildWindowSectionApi({
     context: effectiveContext,
     draftState,
+    effectiveDraft,
     sections,
     mode,
     variant,
@@ -178,19 +175,26 @@ export function TransitionWindowSession({
     transition,
   });
 
-  const bodyWithReturn = (body: ExecuteTransitionBody): ExecuteTransitionBody => {
+  const buildPayload = (): ExecuteTransitionBody => {
+    const base = buildExecuteBody({
+      sections,
+      context: api!.context,
+      draft: effectiveDraft,
+      baseResultText,
+      resultMessages: resultMessages?.items,
+    });
     const form = {
-      ...(body.form ?? {}),
+      ...(base.form ?? {}),
       ...(pressReturnUserIds.length > 0 ? { pressReturnUserIds } : {}),
       ...(stepDescriptors.length > 0 ? { steps: stepInputsBody(stepDescriptors, stepInputs) } : {}),
     };
-    return Object.keys(form).length > 0 ? { ...body, form } : body;
+    return Object.keys(form).length > 0 ? { ...base, form } : base;
   };
 
   function submit() {
     if (!api || !canSubmit || submitting || submittingRef.current || mode === 'preview') return;
     submittingRef.current = true;
-    onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })));
+    onSubmit(buildPayload());
   }
 
   function submitOverride(reason: string) {
@@ -198,10 +202,7 @@ export function TransitionWindowSession({
     if (effectiveContext?.pressReturn && pressReturnUserIds.length === 0) return;
     submittingRef.current = true;
     setOverrideOpen(false);
-    onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })), {
-      override: true,
-      reason: reason.trim(),
-    });
+    onSubmit(buildPayload(), { override: true, reason: reason.trim() });
   }
 
   const widthClass =
@@ -262,6 +263,7 @@ export function TransitionWindowSession({
             api={api}
             items={currentPage.items}
             validators={transition.validators}
+            resultStatus={resultStatus}
             error={error}
           />
           <div className="shrink-0 px-5 pb-4">

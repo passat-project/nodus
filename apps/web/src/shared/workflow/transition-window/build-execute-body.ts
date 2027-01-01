@@ -1,13 +1,14 @@
-import type { CustomFieldValue, EffectiveSection, ExecuteTransitionBody } from '@nodus/contracts';
+import type {
+  ChatMessage,
+  CustomFieldValue,
+  EffectiveSection,
+  ExecuteTransitionBody,
+} from '@nodus/contracts';
 import { customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
 
 import { timeEntryBody } from '../../tasks/time-entry-fields.js';
-import {
-  draftAttachmentIds,
-  draftFileIds,
-  draftMessageIds,
-  type WindowDraft,
-} from './use-window-draft.js';
+import { buildResultFormPayload } from './result-draft.js';
+import type { WindowDraft } from './use-window-draft.js';
 import type { LetterWindowFields, TransitionWindowContext } from './window-context.js';
 
 /**
@@ -21,10 +22,14 @@ export function buildExecuteBody({
   sections,
   context,
   draft,
+  baseResultText,
+  resultMessages,
 }: {
   sections: readonly EffectiveSection[];
   context: TransitionWindowContext;
   draft: WindowDraft;
+  baseResultText?: string;
+  resultMessages?: readonly ChatMessage[];
 }): ExecuteTransitionBody {
   const form: NonNullable<ExecuteTransitionBody['form']> = {};
   const fieldsSection = sections.find((s) => s.kind === 'fields');
@@ -105,40 +110,14 @@ export function buildExecuteBody({
     if (body && !skip) form.time = body;
   }
 
-  const resultSection = sections.some(
-    (s) => s.kind === 'result' || s.kind === 'result_files' || s.kind === 'result_messages',
-  );
-  const hasRequiredResultMessages = sections.some(
-    (s) => s.kind === 'result_messages' && s.required,
-  );
-  if (resultSection) {
-    const text = sections.some((s) => s.kind === 'result')
-      ? draft.resultText.trim()
-      : (context.lastResult?.text ?? '');
-    const messageIds = draftMessageIds(draft);
-    const attachmentIds = draftAttachmentIds(draft);
-    const fileIds = draftFileIds(draft);
-    const previous = context.lastResult;
-    const prevFileIds = previous?.fileIds ?? (previous?.files ?? []).map((file) => file.fileId);
-    const changed =
-      text !== (previous?.text ?? '') ||
-      messageIds.length !== (previous?.messageIds.length ?? 0) ||
-      messageIds.some((id) => !(previous?.messageIds ?? []).includes(id)) ||
-      attachmentIds.length !== (previous?.attachmentIds.length ?? 0) ||
-      attachmentIds.some((id) => !(previous?.attachmentIds ?? []).includes(id)) ||
-      fileIds.length !== prevFileIds.length ||
-      fileIds.some((id) => !prevFileIds.includes(id));
-    // При обязательном разделе `result_messages` передаём `form.result` всегда, когда выбраны
-    // сообщения — даже если их id совпали с прежней ревизией (W16-17, иначе сервер вернёт 422).
-    if (changed || (hasRequiredResultMessages && messageIds.length > 0)) {
-      form.result = {
-        text,
-        messageIds,
-        attachmentIds,
-        ...(fileIds.length > 0 || prevFileIds.length > 0 ? { fileIds } : {}),
-      };
-    }
-  }
+  const resultPayload = buildResultFormPayload({
+    sections,
+    context,
+    draft,
+    baseResultText,
+    resultMessages,
+  });
+  if (resultPayload) form.result = resultPayload;
 
   // Регистрация (#55, Р1): ввод хоста уходит целиком — номер выдаёт сервер.
   if (sections.some((s) => s.kind === 'registration') && draft.registration) {

@@ -13,10 +13,17 @@ vi.mock('./window-sections.js', () => ({
     api,
   }: {
     section: EffectiveSection;
-    api: { setComment: (s: string) => void; disabled: boolean };
+    api: { setComment: (s: string) => void; setResultText: (s: string) => void; disabled: boolean };
   }) => (
     <div data-testid={`sec-${section.kind}`} data-disabled={String(api.disabled)}>
-      <button type="button" onClick={() => api.setComment('Новый текст')}>
+      <button
+        type="button"
+        onClick={() =>
+          section.kind === 'result'
+            ? api.setResultText('Новая версия итога')
+            : api.setComment('Новый текст')
+        }
+      >
         dirty-{section.kind}
       </button>
     </div>
@@ -247,5 +254,41 @@ describe('TransitionWindow (#380, #434, #468)', () => {
     );
     const primaryBtn = screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement;
     expect(primaryBtn.disabled).toBe(true);
+  });
+
+  it('показывает статус готового итога в шапке секции «Итог работы» и переключает на новую версию при правке (#2090)', () => {
+    const tr = makeTransition({
+      form: {
+        enabled: true,
+        windowWidth: 'normal',
+        title: '',
+        sections: [{ kind: 'result' }],
+        locks: [],
+      },
+    });
+    const chatContext = makeContext({
+      lastResult: {
+        text: 'Сообщение из чата',
+        messageIds: ['10000000-0000-4000-8000-000000000001'],
+        attachmentIds: [],
+      },
+    });
+    render(
+      <TransitionWindow
+        open
+        mode="live"
+        transition={tr}
+        context={chatContext}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('result-section-status').textContent).toContain(
+      ui.tasks.window.resultStatusFromChat,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'dirty-result' }));
+    expect(screen.getByTestId('result-section-status').textContent).toContain(
+      ui.tasks.window.resultStatusNewVersion,
+    );
   });
 });

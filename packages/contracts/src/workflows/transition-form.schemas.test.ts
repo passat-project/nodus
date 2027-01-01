@@ -23,7 +23,6 @@ describe('transitionFormSchema (#380)', () => {
         section('time', { mode: 'if_empty' }),
         section('result'),
         section('result_files', { label: 'Акт выполненных работ' }),
-        section('result_messages', { required: true }),
         section('comment', { label: 'Причина', required: true }),
       ],
     };

@@ -69,7 +69,7 @@ describe('emptyDraft: префилл формульных слотов (#632, Р
 });
 
 describe('draftMessageIds', () => {
-  it('перенос + файлы + сообщения без дублей', () => {
+  it('перенос + файлы без дублей', () => {
     expect(
       draftMessageIds({
         carried: [MSG],
@@ -77,9 +77,8 @@ describe('draftMessageIds', () => {
           { messageId: MSG, attachmentId: 'a1' },
           { messageId: 'm2', attachmentId: 'a2' },
         ],
-        messages: ['m2', 'm3'],
       } as never),
-    ).toEqual([MSG, 'm2', 'm3']);
+    ).toEqual([MSG, 'm2']);
   });
 });
 
@@ -112,13 +111,11 @@ describe('useWindowDraft', () => {
     act(() => result.current.toggleFile(MSG, 'a1', []));
     expect(result.current.draft.files).toEqual([]);
     act(() => {
-      result.current.toggleMessage('m2');
       result.current.addFiles([
         { messageId: 'm3', attachmentId: 'a3' },
         { messageId: 'm3', attachmentId: 'a3' },
       ]);
     });
-    expect(result.current.draft.messages).toEqual(['m2']);
     expect(result.current.draft.files).toEqual([{ messageId: 'm3', attachmentId: 'a3' }]);
     act(() => {
       void result.current.reset();

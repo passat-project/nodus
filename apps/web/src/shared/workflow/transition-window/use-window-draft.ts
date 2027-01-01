@@ -35,8 +35,6 @@ export interface WindowDraft {
   resultText: string;
   /** Файлы-вложения, выбранные в разделе «Файлы итога» (#965). */
   files: DraftFile[];
-  /** Сообщения, отмеченные как отчёт в разделе «Сообщения». */
-  messages: string[];
   /** id прежней ревизии итога: переносятся, пока пользователь их не заменил. */
   carried: string[];
   /** Вложения прежней ревизии; пусто — все вложения `carried`. */
@@ -106,7 +104,6 @@ export function emptyDraft(
     time: { ...EMPTY_TIME_ENTRY },
     resultText: context.lastResult?.text ?? '',
     files: [],
-    messages: [],
     carried: [...(context.lastResult?.messageIds ?? [])],
     carriedAttachments: [...(context.lastResult?.attachmentIds ?? [])],
     directFiles: [...(context.lastResult?.files ?? [])],
@@ -127,9 +124,7 @@ export function emptyDraft(
 
 /** Все id сообщений итога, которые уйдут в ревизию (для lookup и подсчёта файлов). */
 export function draftMessageIds(draft: WindowDraft): string[] {
-  return [
-    ...new Set([...draft.carried, ...draft.files.map((file) => file.messageId), ...draft.messages]),
-  ];
+  return [...new Set([...draft.carried, ...draft.files.map((file) => file.messageId)])];
 }
 
 /** Все id выбранных вложений итога (#965). */
@@ -174,6 +169,8 @@ export function useWindowDraft(
   // Ссылки выбранных в окне значений хранятся на уровне сессии черновика, чтобы переживать
   // переключение страниц многошагового окна перехода (W16-19).
   const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
+  /** Признак ручной правки текста итога в текущей сессии окна (для legacy-подстановки #2090). */
+  const [resultTextEdited, setResultTextEdited] = useState(false);
   const [draft, setDraft] = useState<WindowDraft>(() =>
     context
       ? emptyDraft(context, prefill)
@@ -189,7 +186,6 @@ export function useWindowDraft(
           time: { ...EMPTY_TIME_ENTRY },
           resultText: '',
           files: [],
-          messages: [],
           carried: [],
           carriedAttachments: [],
           directFiles: [],
@@ -230,9 +226,13 @@ export function useWindowDraft(
 
   return {
     draft,
+    resultTextEdited,
     setFields: (fields: WindowFieldValues) => patch({ fields }),
     setTime: (time: TimeEntryDraft) => patch({ time }),
-    setResultText: (resultText: string) => patch({ resultText }),
+    setResultText: (resultText: string) => {
+      setResultTextEdited(true);
+      patch({ resultText });
+    },
     setComment: (comment: string) => patch({ comment }),
     setRegistration,
     setDeliveryMail,
@@ -292,14 +292,6 @@ export function useWindowDraft(
           carriedAttachments: prev.carriedAttachments.filter((id) => id !== attachmentId),
         };
       }),
-    toggleMessage: (messageId: string) =>
-      setDraft((prev) => ({
-        ...prev,
-        messages: prev.messages.includes(messageId)
-          ? prev.messages.filter((id) => id !== messageId)
-          : [...prev.messages, messageId],
-        carried: prev.carried.filter((id) => id !== messageId),
-      })),
     addFiles: (entries: DraftFile[]) =>
       setDraft((prev) => {
         const messageIds = new Set(entries.map((entry) => entry.messageId));
@@ -336,6 +328,7 @@ export function useWindowDraft(
       })),
     reset: () => {
       setPickedRefs([]);
+      setResultTextEdited(false);
       if (context) setDraft(emptyDraft(context, prefill));
     },
     pickedRefs,

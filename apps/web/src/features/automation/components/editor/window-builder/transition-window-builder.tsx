@@ -269,8 +269,6 @@ function BlockPreview({ block }: { block: BuilderBlock<TransitionExtra> }) {
       );
     case 'comment':
       return <CommentSection label="" value="" onChange={noop} disabled required={false} />;
-    case 'result_messages':
-      return <p className="text-xs text-muted-foreground">{ui.tasks.window.messagesLabel}</p>;
     case 'registration':
       return <p className="text-xs text-muted-foreground">{w.registrationHint}</p>;
     default:

@@ -38,8 +38,6 @@ export function sectionTitle(section: EffectiveSection): string {
       return ui.tasks.window.resultLabel;
     case 'result_files':
       return ui.tasks.window.filesLabel;
-    case 'result_messages':
-      return ui.tasks.window.messagesLabel;
     case 'comment':
       return ui.tasks.window.commentLabel;
     case 'delivery_mail':
@@ -64,8 +62,6 @@ export function missingLabel(key: string): string {
   switch (key) {
     case 'comment':
       return ui.tasks.window.commentLabel;
-    case 'result_messages':
-      return ui.tasks.window.messagesLabel;
     case 'registration':
       return ui.automation.window.sections.registration;
     case 'delivery_mail':

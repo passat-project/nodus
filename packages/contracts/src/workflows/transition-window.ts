@@ -68,11 +68,6 @@ export type EffectiveSection =
       origin: 'form' | 'gate';
     } & EffectiveSectionLayout)
   | ({
-      kind: 'result_messages';
-      required: boolean;
-      origin: 'form' | 'gate';
-    } & EffectiveSectionLayout)
-  | ({
       kind: 'comment';
       label: string;
       required: boolean;
@@ -286,7 +281,6 @@ export function requiredWindowSections(sections: readonly EffectiveSection[]): s
     if (section.kind === 'delivery_other') return ['delivery_other'];
     if (section.kind === 'confirm_actor') return ['confirm_actor'];
     if (section.kind === 'comment' && section.required) return ['comment'];
-    if (section.kind === 'result_messages' && section.required) return ['result_messages'];
     return [];
   });
 }

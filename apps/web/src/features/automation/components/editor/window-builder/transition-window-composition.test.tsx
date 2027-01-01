@@ -87,10 +87,8 @@ describe('редактор окна кнопки: вид и состав', () =>
     expect(screen.getByText(w.sections.time)).toBeTruthy();
     expect(screen.getByText(w.sections.result)).toBeTruthy();
     expect(screen.getByText('Акты')).toBeTruthy();
-    expect(screen.getAllByText(w.sections.result_messages).length).toBeGreaterThan(0);
     expect(screen.getByText('Причина')).toBeTruthy();
     expect(screen.getByText(w.modeAlwaysHint)).toBeTruthy();
-    expect(screen.getAllByText(ui.tasks.window.messagesLabel).length).toBeGreaterThan(0);
     expect(screen.getByText(new RegExp(`${b.fromGate}.*Исполнитель`))).toBeTruthy();
   });
 

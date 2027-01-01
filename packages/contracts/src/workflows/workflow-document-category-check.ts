@@ -33,7 +33,7 @@ type SectionKind = (typeof TRANSITION_FORM_SECTION_ORDER)[number];
 /** Разделы окна по категории: регистрация, доставка и подтверждение — только
  *  у писем; «Новая страница» — во всех категориях; «Состав проекта» — у проектов (#468, #856). */
 export const WORKFLOW_SECTIONS_BY_CATEGORY = {
-  task: ['fields', 'time', 'result', 'result_files', 'result_messages', 'comment', 'page_break'],
+  task: ['fields', 'time', 'result', 'result_files', 'comment', 'page_break'],
   letter: [
     'registration',
     'delivery_mail',

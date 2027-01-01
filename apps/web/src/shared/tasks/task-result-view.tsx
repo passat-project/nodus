@@ -161,44 +161,54 @@ export function TaskResultView({
         <div className={hasText ? 'mt-2 flex flex-col gap-1.5' : 'flex flex-col gap-1.5'}>
           {messages.map((message) => {
             const msgText = message.text.trim();
+            const selectedAtts = new Set(result.attachmentIds ?? []);
+            // Если результат содержит собственный текст и явно выбранные файлы этого сообщения
+            // (например, при загрузке файла в «Файлы итога» или новой версии итога с сохранённым
+            // файлом, #2090), не показываем текст сообщения-носителя как отдельную цитату.
+            const isFileCarrierOnly =
+              hasText &&
+              selectedAtts.size > 0 &&
+              message.attachments.some((att) => selectedAtts.has(att.id));
+            if (isFileCarrierOnly) return null;
+
             const isDuplicate =
               hasText &&
               msgText.length > 0 &&
               normalizeForCompare(msgText) === normalizedResultText;
             const showQuoteText = msgText.length > 0 && !isDuplicate;
 
+            const sourceLink = conversationId ? (
+              <button
+                type="button"
+                onClick={() => handleJump(message)}
+                className="inline-flex w-fit cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <CornerUpLeft className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                <span>{ui.tasks.resultJumpToMessage}</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <MessageSquareQuote className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                <span>{ui.tasks.resultSourceMessageLabel}</span>
+              </span>
+            );
+
+            if (!showQuoteText) {
+              return <div key={message.id}>{sourceLink}</div>;
+            }
+
             return (
               <div
                 key={message.id}
                 className="flex flex-col gap-1 rounded-lg border border-border/70 bg-background/50 px-2.5 py-2"
               >
-                {showQuoteText ? (
-                  <RichTextView
-                    markdown={msgText}
-                    density="card"
-                    enableMentions
-                    renderMention={renderMention}
-                  />
-                ) : null}
-                {conversationId ? (
-                  <button
-                    type="button"
-                    onClick={() => handleJump(message)}
-                    className="inline-flex w-fit cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    <CornerUpLeft className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
-                    <span>{ui.tasks.resultJumpToMessage}</span>
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                    <MessageSquareQuote
-                      className="size-3 shrink-0"
-                      strokeWidth={1.75}
-                      aria-hidden
-                    />
-                    <span>{ui.tasks.resultSourceMessageLabel}</span>
-                  </span>
-                )}
+                <RichTextView
+                  markdown={msgText}
+                  density="card"
+                  enableMentions
+                  renderMention={renderMention}
+                />
+                {sourceLink}
               </div>
             );
           })}

@@ -70,7 +70,7 @@ export function BlockSettings({
           <p className="text-xs text-muted-foreground">{w.filesHint}</p>
         </div>
       ) : null}
-      {kind === 'result_messages' || kind === 'comment' ? (
+      {kind === 'comment' ? (
         <SwitchRow
           title={w.required}
           checked={block.extra.required === true}
