@@ -219,6 +219,8 @@ describe('ProcessSlotRow и TaskStageField: меню с внешними бло�
     expect(row?.getAttribute('data-blocked')).toBe('true');
     expect(row?.getAttribute('title')).toBeNull();
     expect(row?.querySelector('[data-slot-row-lock]')).toBeTruthy();
+    // Причина блокировки не вписывается в строку меню (#2089) — только замочек и название.
+    expect(row?.textContent).toBe('Завершить');
 
     fireEvent.mouseEnter(row!);
     fireEvent.mouseLeave(row!);

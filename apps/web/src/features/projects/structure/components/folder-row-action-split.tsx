@@ -14,6 +14,12 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 import { Lock, Zap } from 'lucide-react';
 
@@ -67,7 +73,7 @@ export function FolderRowActionSplit({
             <Zap className="size-3.5" strokeWidth={1.75} aria-hidden />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-48">
+        <DropdownMenuContent align="end" className="w-auto min-w-48 max-w-[22rem]">
           {lazyActions.isLoading ? (
             <DropdownMenuItem disabled>{s.loadingActions}</DropdownMenuItem>
           ) : (lazyActions.data ?? []).length === 0 ? (
@@ -80,30 +86,46 @@ export function FolderRowActionSplit({
                 canCheck: false,
               });
               const blocked = external.length > 0;
+              const blockedText = blocked
+                ? `${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`
+                : null;
+              // Строка пункта остаётся компактной (замок + название), а полная причина
+              // выносится в Tooltip при наведении, чтобы поповер не раздувался (#2089).
+              const rowContent = (
+                <div className="flex w-full min-w-0 items-center gap-1.5 px-1.5 py-1">
+                  {blocked ? (
+                    <Lock
+                      data-slot-lock=""
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  ) : (
+                    <Zap className="size-3.5 shrink-0 text-primary" aria-hidden />
+                  )}
+                  <span className={cn('min-w-0 truncate', blocked && 'text-muted-foreground')}>
+                    {action.name}
+                  </span>
+                </div>
+              );
               return (
                 <DropdownMenuItem
                   key={action.id}
                   data-blocked={blocked || undefined}
                   onSelect={() => onRunFolderAction(node, action)}
-                  className="items-start"
+                  className="p-0"
                 >
-                  {blocked ? (
-                    <Lock
-                      data-slot-lock=""
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden
-                    />
+                  {blockedText ? (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>{rowContent}</TooltipTrigger>
+                        <TooltipContent side="left" sideOffset={10} className="whitespace-normal">
+                          {blockedText}
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                   ) : (
-                    <Zap className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
+                    rowContent
                   )}
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{action.name}</span>
-                    {blocked ? (
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {`${ui.tasks.processBlockedMissing} ${gateReasonsText(external)}`}
-                      </span>
-                    ) : null}
-                  </span>
                 </DropdownMenuItem>
               );
             })
